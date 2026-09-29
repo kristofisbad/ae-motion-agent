@@ -1,0 +1,39 @@
+# Dependencies and build output
+node_modules/
+dist/
+.build/
+release/
+coverage/
+
+# Local runtime data (renders, references, audit logs, test evidence)
+tests/results/
+.local/
+logs/
+*.log
+
+# Secrets and pairing tokens
+.env
+.env.*
+!.env.example
+.ae-motion-agent-token
+
+# After Effects autosaves and scratch projects
+Adobe After Effects Auto-Save/
+*.aep.lock
+
+# OS and editor files
+*:Zone.Identifier
+.DS_Store
+._*
+Thumbs.db
+ehthumbs.db
+.vscode/
+.idea/
+*.sw?
+
+# Claude Code local settings
+.claude/settings.local.json
+
+# Local shared agent skill links
+.agents/skills/ae-extendscript-wsl
+.claude/skills/ae-extendscript-wsl
