@@ -1,0 +1,29 @@
+# AE Motion Agent
+
+Let any AI agent control Adobe After Effects safely.
+
+AE Motion Agent is a local MCP server and After Effects panel. You describe
+motion graphics to an MCP client such as Claude Code, Codex, or Gemini CLI.
+The AI writes a structured plan, and this tool validates it and builds it in
+After Effects as native, editable layers and keyframes. Each applied plan is
+undone with a single Ctrl+Z.
+
+**Status:** planning. Nothing is implemented yet. See [PLAN.md](PLAN.md) for
+the architecture, stages, checkpoints, and tests.
+
+## Planned features
+
+- Inspect and explain compositions
+- Create and animate text, shapes, and nulls from plain-language requests
+- Edit existing comps: stagger, retime, recolor, reparent
+- Self-check: render frames and fix obvious mistakes
+- A curated template library for good-looking motion
+- Full scenes from a prompt, then approximate recreation from a style frame
+
+## Requirements (planned)
+
+- Windows 11 and Adobe After Effects 2026
+- Node.js 22+
+- An MCP-capable AI client
+
+Setup instructions will be added once Stage 1 exists.
