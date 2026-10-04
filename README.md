@@ -8,9 +8,9 @@ The AI writes a structured plan, and this tool validates it and builds it in
 After Effects as native, editable layers and keyframes. Each applied plan is
 undone with a single Ctrl+Z.
 
-**Status:** Stage 0 live probes passed; the final manual one-step undo check
-is pending. No usable AI server or panel has shipped yet. See [PLAN.md](PLAN.md)
-for the checkpoints, verified results, and remaining gate.
+**Status:** Stage 0 passed in real After Effects, including one-step undo.
+Stage 1 (the typed AE engine, without AI) is next. No usable AI server or panel
+has shipped yet. See [PLAN.md](PLAN.md) for scope and checkpoints.
 
 ## Planned features
 

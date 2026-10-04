@@ -1,7 +1,8 @@
 # AE Motion Agent — Plan
 
-Status: **Stage 0 live probes passed; manual one-step undo check pending.**
-No product implementation yet; Stage 1 is still gated.
+Current stage: **Stage 1 — Foundation and the AE engine, no AI.**
+**Checkpoint 0 passed** in real AE 2026 on 2026-10-04, including the owner's
+single-Ctrl+Z check and read-only verification. No usable AI product yet.
 Target: Windows 11 + **Adobe After Effects 2026**, developed from WSL.
 Quality target: editable, good-looking, approximately correct motion graphics,
 not pixel-perfect reconstruction.
@@ -203,7 +204,7 @@ Fill in during Stage 0–1. Each entry: decision, alternatives, evidence.
 | D2 | Bridge port | `38422`, loopback only | Verified on Windows `127.0.0.1:38422`; distinct from figma-to-ae's `38421`. Correct pairing accepted; incorrect pairing rejected in the live CEP bridge. |
 | D3 | Layer identity | Native `Layer.id` and `project.layerByID()`, scoped to the current project. Precompose replaces moved-layer IDs; return new IDs and invalidate stale references. | AE 26.5x89: reorder preserves IDs, duplicate creates a distinct ID, precompose creates a new moved-layer ID and old-ID lookup returns null. Resulting layer/comp IDs and nested membership survived save/reopen of an owned scratch AEP. |
 | D4 | Frame render method | `saveFrameToPng`; await and verify complete PNGs outside JSX before returning images or cleaning up. | Three 1920×1080 frames (0/15/30) passed CRC, decoding and content checks. The API returned before files existed. End-to-end polling/decoding/pixel checks took 464/486/476 ms; the host call did not wait for rendering. |
-| D5 | "Undo last" tool feasibility | Manual Ctrl+Z only for now. `ae_undo_last` returns instructions, never executes a generic Undo or claims it undid a plan. | Live CEP lookup resolved generic `Undo` to 2371 but the task-specific Undo name to 0. A safe task-bound undo mechanism was not established; no command was executed. Balanced grouping passed instrumented tests; actual single-Ctrl+Z verification remains the final Stage 0 gate. |
+| D5 | "Undo last" tool feasibility | Manual Ctrl+Z only for now. `ae_undo_last` returns instructions, never executes a generic Undo or claims it undid a plan. | Live CEP lookup resolved generic `Undo` to 2371 but the task-specific Undo name to 0. A safe task-bound undo mechanism was not established; no command was executed. Balanced grouping passed instrumented tests. Owner confirmed one Ctrl+Z removed the fixture; live readback verified zero project and render-queue items. |
 | D6 | Code reused from figma-to-ae | Adapt the verified CEP/bridge/envelope/runner patterns and PNG decoder; copy production code only after Checkpoint 0. Rewrite Figma-specific routing, operations, ownership and validation. | Source `747a56d6236d2aa8498859fc7c8324dc44772c29`: 442 Node tests, 7 core/18 bridge smoke checks, 12/12 AE host harnesses, live CEP startup/authentication, native-operation readback and three complete PNGs passed. Use the no-eval host entry pattern, not an unchecked verbatim JSON parser. |
 
 ---
@@ -475,39 +476,12 @@ Order is strict. **Do not start a stage until the previous checkpoint passes.**
 Sizes are relative effort: S (an evening), M (a few sessions), L (a week+ of
 spare time).
 
-### Stage 0 — Verify figma-to-ae and answer the risky questions (S–M)
+### Stage 0 — Verified foundation contract
 
-Goal: know exactly what works before building on it. Throwaway spike code only;
-keep it out of `main` or in `spikes/` and delete it after recording results.
+**Checkpoint 0 passed — 2026-10-04, AE 26.5x89.** D1–D6 in §3.5 are the
+resulting architecture contract, not pending choices.
 
-Tasks:
-
-- [x] Run figma-to-ae's `npm ci`, `npm run check`, and real-AE host tests
-      (`npm run test:smoke:ae:auto`) against AE 2026. Use an isolated committed
-      snapshot when the sibling has unrelated work; record the exact source.
-- [x] Review the host entry/parser/undo patterns in
-      `apps/ae-panel/jsx/hostscript.jsx`, `apps/ae-panel/src/bridge`,
-      `apps/bridge-service/src`, and `packages/protocol`; record reuse
-      candidates and verification boundaries below.
-- [x] Spike: an external Node script sends requests through the live CEP
-      bridge and gets structured AE answers (inspection, mutation, readback).
-- [x] Spike D1: test direct WSL loopback and Windows Node interop; pick the
-      Windows-side server and verify its full CEP-to-AE path.
-- [x] Spike D3: verify native IDs across reorder, duplicate, precompose and
-      save/reopen, including moved-layer ID replacement and null old-ID lookup.
-- [x] Spike D4: capture three complete 1920×1080 PNGs, verify frame content
-      and measure asynchronous completion outside the host.
-- [x] Spike D5: choose manual Ctrl+Z; no safe task-bound scripted Undo was
-      established. Do not execute a generic command-ID fallback.
-- [ ] **Final manual gate:** one `evalScript` call created a comp, HELLO text
-      and 2 position keys in one balanced undo group. Owner presses Ctrl+Z
-      once in a native AE panel; then verify the comp and all items are gone.
-- [x] Check actual CEP Node/Chromium/API versions in the live panel.
-- [x] Record D1–D6 in §3.5.
-
-Tests: 🎬 all spikes above run in real AE 2026.
-
-#### Evidence and remaining gate — 2026-10-04
+Verified evidence:
 
 - **Source isolation:** verification used an ignored archive of figma-to-ae
   commit `747a56d6236d2aa8498859fc7c8324dc44772c29`; its unrelated dirty
@@ -538,11 +512,12 @@ Tests: 🎬 all spikes above run in real AE 2026.
   checks: **464/486/476 ms** (test observations, not a performance guarantee).
   Foreground bounds moved exactly 200 px upward by frame 15; frames 15/30
   decoded identically. The rendered HELLO frame was also inspected visually.
-- **Undo fixture:** one live host call created an owned comp, HELLO text and
-  position keys at frames 0/15. Readback verified 2 keys at 0/0.5 s and the
-  expected positions at 30 fps. No further AE mutation has been dispatched.
-  Generic `Undo` lookup was nonzero, but no task-specific command resolved;
-  automatic Undo was not attempted and is not offered by the product plan.
+- **Undo:** one live host call created an owned comp, HELLO text and position
+  keys at frames 0/15. Readback verified 2 keys at 0/0.5 s and the expected
+  positions at 30 fps. Owner pressed Ctrl+Z once and reported "gone". Live
+  read-only `inspectUndo` returned `fixturePresent: false`, `projectItems: 0`,
+  `renderQueueItems: 0`; a second probe confirmed the same AE process and no
+  unsaved changes. Generic scripted Undo is never dispatched (D5).
 - **Additional automatic checks:** **4/4** temporary checks passed: group
   opens before mutation and closes once; forced failure still closes it and
   does not report success; read-only/unwhitelisted requests do not mutate;
@@ -550,19 +525,14 @@ Tests: 🎬 all spikes above run in real AE 2026.
   Instrumented grouping is not proof of the actual Ctrl+Z behaviour.
 - **Safety/cleanup:** only generated scratch resources were saved/reopened;
   no owner artwork, existing tool installation, pairing or network settings
-  were changed. Probe code, source snapshots, tokens, AEPs and renders remain
-  ignored. Preserve the
-  current fixture, temporary panel and owned lease until the manual undo
-  check completes. Retire them without closing/resetting the owner's AE
-  session; never delete a foreign lease or kill AE.
-- **Final gate:** owner presses Ctrl+Z **once** with a native AE panel focused,
-  then a read-only probe confirms fixture absent and project items/queue both
-  zero. Until that passes, Checkpoint 0 and its tag remain pending and Stage 1
-  stays locked.
+  were changed. After the undo check, verified the temporary bridge stopped,
+  removed only its temporary extension and disposable probe code, and released
+  only the matching owned desktop lease. Ignored evidence and the verified
+  source archive remain local. AE was not killed, reset, closed or auto-saved.
 
-✅ **Checkpoint 0:** a script outside AE sends a command, AE executes it inside
-one undo group, returns a structured result; D1–D6 are decided with evidence.
-If the figma-to-ae connection fails, Stage 1 includes fixing or rewriting it.
+Verification boundaries: these results establish the transport, API and undo
+patterns for reuse. They do not certify a new production implementation,
+whole-frame fidelity, or future stage behaviour.
 
 ### Stage 1 — Foundation and the AE engine, no AI (M–L)
 
@@ -877,22 +847,18 @@ stage plan), park, or drop.
 
 ## 11. Open questions (answer when the stage needs them)
 
-1. D1–D6 (Stage 0).
-2. Which MCP clients to officially document besides Claude Code? (Stage 3)
-3. Should `ae_apply_plan` auto-render a preview frame, or only on request?
+1. Which MCP clients to officially document besides Claude Code? (Stage 3)
+2. Should `ae_apply_plan` auto-render a preview frame, or only on request?
    (Stage 5)
-4. Where do templates live for use across projects — repo only, or also a
+3. Where do templates live for use across projects — repo only, or also a
    user folder? (Stage 6)
-5. Which fonts are the defaults for style presets? (Stage 7)
-6. Is a panel chat UI wanted after v1.0? (Later)
+4. Which fonts are the defaults for style presets? (Stage 7)
+5. Is a panel chat UI wanted after v1.0? (Later)
 
 ## 12. Next action
 
-Complete the **Stage 0 manual undo gate**, not Stage 1 yet. Ask the owner to
-click a native AE timeline/Project panel (not the CEP panel), press Ctrl+Z
-**once**, and confirm the `AE Motion Agent Stage 0 - undo test` comp vanished.
-Use a read-only probe to verify the fixture is absent and the project/queue
-are empty. If confirmed, retire the owned temporary bridge/panel and release
-only this test's lease, remove disposable spike code, replace Stage 0's
-checklist with its resulting contract, and tag the passed checkpoint. Only
-then advance to Stage 1; do not reset, save over or close the user's project.
+Build **Stage 1**, starting with npm workspaces, shared transport contracts,
+request correlation/timeouts, the passive CEP panel and a restricted read-only
+host entry. Then add the validated mutation engine and guarded real-AE tests.
+Do not start EditPlan compilation, MCP tools, templates or rendering yet.
+Checkpoint 1 remains gated on all Stage 1 real-AE tests and one manual undo.
