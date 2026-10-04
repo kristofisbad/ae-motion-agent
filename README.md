@@ -6,11 +6,52 @@ AE Motion Agent is a local MCP server and After Effects panel. You describe
 motion graphics to an MCP client such as Claude Code, Codex, or Gemini CLI.
 The AI writes a structured plan, and this tool validates it and builds it in
 After Effects as native, editable layers and keyframes. Each applied plan is
-undone with a single Ctrl+Z.
+intended to be undone with a single Ctrl+Z.
 
-**Status:** Stage 0 passed in real After Effects, including one-step undo.
-Stage 1 (the typed AE engine, without AI) is next. No usable AI server or panel
-has shipped yet. See [PLAN.md](PLAN.md) for scope and checkpoints.
+**Development status:** Stage 0 passed in real After Effects, including
+one-step undo. Stage 1 is in progress: the panel and read-only inspection are
+implemented, but creation/animation and the AI/MCP server are not available yet.
+See [PLAN.md](PLAN.md) for scope and checkpoints.
+
+## Requirements
+
+- Windows 11 and Adobe After Effects 2026
+- Node.js 22+ (Windows Node is also required when querying AE from WSL)
+- Unsigned development CEP extensions enabled through
+  `PlayerDebugMode=1` in `HKCU\Software\Adobe\CSXS.12`
+
+## Development panel setup
+
+From this repository:
+
+```sh
+npm ci
+npm run build
+npm run panel:install
+```
+
+In AE, open **Window → Extensions → AE Motion Agent**. Restart AE if the new
+panel is not listed. It displays **● Connected**, an error, and the last task.
+There are no settings or chat controls. The installer leaves other tools alone
+and does not change Adobe preferences or folder permissions.
+
+You can check the connection without modifying your project:
+
+```sh
+npm run ae:query -- status
+npm run ae:query -- inspectComp
+npm run ae:query -- inspectLayers
+npm run ae:query -- listFonts '{"limit":10}'
+```
+
+`inspectComp` uses the active comp; `inspectLayers` uses its selected layers.
+On WSL the launcher uses Windows Node to reach the local AE bridge. If Node is
+not on the Windows PATH, set `AEMOTIONAGENT_WINDOWS_NODE` to its WSL executable
+path. No bridge terminal needs to stay open: the AE panel starts it.
+
+Close the panel before installing an update. If pairing fails, close older
+AE Motion Agent panels and reinstall; do not remove another tool's extension.
+Keep `.ae-motion-agent-token` private. Builds contain no pairing secrets.
 
 ## Planned features
 
@@ -21,10 +62,5 @@ has shipped yet. See [PLAN.md](PLAN.md) for scope and checkpoints.
 - A curated template library for good-looking motion
 - Full scenes from a prompt, then approximate recreation from a style frame
 
-## Requirements (planned)
-
-- Windows 11 and Adobe After Effects 2026
-- Node.js 22+
-- An MCP-capable AI client
-
-Setup instructions will be added once Stage 1 exists.
+AI client setup comes in Stage 3. No AI image or video generation is planned.
+Development verification commands are in [AGENTS.md](AGENTS.md).

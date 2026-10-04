@@ -1,0 +1,10 @@
+{
+  "name": "@ae-motion-agent/ae-panel",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@ae-motion-agent/contracts": "0.1.0",
+    "@ae-motion-agent/core": "0.1.0"
+  }
+}

@@ -1,0 +1,30 @@
+:root {
+  color-scheme: dark;
+  font-family: system-ui, sans-serif;
+  font-size: 12px;
+}
+body {
+  margin: 0;
+  background: #252525;
+  color: #ddd;
+}
+main {
+  padding: 10px 12px;
+}
+p {
+  margin: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+#status {
+  margin-bottom: 4px;
+}
+#status[data-kind="ok"] {
+  color: #9cd8ad;
+}
+#status[data-kind="error"] {
+  color: #ffc29d;
+}
+#task {
+  color: #aaa;
+}

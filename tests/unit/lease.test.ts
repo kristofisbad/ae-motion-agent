@@ -1,0 +1,62 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { acquireAeLease, withAeSession } from "../../scripts/ae-session.mjs";
+
+async function fixture(t: TestContext) {
+  const root = await mkdtemp(join(tmpdir(), "ae-motion-agent-lease-test-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const owner = { requestId: "test-id", workspace: root, label: "test-only" };
+  return { root, owner, file: join(root, "figma-to-ae-auto-session.lock/owner.json") };
+}
+test("shared legacy lease refuses overlap and releases only its owner", async (t) => {
+  const f = await fixture(t);
+  const release = await acquireAeLease(f.root, f.owner);
+  assert.ok(release);
+  assert.equal(await acquireAeLease(f.root, { ...f.owner, requestId: "other" }), undefined);
+  assert.deepEqual(JSON.parse(await readFile(f.file, "utf8")), f.owner);
+  await release();
+  await assert.rejects(readFile(f.file), { code: "ENOENT" });
+});
+test("changed ownership is preserved, never reclaimed by age or label", async (t) => {
+  const f = await fixture(t);
+  const release = await acquireAeLease(f.root, f.owner);
+  assert.ok(release);
+  const other = { ...f.owner, requestId: "foreign" };
+  await writeFile(f.file, JSON.stringify(other));
+  await assert.rejects(release(), /preserved/);
+  assert.deepEqual(JSON.parse(await readFile(f.file, "utf8")), other);
+});
+test("known completion releases lease even if checks reported failure", async (t) => {
+  const f = await fixture(t);
+  await assert.rejects(
+    withAeSession(
+      "test-only",
+      async (session) => {
+        session.markLaunched();
+        session.confirmComplete();
+        throw new Error("completed assertion failure");
+      },
+      { wsl: f.root, windows: "test-only", leaseRoot: f.root }
+    ),
+    /completed assertion failure/
+  );
+  await assert.rejects(readFile(f.file), { code: "ENOENT" });
+});
+test("uncertain in-flight failure retains lease", async (t) => {
+  const f = await fixture(t);
+  await assert.rejects(
+    withAeSession(
+      "test-only",
+      async (session) => {
+        session.markLaunched();
+        throw new Error("simulated no report; no actual AE");
+      },
+      { wsl: f.root, windows: "test-only", leaseRoot: f.root }
+    ),
+    /simulated no report/
+  );
+  assert.equal(JSON.parse(await readFile(f.file, "utf8")).label, "test-only");
+});

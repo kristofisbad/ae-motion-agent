@@ -2,7 +2,9 @@
 
 Current stage: **Stage 1 — Foundation and the AE engine, no AI.**
 **Checkpoint 0 passed** in real AE 2026 on 2026-10-04, including the owner's
-single-Ctrl+Z check and read-only verification. No usable AI product yet.
+single-Ctrl+Z check and read-only verification. Stage 1 transport/read-only
+foundation is implemented; mutation engine and Checkpoint 1 are pending.
+No usable AI product yet.
 Target: Windows 11 + **Adobe After Effects 2026**, developed from WSL.
 Quality target: editable, good-looking, approximately correct motion graphics,
 not pixel-perfect reconstruction.
@@ -37,17 +39,17 @@ You: "Make HELLO slide up over 15 frames, then stagger the three icons in."
 These were decided during planning and should not be reopened without a
 concrete reason recorded in this file.
 
-| Decision | Choice |
-| --- | --- |
-| Product shape | Local tool for the owner first; a product/service may come later |
-| Scope of AI | The AI **controls After Effects only**. No AI image or video generation |
-| Agent | No custom agent runtime or chat panel at first. Any MCP client is the agent |
-| Code reuse | Own `figma-to-ae` code may be reused after Stage 0 verifies it. Third-party GitHub projects are **reference only**: read for ideas, never copy code |
-| Execution safety | The AI never sends raw ExtendScript. It sends validated plans compiled by our code |
-| Undo | Each applied plan is one AE undo group, so one Ctrl+Z reverts it |
-| Quality source | A template library tuned by the owner's motion-design taste |
-| Video recreation | Research experiment at the end, not a promised feature |
-| Platform | Windows + AE 2026 only until v1.0 |
+| Decision         | Choice                                                                                                                                              |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Product shape    | Local tool for the owner first; a product/service may come later                                                                                    |
+| Scope of AI      | The AI **controls After Effects only**. No AI image or video generation                                                                             |
+| Agent            | No custom agent runtime or chat panel at first. Any MCP client is the agent                                                                         |
+| Code reuse       | Own `figma-to-ae` code may be reused after Stage 0 verifies it. Third-party GitHub projects are **reference only**: read for ideas, never copy code |
+| Execution safety | The AI never sends raw ExtendScript. It sends validated plans compiled by our code                                                                  |
+| Undo             | Each applied plan is one AE undo group, so one Ctrl+Z reverts it                                                                                    |
+| Quality source   | A template library tuned by the owner's motion-design taste                                                                                         |
+| Video recreation | Research experiment at the end, not a promised feature                                                                                              |
+| Platform         | Windows + AE 2026 only until v1.0                                                                                                                   |
 
 ### 1.2 How we differ from existing tools
 
@@ -86,16 +88,16 @@ This project competes on depth of AE control:
 
 ## 2. User modes (in build order)
 
-| Mode | Example | Stage |
-| --- | --- | --- |
-| Inspect | "What is in this comp? Which layers have expressions?" | 3–4 |
-| Simple create | "Create HELLO and slide it up over 15 frames" | 3 |
-| Edit existing | "Stagger the selected layers by 2 frames" | 4 |
-| Self-check | "Render frame 30 and fix anything off-screen" | 5 |
-| Template motion | "Pop in the logo with a bounce, then a lower third" | 6 |
-| Scene generation | "5-second kinetic typography intro, blue palette" | 7 |
-| Image recreation | "Rebuild this style frame in AE" | 9 |
-| Video recreation | "Roughly recreate this 4-second clip" | 10 (experiment) |
+| Mode             | Example                                                | Stage           |
+| ---------------- | ------------------------------------------------------ | --------------- |
+| Inspect          | "What is in this comp? Which layers have expressions?" | 3–4             |
+| Simple create    | "Create HELLO and slide it up over 15 frames"          | 3               |
+| Edit existing    | "Stagger the selected layers by 2 frames"              | 4               |
+| Self-check       | "Render frame 30 and fix anything off-screen"          | 5               |
+| Template motion  | "Pop in the logo with a bounce, then a lower third"    | 6               |
+| Scene generation | "5-second kinetic typography intro, blue palette"      | 7               |
+| Image recreation | "Rebuild this style frame in AE"                       | 9               |
+| Video recreation | "Roughly recreate this 4-second clip"                  | 10 (experiment) |
 
 Behaviour rules for all modes:
 
@@ -143,13 +145,13 @@ Behaviour rules for all modes:
 
 Responsibilities:
 
-| Layer | Does | Never does |
-| --- | --- | --- |
-| AI agent (external) | Understands requests, inspects, writes plans, picks templates, judges renders | Send raw scripts; bypass validation |
-| MCP server | Exposes tools, validates, compiles, enforces limits, logs, stores templates | Contain AE host code; call AI models |
-| Bridge | Transport, pairing, health, timeouts, request IDs | Interpret plans; retry mutations silently |
-| AE panel | Shows connection state, forwards validated batches | Plan anything; expose settings the user must configure |
-| Host JSX | Execute whitelisted operations in AE; return structured results | `eval` received code; call network; decide design |
+| Layer               | Does                                                                          | Never does                                             |
+| ------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------ |
+| AI agent (external) | Understands requests, inspects, writes plans, picks templates, judges renders | Send raw scripts; bypass validation                    |
+| MCP server          | Exposes tools, validates, compiles, enforces limits, logs, stores templates   | Contain AE host code; call AI models                   |
+| Bridge              | Transport, pairing, health, timeouts, request IDs                             | Interpret plans; retry mutations silently              |
+| AE panel            | Shows connection state, forwards validated batches                            | Plan anything; expose settings the user must configure |
+| Host JSX            | Execute whitelisted operations in AE; return structured results               | `eval` received code; call network; decide design      |
 
 ### 3.2 Why MCP is the only public interface
 
@@ -177,17 +179,17 @@ Pick one in Stage 0 and record it in §3.5.
 `figma-to-ae` already solved the connection problem. Its visual-conversion
 fidelity is unfinished, but this project does not need that part.
 
-| Candidate part | figma-to-ae location | Plan |
-| --- | --- | --- |
-| CEP panel scaffold, manifest, installer | `apps/ae-panel/CSXS`, `scripts/install-ae-extension.mjs` | Copy, rename bundle IDs, new namespace |
-| Bundled CEP bridge startup/reuse | `apps/ae-panel/src/bridge` | Copy, new port, keep authenticated handshake |
-| Loopback WebSocket routing, pairing | `apps/bridge-service/src`, `scripts/session-token.mjs` | Copy, simplify (one client type: MCP server) |
-| Envelope protocol + validators | `packages/protocol` | Copy the envelope/versioning; new message types |
-| Restricted JSON parser, whitelist entry | `apps/ae-panel/jsx/hostscript.jsx` | Copy the safe entry pattern; new operations |
-| Frame render (`saveFrameToPng`) | host JSX + R44 probes | Copy after Stage 0 confirms on AE 2026 |
-| Visual diff (alpha-aware PNG compare) | `packages/visual-diff` | Copy for Stage 5/9 comparisons |
-| Real-AE test runner | `scripts/run-ae-host-tests.mjs`, `tests/host/*.jsx` | Copy the harness pattern |
-| Figma serializer, conversion core, SVG parser, font resolver | `packages/*` | **Do not copy** (Figma-specific) |
+| Candidate part                                               | figma-to-ae location                                     | Plan                                            |
+| ------------------------------------------------------------ | -------------------------------------------------------- | ----------------------------------------------- |
+| CEP panel scaffold, manifest, installer                      | `apps/ae-panel/CSXS`, `scripts/install-ae-extension.mjs` | Copy, rename bundle IDs, new namespace          |
+| Bundled CEP bridge startup/reuse                             | `apps/ae-panel/src/bridge`                               | Copy, new port, keep authenticated handshake    |
+| Loopback WebSocket routing, pairing                          | `apps/bridge-service/src`, `scripts/session-token.mjs`   | Copy, simplify (one client type: MCP server)    |
+| Envelope protocol + validators                               | `packages/protocol`                                      | Copy the envelope/versioning; new message types |
+| Restricted JSON parser, whitelist entry                      | `apps/ae-panel/jsx/hostscript.jsx`                       | Copy the safe entry pattern; new operations     |
+| Frame render (`saveFrameToPng`)                              | host JSX + R44 probes                                    | Copy after Stage 0 confirms on AE 2026          |
+| Visual diff (alpha-aware PNG compare)                        | `packages/visual-diff`                                   | Copy for Stage 5/9 comparisons                  |
+| Real-AE test runner                                          | `scripts/run-ae-host-tests.mjs`, `tests/host/*.jsx`      | Copy the harness pattern                        |
+| Figma serializer, conversion core, SVG parser, font resolver | `packages/*`                                             | **Do not copy** (Figma-specific)                |
 
 Rules: copy only what Stage 0 proves works, strip Figma concepts, give
 everything new names (`AEMotionAgent`), a new port, and new ownership tags so
@@ -198,14 +200,14 @@ code in the commit message.
 
 Fill in during Stage 0–1. Each entry: decision, alternatives, evidence.
 
-| # | Topic | Decision | Evidence |
-| --- | --- | --- | --- |
-| D1 | WSL ↔ Windows transport | Windows Node 22+ launched through WSL interop; keep the bridge on Windows loopback. | 2026-10-04: WSL NAT direct loopback returned `ECONNREFUSED`. Windows Node 22.23.3 stdio plus authenticated Node → CEP → AE requests, native mutations and readback passed in the owner-confirmed interactive session. |
-| D2 | Bridge port | `38422`, loopback only | Verified on Windows `127.0.0.1:38422`; distinct from figma-to-ae's `38421`. Correct pairing accepted; incorrect pairing rejected in the live CEP bridge. |
-| D3 | Layer identity | Native `Layer.id` and `project.layerByID()`, scoped to the current project. Precompose replaces moved-layer IDs; return new IDs and invalidate stale references. | AE 26.5x89: reorder preserves IDs, duplicate creates a distinct ID, precompose creates a new moved-layer ID and old-ID lookup returns null. Resulting layer/comp IDs and nested membership survived save/reopen of an owned scratch AEP. |
-| D4 | Frame render method | `saveFrameToPng`; await and verify complete PNGs outside JSX before returning images or cleaning up. | Three 1920×1080 frames (0/15/30) passed CRC, decoding and content checks. The API returned before files existed. End-to-end polling/decoding/pixel checks took 464/486/476 ms; the host call did not wait for rendering. |
-| D5 | "Undo last" tool feasibility | Manual Ctrl+Z only for now. `ae_undo_last` returns instructions, never executes a generic Undo or claims it undid a plan. | Live CEP lookup resolved generic `Undo` to 2371 but the task-specific Undo name to 0. A safe task-bound undo mechanism was not established; no command was executed. Balanced grouping passed instrumented tests. Owner confirmed one Ctrl+Z removed the fixture; live readback verified zero project and render-queue items. |
-| D6 | Code reused from figma-to-ae | Adapt the verified CEP/bridge/envelope/runner patterns and PNG decoder; copy production code only after Checkpoint 0. Rewrite Figma-specific routing, operations, ownership and validation. | Source `747a56d6236d2aa8498859fc7c8324dc44772c29`: 442 Node tests, 7 core/18 bridge smoke checks, 12/12 AE host harnesses, live CEP startup/authentication, native-operation readback and three complete PNGs passed. Use the no-eval host entry pattern, not an unchecked verbatim JSON parser. |
+| #   | Topic                        | Decision                                                                                                                                                                                    | Evidence                                                                                                                                                                                                                                                                                                                      |
+| --- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D1  | WSL ↔ Windows transport      | Windows Node 22+ launched through WSL interop; keep the bridge on Windows loopback.                                                                                                         | 2026-10-04: WSL NAT direct loopback returned `ECONNREFUSED`. Windows Node 22.23.3 stdio plus authenticated Node → CEP → AE requests, native mutations and readback passed in the owner-confirmed interactive session.                                                                                                         |
+| D2  | Bridge port                  | `38422`, loopback only                                                                                                                                                                      | Verified on Windows `127.0.0.1:38422`; distinct from figma-to-ae's `38421`. Correct pairing accepted; incorrect pairing rejected in the live CEP bridge.                                                                                                                                                                      |
+| D3  | Layer identity               | Native `Layer.id` and `project.layerByID()`, scoped to the current project. Precompose replaces moved-layer IDs; return new IDs and invalidate stale references.                            | AE 26.5x89: reorder preserves IDs, duplicate creates a distinct ID, precompose creates a new moved-layer ID and old-ID lookup returns null. Resulting layer/comp IDs and nested membership survived save/reopen of an owned scratch AEP.                                                                                      |
+| D4  | Frame render method          | `saveFrameToPng`; await and verify complete PNGs outside JSX before returning images or cleaning up.                                                                                        | Three 1920×1080 frames (0/15/30) passed CRC, decoding and content checks. The API returned before files existed. End-to-end polling/decoding/pixel checks took 464/486/476 ms; the host call did not wait for rendering.                                                                                                      |
+| D5  | "Undo last" tool feasibility | Manual Ctrl+Z only for now. `ae_undo_last` returns instructions, never executes a generic Undo or claims it undid a plan.                                                                   | Live CEP lookup resolved generic `Undo` to 2371 but the task-specific Undo name to 0. A safe task-bound undo mechanism was not established; no command was executed. Balanced grouping passed instrumented tests. Owner confirmed one Ctrl+Z removed the fixture; live readback verified zero project and render-queue items. |
+| D6  | Code reused from figma-to-ae | Adapt the verified CEP/bridge/envelope/runner patterns and PNG decoder; copy production code only after Checkpoint 0. Rewrite Figma-specific routing, operations, ownership and validation. | Source `747a56d6236d2aa8498859fc7c8324dc44772c29`: 442 Node tests, 7 core/18 bridge smoke checks, 12/12 AE host harnesses, live CEP startup/authentication, native-operation readback and three complete PNGs passed. Use the no-eval host entry pattern, not an unchecked verbatim JSON parser.                              |
 
 ---
 
@@ -257,14 +259,22 @@ The unit the AI submits for create/edit work.
   "intent": "Create HELLO and slide it up over 15 frames",
   "assumptions": ["Using active comp 'Main' 1920x1080 30fps"],
   "operations": [
-    { "op": "createText", "ref": "t1", "text": "HELLO",
+    {
+      "op": "createText",
+      "ref": "t1",
+      "text": "HELLO",
       "style": { "font": "Inter-Bold", "size": 120, "fill": "#FFFFFF" },
-      "position": [960, 700] },
-    { "op": "setKeyframes", "layer": { "ref": "t1" }, "property": "position",
+      "position": [960, 700]
+    },
+    {
+      "op": "setKeyframes",
+      "layer": { "ref": "t1" },
+      "property": "position",
       "keys": [
-        { "frame": 0,  "value": [960, 700], "ease": "easeOut" },
+        { "frame": 0, "value": [960, 700], "ease": "easeOut" },
         { "frame": 15, "value": [960, 500], "ease": "easeIn" }
-      ] }
+      ]
+    }
   ]
 }
 ```
@@ -330,20 +340,22 @@ Initial error codes: `AE_NOT_CONNECTED`, `NO_PROJECT`, `NO_ACTIVE_COMP`,
 `COMP_NOT_FOUND`, `LAYER_NOT_FOUND`, `LAYER_LOCKED`, `PROPERTY_NOT_FOUND`,
 `PROPERTY_NOT_ANIMATABLE`, `INVALID_VALUE`, `FONT_MISSING`, `STALE_STATE`,
 `LIMIT_EXCEEDED`, `VALIDATION_FAILED`, `HOST_EXCEPTION`, `TIMEOUT`,
-`RENDER_FAILED`, `UNSUPPORTED`. Errors name the operation index that failed.
+`RENDER_FAILED`, `UNSUPPORTED`. Transport also uses `AE_BUSY`, `AUTH_FAILED`
+and `PROTOCOL_MISMATCH` to distinguish a busy host, pairing refusal and a
+mismatched build. Errors name the operation index that failed.
 
 ### 4.7 Limits (defaults, configurable)
 
-| Limit | Default |
-| --- | --- |
-| Operations per plan | 300 |
-| Layers created per plan | 100 |
-| Keyframes per property per plan | 60 |
-| Comp duration created | 120 s |
-| Preview renders per task | 6 |
-| Correction passes per task | 2 |
-| Bridge request timeout | 30 s (render: 120 s) |
-| Payload size | 2 MB |
+| Limit                           | Default              |
+| ------------------------------- | -------------------- |
+| Operations per plan             | 300                  |
+| Layers created per plan         | 100                  |
+| Keyframes per property per plan | 60                   |
+| Comp duration created           | 120 s                |
+| Preview renders per task        | 6                    |
+| Correction passes per task      | 2                    |
+| Bridge request timeout          | 30 s (render: 120 s) |
+| Payload size                    | 2 MB                 |
 
 ---
 
@@ -353,23 +365,23 @@ Names use `ae_` prefix. Descriptions are written for the AI and state when to
 use each tool. Keep the set small; prefer one powerful validated tool
 (`ae_apply_plan`) over dozens of micro-tools.
 
-| Tool | Stage | Mutates | Purpose |
-| --- | --- | --- | --- |
-| `ae_status` | 3 | no | Connection, AE version, project open, active comp |
-| `ae_capabilities` | 3 | no | Supported operations, properties, ease classes, limits, templates count |
-| `ae_inspect_comp` | 3 | no | Comp settings + layer tree (ids, names, types, parents, in/out, key counts), `revision` |
-| `ae_inspect_layers` | 3 | no | Detailed properties/keyframes/text style for given layer IDs or selection |
-| `ae_apply_plan` | 3 | yes | Validate + compile + execute an EditPlan in one undo group; `dryRun` option returns the compiled steps only |
-| `ae_undo_last` | 3 | no | Return manual Ctrl+Z instructions (D5); never dispatch generic Undo or claim the plan was undone |
-| `ae_list_fonts` | 3 | no | Installed fonts (PostScript names) for text planning |
-| `ae_render_frame` | 5 | no* | Render one or more frames to PNG and return them as images (*writes temp files only) |
-| `ae_explain_comp` | 4 | no | Structured summary: hierarchy, animated properties, expressions, effects, unsupported items |
-| `ae_list_templates` | 6 | no | Templates with descriptions and params |
-| `ae_apply_template` | 6 | yes | Expand a template onto layers (sugar over `ae_apply_plan`) |
-| `ae_save_template` | 6 | no** | Capture owned/selected animation as a new draft template (**writes template store) |
-| `ae_build_scene` | 7 | yes | Validate + compile a SceneSpec into a new comp |
-| `ae_compare_frames` | 9 | no | Compare a rendered frame with a reference image; return regions of large difference |
-| `ae_raw_script` | dev | yes | **Developer mode only**, disabled by default, never listed to normal clients, fully logged |
+| Tool                | Stage | Mutates | Purpose                                                                                                     |
+| ------------------- | ----- | ------- | ----------------------------------------------------------------------------------------------------------- |
+| `ae_status`         | 3     | no      | Connection, AE version, project open, active comp                                                           |
+| `ae_capabilities`   | 3     | no      | Supported operations, properties, ease classes, limits, templates count                                     |
+| `ae_inspect_comp`   | 3     | no      | Comp settings + layer tree (ids, names, types, parents, in/out, key counts), `revision`                     |
+| `ae_inspect_layers` | 3     | no      | Detailed properties/keyframes/text style for given layer IDs or selection                                   |
+| `ae_apply_plan`     | 3     | yes     | Validate + compile + execute an EditPlan in one undo group; `dryRun` option returns the compiled steps only |
+| `ae_undo_last`      | 3     | no      | Return manual Ctrl+Z instructions (D5); never dispatch generic Undo or claim the plan was undone            |
+| `ae_list_fonts`     | 3     | no      | Installed fonts (PostScript names) for text planning                                                        |
+| `ae_render_frame`   | 5     | no*     | Render one or more frames to PNG and return them as images (*writes temp files only)                        |
+| `ae_explain_comp`   | 4     | no      | Structured summary: hierarchy, animated properties, expressions, effects, unsupported items                 |
+| `ae_list_templates` | 6     | no      | Templates with descriptions and params                                                                      |
+| `ae_apply_template` | 6     | yes     | Expand a template onto layers (sugar over `ae_apply_plan`)                                                  |
+| `ae_save_template`  | 6     | no**    | Capture owned/selected animation as a new draft template (**writes template store)                          |
+| `ae_build_scene`    | 7     | yes     | Validate + compile a SceneSpec into a new comp                                                              |
+| `ae_compare_frames` | 9     | no      | Compare a rendered frame with a reference image; return regions of large difference                         |
+| `ae_raw_script`     | dev   | yes     | **Developer mode only**, disabled by default, never listed to normal clients, fully logged                  |
 
 MCP **prompts/resources** (Stage 3+): the server also exposes short runtime
 guides the AI can read — "how to use this server", "motion basics", "scene
@@ -415,10 +427,11 @@ guidance without client-specific skills.
   the CEP bridge at `node16` and panel browser at `chrome99`; never use Node
   22-only APIs in the bundled bridge. JSX remains hand-written ES3.
 - **Packages:** npm workspaces with a committed lockfile.
-- **Dependencies (planned, minimal):** `@modelcontextprotocol/sdk` (MCP
-  server), `ws` (bridge), `esbuild` (bundling), `typescript`. PNG decode for
-  comparisons reuses figma-to-ae's visual-diff approach. Add anything else only
-  with a reason recorded here.
+- **Dependencies:** `ws` (loopback bridge), `esbuild` (separate Node/CEP/browser
+  bundles), `typescript` (strict checks), Node/ws type definitions, and
+  `prettier` (repeatable formatting gate for sources/docs). Exact versions are
+  locked; installation audit is clean. `@modelcontextprotocol/sdk` is deferred
+  to Stage 3. PNG decode reuse is deferred to Stage 5. No UI framework.
 - **Tests:** Node's built-in test runner (`node --test`), like figma-to-ae.
 
 Target layout (create folders only when a stage needs them):
@@ -449,11 +462,11 @@ ae-motion-agent/
 Every stage uses three kinds of checks. A stage is **not done** until all
 three pass for that stage's checkpoint.
 
-| Kind | What | Runs |
-| --- | --- | --- |
-| 🤖 Automatic | Unit, contract, validator, compiler, fake-AE tests | Every change, no AE needed, `npm test` |
-| 🎬 Real AE | JSX harnesses and scripted MCP sessions against real AE 2026 | Each checkpoint and when host code changes |
-| 👀 Owner review | The owner looks at results in AE and approves | Checkpoints marked 👀 |
+| Kind            | What                                                         | Runs                                       |
+| --------------- | ------------------------------------------------------------ | ------------------------------------------ |
+| 🤖 Automatic    | Unit, contract, validator, compiler, fake-AE tests           | Every change, no AE needed, `npm test`     |
+| 🎬 Real AE      | JSX harnesses and scripted MCP sessions against real AE 2026 | Each checkpoint and when host code changes |
+| 👀 Owner review | The owner looks at results in AE and approves                | Checkpoints marked 👀                      |
 
 Rules:
 
@@ -540,25 +553,29 @@ Goal: a clean repo that reliably controls AE through a small typed core.
 
 Tasks:
 
-- [ ] npm workspaces, strict TypeScript, build/lint/format/test scripts,
-      CI for automatic tests.
-- [ ] Copy verified parts from figma-to-ae (§3.4), rename to `AEMotionAgent`,
-      new port, new CEP bundle ID, strip Figma code.
-- [ ] Passive CEP panel: starts bridge, shows **● Connected** / errors, last
-      task summary. No settings.
-- [ ] Panel installer script (user-level CEP folder; update only our own
-      extension; side by side with figma-to-ae).
-- [ ] Host entry `$.global.AEMotionAgent.execute(json)`: restricted JSON parse,
-      whitelist, size limit, structured result.
-- [ ] Host operations: `status`, `inspectComp`, `inspectLayers`, `listFonts`,
-      `applyBatch` (low-level steps: createText, createShape rect/ellipse,
-      setProperty, setKeyframes, removeKeyframes) with undo group + `finally`.
+- [x] npm workspaces, strict TypeScript, build/lint/format/test scripts,
+      CI for automatic tests (Ubuntu/Windows, Node 22).
+- [x] Adapt verified Stage 1 transport/CEP/runner patterns from figma-to-ae
+      (§3.4), namespace `AEMotionAgent`, port `38422`, bundle
+      `local.ae-motion-agent`; no Figma business logic.
+- [x] Passive CEP panel: implemented, browser-stub tested and installed;
+      authenticated production CEP-to-host queries pass. Connection/error/last
+      task UI has no settings. Narrow/wide visual review remains open.
+- [x] Panel installer script (user-level CEP folder; update only our own
+      extension; side by side with figma-to-ae), including pairing and duplicate
+      bundle refusal.
+- [x] Host entry `$.global.AEMotionAgent.execute(json)`: restricted JSON parse,
+      whitelist, size limit, structured result; real-AE read-only checks pass.
+- [ ] Host operations: read-only `status`, `inspectComp`, `inspectLayers`,
+      `listFonts` implemented. Next: `applyBatch` (createText, createShape
+      rect/ellipse, setProperty, setKeyframes, removeKeyframes), full preflight
+      validation, one undo group + `finally`, partial-failure reporting.
 - [ ] `revision` token for state (e.g. hash of comp layer IDs + modification
       counters) to detect stale plans.
-- [ ] Node client library in `packages/core` that talks to the bridge
-      (request IDs, timeouts, reconnect).
-- [ ] Real-AE harness runner (copy pattern from figma-to-ae and the shared
-      `ae-extendscript-wsl` skill's `run-ae-selftest.mjs`).
+- [x] Node client library in `packages/core`: request IDs, strict correlation,
+      timeouts, reconnect before a new request only; never replay.
+- [x] Guarded read-only real-AE runner using figma-to-ae's lease pattern and
+      the linked shared skill runner. Extend it for mutation suites next.
 
 Tests:
 
@@ -570,8 +587,44 @@ Tests:
   no project, no active comp, stale layer ID, locked layer, wrong property,
   wrong value type, missing font, AE restarted mid-session, bridge killed.
 
-✅ **Checkpoint 1:** all 🎬 tests pass in real AE 2026 from a script; no AI
-involved. Tag `stage-1`.
+#### Current Stage 1 foundation contract and verification
+
+- Contracts own the branded/versioned envelope, implemented method parameter
+  descriptors, results, error codes and limits. Build inserts only trusted
+  contract data into the handwritten ES3 host; no JSX transpilation or eval of
+  requests. Raw-script/unknown methods, duplicate JSON keys, prototype keys,
+  non-finite numbers and excessive nesting are refused.
+- Bridge is authenticated loopback only. Reject browser origins and binary
+  messages. One AE panel owns a host session; no newest/closest-host selection.
+  Pin the returned host-session ID when addressing previously inspected state.
+- One host request in flight. A timeout or requester disconnect does not free
+  the busy fence. Late completion releases it without replay; host disconnect
+  fails pending calls. Pairing is private installed configuration, not build
+  output. Closing the panel stops only its owned bridge.
+- Read-only inspection returns native IDs and matchName paths, selection order,
+  timing, transform values/keys and basic text style. Normalize 2D array values;
+  list installed non-substitute PostScript fonts with bounded paging. Detailed
+  whole-project inspection/paging remains Stage 4 work.
+- Avoid nested ternaries in ES3: formatters can remove parentheses required by
+  AE's parser. Explicit branches plus the ES3 lint gate are required.
+- **Automatic:** clean `npm ci`, strict typecheck/build/format/ES3 checks and
+  **90/90 Node tests** cover envelopes, pairing, correlation, timeout fences, no replay,
+  reconnect/session invalidation, browser-stub lifecycle, parser/schema parity,
+  Unicode inspection, ownership boundaries and safe installation. Zero known
+  dependency vulnerabilities. CI is configured; remote results are separate.
+- **Real AE 26.5x89, 2026-10-04:** **7/7 read-only checks** pass (status, no active
+  comp, missing comp, installed fonts, raw-script refusal, duplicate-key refusal,
+  unchanged project/queue/dirty state). The owned desktop lease was released
+  after a trusted completion report.
+- **Production CEP path:** installed the distinct user-level panel, owner opened
+  it, and Windows Node 22 interop/stdio → paired bridge → CEP → new ES3 host
+  passed `status`, one-font paging, and expected `NO_ACTIVE_COMP` readback. The
+  project/queue are empty and clean; no mutation was dispatched. Private evidence
+  stays ignored. This does not certify real layer-detail readback, GUI sizing,
+  or any Stage 1 mutation/undo behaviour.
+
+✅ **Checkpoint 1 remains pending:** all 🎬 tests above must pass from a script
+in real AE 2026, including owner-confirmed one-step undo. No `stage-1` tag yet.
 
 ### Stage 2 — Plan format, validator, compiler, fake AE (M)
 
@@ -832,18 +885,18 @@ stage plan), park, or drop.
 
 ## 10. Risks
 
-| Risk | Impact | Mitigation |
-| --- | --- | --- |
-| figma-to-ae bridge doesn't work on AE 2026 | Stage 1 grows | Stage 0 tests it first; rewrite is acceptable |
-| WSL cannot reach Windows loopback | MCP can't connect | D1 options in §3.3; Windows `node.exe` fallback |
-| Layer IDs unreliable | Edits hit wrong layers | D3 spike; stale IDs fail hard |
-| `addProperty` wrong matchName hangs AE | AE freezes | Only verified matchNames in a table with tests |
-| AI writes invalid plans often | Bad UX | Clear validation errors with hints; guide resource with examples; dry run |
-| Generated scenes look amateur | Low value | Template library + owner approval gates |
-| Render is slow | Self-check is slow | Downscale, render only key frames, limit per task |
-| Vision coordinates imprecise | Weak recreation | Measure in Stage 9; add CV helpers only then |
-| Scope creep | Nothing finishes | Strict stage order; "Later" list; non-goals |
-| Two tools' panels conflict | Broken installs | New bundle ID, port, namespace, ownership tag |
+| Risk                                       | Impact                 | Mitigation                                                                |
+| ------------------------------------------ | ---------------------- | ------------------------------------------------------------------------- |
+| figma-to-ae bridge doesn't work on AE 2026 | Stage 1 grows          | Stage 0 tests it first; rewrite is acceptable                             |
+| WSL cannot reach Windows loopback          | MCP can't connect      | D1 options in §3.3; Windows `node.exe` fallback                           |
+| Layer IDs unreliable                       | Edits hit wrong layers | D3 spike; stale IDs fail hard                                             |
+| `addProperty` wrong matchName hangs AE     | AE freezes             | Only verified matchNames in a table with tests                            |
+| AI writes invalid plans often              | Bad UX                 | Clear validation errors with hints; guide resource with examples; dry run |
+| Generated scenes look amateur              | Low value              | Template library + owner approval gates                                   |
+| Render is slow                             | Self-check is slow     | Downscale, render only key frames, limit per task                         |
+| Vision coordinates imprecise               | Weak recreation        | Measure in Stage 9; add CV helpers only then                              |
+| Scope creep                                | Nothing finishes       | Strict stage order; "Later" list; non-goals                               |
+| Two tools' panels conflict                 | Broken installs        | New bundle ID, port, namespace, ownership tag                             |
 
 ## 11. Open questions (answer when the stage needs them)
 
@@ -857,8 +910,9 @@ stage plan), park, or drop.
 
 ## 12. Next action
 
-Build **Stage 1**, starting with npm workspaces, shared transport contracts,
-request correlation/timeouts, the passive CEP panel and a restricted read-only
-host entry. Then add the validated mutation engine and guarded real-AE tests.
-Do not start EditPlan compilation, MCP tools, templates or rendering yet.
-Checkpoint 1 remains gated on all Stage 1 real-AE tests and one manual undo.
+Continue **Stage 1**: verify the installed passive panel's live connection,
+then implement revision fencing and the fully preflighted low-level mutation
+engine with guarded real-AE suites. Require a fresh throwaway session before
+mutations; never reset/save/close the owner's project automatically. Do not
+start EditPlan compilation, MCP tools, templates or rendering yet. Checkpoint 1
+remains gated on the full real-AE suite and one manual undo.

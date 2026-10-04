@@ -1,0 +1,362 @@
+// Routing/authentication pattern adapted from verified figma-to-ae 747a56d.
+// No scene transfers, asset channels, plan interpretation, or mutation retries.
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { WebSocket, WebSocketServer } from "ws";
+import {
+  BRIDGE_HOST,
+  BRIDGE_PORT,
+  HOST_CONTRACT,
+  LIMITS,
+  agentError,
+  frame,
+  isToken,
+  parseEnvelope,
+  type AgentError,
+  type Envelope,
+  type HostRequest
+} from "@ae-motion-agent/contracts";
+
+export interface BridgeOptions {
+  host?: "127.0.0.1";
+  port?: number;
+  token: string;
+  requestTimeoutMs?: number;
+  handshakeTimeoutMs?: number;
+  heartbeatMs?: number;
+}
+export interface BridgeHandle {
+  port: number;
+  bridgeId: string;
+  isListening(): boolean;
+  peerCount(): number;
+  close(): Promise<void>;
+}
+interface Peer {
+  socket: WebSocket;
+  role: "client" | "panel";
+  instanceId: string;
+  alive: boolean;
+}
+interface ActiveRequest {
+  message: Extract<Envelope, { kind: "request" }>;
+  client: Peer;
+  panel: Peer;
+  timer: ReturnType<typeof setTimeout>;
+  timedOut: boolean;
+}
+function id(): string {
+  return randomBytes(16).toString("hex");
+}
+function send(socket: WebSocket, message: Envelope): void {
+  if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
+}
+function safeTokenMatch(actual: string, expected: string): boolean {
+  return isToken(actual) && timingSafeEqual(Buffer.from(actual), Buffer.from(expected));
+}
+function failure(code: AgentError["code"], message: string, request?: HostRequest): AgentError {
+  const mayMutate = request !== undefined && HOST_CONTRACT.methods[request.method].mutates;
+  return agentError(code, message, {
+    partialChanges: mayMutate,
+    hint: mayMutate
+      ? "The outcome may be unknown. Inspect AE; do not replay the mutation."
+      : "Check the AE Motion Agent panel and issue a new read-only request."
+  });
+}
+
+export async function startBridge(options: BridgeOptions): Promise<BridgeHandle> {
+  if (options.host !== undefined && options.host !== BRIDGE_HOST)
+    throw new Error("Bridge must bind to 127.0.0.1 only.");
+  if (!isToken(options.token))
+    throw new Error("Pairing token must be 64 lowercase hex characters.");
+  const port = options.port ?? BRIDGE_PORT;
+  if (!Number.isInteger(port) || port < 0 || port > 65535 || port === 38421)
+    throw new Error("Invalid or reserved bridge port.");
+  for (const value of [options.requestTimeoutMs, options.handshakeTimeoutMs, options.heartbeatMs]) {
+    if (value !== undefined && (!Number.isFinite(value) || value < 1))
+      throw new Error("Bridge timeouts must be positive.");
+  }
+  const bridgeId = id();
+  const peers = new Map<WebSocket, Peer>();
+  const seen = new Set<string>();
+  let panel: Peer | undefined;
+  let active: ActiveRequest | undefined;
+  let closing: Promise<void> | undefined;
+  let heartbeat: ReturnType<typeof setInterval> | undefined;
+  const server = new WebSocketServer({ host: BRIDGE_HOST, port, maxPayload: LIMITS.jsonBytes });
+
+  function error(socket: WebSocket, detail: AgentError, replyTo?: string): void {
+    send(socket, frame("error", id(), detail, replyTo));
+  }
+  function clearActive(): void {
+    if (active !== undefined) clearTimeout(active.timer);
+    active = undefined;
+  }
+  function remove(peer: Peer): void {
+    peers.delete(peer.socket);
+    if (panel === peer) {
+      panel = undefined;
+      if (active !== undefined) {
+        error(
+          active.client.socket,
+          failure(
+            "AE_NOT_CONNECTED",
+            "The AE panel disconnected while a request was in flight.",
+            active.message.payload.request
+          ),
+          active.message.id
+        );
+        clearActive();
+      }
+    }
+    // A disconnected requester does not cancel an already dispatched host call.
+    // Keep the busy fence until its real reply or the panel disconnects.
+  }
+  function remember(requestId: string): boolean {
+    if (seen.has(requestId)) return false;
+    if (seen.size >= 8192) seen.delete(seen.values().next().value as string);
+    seen.add(requestId);
+    return true;
+  }
+
+  server.on("connection", (socket, request) => {
+    // CEP uses bundled Node ws; browser-origin requests are never necessary.
+    if (request.headers.origin !== undefined || server.clients.size > LIMITS.connections) {
+      socket.close(1008, "Connection refused");
+      return;
+    }
+    const registration = setTimeout(
+      () => socket.terminate(),
+      options.handshakeTimeoutMs ?? LIMITS.handshakeTimeoutMs
+    );
+    registration.unref();
+    socket.on("error", () => {
+      const peer = peers.get(socket);
+      if (peer !== undefined) remove(peer);
+    });
+    socket.on("close", () => {
+      clearTimeout(registration);
+      const peer = peers.get(socket);
+      if (peer !== undefined) remove(peer);
+    });
+    socket.on("pong", () => {
+      const peer = peers.get(socket);
+      if (peer !== undefined) peer.alive = true;
+    });
+    socket.on("message", (raw, binary) => {
+      if (binary) {
+        socket.close(1008, "JSON messages only");
+        return;
+      }
+      let message: Envelope;
+      try {
+        message = parseEnvelope(raw.toString());
+      } catch {
+        error(socket, agentError("PROTOCOL_MISMATCH", "Invalid or incompatible bridge message."));
+        socket.close(1008, "Invalid message");
+        return;
+      }
+      let peer = peers.get(socket);
+      if (message.kind === "register") {
+        if (peer !== undefined) {
+          error(
+            socket,
+            agentError("VALIDATION_FAILED", "Socket is already registered."),
+            message.id
+          );
+          return;
+        }
+        if (!safeTokenMatch(message.payload.token, options.token)) {
+          error(
+            socket,
+            agentError("AUTH_FAILED", "Local pairing failed.", {
+              hint: "Close the old panel and install the matching paired build."
+            }),
+            message.id
+          );
+          socket.close(1008, "Pairing failed");
+          return;
+        }
+        if ([...peers.values()].some((item) => item.instanceId === message.payload.instanceId)) {
+          error(socket, agentError("AE_BUSY", "That instance is already connected."), message.id);
+          socket.close(1008, "Duplicate instance");
+          return;
+        }
+        if (message.payload.role === "panel" && panel !== undefined) {
+          error(
+            socket,
+            agentError("AE_BUSY", "Another AE panel already owns this bridge.", {
+              hint: "Close the other AE Motion Agent panel; no host is selected by guessing."
+            }),
+            message.id
+          );
+          socket.close(1008, "AE already connected");
+          return;
+        }
+        peer = {
+          socket,
+          role: message.payload.role,
+          instanceId: message.payload.instanceId,
+          alive: true
+        };
+        peers.set(socket, peer);
+        if (peer.role === "panel") panel = peer;
+        clearTimeout(registration);
+        send(socket, frame("registered", id(), { bridgeId }, message.id));
+        return;
+      }
+      if (peer === undefined) {
+        error(socket, agentError("AUTH_FAILED", "Register before sending requests."), message.id);
+        socket.close(1008, "Not paired");
+        return;
+      }
+      peer.alive = true;
+      if (message.kind === "ping") {
+        send(socket, frame("pong", id(), {}, message.id));
+        return;
+      }
+      if (message.kind === "request" && peer.role === "client") {
+        if (!remember(message.id)) {
+          error(
+            socket,
+            agentError("VALIDATION_FAILED", "Duplicate request ID; requests are never replayed."),
+            message.id
+          );
+          return;
+        }
+        if (panel === undefined) {
+          error(
+            socket,
+            failure("AE_NOT_CONNECTED", "Open the AE Motion Agent panel in AE."),
+            message.id
+          );
+          return;
+        }
+        if (
+          message.payload.hostSessionId !== undefined &&
+          message.payload.hostSessionId !== panel.instanceId
+        ) {
+          error(
+            socket,
+            agentError("STALE_STATE", "The AE host session changed.", {
+              hint: "Inspect the new session; discard previous layer IDs and revisions."
+            }),
+            message.id
+          );
+          return;
+        }
+        if (active !== undefined) {
+          error(
+            socket,
+            agentError("AE_BUSY", "AE is still processing the previous request."),
+            message.id
+          );
+          return;
+        }
+        const target = panel;
+        const timer = setTimeout(() => {
+          if (active?.message.id !== message.id) return;
+          active.timedOut = true;
+          error(
+            peer.socket,
+            failure(
+              "TIMEOUT",
+              "AE did not complete the request before the timeout.",
+              message.payload.request
+            ),
+            message.id
+          );
+          // Do not free the busy fence or resend a request on an uncertain timeout.
+        }, options.requestTimeoutMs ?? LIMITS.requestTimeoutMs);
+        timer.unref();
+        active = { message, client: peer, panel: target, timer, timedOut: false };
+        send(target.socket, message);
+        return;
+      }
+      if (message.kind === "response" && peer.role === "panel") {
+        const pending = active;
+        if (
+          pending === undefined ||
+          pending.panel !== peer ||
+          message.replyTo !== pending.message.id ||
+          message.payload.hostSessionId !== peer.instanceId
+        ) {
+          error(
+            socket,
+            agentError("VALIDATION_FAILED", "Host reply does not match the in-flight request."),
+            message.id
+          );
+          return;
+        }
+        if (!pending.timedOut) send(pending.client.socket, message);
+        clearActive();
+        return;
+      }
+      if (
+        message.kind === "error" &&
+        peer.role === "panel" &&
+        active !== undefined &&
+        message.replyTo === active.message.id
+      ) {
+        if (!active.timedOut) send(active.client.socket, message);
+        clearActive();
+        return;
+      }
+      error(
+        socket,
+        agentError("VALIDATION_FAILED", "Message is not allowed for this peer role."),
+        message.id
+      );
+    });
+  });
+  await new Promise<void>((resolve, reject) => {
+    const failed = (error: Error): void => {
+      server.removeListener("listening", ready);
+      reject(error);
+    };
+    const ready = (): void => {
+      server.removeListener("error", failed);
+      resolve();
+    };
+    server.once("error", failed);
+    server.once("listening", ready);
+  });
+  heartbeat = setInterval(() => {
+    for (const peer of peers.values()) {
+      if (!peer.alive) {
+        remove(peer);
+        peer.socket.terminate();
+      } else {
+        peer.alive = false;
+        peer.socket.ping();
+      }
+    }
+  }, options.heartbeatMs ?? 5000);
+  heartbeat.unref();
+  server.on("error", () => {
+    void close();
+  });
+  async function close(): Promise<void> {
+    if (closing !== undefined) return closing;
+    if (heartbeat !== undefined) clearInterval(heartbeat);
+    clearActive();
+    for (const socket of server.clients) socket.terminate();
+    peers.clear();
+    panel = undefined;
+    closing = new Promise<void>((resolve, reject) =>
+      server.close((error) => (error === undefined ? resolve() : reject(error)))
+    );
+    return closing;
+  }
+  const address = server.address();
+  if (address === null || typeof address === "string") {
+    await close();
+    throw new Error("Bridge has no loopback address.");
+  }
+  return {
+    port: address.port,
+    bridgeId,
+    isListening: () => server.address() !== null,
+    peerCount: () => peers.size,
+    close
+  };
+}

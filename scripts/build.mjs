@@ -1,0 +1,65 @@
+// Bundling/copy pattern adapted from verified figma-to-ae 747a56d.
+import { build } from "esbuild";
+import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const root = resolve(import.meta.dirname, "..");
+await rm(resolve(root, "dist"), { recursive: true, force: true });
+await mkdir(resolve(root, ".build"), { recursive: true });
+await build({
+  entryPoints: [resolve(root, "packages/contracts/src/index.ts")],
+  bundle: true,
+  platform: "node",
+  target: "node22",
+  format: "esm",
+  outfile: resolve(root, ".build/contracts.mjs")
+});
+const { HOST_CONTRACT } = await import(pathToFileURL(resolve(root, ".build/contracts.mjs")));
+const panel = resolve(root, "dist/ae-panel");
+await mkdir(resolve(panel, "jsx"), { recursive: true });
+await Promise.all([
+  build({
+    entryPoints: [resolve(root, "apps/ae-panel/src/bridge/embedded.ts")],
+    bundle: true,
+    platform: "node",
+    target: "node16",
+    format: "cjs",
+    outfile: resolve(panel, "bridge/embedded.cjs"),
+    legalComments: "linked"
+  }),
+  build({
+    entryPoints: [resolve(root, "apps/ae-panel/src/ui/index.ts")],
+    bundle: true,
+    platform: "browser",
+    target: "chrome99",
+    format: "iife",
+    outfile: resolve(panel, "ui.js"),
+    legalComments: "linked"
+  }),
+  build({
+    entryPoints: [resolve(root, "scripts/query-client.ts")],
+    bundle: true,
+    platform: "node",
+    target: "node22",
+    format: "cjs",
+    outfile: resolve(root, "dist/query-client.cjs"),
+    legalComments: "linked"
+  })
+]);
+await cp(resolve(root, "apps/ae-panel/CSXS"), resolve(panel, "CSXS"), { recursive: true });
+await cp(resolve(root, "apps/ae-panel/src/ui/index.html"), resolve(panel, "index.html"));
+await cp(resolve(root, "apps/ae-panel/src/ui/panel.css"), resolve(panel, "panel.css"));
+const host = await readFile(resolve(root, "apps/ae-panel/jsx/host.jsx"), "utf8");
+const placeholder = "/* @HOST_CONTRACT@ */ {}";
+if (host.split(placeholder).length !== 2)
+  throw new Error("Host contract placeholder must occur exactly once.");
+// Handwritten host stays ES3; this inserts trusted schema DATA, never transpiles JSX.
+await writeFile(
+  resolve(panel, "jsx/host.jsx"),
+  host.replace(placeholder, JSON.stringify(HOST_CONTRACT)),
+  "utf8"
+);
+process.stdout.write(
+  "Built panel (node16/chrome99), ES3 host and Windows Node query client. No tokens in build output.\n"
+);

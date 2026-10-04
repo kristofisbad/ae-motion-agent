@@ -10,7 +10,8 @@ No AI image/video generation.
 **Current stage: Stage 1 — foundation and typed AE engine, no AI.** Checkpoint
 0 passed in real AE 2026, including one manual Ctrl+Z and empty-project
 readback. Its temporary panel/probes are retired and its owned lease released.
-`PLAN.md` is the canonical source for scope, architecture, contracts, stages,
+Stage 1 currently implements transport and read-only inspection; `applyBatch`,
+revision fencing and the full checkpoint are still pending. `PLAN.md` is the canonical source for scope, architecture, contracts, stages,
 checkpoints, and tests. Read it fully before any work.
 
 ## How to work in this repository
@@ -26,7 +27,7 @@ checkpoints, and tests. Read it fully before any work.
 - Ask the owner only for decisions that change the product; resolve routine
   implementation choices from `PLAN.md` and the code.
 
-## Stack and runtime constraints (planned)
+## Stack and runtime constraints
 
 - Windows 11 + **After Effects 2026** only until v1.0. Development in WSL.
 - TypeScript (strict), Node 22+, npm workspaces with a committed lockfile.
@@ -36,7 +37,10 @@ checkpoints, and tests. Read it fully before any work.
   launch through interop without exposing the bridge beyond loopback.
 - AE host: hand-written **ES3** JSX (`apps/ae-panel/jsx/host.jsx`), copied, not
   transpiled. No `let`/`const`, arrows, template strings, native `JSON`, or
-  modern array helpers. Use only verified property `matchName`s — a wrong
+  modern array helpers. Avoid nested ternaries: Prettier can remove parentheses
+  that AE's parser requires. Use branches; `npm run lint` enforces this.
+  Build substitutes the trusted data-only `HOST_CONTRACT` literal into the host;
+  it never transpiles JSX. Use only verified property `matchName`s — a wrong
   `addProperty` matchName can hang AE.
 - Verified AE 26.5 CEP runtime: Node 17.7.2, Chromium 99.0.4844.84, API 12.0.1.
   Target the bundled bridge at `node16` and browser at `chrome99`; keep Node
@@ -44,23 +48,40 @@ checkpoints, and tests. Read it fully before any work.
 
 ## Source layout (target — create folders only when a stage needs them)
 
-| Path | Responsibility |
-| --- | --- |
-| `apps/mcp-server` | Thin MCP adapter: tool definitions, no business logic |
-| `apps/ae-panel` | CEP manifest, bundled bridge, passive status UI, `jsx/host.jsx` |
+| Path                 | Responsibility                                                                    |
+| -------------------- | --------------------------------------------------------------------------------- |
+| `apps/mcp-server`    | Thin MCP adapter: tool definitions, no business logic                             |
+| `apps/ae-panel`      | CEP manifest, bundled bridge, passive status UI, `jsx/host.jsx`                   |
 | `packages/contracts` | Single source of truth: EditPlan, SceneSpec, Template, ToolResult, errors, limits |
-| `packages/core` | Validator, compiler, executor, bridge client, audit log |
-| `packages/templates` | Template expansion engine |
-| `packages/visual` | Frame render handling and comparison |
-| `templates/` | Template JSON + owner-approved previews |
-| `guides/` | Runtime guides exposed as MCP prompts/resources |
-| `tests/` | unit, contract, fake-ae, host (real AE), prompts, fixtures |
-| `scripts/` | build, install panel, real-AE test runner, clean |
+| `packages/core`      | Validator, compiler, executor, bridge client, audit log                           |
+| `packages/templates` | Template expansion engine                                                         |
+| `packages/visual`    | Frame render handling and comparison                                              |
+| `templates/`         | Template JSON + owner-approved previews                                           |
+| `guides/`            | Runtime guides exposed as MCP prompts/resources                                   |
+| `tests/`             | unit, contract, fake-ae, host (real AE), prompts, fixtures                        |
+| `scripts/`           | build, install panel, real-AE test runner, clean                                  |
 
 ## Commands
 
-None exist yet. When Stage 1 adds them, document the real `npm` scripts here
-(install, build, test, real-AE tests, panel install) and in `README.md`.
+Run from the repository root with Node 22+:
+
+- `npm ci` — install the locked npm workspaces.
+- `npm run check` — typecheck, ES3 lint, formatting, production build and Node tests.
+- `npm run typecheck`, `npm run lint`, `npm run format:check` — focused checks.
+- `npm run format` — format maintained sources/docs; shared skill links are excluded.
+- `npm run build` — `dist/ae-panel` and `dist/query-client.cjs`; no token generation.
+- `npm test` — compile and run Node unit/contract/browser-stub tests, no AE needed.
+- `npm run panel:install` — pair and atomically install only our user-level CEP folder.
+  Refuses foreign/duplicate bundles; does not change ACLs or Adobe preferences.
+- `npm run ae:query -- status` — read-only query; also `inspectComp`, `inspectLayers`,
+  `listFonts` with a JSON params argument. On WSL the launcher uses Windows Node.
+  Optional `AEMOTIONAGENT_WINDOWS_NODE` is its WSL executable path.
+- `npm run test:ae:read-only` — WSL + linked skill, exactly one running AE,
+  empty throwaway project. Seven checks, no project mutations.
+- `npm run clean` — removes only `.build/` and `dist/`; preserves pairing/evidence.
+
+The committed CI runs automatic checks on Ubuntu and Windows with Node 22.
+Host tests are separate; no `stage-1` tag until all real-AE tests pass.
 
 ## Invariants
 
@@ -82,7 +103,12 @@ None exist yet. When Stage 1 adds them, document the real `npm` scripts here
   plan explicitly targets them because the user asked.
 - Never auto-save, save over, or close the user's project.
 - Bridge binds to loopback only; validate envelopes and payload size. No other
-  network calls.
+  network calls. One paired AE panel at a time; never replace a connected host
+  by guessing. Pin host-session IDs when addressing previously inspected state.
+- A timeout or requester disconnect does not free the in-flight host fence.
+  Wait for the actual callback or host disconnect; never replay a request.
+- Pairing lives in ignored `.ae-motion-agent-token` and installed `pairing.json`,
+  never source/bundles, command-line token values or logs.
 - MCP tool schemas come from `packages/contracts`; do not hand-duplicate them.
 - Templates are data expanded into ordinary plan operations, so they pass the
   same validation.
@@ -128,6 +154,10 @@ None exist yet. When Stage 1 adds them, document the real `npm` scripts here
   respect its shared Windows-temp session lease. After a timeout or uncertain
   completion, preserve the lease/evidence and stop desktop tests until the
   session is understood. Ask before mutating a live shared AE session.
+  `scripts/ae-session.mjs` deliberately retains the shared legacy filename
+  `figma-to-ae-auto-session.lock`; renaming it would permit overlapping tests.
+  A trusted completed FAIL report releases our lease; a timeout/no-report does
+  not. Read-only logs live under ignored `.local/`.
 - When figma-to-ae is dirty, verify an ignored snapshot of an exact committed
   revision instead of installing/building in its working tree. Record the
   revision and distinguish host tests from actual CEP transport evidence.

@@ -1,0 +1,338 @@
+export const SCHEMA_VERSION = 1;
+export const PROTOCOL = "ae-motion-agent/1";
+export const BRIDGE_HOST = "127.0.0.1";
+export const BRIDGE_PORT = 38422;
+export const CEP_BUNDLE_ID = "local.ae-motion-agent";
+export const LIMITS = {
+  jsonBytes: 2 * 1024 * 1024,
+  jsonDepth: 32,
+  requestTimeoutMs: 30_000,
+  handshakeTimeoutMs: 3_000,
+  connections: 8,
+  inspectLayers: 1000,
+  inspectKeys: 2000,
+  fontPage: 500
+} as const;
+
+export const ERROR_CODES = [
+  "AE_NOT_CONNECTED",
+  "AE_BUSY",
+  "AUTH_FAILED",
+  "PROTOCOL_MISMATCH",
+  "NO_PROJECT",
+  "NO_ACTIVE_COMP",
+  "COMP_NOT_FOUND",
+  "LAYER_NOT_FOUND",
+  "LAYER_LOCKED",
+  "PROPERTY_NOT_FOUND",
+  "PROPERTY_NOT_ANIMATABLE",
+  "INVALID_VALUE",
+  "FONT_MISSING",
+  "STALE_STATE",
+  "LIMIT_EXCEEDED",
+  "VALIDATION_FAILED",
+  "HOST_EXCEPTION",
+  "TIMEOUT",
+  "RENDER_FAILED",
+  "UNSUPPORTED"
+] as const;
+export type ErrorCode = (typeof ERROR_CODES)[number];
+export type JsonValue =
+  null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
+export interface AgentError {
+  code: ErrorCode;
+  message: string;
+  retryable: boolean;
+  partialChanges: boolean;
+  hint: string;
+  operationIndex?: number;
+  aeDetail?: string;
+}
+
+// Data-only descriptors are also embedded in the handwritten ES3 host by the build.
+// Only implemented methods belong here; applyBatch is the next Stage 1 milestone.
+export const HOST_CONTRACT = {
+  schemaVersion: SCHEMA_VERSION,
+  limits: LIMITS,
+  methods: {
+    status: { mutates: false, params: {} },
+    inspectComp: { mutates: false, params: { compId: { type: "id" } } },
+    inspectLayers: {
+      mutates: false,
+      params: { compId: { type: "id" }, layerIds: { type: "ids", max: 1000 } }
+    },
+    listFonts: {
+      mutates: false,
+      params: { offset: { type: "offset" }, limit: { type: "limit", max: LIMITS.fontPage } }
+    }
+  }
+} as const;
+export type HostMethod = keyof typeof HOST_CONTRACT.methods;
+export interface HostParams {
+  status: Record<string, never>;
+  inspectComp: { compId?: number };
+  inspectLayers: { compId?: number; layerIds?: number[] };
+  listFonts: { offset?: number; limit?: number };
+}
+export type HostRequest = {
+  [M in HostMethod]: { schemaVersion: 1; requestId: string; method: M; params: HostParams[M] };
+}[HostMethod];
+export interface HostResult {
+  schemaVersion: 1;
+  requestId: string;
+  status: "ok" | "error" | "partial";
+  data: JsonValue;
+  warnings: string[];
+  createdLayerIds: number[];
+  changedLayerIds: number[];
+  durationMs: number;
+  revision?: string;
+  error?: AgentError;
+}
+export interface HostReply {
+  hostSessionId: string;
+  result: HostResult;
+}
+
+type Frame<K extends string, P> = {
+  schemaVersion: 1;
+  protocol: typeof PROTOCOL;
+  kind: K;
+  id: string;
+  payload: P;
+};
+export type Envelope =
+  | Frame<"register", { role: "client" | "panel"; instanceId: string; token: string }>
+  | (Frame<"registered", { bridgeId: string }> & { replyTo: string })
+  | Frame<"request", { request: HostRequest; hostSessionId?: string }>
+  | (Frame<"response", HostReply> & { replyTo: string })
+  | (Frame<"error", AgentError> & { replyTo?: string })
+  | Frame<"ping", Record<string, never>>
+  | (Frame<"pong", Record<string, never>> & { replyTo: string });
+
+export function frame<K extends Envelope["kind"]>(
+  kind: K,
+  id: string,
+  payload: Extract<Envelope, { kind: K }>["payload"],
+  replyTo?: string
+): Extract<Envelope, { kind: K }> {
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    protocol: PROTOCOL,
+    kind,
+    id,
+    payload,
+    ...(replyTo === undefined ? {} : { replyTo })
+  } as Extract<Envelope, { kind: K }>;
+}
+export function agentError(
+  code: ErrorCode,
+  message: string,
+  options: Partial<Omit<AgentError, "code" | "message">> = {}
+): AgentError {
+  return {
+    code,
+    message,
+    retryable: false,
+    partialChanges: false,
+    hint: "Inspect AE before trying again.",
+    ...options
+  };
+}
+export function errorResult(requestId: string, error: AgentError): HostResult {
+  return {
+    schemaVersion: 1,
+    requestId,
+    status: "error",
+    data: null,
+    warnings: [],
+    createdLayerIds: [],
+    changedLayerIds: [],
+    durationMs: 0,
+    error
+  };
+}
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function own(value: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+export function isId(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(value);
+}
+export function isToken(value: unknown): value is string {
+  return typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+}
+function integer(value: unknown, min: number, max = Number.MAX_SAFE_INTEGER): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= min && value <= max;
+}
+function exact(
+  value: Record<string, unknown>,
+  required: readonly string[],
+  optional: readonly string[] = []
+): boolean {
+  return (
+    required.every((key) => own(value, key)) &&
+    Object.keys(value).every((key) => required.includes(key) || optional.includes(key))
+  );
+}
+function ids(value: unknown, max: number = LIMITS.inspectLayers): value is number[] {
+  return (
+    Array.isArray(value) &&
+    value.length <= max &&
+    value.every((id) => integer(id, 1)) &&
+    new Set(value).size === value.length
+  );
+}
+export function isJsonValue(value: unknown, depth = 0): value is JsonValue {
+  if (depth > LIMITS.jsonDepth) return false;
+  if (value === null || typeof value === "string" || typeof value === "boolean") return true;
+  if (typeof value === "number") return Number.isFinite(value);
+  if (Array.isArray(value)) return value.every((item) => isJsonValue(item, depth + 1));
+  return (
+    isRecord(value) &&
+    Object.entries(value).every(
+      ([key, item]) =>
+        !["__proto__", "constructor", "prototype"].includes(key) && isJsonValue(item, depth + 1)
+    )
+  );
+}
+export function validateHostRequest(value: unknown): value is HostRequest {
+  if (
+    !isRecord(value) ||
+    !exact(value, ["schemaVersion", "requestId", "method", "params"]) ||
+    value.schemaVersion !== 1 ||
+    !isId(value.requestId) ||
+    typeof value.method !== "string" ||
+    !own(HOST_CONTRACT.methods, value.method) ||
+    !isRecord(value.params)
+  )
+    return false;
+  const schema = HOST_CONTRACT.methods[value.method as HostMethod].params as Record<
+    string,
+    { type: string; max?: number }
+  >;
+  if (!exact(value.params, [], Object.keys(schema))) return false;
+  for (const [key, item] of Object.entries(value.params)) {
+    const spec = schema[key];
+    if (spec === undefined) return false;
+    if (spec.type === "id" && !integer(item, 1)) return false;
+    if (spec.type === "ids" && !ids(item, spec.max)) return false;
+    if (spec.type === "offset" && !integer(item, 0)) return false;
+    if (spec.type === "limit" && !integer(item, 1, spec.max)) return false;
+  }
+  return true;
+}
+export function validateAgentError(value: unknown): value is AgentError {
+  return (
+    isRecord(value) &&
+    exact(
+      value,
+      ["code", "message", "retryable", "partialChanges", "hint"],
+      ["operationIndex", "aeDetail"]
+    ) &&
+    typeof value.code === "string" &&
+    (ERROR_CODES as readonly string[]).includes(value.code) &&
+    typeof value.message === "string" &&
+    value.message.length <= 4096 &&
+    typeof value.retryable === "boolean" &&
+    typeof value.partialChanges === "boolean" &&
+    typeof value.hint === "string" &&
+    (!own(value, "operationIndex") || integer(value.operationIndex, 0)) &&
+    (!own(value, "aeDetail") || typeof value.aeDetail === "string")
+  );
+}
+export function validateHostResult(value: unknown): value is HostResult {
+  if (
+    !isRecord(value) ||
+    !exact(
+      value,
+      [
+        "schemaVersion",
+        "requestId",
+        "status",
+        "data",
+        "warnings",
+        "createdLayerIds",
+        "changedLayerIds",
+        "durationMs"
+      ],
+      ["revision", "error"]
+    ) ||
+    value.schemaVersion !== 1 ||
+    !isId(value.requestId)
+  )
+    return false;
+  if (
+    !["ok", "error", "partial"].includes(String(value.status)) ||
+    !isJsonValue(value.data) ||
+    !Array.isArray(value.warnings) ||
+    !value.warnings.every((item) => typeof item === "string") ||
+    !ids(value.createdLayerIds) ||
+    !ids(value.changedLayerIds) ||
+    typeof value.durationMs !== "number" ||
+    !Number.isFinite(value.durationMs) ||
+    value.durationMs < 0 ||
+    (own(value, "revision") && typeof value.revision !== "string")
+  )
+    return false;
+  return value.status === "ok" ? !own(value, "error") : validateAgentError(value.error);
+}
+export function validateEnvelope(value: unknown): value is Envelope {
+  if (
+    !isRecord(value) ||
+    value.schemaVersion !== 1 ||
+    value.protocol !== PROTOCOL ||
+    !isId(value.id) ||
+    typeof value.kind !== "string" ||
+    !isRecord(value.payload) ||
+    !exact(value, ["schemaVersion", "protocol", "kind", "id", "payload"], ["replyTo"]) ||
+    (own(value, "replyTo") && !isId(value.replyTo))
+  )
+    return false;
+  const p = value.payload;
+  switch (value.kind) {
+    case "register":
+      return (
+        !own(value, "replyTo") &&
+        exact(p, ["role", "instanceId", "token"]) &&
+        ["client", "panel"].includes(String(p.role)) &&
+        isId(p.instanceId) &&
+        isToken(p.token)
+      );
+    case "registered":
+      return isId(value.replyTo) && exact(p, ["bridgeId"]) && isId(p.bridgeId);
+    case "request":
+      return (
+        !own(value, "replyTo") &&
+        exact(p, ["request"], ["hostSessionId"]) &&
+        validateHostRequest(p.request) &&
+        p.request.requestId === value.id &&
+        (!own(p, "hostSessionId") || isId(p.hostSessionId))
+      );
+    case "response":
+      return (
+        isId(value.replyTo) &&
+        exact(p, ["hostSessionId", "result"]) &&
+        isId(p.hostSessionId) &&
+        validateHostResult(p.result) &&
+        p.result.requestId === value.replyTo
+      );
+    case "error":
+      return validateAgentError(p);
+    case "ping":
+      return !own(value, "replyTo") && exact(p, []);
+    case "pong":
+      return isId(value.replyTo) && exact(p, []);
+    default:
+      return false;
+  }
+}
+export function parseEnvelope(text: string): Envelope {
+  if (new TextEncoder().encode(text).byteLength > LIMITS.jsonBytes)
+    throw new Error("Bridge message exceeds the payload limit.");
+  const value: unknown = JSON.parse(text);
+  if (!validateEnvelope(value)) throw new Error("Invalid AE Motion Agent bridge envelope.");
+  return value;
+}

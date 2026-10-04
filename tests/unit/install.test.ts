@@ -1,0 +1,104 @@
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { installPanel } from "../../scripts/install-artifacts.mjs";
+import { localToken } from "../../scripts/pairing.mjs";
+
+async function fixture(t: TestContext) {
+  const root = await mkdtemp(join(tmpdir(), "ae-motion-agent-install-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const source = join(root, "source"),
+    user = join(root, "user"),
+    common = join(root, "common");
+  for (const file of [
+    "index.html",
+    "panel.css",
+    "ui.js",
+    "bridge/embedded.cjs",
+    "jsx/host.jsx",
+    "CSXS/manifest.xml"
+  ]) {
+    await mkdir(join(source, file, ".."), { recursive: true });
+    await writeFile(
+      join(source, file),
+      file === "CSXS/manifest.xml"
+        ? '<ExtensionManifest ExtensionBundleId="local.ae-motion-agent" />'
+        : "test build"
+    );
+  }
+  return { root, source, user, common, token: "d".repeat(64) };
+}
+test("installer adds only our paired user-level extension and updates it", async (t) => {
+  const f = await fixture(t);
+  const foreign = join(f.user, "figma-to-ae");
+  await mkdir(foreign, { recursive: true });
+  await writeFile(join(foreign, "keep"), "untouched");
+  const path = await installPanel({
+    source: f.source,
+    userCepRoot: f.user,
+    otherCepRoots: [f.common],
+    token: f.token
+  });
+  assert.equal(path, join(f.user, "local.ae-motion-agent"));
+  assert.deepEqual(JSON.parse(await readFile(join(path, "pairing.json"), "utf8")), {
+    schemaVersion: 1,
+    port: 38422,
+    token: f.token
+  });
+  await writeFile(join(f.source, "ui.js"), "new build");
+  await installPanel({ source: f.source, userCepRoot: f.user, token: f.token });
+  assert.equal(await readFile(join(path, "ui.js"), "utf8"), "new build");
+  assert.equal(await readFile(join(foreign, "keep"), "utf8"), "untouched");
+});
+test("installer refuses same-named foreign directory without altering it", async (t) => {
+  const f = await fixture(t);
+  const path = join(f.user, "local.ae-motion-agent", "CSXS");
+  await mkdir(path, { recursive: true });
+  await writeFile(join(path, "manifest.xml"), '<ExtensionManifest ExtensionBundleId="foreign" />');
+  await assert.rejects(
+    installPanel({ source: f.source, userCepRoot: f.user, token: f.token }),
+    /not our extension/
+  );
+  assert.match(await readFile(join(path, "manifest.xml"), "utf8"), /foreign/);
+});
+test("installer refuses duplicate bundle in common CEP root", async (t) => {
+  const f = await fixture(t);
+  const path = join(f.common, "other-folder", "CSXS");
+  await mkdir(path, { recursive: true });
+  await writeFile(
+    join(path, "manifest.xml"),
+    "<ExtensionManifest ExtensionBundleId = 'local.ae-motion-agent' />"
+  );
+  await assert.rejects(
+    installPanel({
+      source: f.source,
+      userCepRoot: f.user,
+      otherCepRoots: [f.common],
+      token: f.token
+    }),
+    /Duplicate bundle/
+  );
+});
+test("installer preserves an opaque destination with no ownership manifest", async (t) => {
+  const f = await fixture(t);
+  const path = join(f.user, "local.ae-motion-agent");
+  await mkdir(path, { recursive: true });
+  await writeFile(join(path, "keep"), "user data");
+  await assert.rejects(
+    installPanel({ source: f.source, userCepRoot: f.user, token: f.token }),
+    /ownership manifest/
+  );
+  assert.equal(await readFile(join(path, "keep"), "utf8"), "user data");
+});
+test("pairing is private, stable, and never silently rotated on corruption", async (t) => {
+  const f = await fixture(t);
+  const path = join(f.root, "token");
+  const token = await localToken(path);
+  assert.match(token, /^[a-f0-9]{64}$/);
+  assert.equal(await localToken(path), token);
+  await writeFile(path, "broken");
+  await assert.rejects(localToken(path), /not changed/);
+  assert.equal(await readFile(path, "utf8"), "broken");
+});

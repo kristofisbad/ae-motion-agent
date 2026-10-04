@@ -1,0 +1,196 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { test } from "node:test";
+import { createContext, runInContext } from "node:vm";
+import {
+  HOST_CONTRACT,
+  validateHostRequest,
+  validateHostResult,
+  type HostResult
+} from "@ae-motion-agent/contracts";
+
+function fixture() {
+  const context = createContext({});
+  runInContext(
+    `
+    var writes = 0;
+    function CompItem() {}
+    function TextLayer() {}
+    function ShapeLayer() {}
+    function CameraLayer() {}
+    function LightLayer() {}
+    var comp = new CompItem();
+    comp.id = 12; comp.name = "Native fixture"; comp.width = 3840; comp.height = 2160;
+    comp.frameRate = 30; comp.frameDuration = 1 / 30; comp.duration = 2; comp.time = 0;
+    var layer = new TextLayer();
+    layer.id = 431; layer.index = 1; layer.name = "Ünïcødé ✓ 日本"; layer.comment = "User note";
+    layer.containingComp = comp; layer.inPoint = 0; layer.outPoint = 2; layer.startTime = 0;
+    layer.enabled = true; layer.selected = true; layer.parent = null; layer.locked = false;
+    var position = { value: [960,700,0], numKeys: 2, keyTime: function (i) { return i === 1 ? 0 : 0.5; }, keyValue: function (i) { return i === 1 ? [960,700,0] : [960,500,0]; } };
+    var text = { value: { text: layer.name, font: "ArialMT", fontSize: 120, applyFill: true, fillColor: [1,1,1] }, numKeys: 0 };
+    var transform = { property: function (name) { if (name === "ADBE Position") return position; return { value: name === "ADBE Opacity" ? 100 : [0,0,0], numKeys: 0 }; } };
+    layer.property = function (name) { return name === "ADBE Transform Group" ? transform : name === "ADBE Text Properties" ? { property: function () { return text; } } : null; };
+    layer.sourceRectAtTime = function () { return { left: 0, top: -90, width: 400, height: 90 }; };
+    comp.numLayers = 1; comp.layer = function () { return layer; }; comp.selectedLayers = [layer];
+    var app = { version: "26.5-fake", project: { numItems: 1, activeItem: comp, renderQueue: { numItems: 0 },
+      dirty: false, item: function () { return comp; }, layerByID: function (id) { return id === layer.id ? layer : null; } },
+      fonts: { allFonts: [[{ postScriptName: "ArialMT", familyName: "Arial", styleName: "Regular", isSubstitute: false },
+        { postScriptName: "ArialMT", familyName: "Arial", styleName: "Regular", isSubstitute: false },
+        { postScriptName: "Missing", isSubstitute: true }], [{ postScriptName: "Arial-BoldMT", familyName: "Arial", styleName: "Bold" }]] },
+      beginUndoGroup: function () { writes++; }, endUndoGroup: function () { writes++; }, newProject: function () { writes++; } };
+    var $ = { global: {} };
+  `,
+    context
+  );
+  const source = readFileSync(resolve("apps/ae-panel/jsx/host.jsx"), "utf8").replace(
+    "/* @HOST_CONTRACT@ */ {}",
+    JSON.stringify(HOST_CONTRACT)
+  );
+  runInContext(source, context);
+  function executeRaw(json: string): HostResult {
+    const value: unknown = JSON.parse(
+      runInContext(
+        "$.global.AEMotionAgent.execute(" + JSON.stringify(json) + ")",
+        context
+      ) as string
+    );
+    assert.ok(validateHostResult(value));
+    assert.equal(runInContext("writes", context), 0);
+    return value;
+  }
+  function call(method: string, params = {}): HostResult {
+    return executeRaw(JSON.stringify({ schemaVersion: 1, requestId: "test", method, params }));
+  }
+  return { context, executeRaw, call };
+}
+
+test("reader returns native IDs, values, keys, Unicode and normalized 2D dimensions", () => {
+  const { call } = fixture();
+  const result = call("inspectLayers", { layerIds: [431], compId: 12 });
+  assert.equal(result.status, "ok");
+  const data = result.data as {
+    layers: {
+      id: number;
+      name: string;
+      properties: { path: string[]; value: number[]; keys: { frame: number; value: number[] }[] }[];
+    }[];
+  };
+  const layer = data.layers[0]!;
+  assert.equal(layer.id, 431);
+  assert.equal(layer.name, "Ünïcødé ✓ 日本");
+  const position = layer.properties.find((item) => item.path[1] === "ADBE Position")!;
+  assert.deepEqual(position.value, [960, 700]);
+  assert.equal(position.keys[1]!.frame, 15);
+  assert.deepEqual(position.keys[1]!.value, [960, 500]);
+});
+test("empty selection is a valid empty inspection", () => {
+  const { call, context } = fixture();
+  runInContext("comp.selectedLayers = []", context);
+  assert.deepEqual(call("inspectLayers").data, { compId: 12, layers: [] });
+});
+test("comp inspection has stable IDs, timing and strict ownership boundaries", () => {
+  const { call, context } = fixture();
+  assert.equal(call("inspectComp").status, "ok");
+  for (const [comment, expected] of [
+    ["User AEMotionAgent:v1 task=test", false],
+    ["AEMotionAgent:v10 task=test", false],
+    ["User note\nAEMotionAgent:v1 task=test\nKeep this", true]
+  ] as const) {
+    runInContext("layer.comment = " + JSON.stringify(comment), context);
+    const data = call("inspectComp").data as { layers: { owned: boolean }[] };
+    assert.equal(data.layers[0]!.owned, expected);
+  }
+});
+test("font enumeration filters substitutes, deduplicates and pages PostScript names", () => {
+  const { call } = fixture();
+  assert.deepEqual(call("listFonts", { limit: 1 }).data, {
+    fonts: [{ postScriptName: "Arial-BoldMT", familyName: "Arial", styleName: "Bold" }],
+    total: 2,
+    offset: 0,
+    nextOffset: 1
+  });
+  assert.deepEqual(call("listFonts", { offset: 99 }).data, {
+    fonts: [],
+    total: 2,
+    offset: 99,
+    nextOffset: null
+  });
+});
+for (const [setup, method, params, expected] of [
+  ["app.project = null", "inspectComp", {}, "NO_PROJECT"],
+  ["app.project.activeItem = null", "inspectComp", {}, "NO_ACTIVE_COMP"],
+  ["", "inspectComp", { compId: 999 }, "COMP_NOT_FOUND"],
+  ["", "inspectLayers", { layerIds: [999] }, "LAYER_NOT_FOUND"],
+  ["layer.containingComp = { id: 99 }", "inspectLayers", { layerIds: [431] }, "LAYER_NOT_FOUND"],
+  ["app.fonts = null", "listFonts", {}, "UNSUPPORTED"],
+  ["comp.numLayers = 1001", "inspectComp", {}, "LIMIT_EXCEEDED"],
+  ["position.numKeys = 2001", "inspectLayers", {}, "LIMIT_EXCEEDED"]
+] as const)
+  test("read-only refusal " + expected + " / " + setup, () => {
+    const { call, context } = fixture();
+    runInContext(setup, context);
+    assert.equal(call(method, params).error?.code, expected);
+  });
+test("AE exceptions are read through description, never unsafe string coercion", () => {
+  const { call, context } = fixture();
+  runInContext(
+    'app.project.item = function () { throw { description: "Native failure", toString: function () { throw new Error("unsafe coercion"); } }; }',
+    context
+  );
+  const result = call("inspectComp", { compId: 12 });
+  assert.equal(result.error?.code, "HOST_EXCEPTION");
+  assert.equal(result.error?.message, "Native failure");
+});
+for (const json of [
+  "",
+  "null",
+  "[]",
+  "{",
+  "{} trailing",
+  '{"x":01}',
+  '{"x":1e999}',
+  '{"x":"\\x22"}',
+  '{"x":"\\u00ZZ"}',
+  '{"x":"\n"}',
+  '{"__proto__":{}}',
+  '{"\\u005f\\u005fproto__":{}}',
+  '{"constructor":{}}',
+  '{"x":1,"x":2}',
+  '{"x":[1,]}',
+  '{"x":true,}',
+  '{"schemaVersion":1,"requestId":"test","method":"rawScript","params":{"code":"app.newProject()"}}'
+])
+  test("restricted parser refuses " + JSON.stringify(json), () => {
+    const { executeRaw } = fixture();
+    assert.equal(executeRaw(json).error?.code, "VALIDATION_FAILED");
+  });
+test("host and Node agree on supported canonical request schemas", () => {
+  const { executeRaw } = fixture();
+  for (const method of Object.keys(HOST_CONTRACT.methods))
+    for (const params of [
+      {},
+      { compId: 12 },
+      { layerIds: [] },
+      { layerIds: [431, 431] },
+      { limit: 0 },
+      { limit: 500 },
+      { offset: -1 },
+      { code: "app.newProject()" }
+    ]) {
+      const request = { schemaVersion: 1, requestId: "test", method, params };
+      assert.equal(
+        executeRaw(JSON.stringify(request)).error?.code !== "VALIDATION_FAILED",
+        validateHostRequest(request),
+        method + " " + JSON.stringify(params)
+      );
+    }
+});
+test("payload and nesting limits are enforced without any mutation", () => {
+  const { executeRaw } = fixture();
+  assert.equal(
+    executeRaw(" ".repeat(HOST_CONTRACT.limits.jsonBytes + 1)).error?.code,
+    "LIMIT_EXCEEDED"
+  );
+  assert.equal(executeRaw("[".repeat(40) + "0" + "]".repeat(40)).error?.code, "LIMIT_EXCEEDED");
+});

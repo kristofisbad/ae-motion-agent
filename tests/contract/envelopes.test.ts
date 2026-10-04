@@ -1,0 +1,105 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  LIMITS,
+  PROTOCOL,
+  agentError,
+  errorResult,
+  frame,
+  parseEnvelope,
+  validateEnvelope,
+  validateHostRequest,
+  validateHostResult,
+  type HostRequest,
+  type HostResult
+} from "@ae-motion-agent/contracts";
+
+const request: HostRequest = { schemaVersion: 1, requestId: "req-1", method: "status", params: {} };
+const token = "a".repeat(64); // Deliberately fake pairing for isolated test sockets.
+test("round-trip every transport envelope", () => {
+  const result: HostResult = {
+    ...errorResult("req-1", agentError("HOST_EXCEPTION", "Test")),
+    status: "ok"
+  };
+  delete result.error;
+  for (const item of [
+    frame("register", "reg-1", { role: "client", instanceId: "client-1", token }),
+    frame("registered", "ack-1", { bridgeId: "bridge-1" }, "reg-1"),
+    frame("request", "req-1", { request, hostSessionId: "panel-1" }),
+    frame("response", "result-1", { hostSessionId: "panel-1", result }, "req-1"),
+    frame("error", "error-1", agentError("AE_NOT_CONNECTED", "Offline"), "req-1"),
+    frame("ping", "ping-1", {}),
+    frame("pong", "pong-1", {}, "ping-1")
+  ])
+    assert.deepEqual(parseEnvelope(JSON.stringify(item)), item);
+});
+for (const [label, patch] of [
+  ["wrong version", { schemaVersion: 2 }],
+  ["wrong protocol", { protocol: "figma-to-ae" }],
+  ["unknown kind", { kind: "rawScript" }],
+  ["invalid ID", { id: "bad\nID" }],
+  ["extra envelope field", { code: "app.newProject()" }],
+  ["missing params", { payload: { request: { ...request, params: undefined } } }],
+  ["uncorrelated body", { payload: { request: { ...request, requestId: "other" } } }],
+  ["unexpected replyTo", { replyTo: "other" }]
+] as const)
+  test("reject " + label, () =>
+    assert.equal(
+      validateEnvelope({ ...frame("request", request.requestId, { request }), ...patch }),
+      false
+    )
+  );
+
+for (const params of [
+  { compId: -1 },
+  { compId: 1.5 },
+  { compId: "1" },
+  { compId: null },
+  { layerIds: [1, 1] },
+  { layerIds: [0] },
+  { layerIds: "selection" },
+  { script: "app.newProject()" }
+]) {
+  test("invalid inspect params " + JSON.stringify(params), () =>
+    assert.equal(validateHostRequest({ ...request, method: "inspectLayers", params }), false)
+  );
+}
+test("implemented methods have strict bounded parameter contracts", () => {
+  assert.ok(validateHostRequest({ ...request, method: "inspectComp", params: { compId: 12 } }));
+  assert.ok(validateHostRequest({ ...request, method: "inspectLayers", params: { layerIds: [] } }));
+  assert.ok(
+    validateHostRequest({ ...request, method: "listFonts", params: { offset: 0, limit: 500 } })
+  );
+  assert.equal(
+    validateHostRequest({ ...request, method: "listFonts", params: { limit: 501 } }),
+    false
+  );
+  assert.equal(validateHostRequest({ ...request, method: "applyBatch", params: {} }), false);
+  assert.equal(validateHostRequest({ ...request, method: "constructor" }), false);
+});
+test("payload size is UTF-8 bytes, not code units", () => {
+  const text = JSON.stringify({
+    ...frame("error", "err", agentError("HOST_EXCEPTION", "Test")),
+    payload: { detail: "日".repeat(LIMITS.jsonBytes / 2) }
+  });
+  assert.throws(() => parseEnvelope(text), /payload limit/);
+});
+test("results require valid JSON, finite values and matched status/error", () => {
+  const error = errorResult("req-1", agentError("HOST_EXCEPTION", "Test"));
+  assert.ok(validateHostResult(error));
+  assert.equal(validateHostResult({ ...error, error: undefined }), false);
+  assert.equal(validateHostResult({ ...error, durationMs: Infinity }), false);
+  assert.equal(validateHostResult({ ...error, createdLayerIds: [1, 1] }), false);
+  assert.equal(validateHostResult({ ...error, data: JSON.parse('{"__proto__":{}}') }), false);
+  assert.equal(validateHostResult({ ...error, status: "ok" }), false);
+});
+test("foreign protocol and registration secret shapes fail", () => {
+  assert.equal(PROTOCOL, "ae-motion-agent/1");
+  assert.equal(
+    validateEnvelope(
+      frame("register", "reg", { role: "client", instanceId: "client", token: "short" })
+    ),
+    false
+  );
+  assert.equal(validateEnvelope(frame("registered", "reg", { bridgeId: "bridge" })), false);
+});
