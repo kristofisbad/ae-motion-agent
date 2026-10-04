@@ -7,9 +7,10 @@ Code, Codex, Gemini CLI, Cursor, ...) control After Effects through validated,
 undoable plans. The AI plans; this project's typed code validates and executes.
 No AI image/video generation.
 
-**Status: Stage 0 verification in progress. No product implementation exists
-yet.** Temporary probes and source snapshots live under ignored `.local/`;
-no Stage 1 scaffolding is allowed until Checkpoint 0 passes. `PLAN.md` is the
+**Status: Stage 0 live probes passed; manual one-step undo is pending. No
+product implementation exists yet.** Temporary probes and source snapshots live
+under ignored `.local/`; no Stage 1 scaffolding is allowed until Checkpoint 0
+passes. `PLAN.md` is the
 canonical source for scope, architecture, contracts, stages, checkpoints, and
 tests. Read it fully before any work.
 
@@ -31,14 +32,16 @@ tests. Read it fully before any work.
 - Windows 11 + **After Effects 2026** only until v1.0. Development in WSL.
 - TypeScript (strict), Node 22+, npm workspaces with a committed lockfile.
 - MCP server: `@modelcontextprotocol/sdk`, stdio transport.
-- Bridge: `ws` WebSocket on `127.0.0.1` with pairing token; port must differ
-  from figma-to-ae's `38421`.
+- Bridge: `ws` WebSocket on `127.0.0.1:38422` with pairing token (distinct
+  from figma-to-ae's `38421`). WSL NAT requires Windows Node for the server;
+  launch through interop without exposing the bridge beyond loopback.
 - AE host: hand-written **ES3** JSX (`apps/ae-panel/jsx/host.jsx`), copied, not
   transpiled. No `let`/`const`, arrows, template strings, native `JSON`, or
   modern array helpers. Use only verified property `matchName`s — a wrong
   `addProperty` matchName can hang AE.
-- CEP panel browser code and CEP bundled Node have their own runtime versions;
-  check them (Stage 0) before choosing syntax targets.
+- Verified AE 26.5 CEP runtime: Node 17.7.2, Chromium 99.0.4844.84, API 12.0.1.
+  Target the bundled bridge at `node16` and browser at `chrome99`; keep Node
+  22-only server APIs out of CEP. Host JSX still stays ES3.
 
 ## Source layout (target — create folders only when a stage needs them)
 
@@ -67,8 +70,12 @@ None exist yet. When Stage 1 adds them, document the real `npm` scripts here
   content. `ae_raw_script` exists only in developer mode, disabled by default.
 - One applied plan = one undo group, opened before the first mutation and
   closed in `finally`. Partial failures report the failing operation index.
+  `ae_undo_last` is a manual Ctrl+Z hint, not an automatic Undo command: never
+  execute a generic Undo or claim that the hint reverted the plan.
 - Validate before mutating. Stale layer IDs fail (`LAYER_NOT_FOUND`,
-  `STALE_STATE`); never guess the "closest" layer.
+  `STALE_STATE`); never guess the "closest" layer. Native IDs are project-scoped;
+  precompose replaces moved-layer IDs, so return the new IDs and require
+  reinspection for subsequent plans.
 - Properties are addressed by matchName paths, never localized names. Time in
   plans is integer frames converted with the comp's real frame rate.
 - Created layers carry the `AEMotionAgent:v1` comment marker; preserve any

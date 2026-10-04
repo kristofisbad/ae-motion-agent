@@ -1,6 +1,7 @@
 # AE Motion Agent — Plan
 
-Status: **Stage 0 verification in progress. No product implementation yet.**
+Status: **Stage 0 live probes passed; manual one-step undo check pending.**
+No product implementation yet; Stage 1 is still gated.
 Target: Windows 11 + **Adobe After Effects 2026**, developed from WSL.
 Quality target: editable, good-looking, approximately correct motion graphics,
 not pixel-perfect reconstruction.
@@ -198,12 +199,12 @@ Fill in during Stage 0–1. Each entry: decision, alternatives, evidence.
 
 | # | Topic | Decision | Evidence |
 | --- | --- | --- | --- |
-| D1 | WSL ↔ Windows transport | Windows Node 22+ launched through WSL interop; keep the bridge on Windows loopback. Full CEP path still pending. | 2026-10-04: WSL networking is NAT. A Windows Node 22.23.3 process launched from WSL exchanged stdio and completed authenticated WebSocket registration; the WSL-side connection to the same Windows loopback listener returned `ECONNREFUSED`. |
-| D2 | Bridge port | `38422`, loopback only | 2026-10-04: the verified bridge bound to Windows `127.0.0.1:38422` and shut down cleanly; distinct from figma-to-ae's `38421`. |
-| D3 | Layer identity | _pending_: native `Layer.id` / `project.layerByID()` remain candidates; do not assume precompose preserves IDs. | Native API exists in AE 26.5x89. The first probe failed on an old-ID lookup after precompose. A follow-up persistence probe timed out without a completion report; no save/reopen or precompose stability claim yet. |
-| D4 | Frame render method | _pending interactive AE_ (`saveFrameToPng` candidate) | Source review confirms the existing path accounts for asynchronous PNG completion. No Stage 0 frame render or timing measurement has passed yet. |
-| D5 | "Undo last" tool feasibility | _pending interactive AE_; manual Ctrl+Z is the baseline, with no generic command-ID fallback | The shared skill reports scripted Undo unavailable in AE 26.5. Named-command lookup and actual one-step undo still need this project's evidence. |
-| D6 | Code reused from figma-to-ae | Candidates reviewed; production copying remains gated on Checkpoint 0. | Snapshot `747a56d6236d2aa8498859fc7c8324dc44772c29`: automatic checks and 12 real-AE host harnesses passed. Windows-side authenticated bridge passed separately. Actual CEP startup, frame render and complete identity/undo evidence remain pending. |
+| D1 | WSL ↔ Windows transport | Windows Node 22+ launched through WSL interop; keep the bridge on Windows loopback. | 2026-10-04: WSL NAT direct loopback returned `ECONNREFUSED`. Windows Node 22.23.3 stdio plus authenticated Node → CEP → AE requests, native mutations and readback passed in the owner-confirmed interactive session. |
+| D2 | Bridge port | `38422`, loopback only | Verified on Windows `127.0.0.1:38422`; distinct from figma-to-ae's `38421`. Correct pairing accepted; incorrect pairing rejected in the live CEP bridge. |
+| D3 | Layer identity | Native `Layer.id` and `project.layerByID()`, scoped to the current project. Precompose replaces moved-layer IDs; return new IDs and invalidate stale references. | AE 26.5x89: reorder preserves IDs, duplicate creates a distinct ID, precompose creates a new moved-layer ID and old-ID lookup returns null. Resulting layer/comp IDs and nested membership survived save/reopen of an owned scratch AEP. |
+| D4 | Frame render method | `saveFrameToPng`; await and verify complete PNGs outside JSX before returning images or cleaning up. | Three 1920×1080 frames (0/15/30) passed CRC, decoding and content checks. The API returned before files existed. End-to-end polling/decoding/pixel checks took 464/486/476 ms; the host call did not wait for rendering. |
+| D5 | "Undo last" tool feasibility | Manual Ctrl+Z only for now. `ae_undo_last` returns instructions, never executes a generic Undo or claims it undid a plan. | Live CEP lookup resolved generic `Undo` to 2371 but the task-specific Undo name to 0. A safe task-bound undo mechanism was not established; no command was executed. Balanced grouping passed instrumented tests; actual single-Ctrl+Z verification remains the final Stage 0 gate. |
+| D6 | Code reused from figma-to-ae | Adapt the verified CEP/bridge/envelope/runner patterns and PNG decoder; copy production code only after Checkpoint 0. Rewrite Figma-specific routing, operations, ownership and validation. | Source `747a56d6236d2aa8498859fc7c8324dc44772c29`: 442 Node tests, 7 core/18 bridge smoke checks, 12/12 AE host harnesses, live CEP startup/authentication, native-operation readback and three complete PNGs passed. Use the no-eval host entry pattern, not an unchecked verbatim JSON parser. |
 
 ---
 
@@ -215,13 +216,13 @@ or checked against them. Every contract carries `schemaVersion`.
 
 ### 4.1 Identity and addressing
 
-- **Layers:** addressed by native layer ID (candidate: `Layer.id` and
-  `app.project.layerByID()`, available in recent AE versions — verify on
-  AE 2026 in Stage 0). Index and name are display hints only. A stale or
-  missing ID fails with `LAYER_NOT_FOUND`, never "closest match". Do not assume
-  precompose preserves layer IDs: Stage 0 must establish the transition;
-  structural operations must return the resulting IDs and require a fresh
-  inspection rather than recover targets by name.
+- **Layers:** addressed by native `Layer.id` and `app.project.layerByID()`,
+  verified on AE 26.5. IDs are scoped to the current project; index and name
+  are display hints only. Reorder preserves IDs, duplicates receive new IDs,
+  and save/reopen preserves the resulting IDs. **Precompose replaces moved
+  layers' IDs.** Return the new IDs and invalidate stale references/revisions;
+  subsequent plans inspect again rather than recover targets by name. A stale
+  or missing ID fails with `LAYER_NOT_FOUND`, never "closest match".
 - **Comps / items:** addressed by `item.id`.
 - **Properties:** addressed by **matchName paths**, never localized display
   names. Example: `["ADBE Transform Group", "ADBE Position"]`. The compiler
@@ -358,7 +359,7 @@ use each tool. Keep the set small; prefer one powerful validated tool
 | `ae_inspect_comp` | 3 | no | Comp settings + layer tree (ids, names, types, parents, in/out, key counts), `revision` |
 | `ae_inspect_layers` | 3 | no | Detailed properties/keyframes/text style for given layer IDs or selection |
 | `ae_apply_plan` | 3 | yes | Validate + compile + execute an EditPlan in one undo group; `dryRun` option returns the compiled steps only |
-| `ae_undo_last` | 3 | yes | Undo the last applied plan if feasible (D5); otherwise tell the user to press Ctrl+Z |
+| `ae_undo_last` | 3 | no | Return manual Ctrl+Z instructions (D5); never dispatch generic Undo or claim the plan was undone |
 | `ae_list_fonts` | 3 | no | Installed fonts (PostScript names) for text planning |
 | `ae_render_frame` | 5 | no* | Render one or more frames to PNG and return them as images (*writes temp files only) |
 | `ae_explain_comp` | 4 | no | Structured summary: hierarchy, animated properties, expressions, effects, unsupported items |
@@ -407,8 +408,11 @@ guidance without client-specific skills.
 
 - **Language:** TypeScript (strict) for Node code; ES3 hand-written JSX for the
   AE host (copied, not transpiled — same approach as figma-to-ae).
-- **Runtime:** Node 22+ for development and the MCP server; CEP's bundled Node
-  for the panel bridge (check the CEP Node version in AE 2026).
+- **Runtime:** Node 22+ for development and the MCP server; on this WSL NAT
+  setup the server runs with Windows Node through interop. AE 26.5 CEP uses
+  Node **17.7.2**, Chromium **99.0.4844.84**, and CEP API **12.0.1**. Target
+  the CEP bridge at `node16` and panel browser at `chrome99`; never use Node
+  22-only APIs in the bundled bridge. JSX remains hand-written ES3.
 - **Packages:** npm workspaces with a committed lockfile.
 - **Dependencies (planned, minimal):** `@modelcontextprotocol/sdk` (MCP
   server), `ws` (bridge), `esbuild` (bundling), `typescript`. PNG decode for
@@ -485,70 +489,76 @@ Tasks:
       `apps/ae-panel/jsx/hostscript.jsx`, `apps/ae-panel/src/bridge`,
       `apps/bridge-service/src`, and `packages/protocol`; record reuse
       candidates and verification boundaries below.
-- [ ] Spike: an external Node script sends one request to the CEP bridge and
-      gets a structured answer from AE (proves the path end to end).
-- [x] Spike D1: reach the Windows loopback bridge from the WSL client
-      environment; test direct WSL loopback and Windows Node interop; pick one.
-      This proves networking/stdio, not the still-pending CEP-to-AE path.
-- [ ] Spike D3: in AE 2026, confirm `Layer.id` / `project.layerByID()` exist;
-      establish behaviour across reorder, duplicate, save/reopen and
-      precompose, including any ID replacement or invalidation.
-- [ ] Spike D4: render frame N of a comp to PNG (`saveFrameToPng` or render
-      queue); measure time for 1920×1080; confirm it does not block AE badly.
-- [ ] Spike D5: can "undo last" be triggered by script reliably with a
-      verified, named Undo command? Never try a generic command-ID fallback;
-      if unavailable, the tool just instructs the user.
-- [ ] Spike: one `evalScript` call with `beginUndoGroup`/`endUndoGroup`
-      creating text + 2 keyframes → one Ctrl+Z removes all.
-- [ ] Check the CEP Node version and CSXS version supported by AE 2026.
-- [ ] Record D1–D6 in §3.5.
+- [x] Spike: an external Node script sends requests through the live CEP
+      bridge and gets structured AE answers (inspection, mutation, readback).
+- [x] Spike D1: test direct WSL loopback and Windows Node interop; pick the
+      Windows-side server and verify its full CEP-to-AE path.
+- [x] Spike D3: verify native IDs across reorder, duplicate, precompose and
+      save/reopen, including moved-layer ID replacement and null old-ID lookup.
+- [x] Spike D4: capture three complete 1920×1080 PNGs, verify frame content
+      and measure asynchronous completion outside the host.
+- [x] Spike D5: choose manual Ctrl+Z; no safe task-bound scripted Undo was
+      established. Do not execute a generic command-ID fallback.
+- [ ] **Final manual gate:** one `evalScript` call created a comp, HELLO text
+      and 2 position keys in one balanced undo group. Owner presses Ctrl+Z
+      once in a native AE panel; then verify the comp and all items are gone.
+- [x] Check actual CEP Node/Chromium/API versions in the live panel.
+- [x] Record D1–D6 in §3.5.
 
 Tests: 🎬 all spikes above run in real AE 2026.
 
-#### Evidence and current blocker — 2026-10-04
+#### Evidence and remaining gate — 2026-10-04
 
-- **Source isolation:** figma-to-ae has unrelated uncommitted work on its
-  section branch. Tests used an ignored archive of commit
-  `747a56d6236d2aa8498859fc7c8324dc44772c29`; the sibling's source, working
-  tree, branch, installed panel and pairing were left untouched.
-- **Automatic:** clean `npm ci` passed (audit: zero vulnerabilities).
-  `npm run check` passed: typecheck, lint/ES3, format, build, 442 Node tests,
-  plus 7 core and 18 bridge smoke tests. No skipped/failing tests.
-- **Real AE:** the guarded `test:smoke:ae:auto` passed **12/12 host harnesses**
-  in AE **26.5x89**, starting from an empty unsaved project. This verifies
-  those host cases, not live CEP transport or visual fidelity.
-- **Networking:** a hash-checked official portable Windows Node **22.23.3**
-  ran from WSL through stdio. The reused bridge accepted correct pairing and
-  rejected incorrect pairing on `127.0.0.1:38422`. WSL's direct loopback
-  connection failed under NAT. No global Node install, PATH, networking,
-  firewall, permissions or pairing configuration was changed.
-- **CEP:** the installed engine reports **12.0.1**; PlugPlug reports
-  **12.0.1.2**. A distinct temporary user-level extension
-  `local.ae-motion-agent.stage0` was discovered by AE's menu, but automatic
-  launches did not leave a persistent AE/CEP process or produce the panel's
-  runtime/bridge report. Actual bundled Node/Chromium versions are unverified.
-- **Native IDs:** `project.layerByID()` exists. An initial probe returned an
-  error at its old-ID lookup after precompose. A separate null-safe follow-up
-  timed out without a completion report. Saving/reopening and the exact ID
-  transition are inconclusive; do not infer success or retry a mutation.
-- **Reuse candidates:** adapt the manifest/passive-panel and installer
-  boundaries, embedded bridge startup/authenticated listener reuse, bounded
-  envelope/correlation routing, and guarded host-runner pattern. Reuse only
-  the bounded no-eval JSON entry pattern from the host; review/tighten JSON
-  grammar and escaping, and write new operation validators, ownership and
-  identity handling. Do not copy the Figma conversion/mapping operations.
-  Rendering and visual comparison remain gated to their relevant evidence
-  and stages; no production code has been copied.
-- **Safety:** no mutations targeted an owner project. Temporary probe code,
-  runtime files and source snapshots are ignored. The Stage 0 lease and
-  scratch evidence are retained after the timeout; do not remove a foreign
-  lease, reset/close a project, kill AE, or continue desktop tests while
-  completion is uncertain.
-- **Still required:** an owner-confirmed interactive empty unsaved AE session;
-  live Node → CEP → AE request/result; complete identity probe; frame render
-  with verified PNG completion/timing; CEP runtime versions; named Undo
-  feasibility and manual single-Ctrl+Z verification. Checkpoint 0 has **not**
-  passed; Stage 1 remains locked and no stage tag is due.
+- **Source isolation:** verification used an ignored archive of figma-to-ae
+  commit `747a56d6236d2aa8498859fc7c8324dc44772c29`; its unrelated dirty
+  working tree, branch, installed panel and pairing remain untouched.
+- **Automatic baseline:** clean `npm ci` (zero audit vulnerabilities),
+  typecheck, lint/ES3, format, build, **442 Node tests**, **7 core** and
+  **18 bridge smoke tests** passed. **12/12** guarded host harnesses passed
+  in real **AE 26.5x89**; these are not whole-frame fidelity certification.
+- **Interactive session:** owner confirmed an empty unsaved project. The
+  retained test lease matched this probe; read-only readiness confirmed zero
+  items, no active comp and an empty render queue before mutation. The live
+  authenticated bridge performed Node → CEP → JSX requests and readbacks.
+  Incorrect pairing was rejected. WSL uses NAT; the server side must run on
+  Windows, not bind the bridge beyond loopback.
+- **Runtime:** CEP Node **17.7.2**, Chromium **99.0.4844.84**, API **12.0.1**
+  and PlugPlug **12.0.1.2** were read from the actual panel/host. The distinct
+  temporary user-level extension works alongside the existing tools.
+- **Identity:** native IDs stayed stable on reorder; duplication generated a
+  distinct ID. Precompose replaced the moved shape's ID and nullified its old
+  lookup; the new ID resolved in the nested comp. Resulting layer/comp IDs and
+  membership survived save/reopen of an owned scratch AEP. The split live
+  steps completed (setup 40 ms, save 118 ms, reopen 318 ms, cleanup 8 ms);
+  the earlier cold-run timeout does not establish an API failure. Identity
+  resources were removed before the separate undo fixture was created.
+- **Frames:** `saveFrameToPng` returned before each output file existed.
+  Outside-host polling, full CRC-valid decoding and foreground checks passed
+  at frames **0/15/30**, **1920×1080**. Verified latency including those
+  checks: **464/486/476 ms** (test observations, not a performance guarantee).
+  Foreground bounds moved exactly 200 px upward by frame 15; frames 15/30
+  decoded identically. The rendered HELLO frame was also inspected visually.
+- **Undo fixture:** one live host call created an owned comp, HELLO text and
+  position keys at frames 0/15. Readback verified 2 keys at 0/0.5 s and the
+  expected positions at 30 fps. No further AE mutation has been dispatched.
+  Generic `Undo` lookup was nonzero, but no task-specific command resolved;
+  automatic Undo was not attempted and is not offered by the product plan.
+- **Additional automatic checks:** **4/4** temporary checks passed: group
+  opens before mutation and closes once; forced failure still closes it and
+  does not report success; read-only/unwhitelisted requests do not mutate;
+  real PNGs prove the requested animation rather than a stale cached frame.
+  Instrumented grouping is not proof of the actual Ctrl+Z behaviour.
+- **Safety/cleanup:** only generated scratch resources were saved/reopened;
+  no owner artwork, existing tool installation, pairing or network settings
+  were changed. Probe code, source snapshots, tokens, AEPs and renders remain
+  ignored. Preserve the
+  current fixture, temporary panel and owned lease until the manual undo
+  check completes. Retire them without closing/resetting the owner's AE
+  session; never delete a foreign lease or kill AE.
+- **Final gate:** owner presses Ctrl+Z **once** with a native AE panel focused,
+  then a read-only probe confirms fixture absent and project items/queue both
+  zero. Until that passes, Checkpoint 0 and its tag remain pending and Stage 1
+  stays locked.
 
 ✅ **Checkpoint 0:** a script outside AE sends a command, AE executes it inside
 one undo group, returns a structured result; D1–D6 are decided with evidence.
@@ -878,10 +888,11 @@ stage plan), park, or drop.
 
 ## 12. Next action
 
-Continue **Stage 0**, not Stage 1. Ask the owner to manually open AE 2026
-with an empty unsaved project (no active comp or render-queue items), open
-**Window → Extensions → AE Motion Agent Stage 0**, and confirm readiness.
-Before further mutation, inspect readiness, verify exclusive ownership of the
-retained test lease, and diagnose the timed-out probe. Then complete the live
-CEP, identity, render and manual undo checks and record D3–D6 with evidence.
-Remove temporary spike code/extension only after completion is established.
+Complete the **Stage 0 manual undo gate**, not Stage 1 yet. Ask the owner to
+click a native AE timeline/Project panel (not the CEP panel), press Ctrl+Z
+**once**, and confirm the `AE Motion Agent Stage 0 - undo test` comp vanished.
+Use a read-only probe to verify the fixture is absent and the project/queue
+are empty. If confirmed, retire the owned temporary bridge/panel and release
+only this test's lease, remove disposable spike code, replace Stage 0's
+checklist with its resulting contract, and tag the passed checkpoint. Only
+then advance to Stage 1; do not reset, save over or close the user's project.
