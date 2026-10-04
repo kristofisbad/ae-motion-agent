@@ -1,0 +1,128 @@
+// Desktop coordination adapted from verified figma-to-ae 747a56d.
+// Keep the legacy shared lease filename for cross-repository exclusion.
+// Never expire/adopt a lease or kill AE.
+import { randomUUID } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { mkdir, open, rm, lstat, writeFile } from "node:fs/promises";
+import { isAbsolute, resolve } from "node:path";
+
+export function windowsTemp(useOverride = true) {
+  function command(name, args) {
+    const result = spawnSync(name, args, { encoding: "utf8", timeout: 30000, maxBuffer: 65536 });
+    if (result.error || result.status !== 0 || typeof result.stdout !== "string")
+      throw new Error("Cannot determine the Windows temp folder for After Effects");
+    return result.stdout.trim();
+  }
+  const canonical = command("cmd.exe", ["/c", "echo %TEMP%"]);
+  if (!/^[A-Za-z]:[\\/]/.test(canonical) || /[\x00-\x1f]/.test(canonical))
+    throw new Error("Cannot determine the Windows temp folder for After Effects");
+  const leaseRoot =
+    process.platform === "win32" ? canonical : command("wslpath", ["-u", canonical]);
+  const legacyRoot = process.env.AE_WIN_TEMP;
+  if (legacyRoot !== undefined && (!isAbsolute(legacyRoot) || /[\x00-\x1f]/.test(legacyRoot)))
+    throw new Error("AE_WIN_TEMP must be an absolute Windows-writable path");
+  const override = useOverride ? legacyRoot : undefined;
+  const raw = override ? command("wslpath", ["-w", override]) : canonical;
+  const wsl = override ?? leaseRoot;
+  if (
+    !/^[A-Za-z]:[\\/]/.test(raw) ||
+    !isAbsolute(wsl) ||
+    !isAbsolute(leaseRoot) ||
+    /[\x00-\x1f]/.test(raw + wsl + leaseRoot)
+  )
+    throw new Error("Invalid Windows temp mapping");
+  // Staging overrides must never create a second coordination root for the same AE.
+  return {
+    wsl: resolve(wsl),
+    windows: raw.replace(/\\/g, "/"),
+    leaseRoot: resolve(leaseRoot),
+    legacyRoot: resolve(legacyRoot ?? leaseRoot)
+  };
+}
+
+export async function acquireAeLease(temp, owner, legacyRoot = temp) {
+  // Refuse a retained pre-coordinator lease in an older staging override too.
+  if (resolve(legacyRoot) !== resolve(temp)) {
+    try {
+      await lstat(resolve(legacyRoot, "figma-to-ae-auto-session.lock"));
+      return undefined;
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+  }
+  const lease = resolve(temp, "figma-to-ae-auto-session.lock"); // Preserve existing retained leases.
+  try {
+    await mkdir(lease);
+  } catch (error) {
+    if (error.code === "EEXIST") return undefined;
+    throw error;
+  }
+  // A failed owner write is uncertain; keep the directory rather than adopting it.
+  await writeFile(resolve(lease, "owner.json"), JSON.stringify(owner) + "\n");
+  return async () => {
+    const file = await open(resolve(lease, "owner.json"), "r");
+    let recorded;
+    try {
+      const info = await file.stat(),
+        size = info.size;
+      if (!info.isFile() || !Number.isSafeInteger(size) || size < 1 || size > 16384)
+        throw new Error("AE session lease ownership changed; it was preserved");
+      const bytes = Buffer.alloc(size + 1);
+      const { bytesRead } = await file.read(bytes, 0, bytes.length, 0);
+      if (bytesRead !== size)
+        throw new Error("AE session lease ownership changed; it was preserved");
+      recorded = JSON.parse(bytes.subarray(0, size).toString("utf8"));
+    } finally {
+      await file.close();
+    }
+    if (
+      recorded === null ||
+      typeof recorded !== "object" ||
+      Array.isArray(recorded) ||
+      recorded.requestId !== owner.requestId ||
+      recorded.workspace !== owner.workspace
+    )
+      throw new Error("AE session lease ownership changed; it was preserved");
+    await rm(lease, { recursive: true });
+  };
+}
+
+// Legacy probes are wrapped before their preparation/launch. Only a caller that
+// has verified completion, cleanup and any asynchronous outputs may mark safe.
+export async function withAeSession(label, run, temp = windowsTemp(false)) {
+  await mkdir(temp.wsl, { recursive: true });
+  const owner = { requestId: randomUUID(), workspace: resolve(temp.wsl), label };
+  const release = await acquireAeLease(
+    temp.leaseRoot ?? temp.wsl,
+    owner,
+    temp.legacyRoot ?? temp.wsl
+  );
+  if (release === undefined)
+    throw new Error(
+      "AE_SESSION_BUSY: Another or uncertain run holds the AE session lease; do not remove it while a harness may still run"
+    );
+  let launched = false,
+    complete = false;
+  const session = {
+    temp,
+    markLaunched() {
+      launched = true;
+    },
+    confirmComplete() {
+      if (!launched) throw new Error("Cannot confirm an unlaunched AE request");
+      complete = true;
+    },
+    get canClean() {
+      return !launched || complete;
+    }
+  };
+  try {
+    return await run(session);
+  } finally {
+    if (session.canClean) await release();
+    else
+      process.stderr.write(
+        "AE completion is uncertain; session lease and staging were retained. Stop further desktop tests.\n"
+      );
+  }
+}

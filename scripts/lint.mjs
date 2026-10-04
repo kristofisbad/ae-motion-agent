@@ -1,0 +1,105 @@
+import ts from "typescript";
+import { readFile, readdir } from "node:fs/promises";
+import { resolve, relative } from "node:path";
+
+const root = resolve(import.meta.dirname, "..");
+const forbiddenGlobals = new Set([
+  "eval",
+  "Function",
+  "JSON",
+  "Promise",
+  "Map",
+  "Set",
+  "Reflect",
+  "Proxy"
+]);
+const forbiddenMethods = new Set([
+  "forEach",
+  "map",
+  "filter",
+  "reduce",
+  "reduceRight",
+  "some",
+  "every",
+  "find",
+  "includes",
+  "flat",
+  "startsWith",
+  "endsWith",
+  "padStart",
+  "repeat",
+  "keys",
+  "values",
+  "entries",
+  "assign",
+  "defineProperty"
+]);
+const errors = [];
+async function check(directory) {
+  for (const item of await readdir(directory, { withFileTypes: true })) {
+    const path = resolve(directory, item.name);
+    if (item.isDirectory()) {
+      await check(path);
+      continue;
+    }
+    if (!item.name.endsWith(".jsx")) continue;
+    const text = await readFile(path, "utf8");
+    const source = ts.createSourceFile(path, text, ts.ScriptTarget.ESNext, true, ts.ScriptKind.JS);
+    const label = relative(root, path);
+    function error(node, message) {
+      const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
+      errors.push(label + ":" + (line + 1) + ": " + message);
+    }
+    function visit(node) {
+      if (
+        ts.isVariableDeclarationList(node) &&
+        node.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)
+      )
+        error(node, "Host declarations must use var.");
+      if (
+        ts.isArrowFunction(node) ||
+        ts.isClassDeclaration(node) ||
+        ts.isTemplateExpression(node) ||
+        ts.isNoSubstitutionTemplateLiteral(node) ||
+        ts.isSpreadElement(node) ||
+        ts.isSpreadAssignment(node) ||
+        ts.isAwaitExpression(node) ||
+        ts.isForOfStatement(node) ||
+        ts.isBindingPattern(node) ||
+        ts.isShorthandPropertyAssignment(node) ||
+        ts.isMethodDeclaration(node)
+      )
+        error(node, "Modern syntax is forbidden in ES3.");
+      if (ts.isConditionalExpression(node)) {
+        const unwrap = (expression) =>
+          ts.isParenthesizedExpression(expression) ? unwrap(expression.expression) : expression;
+        if (
+          ts.isConditionalExpression(unwrap(node.whenTrue)) ||
+          ts.isConditionalExpression(unwrap(node.whenFalse))
+        )
+          error(node, "Use branches for nested ternaries; AE's parser differs from Node.");
+      }
+      if (ts.isIdentifier(node) && forbiddenGlobals.has(node.text))
+        error(node, "Forbidden host global " + node.text);
+      if (ts.isPropertyAccessExpression(node) && forbiddenMethods.has(node.name.text))
+        error(node, "Unavailable ES3 helper " + node.name.text);
+      if (ts.isStringLiteral(node) && /[^\x00-\x7f]/.test(node.getText(source)))
+        error(node, "Escape non-ASCII host literals as \\uXXXX.");
+      ts.forEachChild(node, visit);
+    }
+    visit(source);
+    const diagnostics =
+      ts.transpileModule(text, {
+        compilerOptions: { allowJs: true },
+        fileName: "host.js",
+        reportDiagnostics: true
+      }).diagnostics ?? [];
+    for (const diagnostic of diagnostics)
+      if (diagnostic.category === ts.DiagnosticCategory.Error)
+        errors.push(label + ": " + ts.flattenDiagnosticMessageText(diagnostic.messageText, " "));
+  }
+}
+await check(resolve(root, "apps/ae-panel/jsx"));
+await check(resolve(root, "tests/host"));
+if (errors.length) throw new Error(errors.join("\n"));
+process.stdout.write("ES3 syntax, globals, helpers and ASCII literals checked.\n");

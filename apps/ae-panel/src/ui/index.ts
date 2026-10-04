@@ -1,0 +1,183 @@
+import type { WebSocket } from "ws";
+import { callHost, type CepHost } from "@ae-motion-agent/core/host-call";
+import {
+  LIMITS,
+  agentError,
+  frame,
+  parseEnvelope,
+  type HostRequest
+} from "@ae-motion-agent/contracts";
+import type * as BridgeModule from "../bridge/embedded";
+
+declare global {
+  interface Window {
+    __adobe_cep__?: CepHost & { getSystemPath(name: string): string };
+    require?: (name: string) => unknown;
+    cep_node?: { require(name: string): unknown };
+  }
+}
+const statusNode = document.querySelector<HTMLElement>("#status");
+const taskNode = document.querySelector<HTMLElement>("#task");
+let bridge: typeof BridgeModule | undefined;
+let socket: WebSocket | undefined;
+let disposed = false;
+let busy = false;
+let attempt = 0;
+let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+
+function status(text: string, kind = "idle", detail = text): void {
+  if (statusNode !== null) {
+    statusNode.textContent = text;
+    statusNode.dataset.kind = kind;
+    statusNode.title = detail;
+  }
+}
+function requireNode(name: string): unknown {
+  const require = window.cep_node?.require ?? window.require;
+  if (require === undefined) throw new Error("CEP Node is unavailable.");
+  return require(name);
+}
+function extensionPath(): string {
+  const raw = window.__adobe_cep__?.getSystemPath("extension");
+  if (raw === undefined) throw new Error("CEP host API is unavailable.");
+  return decodeURI(raw.replace(/^file:\/\/\//, ""));
+}
+function send(target: WebSocket, message: Parameters<typeof JSON.stringify>[0]): void {
+  if (!disposed && target === socket && target.readyState === 1)
+    target.send(JSON.stringify(message));
+}
+function scheduleReconnect(): void {
+  if (disposed || reconnectTimer !== undefined) return;
+  const delay = Math.min(1000 * Math.pow(2, attempt++), 10_000);
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = undefined;
+    void connect();
+  }, delay);
+}
+async function dispatch(target: WebSocket, sessionId: string, request: HostRequest): Promise<void> {
+  if (busy) {
+    send(
+      target,
+      frame(
+        "error",
+        bridge!.instanceId(),
+        agentError("AE_BUSY", "The previous host call is still in flight."),
+        request.requestId
+      )
+    );
+    return;
+  }
+  const host = window.__adobe_cep__;
+  if (host === undefined) {
+    send(
+      target,
+      frame(
+        "error",
+        bridge!.instanceId(),
+        agentError("UNSUPPORTED", "CEP host API is unavailable."),
+        request.requestId
+      )
+    );
+    return;
+  }
+  busy = true;
+  if (taskNode !== null) taskNode.textContent = "Inspecting…";
+  const result = await callHost(host, request);
+  // The fence is released only by AE's actual callback, not a client timeout.
+  busy = false;
+  send(
+    target,
+    frame("response", bridge!.instanceId(), { hostSessionId: sessionId, result }, request.requestId)
+  );
+  if (taskNode !== null)
+    taskNode.textContent =
+      result.status === "ok"
+        ? "Last task: " + request.method + "."
+        : (result.error?.message ?? "Host call failed.");
+}
+async function connect(): Promise<void> {
+  if (disposed) return;
+  let opened: WebSocket | undefined;
+  try {
+    status("Connecting…");
+    bridge ??= requireNode(extensionPath() + "/bridge/embedded.cjs") as typeof BridgeModule;
+    const pairing = bridge.readPairing(extensionPath());
+    const host = window.__adobe_cep__;
+    if (host === undefined) throw new Error("CEP host API is unavailable.");
+    const probe = await callHost(host, {
+      schemaVersion: 1,
+      requestId: bridge.instanceId(),
+      method: "status",
+      params: {}
+    });
+    if (probe.status !== "ok") throw new Error(probe.error?.message ?? "AE host is not ready.");
+    await bridge.ensureBridge(pairing);
+    if (disposed) {
+      await bridge.shutdownOwnedBridge();
+      return;
+    }
+    const sessionId = bridge.instanceId();
+    const registrationId = bridge.instanceId();
+    opened = bridge.createSocket(pairing.port);
+    socket = opened;
+    const current = opened;
+    const handshake = setTimeout(() => {
+      status("● Error — pairing timed out", "error");
+      current.terminate();
+    }, LIMITS.handshakeTimeoutMs);
+    current.on("open", () =>
+      send(
+        current,
+        frame("register", registrationId, {
+          role: "panel",
+          instanceId: sessionId,
+          token: pairing.token
+        })
+      )
+    );
+    current.on("message", (raw, binary) => {
+      if (disposed || socket !== current) return;
+      try {
+        if (binary) throw new Error("Unexpected binary message.");
+        const message = parseEnvelope(raw.toString());
+        if (message.kind === "registered" && message.replyTo === registrationId) {
+          clearTimeout(handshake);
+          attempt = 0;
+          status("● Connected", "ok");
+        } else if (message.kind === "request") {
+          void dispatch(current, sessionId, message.payload.request);
+        } else if (message.kind === "error") {
+          status("● Error — " + message.payload.message, "error", message.payload.hint);
+        }
+      } catch {
+        status("● Error — incompatible bridge", "error");
+        current.terminate();
+      }
+    });
+    current.on("error", () => {
+      status("● Error — bridge unavailable", "error");
+    });
+    current.on("close", () => {
+      clearTimeout(handshake);
+      if (socket === current) {
+        socket = undefined;
+        status("● Disconnected");
+        scheduleReconnect();
+      }
+    });
+  } catch (error) {
+    opened?.terminate();
+    status(
+      "● Error — " + (error instanceof Error ? error.message : "Panel startup failed."),
+      "error"
+    );
+    scheduleReconnect();
+  }
+}
+window.addEventListener("beforeunload", () => {
+  disposed = true;
+  if (reconnectTimer !== undefined) clearTimeout(reconnectTimer);
+  socket?.terminate();
+  void bridge?.shutdownOwnedBridge();
+});
+void connect();

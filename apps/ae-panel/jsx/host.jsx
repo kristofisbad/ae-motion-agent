@@ -1,0 +1,557 @@
+// Handwritten ES3. Build substitutes only the data-only contract at the end.
+// No eval, executable request content, project writes, or undo commands.
+(function (contract) {
+  if (!contract || contract.schemaVersion !== 1) throw new Error("Build the host contract first.");
+  var readPaths = [
+    ["ADBE Transform Group", "ADBE Anchor Point"],
+    ["ADBE Transform Group", "ADBE Position"],
+    ["ADBE Transform Group", "ADBE Scale"],
+    ["ADBE Transform Group", "ADBE Rotate Z"],
+    ["ADBE Transform Group", "ADBE Opacity"]
+  ];
+  function own(object, key) {
+    return Object.prototype.hasOwnProperty.call(object, key);
+  }
+  function fail(code, message) {
+    throw { agentCode: code, description: message };
+  }
+  function byteLength(text) {
+    var length = 0,
+      i,
+      code;
+    for (i = 0; i < text.length; i += 1) {
+      code = text.charCodeAt(i);
+      if (code < 128) length += 1;
+      else if (code < 2048) length += 2;
+      else if (
+        code >= 55296 &&
+        code <= 56319 &&
+        i + 1 < text.length &&
+        text.charCodeAt(i + 1) >= 56320 &&
+        text.charCodeAt(i + 1) <= 57343
+      ) {
+        length += 4;
+        i += 1;
+      } else length += 3;
+    }
+    return length;
+  }
+  function parseJson(text) {
+    var at = 0;
+    function bad() {
+      fail("VALIDATION_FAILED", "Malformed JSON request.");
+    }
+    function whitespace() {
+      while (at < text.length && /[\x20\x09\x0a\x0d]/.test(text.charAt(at))) at += 1;
+    }
+    function string() {
+      var result = "",
+        character,
+        escape,
+        hex;
+      if (text.charAt(at) !== '"') bad();
+      at += 1;
+      while (at < text.length) {
+        character = text.charAt(at);
+        at += 1;
+        if (character === '"') return result;
+        if (character.charCodeAt(0) < 32) bad();
+        if (character !== "\\") {
+          result += character;
+          continue;
+        }
+        escape = text.charAt(at);
+        at += 1;
+        if (escape === '"' || escape === "\\" || escape === "/") result += escape;
+        else if (escape === "b") result += "\b";
+        else if (escape === "f") result += "\f";
+        else if (escape === "n") result += "\n";
+        else if (escape === "r") result += "\r";
+        else if (escape === "t") result += "\t";
+        else if (escape === "u") {
+          hex = text.substr(at, 4);
+          if (!/^[0-9a-fA-F]{4}$/.test(hex)) bad();
+          result += String.fromCharCode(parseInt(hex, 16));
+          at += 4;
+        } else bad();
+      }
+      bad();
+    }
+    function value(depth) {
+      var character, result, key, match, number;
+      if (depth > contract.limits.jsonDepth)
+        fail("LIMIT_EXCEEDED", "JSON nesting exceeds the limit.");
+      whitespace();
+      character = text.charAt(at);
+      if (character === '"') return string();
+      if (character === "{") {
+        result = {};
+        at += 1;
+        whitespace();
+        if (text.charAt(at) === "}") {
+          at += 1;
+          return result;
+        }
+        while (at < text.length) {
+          whitespace();
+          key = string();
+          whitespace();
+          if (
+            key === "__proto__" ||
+            key === "constructor" ||
+            key === "prototype" ||
+            own(result, key)
+          )
+            bad();
+          if (text.charAt(at) !== ":") bad();
+          at += 1;
+          result[key] = value(depth + 1);
+          whitespace();
+          character = text.charAt(at);
+          at += 1;
+          if (character === "}") return result;
+          if (character !== ",") bad();
+        }
+        bad();
+      }
+      if (character === "[") {
+        result = [];
+        at += 1;
+        whitespace();
+        if (text.charAt(at) === "]") {
+          at += 1;
+          return result;
+        }
+        while (at < text.length) {
+          result[result.length] = value(depth + 1);
+          whitespace();
+          character = text.charAt(at);
+          at += 1;
+          if (character === "]") return result;
+          if (character !== ",") bad();
+        }
+        bad();
+      }
+      if (text.substr(at, 4) === "true") {
+        at += 4;
+        return true;
+      }
+      if (text.substr(at, 5) === "false") {
+        at += 5;
+        return false;
+      }
+      if (text.substr(at, 4) === "null") {
+        at += 4;
+        return null;
+      }
+      match = /^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?/.exec(text.substring(at));
+      if (!match) bad();
+      at += match[0].length;
+      number = Number(match[0]);
+      if (!isFinite(number)) bad();
+      return number;
+    }
+    var result = value(0);
+    whitespace();
+    if (at !== text.length) bad();
+    return result;
+  }
+  function quote(text) {
+    var result = '"',
+      i,
+      code,
+      character,
+      hex;
+    for (i = 0; i < text.length; i += 1) {
+      character = text.charAt(i);
+      code = text.charCodeAt(i);
+      if (character === '"' || character === "\\") result += "\\" + character;
+      else if (code < 32 || code > 126) {
+        hex = code.toString(16);
+        while (hex.length < 4) hex = "0" + hex;
+        result += "\\u" + hex;
+      } else result += character;
+    }
+    return result + '"';
+  }
+  function stringify(value) {
+    var parts = [],
+      key,
+      i;
+    if (value === null || typeof value === "undefined") return "null";
+    if (typeof value === "string") return quote(value);
+    if (typeof value === "number") return isFinite(value) ? String(value) : "null";
+    if (typeof value === "boolean") return value ? "true" : "false";
+    if (value instanceof Array) {
+      for (i = 0; i < value.length; i += 1) parts[parts.length] = stringify(value[i]);
+      return "[" + parts.join(",") + "]";
+    }
+    for (key in value)
+      if (own(value, key)) parts[parts.length] = quote(key) + ":" + stringify(value[key]);
+    return "{" + parts.join(",") + "}";
+  }
+  function record(value) {
+    return value !== null && typeof value === "object" && !(value instanceof Array);
+  }
+  function integer(value, min, max) {
+    return (
+      typeof value === "number" &&
+      isFinite(value) &&
+      Math.floor(value) === value &&
+      value >= min &&
+      value <= (typeof max === "number" ? max : 9007199254740991)
+    );
+  }
+  function id(value) {
+    return typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(value);
+  }
+  function validate(request) {
+    var key, schema, value, spec, i, seen;
+    if (
+      !record(request) ||
+      request.schemaVersion !== 1 ||
+      !id(request.requestId) ||
+      typeof request.method !== "string" ||
+      !own(contract.methods, request.method) ||
+      !record(request.params)
+    )
+      fail("VALIDATION_FAILED", "Invalid or unwhitelisted host request.");
+    for (key in request)
+      if (
+        own(request, key) &&
+        key !== "schemaVersion" &&
+        key !== "requestId" &&
+        key !== "method" &&
+        key !== "params"
+      )
+        fail("VALIDATION_FAILED", "Unexpected request field.");
+    schema = contract.methods[request.method].params;
+    for (key in request.params)
+      if (own(request.params, key)) {
+        if (!own(schema, key)) fail("VALIDATION_FAILED", "Unexpected method parameter.");
+        spec = schema[key];
+        value = request.params[key];
+        if (spec.type === "id" && !integer(value, 1))
+          fail("VALIDATION_FAILED", "Expected a positive native ID.");
+        if (spec.type === "offset" && !integer(value, 0))
+          fail("VALIDATION_FAILED", "Expected a non-negative integer offset.");
+        if (spec.type === "limit" && !integer(value, 1, spec.max))
+          fail("VALIDATION_FAILED", "Invalid page limit.");
+        if (spec.type === "ids") {
+          if (!(value instanceof Array) || value.length > spec.max)
+            fail("VALIDATION_FAILED", "Invalid layer ID array.");
+          seen = {};
+          for (i = 0; i < value.length; i += 1) {
+            if (!integer(value[i], 1) || own(seen, "$" + value[i]))
+              fail("VALIDATION_FAILED", "Layer IDs must be positive and unique.");
+            seen["$" + value[i]] = true;
+          }
+        }
+      }
+  }
+  function project() {
+    if (!app.project) fail("NO_PROJECT", "Open a project in AE.");
+    return app.project;
+  }
+  function getComp(compId) {
+    var p = project(),
+      i,
+      item;
+    if (typeof compId === "number") {
+      for (i = 1; i <= p.numItems; i += 1) {
+        item = p.item(i);
+        if (item.id === compId && item instanceof CompItem) return item;
+      }
+      fail("COMP_NOT_FOUND", "The requested comp no longer exists.");
+    }
+    if (!(p.activeItem instanceof CompItem)) fail("NO_ACTIVE_COMP", "Open a composition in AE.");
+    return p.activeItem;
+  }
+  function kind(layer) {
+    if (layer instanceof TextLayer) return "text";
+    if (layer instanceof ShapeLayer) return "shape";
+    if (layer instanceof CameraLayer) return "camera";
+    if (layer instanceof LightLayer) return "light";
+    if (layer.nullLayer) return "null";
+    if (layer.source instanceof CompItem) return "precomp";
+    return "footage";
+  }
+  function layerSummary(layer) {
+    return {
+      id: layer.id,
+      index: layer.index,
+      name: layer.name,
+      type: kind(layer),
+      parentId: layer.parent ? layer.parent.id : null,
+      locked: !!layer.locked,
+      enabled: !!layer.enabled,
+      selected: !!layer.selected,
+      threeD: !!layer.threeDLayer,
+      inPoint: layer.inPoint,
+      outPoint: layer.outPoint,
+      startTime: layer.startTime,
+      owned: /(^|\r?\n)AEMotionAgent:v1 task=[A-Za-z0-9_-]+( tpl=[A-Za-z0-9_-]+)?(\r?\n|$)/.test(
+        layer.comment || ""
+      )
+    };
+  }
+  function compSummary(comp) {
+    return {
+      id: comp.id,
+      name: comp.name,
+      width: comp.width,
+      height: comp.height,
+      frameRate: comp.frameRate,
+      frameDuration: comp.frameDuration,
+      durationSeconds: comp.duration,
+      durationFrames: Math.round(comp.duration / comp.frameDuration),
+      timeSeconds: comp.time,
+      layerCount: comp.numLayers
+    };
+  }
+  function propertyValue(value, dimensions) {
+    var result, i;
+    if (value instanceof Array) {
+      result = [];
+      for (i = 0; i < Math.min(value.length, dimensions || value.length); i += 1)
+        result[result.length] = value[i];
+      return result;
+    }
+    if (value && typeof value.text === "string") return value.text;
+    if (typeof value === "number" || typeof value === "string" || typeof value === "boolean")
+      return value;
+    return null;
+  }
+  function propertySnapshot(layer, path, comp) {
+    var property = layer,
+      i,
+      keys = [],
+      value,
+      dimensions;
+    for (i = 0; i < path.length && property; i += 1) property = property.property(path[i]);
+    if (!property) return null;
+    if (property.numKeys > contract.limits.inspectKeys)
+      fail("LIMIT_EXCEEDED", "Property has too many keys for detailed inspection.");
+    // AE's ES3 parser rejects the unparenthesized nested ternary emitted by
+    // formatters here. Use explicit branches rather than relying on parentheses.
+    dimensions = 0;
+    if (
+      path[path.length - 1] === "ADBE Position" ||
+      path[path.length - 1] === "ADBE Anchor Point" ||
+      path[path.length - 1] === "ADBE Scale"
+    ) {
+      dimensions = 2;
+      if (layer.threeDLayer) dimensions = 3;
+    }
+    try {
+      value = propertyValue(property.value, dimensions);
+    } catch (readError) {
+      value = null;
+    }
+    for (i = 1; i <= property.numKeys; i += 1)
+      keys[keys.length] = {
+        timeSeconds: property.keyTime(i),
+        frame: property.keyTime(i) / comp.frameDuration,
+        value: propertyValue(property.keyValue(i), dimensions)
+      };
+    return {
+      path: path,
+      value: value,
+      keys: keys,
+      expressionEnabled: !!property.expressionEnabled,
+      dimensionsSeparated: !!(property.isSeparationLeader && property.dimensionsSeparated)
+    };
+  }
+  function layerDetail(layer, comp) {
+    var result = layerSummary(layer),
+      properties = [],
+      i,
+      snapshot,
+      source,
+      doc,
+      bounds;
+    for (i = 0; i < readPaths.length; i += 1) {
+      snapshot = propertySnapshot(layer, readPaths[i], comp);
+      if (snapshot) properties[properties.length] = snapshot;
+    }
+    if (layer instanceof TextLayer) {
+      source = layer.property("ADBE Text Properties").property("ADBE Text Document");
+      doc = source.value;
+      result.text = {
+        text: doc.text,
+        font: doc.font,
+        size: doc.fontSize,
+        fill: doc.applyFill ? propertyValue(doc.fillColor, 3) : null
+      };
+      properties[properties.length] = propertySnapshot(
+        layer,
+        ["ADBE Text Properties", "ADBE Text Document"],
+        comp
+      );
+    }
+    result.properties = properties;
+    if (layer instanceof TextLayer || layer instanceof ShapeLayer) {
+      try {
+        bounds = layer.sourceRectAtTime(comp.time, false);
+        result.sourceRect = {
+          left: bounds.left,
+          top: bounds.top,
+          width: bounds.width,
+          height: bounds.height
+        };
+      } catch (boundsError) {
+        result.sourceRect = null;
+      }
+    }
+    return result;
+  }
+  function status() {
+    var p = app.project,
+      methods = [],
+      key;
+    for (key in contract.methods) if (own(contract.methods, key)) methods[methods.length] = key;
+    return {
+      aeVersion: app.version,
+      projectOpen: !!p,
+      projectItems: p ? p.numItems : 0,
+      renderQueueItems: p ? p.renderQueue.numItems : 0,
+      unsavedChanges: p ? !!p.dirty : false,
+      activeComp: p && p.activeItem instanceof CompItem ? compSummary(p.activeItem) : null,
+      hostMethods: methods
+    };
+  }
+  function inspectComp(params) {
+    var comp = getComp(params.compId),
+      layers = [],
+      i;
+    if (comp.numLayers > contract.limits.inspectLayers)
+      fail("LIMIT_EXCEEDED", "Comp exceeds the current inspection limit.");
+    for (i = 1; i <= comp.numLayers; i += 1) layers[layers.length] = layerSummary(comp.layer(i));
+    return { comp: compSummary(comp), layers: layers };
+  }
+  function inspectLayers(params) {
+    var comp = getComp(params.compId),
+      layers = [],
+      ids = params.layerIds,
+      i,
+      layer,
+      selected;
+    if (typeof project().layerByID !== "function")
+      fail("UNSUPPORTED", "Native layer ID lookup is unavailable.");
+    if (typeof ids === "undefined") {
+      ids = [];
+      selected = comp.selectedLayers;
+      for (i = 0; i < selected.length; i += 1) ids[ids.length] = selected[i].id;
+    }
+    if (ids.length > contract.limits.inspectLayers)
+      fail("LIMIT_EXCEEDED", "Too many layers for detailed inspection.");
+    for (i = 0; i < ids.length; i += 1) {
+      layer = project().layerByID(ids[i]);
+      if (!layer || !layer.containingComp || layer.containingComp.id !== comp.id)
+        fail("LAYER_NOT_FOUND", "A requested layer is missing from the target comp.");
+      layers[layers.length] = layerDetail(layer, comp);
+    }
+    return { compId: comp.id, layers: layers };
+  }
+  function listFonts(params) {
+    var groups,
+      fonts = [],
+      seen = {},
+      g,
+      f,
+      font,
+      key,
+      offset = params.offset || 0,
+      limit = params.limit || 100;
+    if (!app.fonts || !app.fonts.allFonts)
+      fail("UNSUPPORTED", "Installed font enumeration is unavailable.");
+    groups = app.fonts.allFonts;
+    for (g = 0; g < groups.length; g += 1)
+      for (f = 0; f < groups[g].length; f += 1) {
+        font = groups[g][f];
+        if (font.isSubstitute || typeof font.postScriptName !== "string") continue;
+        key = "$" + font.postScriptName;
+        if (own(seen, key)) continue;
+        seen[key] = true;
+        fonts[fonts.length] = {
+          postScriptName: font.postScriptName,
+          familyName: font.familyName || "",
+          styleName: font.styleName || ""
+        };
+      }
+    fonts.sort(function (a, b) {
+      if (a.postScriptName < b.postScriptName) return -1;
+      if (a.postScriptName > b.postScriptName) return 1;
+      return 0;
+    });
+    return {
+      fonts: fonts.slice(offset, offset + limit),
+      total: fonts.length,
+      offset: offset,
+      nextOffset: offset + limit < fonts.length ? offset + limit : null
+    };
+  }
+  function execute(json) {
+    var start = new Date().getTime(),
+      request,
+      data,
+      result,
+      encoded,
+      detail;
+    result = {
+      schemaVersion: 1,
+      requestId: "unknown",
+      status: "ok",
+      data: null,
+      warnings: [],
+      createdLayerIds: [],
+      changedLayerIds: [],
+      durationMs: 0
+    };
+    try {
+      if (typeof json !== "string") fail("VALIDATION_FAILED", "Host request must be JSON text.");
+      if (byteLength(json) > contract.limits.jsonBytes)
+        fail("LIMIT_EXCEEDED", "Host request exceeds the payload limit.");
+      request = parseJson(json);
+      if (record(request) && id(request.requestId)) result.requestId = request.requestId;
+      validate(request);
+      if (request.method === "status") data = status();
+      else if (request.method === "inspectComp") data = inspectComp(request.params);
+      else if (request.method === "inspectLayers") data = inspectLayers(request.params);
+      else if (request.method === "listFonts") data = listFonts(request.params);
+      else fail("VALIDATION_FAILED", "Unwhitelisted host method.");
+      result.data = data;
+    } catch (error) {
+      detail =
+        error && typeof error.description === "string"
+          ? error.description
+          : "Unexpected AE host failure.";
+      result.status = "error";
+      result.error = {
+        code: error && error.agentCode ? error.agentCode : "HOST_EXCEPTION",
+        message: detail.substr(0, 4096),
+        retryable: false,
+        partialChanges: false,
+        hint: "Inspect AE and check the requested target before trying again."
+      };
+      if (error && typeof error.line === "number")
+        result.error.aeDetail = "Host line " + error.line;
+    }
+    result.durationMs = new Date().getTime() - start;
+    encoded = stringify(result);
+    if (byteLength(encoded) > contract.limits.jsonBytes) {
+      result.status = "error";
+      result.data = null;
+      result.error = {
+        code: "LIMIT_EXCEEDED",
+        message: "Host response exceeds the payload limit.",
+        retryable: false,
+        partialChanges: false,
+        hint: "Inspect fewer layers or request a smaller font page."
+      };
+      encoded = stringify(result);
+    }
+    return encoded;
+  }
+  $.global.AEMotionAgent = { execute: execute };
+})(/* @HOST_CONTRACT@ */ {});

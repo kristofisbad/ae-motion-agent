@@ -1,0 +1,259 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { test, type TestContext } from "node:test";
+import { WebSocket } from "ws";
+import {
+  AeBridgeClient,
+  MotionAgentError,
+  startBridge,
+  type BridgeHandle
+} from "@ae-motion-agent/core";
+import {
+  agentError,
+  errorResult,
+  frame,
+  parseEnvelope,
+  type Envelope,
+  type HostResult
+} from "@ae-motion-agent/contracts";
+
+const token = "b".repeat(64); // Test-only, never used for an installed panel.
+function ok(requestId: string): HostResult {
+  const value = errorResult(requestId, agentError("HOST_EXCEPTION", "test"));
+  delete value.error;
+  value.status = "ok";
+  value.data = { aeVersion: "fake-AE" };
+  return value;
+}
+async function setup(t: TestContext, options = {}): Promise<BridgeHandle> {
+  const bridge = await startBridge({ token, port: 0, ...options });
+  t.after(() => bridge.close());
+  return bridge;
+}
+function receive(socket: WebSocket, predicate: (message: Envelope) => boolean): Promise<Envelope> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      socket.removeListener("message", listener);
+      reject(new Error("Test reply timed out"));
+    }, 2000);
+    function listener(raw: WebSocket.RawData): void {
+      const message = parseEnvelope(raw.toString());
+      if (!predicate(message)) return;
+      clearTimeout(timer);
+      socket.removeListener("message", listener);
+      resolve(message);
+    }
+    socket.on("message", listener);
+  });
+}
+async function panel(
+  t: TestContext,
+  bridge: BridgeHandle,
+  instanceId = "panel-1"
+): Promise<WebSocket> {
+  const socket = new WebSocket("ws://127.0.0.1:" + bridge.port);
+  t.after(() => socket.terminate());
+  await once(socket, "open");
+  const response = receive(
+    socket,
+    (message) => "replyTo" in message && message.replyTo === "reg-panel"
+  );
+  socket.send(JSON.stringify(frame("register", "reg-panel", { role: "panel", instanceId, token })));
+  assert.equal((await response).kind, "registered");
+  return socket;
+}
+function responds(socket: WebSocket, sessionId = "panel-1"): void {
+  socket.on("message", (raw) => {
+    const message = parseEnvelope(raw.toString());
+    if (message.kind === "request")
+      socket.send(
+        JSON.stringify(
+          frame(
+            "response",
+            "reply-" + message.id,
+            { hostSessionId: sessionId, result: ok(message.id) },
+            message.id
+          )
+        )
+      );
+  });
+}
+function client(t: TestContext, bridge: BridgeHandle, options = {}): AeBridgeClient {
+  const value = new AeBridgeClient({ token, port: bridge.port, ...options });
+  t.after(() => value.close());
+  return value;
+}
+function code(expected: string): (error: unknown) => boolean {
+  return (error) => error instanceof MotionAgentError && error.detail.code === expected;
+}
+
+test("authenticated client -> single panel -> correlated host result", async (t) => {
+  const bridge = await setup(t);
+  responds(await panel(t, bridge));
+  const core = client(t, bridge);
+  const response = await core.call("status", {});
+  assert.equal(response.hostSessionId, "panel-1");
+  assert.equal(response.result.status, "ok");
+  assert.equal(bridge.peerCount(), 2);
+  assert.equal(core.bridgeId, bridge.bridgeId);
+});
+test("wrong pairing fails without echoing credentials", async (t) => {
+  const bridge = await setup(t);
+  const core = client(t, bridge, { token: "c".repeat(64) });
+  await assert.rejects(
+    core.connect(),
+    (error) => code("AUTH_FAILED")(error) && !(error as Error).message.includes(token)
+  );
+});
+test("request without a panel returns AE_NOT_CONNECTED", async (t) => {
+  const bridge = await setup(t);
+  const core = client(t, bridge);
+  await assert.rejects(core.call("status", {}), code("AE_NOT_CONNECTED"));
+});
+test("second panel is refused, never chosen as the newest or closest", async (t) => {
+  const bridge = await setup(t);
+  responds(await panel(t, bridge));
+  const second = new WebSocket("ws://127.0.0.1:" + bridge.port);
+  t.after(() => second.terminate());
+  await once(second, "open");
+  const reply = receive(second, (item) => item.kind === "error");
+  second.send(
+    JSON.stringify(frame("register", "reg-second", { role: "panel", instanceId: "panel-2", token }))
+  );
+  const result = await reply;
+  assert.equal(result.kind, "error");
+  if (result.kind === "error") assert.equal(result.payload.code, "AE_BUSY");
+  assert.equal((await client(t, bridge).call("status", {})).hostSessionId, "panel-1");
+});
+test("old host session is rejected before dispatch", async (t) => {
+  const bridge = await setup(t);
+  const host = await panel(t, bridge);
+  let dispatched = 0;
+  host.on("message", () => dispatched++);
+  await assert.rejects(client(t, bridge).call("status", {}, "old-panel"), code("STALE_STATE"));
+  assert.equal(dispatched, 0);
+});
+test("timeout preserves the busy fence; late completion releases it without replay", async (t) => {
+  const bridge = await setup(t, { requestTimeoutMs: 40 });
+  const host = await panel(t, bridge);
+  const core = client(t, bridge, { timeoutMs: 500 });
+  const received = receive(host, (message) => message.kind === "request");
+  const pending = core.call("status", {});
+  const sent = await received;
+  await assert.rejects(pending, code("TIMEOUT"));
+  await assert.rejects(core.call("status", {}), code("AE_BUSY"));
+  if (sent.kind !== "request") throw new Error("No request");
+  host.send(
+    JSON.stringify(
+      frame("response", "late", { hostSessionId: "panel-1", result: ok(sent.id) }, sent.id)
+    )
+  );
+  responds(host);
+  // Ping travels after the late reply on the same ordered socket, a deterministic barrier.
+  const pong = receive(host, (message) => message.kind === "pong" && message.replyTo === "barrier");
+  host.send(JSON.stringify(frame("ping", "barrier", {})));
+  await pong;
+  assert.equal((await core.call("status", {})).result.status, "ok");
+});
+test("duplicate request IDs cannot execute twice", async (t) => {
+  const bridge = await setup(t);
+  const host = await panel(t, bridge);
+  responds(host);
+  let calls = 0;
+  host.on("message", (raw) => {
+    if (parseEnvelope(raw.toString()).kind === "request") calls++;
+  });
+  const core = client(t, bridge);
+  const request = {
+    schemaVersion: 1 as const,
+    requestId: "same",
+    method: "status" as const,
+    params: {}
+  };
+  await core.request(request);
+  await assert.rejects(core.request(request), code("VALIDATION_FAILED"));
+  assert.equal(calls, 1);
+});
+test("wrong reply correlation cannot complete another request", async (t) => {
+  const bridge = await setup(t, { requestTimeoutMs: 60 });
+  const host = await panel(t, bridge);
+  host.on("message", (raw) => {
+    const request = parseEnvelope(raw.toString());
+    if (request.kind === "request")
+      host.send(
+        JSON.stringify(
+          frame("response", "wrong", { hostSessionId: "panel-1", result: ok("other") }, "other")
+        )
+      );
+  });
+  await assert.rejects(client(t, bridge).call("status", {}), code("TIMEOUT"));
+});
+test("host disconnect rejects in-flight request without replay", async (t) => {
+  const bridge = await setup(t);
+  const host = await panel(t, bridge);
+  host.on("message", (raw) => {
+    if (parseEnvelope(raw.toString()).kind === "request") host.terminate();
+  });
+  await assert.rejects(client(t, bridge).call("status", {}), code("AE_NOT_CONNECTED"));
+});
+test("reconnect is only for a new request and invalidates old host session", async (t) => {
+  const bridge = await setup(t);
+  const host = await panel(t, bridge);
+  responds(host);
+  const core = client(t, bridge);
+  await core.call("status", {});
+  await core.close();
+  assert.equal((await core.call("status", {})).result.status, "ok");
+  host.terminate();
+  await once(host, "close");
+  const newHost = await panel(t, bridge, "panel-new");
+  responds(newHost, "panel-new");
+  await assert.rejects(core.call("status", {}, "panel-1"), code("STALE_STATE"));
+  assert.equal((await core.call("status", {})).hostSessionId, "panel-new");
+});
+test("bridge shutdown rejects in-flight work and reconnects only on a new call", async (t) => {
+  const bridge = await setup(t);
+  const host = await panel(t, bridge);
+  const core = client(t, bridge);
+  const received = receive(host, (item) => item.kind === "request");
+  const pending = core.call("status", {});
+  await received;
+  const rejected = assert.rejects(pending, code("AE_NOT_CONNECTED"));
+  await bridge.close();
+  await rejected;
+  const replacement = await startBridge({ token, port: bridge.port });
+  t.after(() => replacement.close());
+  responds(await panel(t, replacement));
+  assert.equal((await core.call("status", {})).result.status, "ok");
+  assert.notEqual(core.bridgeId, bridge.bridgeId);
+});
+test("client-side timeout never sends the request again", async (t) => {
+  const bridge = await setup(t, { requestTimeoutMs: 500 });
+  const host = await panel(t, bridge);
+  let calls = 0;
+  host.on("message", (raw) => {
+    if (parseEnvelope(raw.toString()).kind === "request") calls++;
+  });
+  const core = client(t, bridge, { timeoutMs: 40 });
+  await assert.rejects(core.call("status", {}), code("TIMEOUT"));
+  assert.equal(calls, 1);
+  await assert.rejects(core.call("status", {}), code("AE_BUSY"));
+  assert.equal(calls, 1);
+});
+test("browser-origin sockets and binary data are rejected", async (t) => {
+  const bridge = await setup(t);
+  const browser = new WebSocket("ws://127.0.0.1:" + bridge.port, {
+    origin: "https://untrusted.example"
+  });
+  const closed = once(browser, "close");
+  await closed;
+  const host = await panel(t, bridge);
+  const binaryClosed = once(host, "close");
+  host.send(Buffer.from("binary"));
+  assert.equal((await binaryClosed)[0], 1008);
+});
+test("loopback and reserved-port guards hold at runtime", async () => {
+  await assert.rejects(startBridge({ token, host: "0.0.0.0" as "127.0.0.1" }), /127\.0\.0\.1/);
+  await assert.rejects(startBridge({ token, port: 38421 }), /reserved/);
+  assert.throws(() => new AeBridgeClient({ token: "short" }), /pairing/);
+});

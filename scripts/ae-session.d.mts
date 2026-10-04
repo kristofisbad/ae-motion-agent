@@ -1,0 +1,28 @@
+export interface AeTemp {
+  wsl: string;
+  windows: string;
+  leaseRoot?: string;
+  legacyRoot?: string;
+}
+export interface AeLeaseOwner {
+  requestId: string;
+  workspace: string;
+  label: string;
+}
+export interface AeSession {
+  temp: AeTemp;
+  markLaunched(): void;
+  confirmComplete(): void;
+  readonly canClean: boolean;
+}
+export function windowsTemp(useOverride?: boolean): AeTemp;
+export function acquireAeLease(
+  temp: string,
+  owner: AeLeaseOwner,
+  legacyRoot?: string
+): Promise<(() => Promise<void>) | undefined>;
+export function withAeSession<T>(
+  label: string,
+  run: (session: AeSession) => Promise<T>,
+  temp?: AeTemp
+): Promise<T>;
