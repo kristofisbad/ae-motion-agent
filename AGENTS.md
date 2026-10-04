@@ -7,7 +7,9 @@ Code, Codex, Gemini CLI, Cursor, ...) control After Effects through validated,
 undoable plans. The AI plans; this project's typed code validates and executes.
 No AI image/video generation.
 
-**Status: planning only. No implementation code exists yet.** `PLAN.md` is the
+**Status: Stage 0 verification in progress. No product implementation exists
+yet.** Temporary probes and source snapshots live under ignored `.local/`;
+no Stage 1 scaffolding is allowed until Checkpoint 0 passes. `PLAN.md` is the
 canonical source for scope, architecture, contracts, stages, checkpoints, and
 tests. Read it fully before any work.
 
@@ -116,7 +118,13 @@ None exist yet. When Stage 1 adds them, document the real `npm` scripts here
   owner review where marked. Fake-AE or typecheck success never proves AE
   behavior; say which checks ran and which remain manual.
 - Real-AE tests use throwaway projects, never the owner's files (Stage 4 uses
-  a copy with permission).
+  a copy with permission). Do not overlap sibling figma-to-ae desktop tests:
+  respect its shared Windows-temp session lease. After a timeout or uncertain
+  completion, preserve the lease/evidence and stop desktop tests until the
+  session is understood. Ask before mutating a live shared AE session.
+- When figma-to-ae is dirty, verify an ignored snapshot of an exact committed
+  revision instead of installing/building in its working tree. Record the
+  revision and distinguish host tests from actual CEP transport evidence.
 - Never commit renders, reference images, audit logs, tokens, `.aep` files
   containing owner content, `node_modules`, or build output.
 - After verified work: review the diff, commit only task files with a focused

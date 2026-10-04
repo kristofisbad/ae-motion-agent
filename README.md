@@ -8,8 +8,9 @@ The AI writes a structured plan, and this tool validates it and builds it in
 After Effects as native, editable layers and keyframes. Each applied plan is
 undone with a single Ctrl+Z.
 
-**Status:** planning. Nothing is implemented yet. See [PLAN.md](PLAN.md) for
-the architecture, stages, checkpoints, and tests.
+**Status:** Stage 0 verification is in progress. No usable server or panel
+has shipped yet. See [PLAN.md](PLAN.md) for the architecture, checkpoints,
+verified results, and remaining real-AE checks.
 
 ## Planned features
 
