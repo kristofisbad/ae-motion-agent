@@ -7,12 +7,11 @@ Code, Codex, Gemini CLI, Cursor, ...) control After Effects through validated,
 undoable plans. The AI plans; this project's typed code validates and executes.
 No AI image/video generation.
 
-**Status: Stage 0 live probes passed; manual one-step undo is pending. No
-product implementation exists yet.** Temporary probes and source snapshots live
-under ignored `.local/`; no Stage 1 scaffolding is allowed until Checkpoint 0
-passes. `PLAN.md` is the
-canonical source for scope, architecture, contracts, stages, checkpoints, and
-tests. Read it fully before any work.
+**Current stage: Stage 1 — foundation and typed AE engine, no AI.** Checkpoint
+0 passed in real AE 2026, including one manual Ctrl+Z and empty-project
+readback. Its temporary panel/probes are retired and its owned lease released.
+`PLAN.md` is the canonical source for scope, architecture, contracts, stages,
+checkpoints, and tests. Read it fully before any work.
 
 ## How to work in this repository
 
