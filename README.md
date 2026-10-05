@@ -11,8 +11,8 @@ intended to be undone with a single Ctrl+Z.
 **Development status:** Stage 0 passed in real After Effects, including
 one-step undo. Stage 1 is in progress: the panel and read-only inspection are
 implemented. The low-level creation/animation engine passes native AE tests,
-but the full undo/recovery checkpoint is still pending; it is not ready for
-normal use. The AI/MCP server is not available yet.
+including one-step undo. Panel/recovery checks still remain; it is not ready
+for normal use. The AI/MCP server is not available yet.
 See [PLAN.md](PLAN.md) for scope and checkpoints.
 
 ## Requirements

@@ -12,9 +12,9 @@ No AI image/video generation.
 readback. Its temporary panel/probes are retired and its owned lease released.
 Stage 1 implements transport, inspection and the low-level batch/state-fencing
 engine. 46 native batch checks and production CEP mutation/detail readback pass.
-Manual undo, panel sizing, live recovery checks and the full checkpoint remain
-pending. `PLAN.md` is canonical for scope, architecture, contracts, stages,
-checkpoints and tests. Read it fully before any work.
+One manual Ctrl+Z and read-only undo/cleanup verification also pass. Panel
+sizing, live recovery checks and the full checkpoint remain pending. `PLAN.md`
+is canonical for scope, architecture, contracts, stages, checkpoints and tests. Read it fully before any work.
 
 ## How to work in this repository
 
@@ -182,10 +182,12 @@ Host tests are separate; no `stage-1` tag until all real-AE tests pass.
   A trusted completed FAIL report releases our lease; a timeout/no-report does
   not. An interactive undo review retains its owned reservation until the owner
   acts and read-only verification completes; never run another mutation suite
-  in between. Current reservation/fixture identities are recorded in ignored
-  `.local/stage-1/live-undo-session.json` and `live-fixture.json`. Resume only
-  that exact owned lease, never adopt a foreign or uncertain run. Read-only logs
-  live under ignored `.local/`.
+  in between. Reservation/fixture identities are recorded in ignored
+  `.local/stage-1/live-undo-session.json` and `live-fixture.json`; inspect their
+  phase and release status before resuming, never reuse a completed reservation
+  or adopt a foreign/uncertain run. The first review is completed and its exact
+  lease released; disposable live mutation helpers are archived under
+  `.local/stage-1/retired/manual-undo/`. Read-only logs live under ignored `.local/`.
 - When figma-to-ae is dirty, verify an ignored snapshot of an exact committed
   revision instead of installing/building in its working tree. Record the
   revision and distinguish host tests from actual CEP transport evidence.

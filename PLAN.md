@@ -5,8 +5,8 @@ Current stage: **Stage 1 — Foundation and the AE engine, no AI.**
 single-Ctrl+Z check and read-only verification. Stage 1 transport/read-only
 foundation and the low-level batch/state-fencing implementation are in place.
 Automatic safety tests, 46 real-AE batch checks and production CEP mutation
-readback pass. Checkpoint 1 remains pending one-step undo, panel sizing and
-remaining live recovery verification.
+readback pass. Owner-confirmed one-step undo and read-only cleanup verification
+also pass. Checkpoint 1 remains pending panel sizing and live recovery checks.
 No usable AI product yet.
 Target: Windows 11 + **Adobe After Effects 2026**, developed from WSL.
 Quality target: editable, good-looking, approximately correct motion graphics,
@@ -638,8 +638,9 @@ Tasks:
       gate. 46/46 native batch and 7/7 context-aware read-only checks pass.
 - [x] Run native batch suite and production CEP mutation/readback checks in
       the authorized session. Live stale-session/revision and replay refusals pass.
-- [ ] Owner-confirmed single-Ctrl+Z and read-only confirmation; an owned live
-      fixture is waiting with HELLO/Card and their keyframes.
+- [x] Owner-confirmed single-Ctrl+Z and read-only confirmation: HELLO/Card
+      and all keys removed; separately created fixture comp stayed empty.
+      Exactly owned empty fixture cleaned and matching reservation released.
 - [ ] Complete remaining live bridge-restart/recovery verification; never kill AE.
 - [ ] Narrow/wide visual review of the installed passive panel.
 
@@ -647,7 +648,8 @@ Tests:
 
 - 🤖 Envelope validation, request/response correlation, timeout, reconnect.
 - 🎬 Create text → 2 position keyframes → read back values → one Ctrl+Z
-  removes everything.
+  reverts the entire batch. A separately prepared test comp is not part of that
+  batch and stays empty until ownership-scoped cleanup.
 - 🎬 Unicode text (`Ünïcødé ✓ 日本`), 24/30/60 fps comps, 3840×2160 comp.
 - 🎬 Failure cases return the right code and leave the project unchanged:
   no project, no active comp, stale layer ID, locked layer, wrong property,
@@ -701,14 +703,24 @@ Tests:
   detail readback confirms two position/opacity keys at frames 0/15 and ownership.
   The prior installed host-session pin is refused (`STALE_STATE`), old revision
   fails without changes, and replaying the request ID is refused before AE.
-  The owned fixture remains for the manual undo check; existing artwork was not
-  targeted. An exactly owned manual-review lease is held (no host call in flight),
-  recorded in `.local/stage-1/live-undo-session.json`; preserve it until owner
-  Ctrl+Z and read-only verification. Private evidence stays ignored. No automated
-  Undo, owner project save/reset/close, AE kill or uncertain mutation replay.
+  Existing artwork was not targeted. The completed manual-review record lives
+  in ignored `.local/stage-1/live-undo-session.json`; its reservation is released.
+  Private evidence stays ignored. No automated Undo, owner project save/reset/
+  close, AE kill or uncertain mutation replay.
+- **Manual undo and cleanup, AE 26.5x89, 2026-10-05:** owner confirmed one
+  Ctrl+Z removed HELLO/Card while the separately prepared comp remained.
+  Same-session production readback proves comp **100** has zero layers, both
+  IDs **112/113** fail with `LAYER_NOT_FOUND`, and the old revision is invalidated.
+  Then removed only comp **100**, after checking its exact instance comment,
+  zero layers/markers, unchanged settings, no uses and no render-queue references.
+  Original item IDs and queue count were preserved. Final paired readback returns
+  `COMP_NOT_FOUND`, with zero project/queue items. Released only the exactly
+  matching completed lease and archived disposable live helpers. Nothing was
+  saved, reset or closed; no scripted Undo or uncertain mutation replay.
 
-✅ **Checkpoint 1 remains pending:** all 🎬 tests above must pass from a script
-in real AE 2026, including owner-confirmed one-step undo. No `stage-1` tag yet.
+✅ **Checkpoint 1 remains pending:** mutation/readback/owner-confirmed one-step
+undo pass, but live recovery and panel sizing still need verification. All 🎬
+tests above must be covered in real AE 2026 before a `stage-1` tag.
 
 ### Stage 2 — Plan format, validator, compiler, fake AE (M)
 
@@ -995,10 +1007,9 @@ stage plan), park, or drop.
 ## 12. Next action
 
 Continue **Stage 1** in the already authorized AE session. Do not repeat the
-readiness question or require an empty/clean/unsaved project. Obtain one manual
-Ctrl+Z for the waiting HELLO/Card batch under the retained owned manual-review
-reservation. Verify removal read-only, clean only the exactly owned empty
-fixture comp, and release only the matching lease. Complete live recovery checks
-and narrow/wide panel sizing. Never reset/save/close the owner's project or
-replay an uncertain mutation. Do not start EditPlan compilation, MCP tools,
+readiness question or require an empty/clean/unsaved project. Manual undo,
+read-only confirmation and owned fixture cleanup passed; that reservation is
+completed and released, not an active lease to reuse. Complete live recovery
+checks and narrow/wide panel sizing with normal shared-session coordination.
+Never reset/save/close the owner's project or replay an uncertain mutation. Do not start EditPlan compilation, MCP tools,
 templates or rendering yet. Checkpoint 1 remains gated; no `stage-1` tag.
