@@ -12,9 +12,11 @@ No AI image/video generation.
 readback. Its temporary panel/probes are retired and its owned lease released.
 Stage 1 implements transport, inspection and the low-level batch/state-fencing
 engine. 46 native batch checks and production CEP mutation/detail readback pass.
-One manual Ctrl+Z and read-only undo/cleanup verification also pass. Panel
-sizing, live recovery checks and the full checkpoint remain pending. `PLAN.md`
-is canonical for scope, architecture, contracts, stages, checkpoints and tests. Read it fully before any work.
+One manual Ctrl+Z, native panel sizing and managed/abrupt bridge recovery pass.
+Only an owner-performed normal AE restart/new-session check remains before
+Checkpoint 1. Never automate AE exit. `PLAN.md` is canonical for scope,
+architecture, contracts, stages, checkpoints and tests. Read it fully before
+any work.
 
 ## How to work in this repository
 
@@ -150,7 +152,13 @@ Host tests are separate; no `stage-1` tag until all real-AE tests pass.
   `.claude/skills` by `agent-config/install.sh`; links are Git-ignored). Use it
   for ExtendScript/JSX, CEP, host tests, WSL↔Windows execution, and installing
   the panel into AE.
-- Project-local skills go in `.agents/skills/<name>/SKILL.md` (tracked), with a
+- Project-local **`ae-bridge-verification`**: use for live transport checkpoints,
+  native panel-only captures, owned bridge recovery and resuming interactive
+  reservations. Its guarded `scripts/panel-window.ps1` requires the exact active
+  lease and verifies the CEP PID/UUID/HWND chain. Close only the managed floating
+  outer panel, never a CEF/PlugPlug child. See its reference for the required
+  additional proof before stopping only the owned bridge renderer; never kill AE.
+- Other project-local skills go in `.agents/skills/<name>/SKILL.md` (tracked), with a
   relative `.claude/skills/<name>` link, only once a repeated non-obvious
   workflow appears (likely candidates: running the real-AE prompt suites,
   adding a verified operation to host + contracts + tests, authoring a
@@ -185,8 +193,13 @@ Host tests are separate; no `stage-1` tag until all real-AE tests pass.
   in between. Reservation/fixture identities are recorded in ignored
   `.local/stage-1/live-undo-session.json` and `live-fixture.json`; inspect their
   phase and release status before resuming, never reuse a completed reservation
-  or adopt a foreign/uncertain run. The first review is completed and its exact
-  lease released; disposable live mutation helpers are archived under
+  or adopt a foreign/uncertain run. An owner restart review uses ignored
+  `.local/stage-1/ae-restart-review.json` and retains only its exact reservation;
+  after the owner action, verify the new session read-only without another
+  readiness question. `withAeSession` exposes its immutable `owner` for guarded
+  native helpers, rather than reading/adopting a possibly foreign lease.
+  The first undo review is completed and its exact lease released; disposable
+  live mutation helpers are archived under
   `.local/stage-1/retired/manual-undo/`. Read-only logs live under ignored `.local/`.
 - When figma-to-ae is dirty, verify an ignored snapshot of an exact committed
   revision instead of installing/building in its working tree. Record the

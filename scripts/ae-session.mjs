@@ -91,7 +91,7 @@ export async function acquireAeLease(temp, owner, legacyRoot = temp) {
 // has verified completion, cleanup and any asynchronous outputs may mark safe.
 export async function withAeSession(label, run, temp = windowsTemp(false)) {
   await mkdir(temp.wsl, { recursive: true });
-  const owner = { requestId: randomUUID(), workspace: resolve(temp.wsl), label };
+  const owner = Object.freeze({ requestId: randomUUID(), workspace: resolve(temp.wsl), label });
   const release = await acquireAeLease(
     temp.leaseRoot ?? temp.wsl,
     owner,
@@ -105,6 +105,9 @@ export async function withAeSession(label, run, temp = windowsTemp(false)) {
     complete = false;
   const session = {
     temp,
+    get owner() {
+      return owner;
+    },
     markLaunched() {
       launched = true;
     },

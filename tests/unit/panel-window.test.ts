@@ -1,0 +1,84 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { test, type TestContext } from "node:test";
+
+const windowsOnly = { skip: process.platform !== "win32" };
+const helper = resolve(".agents/skills/ae-bridge-verification/scripts/panel-window.ps1");
+async function fixture(t: TestContext) {
+  const root = await mkdtemp(join(tmpdir(), "ae-motion-agent-window-guard-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const owner = {
+    requestId: "window-guard-fixture",
+    workspace: root,
+    label: "ae-motion-agent-test"
+  };
+  const file = join(root, "figma-to-ae-auto-session.lock", "owner.json");
+  await mkdir(join(root, "figma-to-ae-auto-session.lock"));
+  await writeFile(file, JSON.stringify(owner));
+  const run = (args: string[]) =>
+    spawnSync(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", helper, ...args],
+      {
+        encoding: "utf8",
+        timeout: 15_000,
+        env: { ...process.env, TEMP: root, TMP: root }
+      }
+    );
+  return { root, owner, file, run };
+}
+
+test(
+  "native panel helper refuses every mismatched lease field without touching it",
+  windowsOnly,
+  async (t) => {
+    const f = await fixture(t);
+    const before = await readFile(f.file, "utf8");
+    for (const field of ["requestId", "workspace", "label"] as const) {
+      const owner = { ...f.owner, [field]: "foreign-owner" };
+      const result = f.run([
+        "-RequestId",
+        owner.requestId,
+        "-Workspace",
+        owner.workspace,
+        "-Label",
+        owner.label,
+        "-Action",
+        "Close"
+      ]);
+      assert.equal(result.error, undefined);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /Exact active AE Motion Agent lease owner required/);
+      assert.equal(await readFile(f.file, "utf8"), before);
+    }
+  }
+);
+
+test(
+  "native capture refuses output escaping ignored evidence before any desktop access",
+  windowsOnly,
+  async (t) => {
+    const f = await fixture(t);
+    for (const path of [f.root, resolve(".local", "..", "foreign-capture-output")]) {
+      const result = f.run([
+        "-RequestId",
+        f.owner.requestId,
+        "-Workspace",
+        f.owner.workspace,
+        "-Label",
+        f.owner.label,
+        "-Action",
+        "Capture",
+        "-OutDir",
+        path
+      ]);
+      assert.equal(result.error, undefined);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /Capture output must be inside this repository/);
+      assert.deepEqual(JSON.parse(await readFile(f.file, "utf8")), f.owner);
+    }
+  }
+);

@@ -11,6 +11,7 @@ export interface AeLeaseOwner {
 }
 export interface AeSession {
   temp: AeTemp;
+  readonly owner: Readonly<AeLeaseOwner>;
   markLaunched(): void;
   confirmComplete(): void;
   readonly canClean: boolean;
