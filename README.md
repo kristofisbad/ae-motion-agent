@@ -8,12 +8,11 @@ The AI writes a structured plan, and this tool validates it and builds it in
 After Effects as native, editable layers and keyframes. Each applied plan is
 intended to be undone with a single Ctrl+Z.
 
-**Development status:** Stage 0 passed in real After Effects, including
-one-step undo. Stage 1 is in progress: the panel and read-only inspection are
-implemented. The low-level creation/animation engine passes native AE tests,
-including one-step undo. Native panel sizing and bridge recovery pass; the
-normal AE restart check remains before the checkpoint. It is not ready for
-normal use. The AI/MCP server is not available yet.
+**Development status:** the AE engine passed its real-After-Effects checkpoint,
+including native creation/animation, one-step undo and restart recovery.
+Structured plan validation/compilation is next (Stage 2). This is still a
+developer foundation, not ready for normal use; the AI/MCP server is not
+available yet.
 See [PLAN.md](PLAN.md) for scope and checkpoints.
 
 ## Requirements
@@ -52,10 +51,10 @@ On WSL the launcher uses Windows Node to reach the local AE bridge. If Node is
 not on the Windows PATH, set `AEMOTIONAGENT_WINDOWS_NODE` to its WSL executable
 path. No bridge terminal needs to stay open: the AE panel starts it.
 
-Use only read-only queries until the current AE checkpoint passes. For development
-tests, saying **“ready”** once is enough permission; no empty or unsaved project
-is required. Tests leave existing artwork alone and never save, close or reset
-your project.
+The command-line client is read-only; creation/animation currently uses the
+developer-only typed core. For development tests, saying **“ready”** once is
+enough permission; no empty or unsaved project is required. Tests leave existing
+artwork alone and never save, close or reset your project.
 
 Close the panel normally before installing an update; reopen it with the
 matching build. If the bridge disconnects, reopen **Window → Extensions →

@@ -7,16 +7,14 @@ Code, Codex, Gemini CLI, Cursor, ...) control After Effects through validated,
 undoable plans. The AI plans; this project's typed code validates and executes.
 No AI image/video generation.
 
-**Current stage: Stage 1 — foundation and typed AE engine, no AI.** Checkpoint
-0 passed in real AE 2026, including one manual Ctrl+Z and empty-project
-readback. Its temporary panel/probes are retired and its owned lease released.
-Stage 1 implements transport, inspection and the low-level batch/state-fencing
-engine. 46 native batch checks and production CEP mutation/detail readback pass.
-One manual Ctrl+Z, native panel sizing and managed/abrupt bridge recovery pass.
-Only an owner-performed normal AE restart/new-session check remains before
-Checkpoint 1. Never automate AE exit. `PLAN.md` is canonical for scope,
-architecture, contracts, stages, checkpoints and tests. Read it fully before
-any work.
+**Current stage: Stage 2 — EditPlan, validator, compiler and fake AE, no AI.**
+Checkpoints 0 and 1 passed in real AE 2026. The typed transport/inspection/batch
+engine, 46 native batch checks, production CEP readback, one-step owner Undo,
+panel sizing, bridge recovery and owner-normal AE restart are verified.
+Stage 2 implementation has not started; no MCP/AI product exists yet.
+Stage 1 undo/restart reservations are completed and released, not active leases.
+Never automate AE exit. `PLAN.md` is canonical for scope, architecture,
+contracts, stages, checkpoints and tests. Read it fully before any work.
 
 ## How to work in this repository
 
@@ -93,7 +91,8 @@ Run from the repository root with Node 22+:
 - `npm run clean` — removes only `.build/` and `dist/`; preserves pairing/evidence.
 
 The committed CI runs automatic checks on Ubuntu and Windows with Node 22.
-Host tests are separate; no `stage-1` tag until all real-AE tests pass.
+Host tests are separate; tag a checkpoint only after its required real-AE and
+owner evidence passes. Checkpoint 1's resulting contract is in `PLAN.md` §9.
 
 ## Invariants
 
@@ -188,19 +187,16 @@ Host tests are separate; no `stage-1` tag until all real-AE tests pass.
   `scripts/ae-session.mjs` deliberately retains the shared legacy filename
   `figma-to-ae-auto-session.lock`; renaming it would permit overlapping tests.
   A trusted completed FAIL report releases our lease; a timeout/no-report does
-  not. An interactive undo review retains its owned reservation until the owner
-  acts and read-only verification completes; never run another mutation suite
-  in between. Reservation/fixture identities are recorded in ignored
-  `.local/stage-1/live-undo-session.json` and `live-fixture.json`; inspect their
-  phase and release status before resuming, never reuse a completed reservation
-  or adopt a foreign/uncertain run. An owner restart review uses ignored
-  `.local/stage-1/ae-restart-review.json` and retains only its exact reservation;
-  after the owner action, verify the new session read-only without another
-  readiness question. `withAeSession` exposes its immutable `owner` for guarded
-  native helpers, rather than reading/adopting a possibly foreign lease.
-  The first undo review is completed and its exact lease released; disposable
-  live mutation helpers are archived under
-  `.local/stage-1/retired/manual-undo/`. Read-only logs live under ignored `.local/`.
+  not. Interactive undo/restart reviews retain their exact reservation until
+  the owner action and read-only verification complete; never run another
+  mutation suite in between. Record phase, owner and release status in ignored
+  evidence; never reuse completed metadata or adopt a foreign/uncertain run.
+  Stage 1 records `.local/stage-1/live-undo-session.json`, `live-fixture.json`
+  and `ae-restart-review.json` are historical and their leases are released.
+  Disposable helpers are archived under `.local/stage-1/retired/`.
+  `withAeSession` exposes its immutable `owner` for guarded native helpers,
+  rather than reading/adopting a possibly foreign lease. Read-only evidence
+  remains ignored under `.local/`.
 - When figma-to-ae is dirty, verify an ignored snapshot of an exact committed
   revision instead of installing/building in its working tree. Record the
   revision and distinguish host tests from actual CEP transport evidence.

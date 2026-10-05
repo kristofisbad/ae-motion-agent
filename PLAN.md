@@ -1,15 +1,11 @@
 # AE Motion Agent — Plan
 
-Current stage: **Stage 1 — Foundation and the AE engine, no AI.**
-**Checkpoint 0 passed** in real AE 2026 on 2026-10-04, including the owner's
-single-Ctrl+Z check and read-only verification. Stage 1 transport/read-only
-foundation and the low-level batch/state-fencing implementation are in place.
-Automatic safety tests, 46 real-AE batch checks and production CEP mutation
-readback pass. Owner-confirmed one-step undo and read-only cleanup verification
-also pass. Native panel sizing and managed/abrupt bridge recovery pass.
-Checkpoint 1 still requires an owner-performed normal AE restart and read-only
-new-session verification; the agent never exits or kills AE. No usable AI
-product yet.
+Current stage: **Stage 2 — Plan format, validator, compiler and fake AE, no AI.**
+**Checkpoints 0 and 1 passed** in real AE 2026. The typed engine, production
+CEP mutations/readback, owner-confirmed one-step undo, native panel sizing,
+bridge recovery and owner-performed AE restart are verified. Checkpoint 1
+passed on 2026-10-05; its resulting contract is in §9. Stage 2 implementation
+has not started. No usable AI/MCP product yet.
 Target: Windows 11 + **Adobe After Effects 2026**, developed from WSL.
 Quality target: editable, good-looking, approximately correct motion graphics,
 not pixel-perfect reconstruction.
@@ -204,7 +200,8 @@ code in the commit message.
 
 ### 3.5 Architecture decisions log
 
-Fill in during Stage 0–1. Each entry: decision, alternatives, evidence.
+Confirmed foundation decisions from Checkpoints 0–1. Reopen only for a concrete
+reason recorded in §1.1; evidence defines their verification boundaries.
 
 | #   | Topic                        | Decision                                                                                                                                                                                    | Evidence                                                                                                                                                                                                                                                                                                                      |
 | --- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -606,160 +603,99 @@ Verification boundaries: these results establish the transport, API and undo
 patterns for reuse. They do not certify a new production implementation,
 whole-frame fidelity, or future stage behaviour.
 
-### Stage 1 — Foundation and the AE engine, no AI (M–L)
+### Stage 1 — Verified typed AE engine contract
 
-Goal: a clean repo that reliably controls AE through a small typed core.
+**Checkpoint 1 passed — 2026-10-05, AE 26.5x89.** This is a developer foundation,
+not an AI product. D1–D6 and the low-level batch contract in §4.8 remain binding.
 
-Tasks:
+#### Runtime and interfaces
 
-- [x] npm workspaces, strict TypeScript, build/lint/format/test scripts,
-      CI for automatic tests (Ubuntu/Windows, Node 22).
-- [x] Adapt verified Stage 1 transport/CEP/runner patterns from figma-to-ae
-      (§3.4), namespace `AEMotionAgent`, port `38422`, bundle
-      `local.ae-motion-agent`; no Figma business logic.
-- [x] Passive CEP panel: implemented, browser-stub tested and installed;
-      authenticated production CEP-to-host queries pass. Connection/error/last
-      task UI has no settings. Native minimum/default/wide visual review passes.
-- [x] Panel installer script (user-level CEP folder; update only our own
-      extension; side by side with figma-to-ae), including pairing and duplicate
-      bundle refusal.
-- [x] Host entry `$.global.AEMotionAgent.execute(json)`: restricted JSON parse,
-      whitelist, size limit, structured result; real-AE read-only checks pass.
-- [x] Implement low-level `applyBatch` for createText, createShape rect/ellipse,
-      setProperty, setKeyframes and removeKeyframes; full preflight, one undo
-      group + `finally`, partial-failure reporting. Automatic boundary tests,
-      native AE batch and production CEP mutation/detail readback pass.
-- [x] Implement opaque revision/state fencing and mandatory mutation session
-      pinning. Automatic and real-AE project-wrapper/revision checks pass;
-      remaining recovery checks are still part of the checkpoint.
-- [x] Node client library in `packages/core`: request IDs, strict correlation,
-      timeouts, reconnect before a new request only; never replay.
-- [x] Guarded read-only real-AE runner using figma-to-ae's lease pattern and
-      the linked shared skill runner. Mutation suite/runner prepared with
-      single owner-ready consent and scratch-only isolation; no project-state
-      gate. 46/46 native batch and 7/7 context-aware read-only checks pass.
-- [x] Run native batch suite and production CEP mutation/readback checks in
-      the authorized session. Live stale-session/revision and replay refusals pass.
-- [x] Owner-confirmed single-Ctrl+Z and read-only confirmation: HELLO/Card
-      and all keys removed; separately created fixture comp stayed empty.
-      Exactly owned empty fixture cleaned and matching reservation released.
-- [x] Live managed panel/bridge close/reopen and abrupt stop of only the
-      verified bridge-owning CEP renderer. Existing client disconnect/reconnect,
-      old-session refusal and unchanged native project state pass. AE was not killed.
-- [x] Native panel review at minimum/default/wide sizes (180×60, 280×90,
-      600×120 CSS pixels): connected/task and missing-comp error states.
-      Captured only the panel child; restored review-time geometry/minimization.
-      Long errors wrap with vertical scrolling at the minimum size; no real mouse.
-- [ ] Owner performs one normal AE restart and reopens the panel. Verify new
-      AE PID/host session, old-pin refusal and unchanged new-session state with
-      read-only calls. Never automate AE exit or save/close the owner's project.
+- Strict TypeScript/Node 22+ npm workspaces, committed lockfile and Ubuntu/Windows
+  CI. Build produces `dist/ae-panel` and the read-only `dist/query-client.cjs`.
+  CEP targets remain Node 16/Chromium 99; handwritten host JSX remains ES3,
+  with trusted contract data/fragment insertion only, never transpilation.
+- Passive panel: connection/error and last task only, no settings/chat or
+  visible versions. Minimum/default sizes are 180×60/280×90 CSS pixels; wide
+  600×120 is verified. Long messages wrap and scroll vertically when needed.
+- User-level installer updates only our owned `local.ae-motion-agent` extension,
+  refuses foreign/duplicate bundles and preserves other tools, ACLs and Adobe
+  preferences. Stable pairing stays in private ignored configuration, never
+  source, bundles, command-line token values or logs.
+- Protocol `ae-motion-agent/2` authenticates Windows `127.0.0.1:38422` only.
+  Reject browser origins, binary/invalid envelopes and excessive payloads.
+  Exactly one panel owns the host session; never guess a replacement host.
+- `status`, `inspectComp`, `inspectLayers` and `listFonts` are read-only.
+  Inspection returns native IDs, matchName paths, selection/timing, normalized
+  2D transforms/keys and basic text style. Fonts use bounded exact PostScript
+  names, excluding substitutes. Whole-project paging remains Stage 4 work.
+- `applyBatch` accepts only the five operations in §4.8: text, rect/ellipse
+  shapes, static 2D transforms, merge/update keys and exact-frame removal.
+  Node/ES3 share descriptors and budgets; native preflight covers all targets,
+  fonts, property capabilities and ordered key state before any mutation.
+- One batch opens one undo group before its first write and closes it in
+  `finally`. Record created IDs immediately, restore selection, stop/report an
+  indexed partial failure without rollback/replay, and preserve user comments.
+  Explicit targets never recover by name; created layers carry the owned marker.
+- Opaque revisions combine host-load/project identity, native project revision,
+  mutation serial and inspected state. Missing native revision fails closed.
+  Mutations require the inspected host-session pin and revision; reload/restart,
+  native edits and Undo invalidate old state.
+- One host call is in flight. Timeout/requester disconnect does not release the
+  fence; actual callback or host disconnect does. Correlation/replay fences do
+  not evict IDs; capacity refuses new work. Reconnect only before a **new** call.
+  Dispatched mutation uncertainty reports unknown changes and never retries.
+- JSON-only `$.global.AEMotionAgent.execute` rejects raw/unknown methods,
+  duplicate/prototype keys, non-finite values and excessive nesting. No received
+  code is evaluated. Explicit branches and ES3 lint prohibit nested ternaries.
 
-Tests:
+#### Verification contract
 
-- 🤖 Envelope validation, request/response correlation, timeout, reconnect.
-  Defensive `NO_PROJECT` API-null guard uses a native-API boundary stub; never
-  reset or close the owner's project to manufacture that unavailable API state.
-- 🎬 Create text → 2 position keyframes → read back values → one Ctrl+Z
-  reverts the entire batch. A separately prepared test comp is not part of that
-  batch and stays empty until ownership-scoped cleanup.
-- 🎬 Unicode text (`Ünïcødé ✓ 日本`), 24/30/60 fps comps, 3840×2160 comp.
-- 🎬 Failure cases return the right code and leave the project unchanged:
-  no active comp, stale layer ID, locked layer, wrong property,
-  wrong value type, missing font, AE restarted mid-session, bridge killed.
+- **Automatic:** clean locked setup, zero known audit vulnerabilities,
+  typecheck/ES3/format/build and **177 tests** (175 cross-platform, 2 Windows
+  native guard checks). Ubuntu and Windows Node 22 CI pass. Coverage includes
+  parser/schema parity, correlation, busy/replay/capacity/session fencing,
+  mutation uncertainty, full preflight, ordered key simulation, grouping,
+  failure/ownership/selection and exact desktop lease/refusal behavior.
+- **Native batch:** **46/46** checks in AE 26.5x89 cover Unicode
+  (`Ünïcødé ✓ 日本`), font/style, native IDs, all five transforms, 3840×2160,
+  24/30/60/23.976/29.97-fps timing, interpolation/removal, rect/ellipse fill,
+  preflight refusals, native-edit/host-reload fencing, injected partial failure
+  and scoped cleanup. Original project item IDs and render-queue count survive.
+- **Native read-only:** **7/7** context-aware checks cover status, active/missing
+  comp, fonts, raw-script/duplicate-key refusals and unchanged project/queue/
+  dirty state. Saved, dirty and nonempty projects have no readiness gate.
+- **Production CEP and owner undo:** Windows Node → paired bridge → installed
+  CEP → JSX creates HELLO's 200 px slide and Card's fade, with native readback
+  of keys at frames 0/15. Stale pins/revisions and replayed request IDs refuse
+  before writes. Owner-confirmed one Ctrl+Z removes both layers and all keys;
+  readback proves old IDs absent and revision invalidated. A separately prepared
+  fixture comp stays empty and is cleaned only after exact ownership/no-use checks.
+- **Native UI:** panel-only PNGs at minimum/default/wide sizes (Windows DPI 120)
+  verify connected/task and missing-comp error states, wrapping/scrolling and
+  restored review-time geometry/minimization. No mouse/full-desktop capture.
+- **Recovery:** managed outer-panel close/reopen and abrupt stop of only the
+  proved idle bridge renderer preserve AE/project state, disconnect the existing
+  client and reconnect only for a new call with new IDs. Old host pins fail
+  `STALE_STATE`. Never close an embedded CEF/PlugPlug child or kill AE.
+- **Owner-normal AE restart:** a different AE process, bridge and host session
+  are verified after the owner reopens the panel. Old pin returns `STALE_STATE`
+  with no changes; new pinned read-only calls preserve new-session project data.
+  Do not compare project contents across an owner-selected restart/project change.
 
-#### Current Stage 1 foundation contract and verification
+Verification boundaries: native API stubs, including the defensive `NO_PROJECT`
+API-null guard, are unit coverage, not real-AE behavior or the Stage 2 fake-AE
+engine. Mid-plan AE crashes, long-session soak and large-project performance
+remain Stage 8 work. Stage 1 implements no EditPlan compiler, MCP tools,
+templates or production rendering.
 
-- Contracts own the branded/versioned envelope, implemented method parameter
-  descriptors, results, error codes and limits. Build inserts only trusted
-  contract data into the handwritten ES3 host; no JSX transpilation or eval of
-  requests. Raw-script/unknown methods, duplicate JSON keys, prototype keys,
-  non-finite numbers and excessive nesting are refused.
-- Bridge is authenticated loopback only. Reject browser origins and binary
-  messages. One AE panel owns a host session; no newest/closest-host selection.
-  Pin the returned host-session ID when addressing previously inspected state;
-  mutations require it. Protocol `/2` refuses old read-only bridges.
-- One host request in flight. A timeout or requester disconnect does not free
-  the busy fence. Late completion releases it without replay; host disconnect
-  fails pending calls. Pairing is private installed configuration, not build
-  output. Closing the panel stops only its owned bridge.
-- Read-only inspection returns native IDs and matchName paths, selection order,
-  timing, transform values/keys and basic text style. Normalize 2D array values;
-  list installed non-substitute PostScript fonts with bounded paging. Detailed
-  whole-project inspection/paging remains Stage 4 work.
-- Avoid nested ternaries in ES3: formatters can remove parentheses required by
-  AE's parser. Explicit branches plus the ES3 lint gate are required.
-- **Automatic:** clean `npm ci`, strict typecheck/build/format/ES3 checks and
-  **177 Node tests** (175 cross-platform plus 2 Windows-only native safety-guard
-  checks) cover envelopes, pairing, correlation, mutation timeout
-  uncertainty, busy/replay/session fences, request-ID capacity, browser lifecycle,
-  parser/schema parity, full-batch preflight, revision invalidation, Unicode,
-  24/30/60/fractional-fps key timing, indexed shape wrappers, ordered key-state
-  simulation, grouping/failure/ownership/selection and native-runner guards.
-  Native-API stubs are unit boundary tests, not the Stage 2 fake-AE engine or
-  evidence of AE behaviour. Clean locked installation reports zero known
-  vulnerabilities. CI is configured; remote results are separate.
-- **Real AE 26.5x89, 2026-10-04:** **7/7 read-only checks** pass (status, no active
-  comp, missing comp, installed fonts, raw-script refusal, duplicate-key refusal,
-  unchanged project/queue/dirty state). The owned desktop lease was released
-  after a trusted completion report.
-- **Native batch, AE 26.5x89, 2026-10-05:** **46/46** checks pass: stable project
-  identity/revisions, Unicode/font/style, native IDs, all five transform paths,
-  24/30/60/23.976/29.97-fps timing, key interpolation/removal, rect/ellipse fill,
-  full preflight refusals without earlier writes, native-edit/host-reload fences,
-  injected partial failure and ownership-scoped cleanup. Original item IDs and
-  queue count are preserved. **7/7** revised context-aware read-only checks also
-  pass. Only matching completed leases were released; no reset/save/close/Undo.
-- **Production CEP, 2026-10-05:** installed the matching `/2` panel and opened
-  it through its exactly verified menu command (no guessed command or mouse).
-  Windows Node 22 → paired bridge → installed CEP → JSX applied one four-operation
-  batch: HELLO slide and Card fade. Native IDs **112/113** in owned comp **100**;
-  detail readback confirms two position/opacity keys at frames 0/15 and ownership.
-  The prior installed host-session pin is refused (`STALE_STATE`), old revision
-  fails without changes, and replaying the request ID is refused before AE.
-  Existing artwork was not targeted. The completed manual-review record lives
-  in ignored `.local/stage-1/live-undo-session.json`; its reservation is released.
-  Private evidence stays ignored. No automated Undo, owner project save/reset/
-  close, AE kill or uncertain mutation replay.
-- **Manual undo and cleanup, AE 26.5x89, 2026-10-05:** owner confirmed one
-  Ctrl+Z removed HELLO/Card while the separately prepared comp remained.
-  Same-session production readback proves comp **100** has zero layers, both
-  IDs **112/113** fail with `LAYER_NOT_FOUND`, and the old revision is invalidated.
-  Then removed only comp **100**, after checking its exact instance comment,
-  zero layers/markers, unchanged settings, no uses and no render-queue references.
-  Original item IDs and queue count were preserved. Final paired readback returns
-  `COMP_NOT_FOUND`, with zero project/queue items. Released only the exactly
-  matching completed lease and archived disposable live helpers. Nothing was
-  saved, reset or closed; no scripted Undo or uncertain mutation replay.
-
-- **Native panel review, AE 26.5x89, 2026-10-05:** cropped real CEP screenshots
-  at 180×60, 280×90 and 600×120 CSS pixels (Windows DPI 120) show readable
-  connected/task and missing-comp error states. Long messages wrap and scroll
-  vertically at the minimum size; no horizontal clipping. Restored each review's
-  child geometry and AE minimization; paired status data/session stay unchanged.
-  No desktop/full-AE captures or mouse automation. Private images remain ignored.
-- **Live recovery, AE 26.5x89, 2026-10-05:** managed close of only the verified
-  floating outer panel stops its bridge. Reopen gives different bridge/host
-  session IDs; the same client reconnects only for a new request and refuses the
-  old pin with `STALE_STATE`. An abrupt stop of only the proved bridge renderer
-  (PID 14280, never a process tree) also passes those checks; AE PID **3752**
-  survives and native project status data are identical before/after.
-  Initial close of the embedded PlugPlug frame disconnected Node but left stale
-  menu-manager state; stopped tests and preserved the lease until correlated
-  callback, no-listener/no-renderer and destroyed-root evidence established
-  completion. The verified menu closed the stale managed container, then reopened
-  normally. Correct managed-outer close passes. No production startup defect was
-  established; never close a CEF/PlugPlug child again. Only exact completed leases
-  were released. The repeatable project-local `ae-bridge-verification` skill
-  provides a guarded native helper and recovery/interactive-reservation workflow.
-  A later optional helper-close qualification could not start: baseline returned
-  pre-dispatch `AE_NOT_CONNECTED` with no panel/listener. No window/host action
-  was sent; the exact held lease was released only after that completed refusal
-  was understood. This is not evidence of an AE restart or a dispatched timeout.
-
-✅ **Checkpoint 1 remains pending:** mutation/readback/owner-confirmed one-step
-undo, bridge recovery and native panel sizing pass. Only the owner-performed
-normal AE restart/new-session check remains. Do not tag `stage-1` or start Stage 2
-until its real-AE read-only verification passes.
+Desktop checks use one owner authorization, exactly one running AE 2026 and
+an exact shared lease. Scratch-only tests never reset/save/close the owner's
+project or script Undo. Interactive undo/restart reservations retain their
+lease until owner action/read-only verification finish; completed Stage 1
+reservations are released and are historical records, not leases to reuse.
+Private evidence stays ignored under `.local/`. The project-local
+`ae-bridge-verification` skill owns the repeatable native transport/window
+workflow and guarded helper.
 
 ### Stage 2 — Plan format, validator, compiler, fake AE (M)
 
@@ -1045,14 +981,10 @@ stage plan), park, or drop.
 
 ## 12. Next action
 
-Finish **Stage 1** after the owner normally restarts AE and reopens the panel;
-this is a required manual application action, not another readiness prompt or
-project-state gate. Preserve the owner's choice of project and saving; never
-exit/kill AE or reset/save/close the project for this check. Verify a new AE
-PID/session, reject the old pin and compare new-session read-only state.
-The active reservation is ignored `.local/stage-1/ae-restart-review.json`; no
-host call is in flight. Read its phase and exact shared lease before resuming;
-completed undo/recovery records are not active leases to reuse.
-Panel sizing and managed/abrupt bridge recovery pass. Do not start EditPlan
-compilation, MCP tools, templates or rendering yet. No `stage-1` tag until the
-remaining real-AE check passes.
+Begin **Stage 2** from its recorded scope in §9: define EditPlan/ToolResult,
+validate and deterministically compile through the existing typed host contract,
+add the executor/fake AE and verify the five hand-written native plans. Stage 1
+is shipped; its owner undo/restart reservations are completed and released.
+Keep native tests scratch-only and respect new exact shared leases; never reuse
+historical reservation metadata. Do not build the MCP adapter, templates or
+rendering before their stages.
