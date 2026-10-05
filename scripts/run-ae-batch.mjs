@@ -1,0 +1,64 @@
+import { existsSync } from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { resolve } from "node:path";
+import { withAeSession } from "./ae-session.mjs";
+
+const root = resolve(import.meta.dirname, "..");
+if (process.argv.slice(2).length !== 1 || process.argv[2] !== "--confirm-empty-project")
+  throw new Error(
+    "Ask the owner for a fresh empty, unsaved throwaway AE project, then pass --confirm-empty-project. This suite mutates it; nothing is reset or saved automatically."
+  );
+if (process.platform === "win32")
+  throw new Error("Run from WSL with the linked ae-extendscript-wsl skill.");
+const runner = resolve(root, ".agents/skills/ae-extendscript-wsl/scripts/run-ae-selftest.mjs");
+const host = resolve(root, "dist/ae-panel/jsx/host.jsx");
+if (!existsSync(runner) || !existsSync(host))
+  throw new Error("Build first and link the required ae-extendscript-wsl skill.");
+const check = spawnSync(
+  "powershell.exe",
+  [
+    "-NoProfile",
+    "-NonInteractive",
+    "-Command",
+    'ConvertTo-Json -InputObject @(Get-CimInstance Win32_Process | Where-Object {$_.Name -eq "AfterFX.exe"} | ForEach-Object {$_.ProcessId})'
+  ],
+  { encoding: "utf8", timeout: 15000 }
+);
+if (check.error || check.status !== 0 || JSON.parse(check.stdout).length !== 1)
+  throw new Error(
+    "Exactly one already-running AE 2026 session is required; the runner never launches or kills AE."
+  );
+await withAeSession("ae-motion-agent-batch", async (session) => {
+  const source = await readFile(host, "utf8"),
+    marker = "/* @HOST_TEST_OPERATION_BOUNDARY@ */";
+  if (source.split(marker).length !== 2)
+    throw new Error("Expected exactly one host fault-injection marker.");
+  await mkdir(resolve(root, ".local/stage-1"), { recursive: true });
+  // Fixed test-source instrumentation, not an executable operation or developer
+  // switch in production. Host whitelist and full preflight stay unchanged.
+  await writeFile(
+    resolve(root, ".local/stage-1/failure-host.jsx"),
+    source.replace(marker, 'if (i === 1) fail("HOST_EXCEPTION", "Injected checkpoint failure");')
+  );
+  session.markLaunched();
+  const result = spawnSync(
+    process.execPath,
+    [runner, "--timeout", "180", resolve(root, "tests/host/Batch-SelfTest.jsx")],
+    { cwd: root, encoding: "utf8", maxBuffer: 1024 * 1024 }
+  );
+  const output = (result.stdout ?? "") + (result.stderr ?? "");
+  await writeFile(resolve(root, ".local/stage-1/batch-last.log"), output);
+  if (result.stdout) process.stdout.write(result.stdout);
+  if (result.stderr) process.stderr.write(result.stderr);
+  if (result.error) throw result.error;
+  if (/^(PASS|FAIL) Batch-SelfTest\.jsx: \d+ passed, \d+ failed; AE /m.test(output))
+    session.confirmComplete();
+  if (result.status !== 0)
+    throw new Error(
+      session.canClean
+        ? "Native suite completed with failed checks; inspect .local/stage-1/batch-last.log."
+        : "AE completion is uncertain. The shared lease/evidence are retained. Stop desktop tests and inspect AE."
+    );
+  if (!session.canClean) throw new Error("No trusted completion report. Shared lease retained.");
+});

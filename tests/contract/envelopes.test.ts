@@ -93,8 +93,56 @@ test("results require valid JSON, finite values and matched status/error", () =>
   assert.equal(validateHostResult({ ...error, data: JSON.parse('{"__proto__":{}}') }), false);
   assert.equal(validateHostResult({ ...error, status: "ok" }), false);
 });
+test("batch transport requires both revision and a pinned host session", () => {
+  const batch = {
+    schemaVersion: 1,
+    requestId: "batch",
+    method: "applyBatch",
+    params: {
+      batch: {
+        schemaVersion: 1,
+        taskId: "test",
+        summary: "Set opacity",
+        compId: 12,
+        expectRevision: "r1-test",
+        operations: [
+          {
+            op: "setProperty",
+            layer: { id: 431 },
+            path: ["ADBE Transform Group", "ADBE Opacity"],
+            value: 50
+          }
+        ]
+      }
+    }
+  };
+  assert.ok(validateHostRequest(batch));
+  assert.equal(
+    validateEnvelope(frame("request", "batch", { request: batch as HostRequest })),
+    false
+  );
+  assert.ok(
+    validateEnvelope(
+      frame("request", "batch", { request: batch as HostRequest, hostSessionId: "panel-1" })
+    )
+  );
+  assert.equal(
+    validateHostRequest({
+      ...batch,
+      params: { batch: { ...batch.params.batch, expectRevision: undefined } }
+    }),
+    false
+  );
+});
 test("foreign protocol and registration secret shapes fail", () => {
-  assert.equal(PROTOCOL, "ae-motion-agent/1");
+  assert.equal(PROTOCOL, "ae-motion-agent/2");
+  assert.equal(
+    validateEnvelope({
+      ...frame("request", request.requestId, { request }),
+      protocol: "ae-motion-agent/1"
+    }),
+    false
+  );
   assert.equal(
     validateEnvelope(
       frame("register", "reg", { role: "client", instanceId: "client", token: "short" })

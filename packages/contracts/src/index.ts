@@ -1,5 +1,9 @@
+import { BATCH_CONTRACT, batchProblem, type HostBatch } from "./batch";
+export * from "./batch";
+
 export const SCHEMA_VERSION = 1;
-export const PROTOCOL = "ae-motion-agent/1";
+// Mutations require the session-pinned protocol; refuse older read-only bridges.
+export const PROTOCOL = "ae-motion-agent/2";
 export const BRIDGE_HOST = "127.0.0.1";
 export const BRIDGE_PORT = 38422;
 export const CEP_BUNDLE_ID = "local.ae-motion-agent";
@@ -50,10 +54,11 @@ export interface AgentError {
 }
 
 // Data-only descriptors are also embedded in the handwritten ES3 host by the build.
-// Only implemented methods belong here; applyBatch is the next Stage 1 milestone.
+// The same operation descriptors/properties drive both Node and ES3 validation.
 export const HOST_CONTRACT = {
   schemaVersion: SCHEMA_VERSION,
   limits: LIMITS,
+  batch: BATCH_CONTRACT,
   methods: {
     status: { mutates: false, params: {} },
     inspectComp: { mutates: false, params: { compId: { type: "id" } } },
@@ -64,7 +69,8 @@ export const HOST_CONTRACT = {
     listFonts: {
       mutates: false,
       params: { offset: { type: "offset" }, limit: { type: "limit", max: LIMITS.fontPage } }
-    }
+    },
+    applyBatch: { mutates: true, params: { batch: { type: "batch", required: true } } }
   }
 } as const;
 export type HostMethod = keyof typeof HOST_CONTRACT.methods;
@@ -73,6 +79,7 @@ export interface HostParams {
   inspectComp: { compId?: number };
   inspectLayers: { compId?: number; layerIds?: number[] };
   listFonts: { offset?: number; limit?: number };
+  applyBatch: { batch: HostBatch };
 }
 export type HostRequest = {
   [M in HostMethod]: { schemaVersion: 1; requestId: string; method: M; params: HostParams[M] };
@@ -211,9 +218,16 @@ export function validateHostRequest(value: unknown): value is HostRequest {
     return false;
   const schema = HOST_CONTRACT.methods[value.method as HostMethod].params as Record<
     string,
-    { type: string; max?: number }
+    { type: string; max?: number; required?: boolean }
   >;
-  if (!exact(value.params, [], Object.keys(schema))) return false;
+  if (
+    !exact(
+      value.params,
+      Object.keys(schema).filter((key) => schema[key]?.required),
+      Object.keys(schema)
+    )
+  )
+    return false;
   for (const [key, item] of Object.entries(value.params)) {
     const spec = schema[key];
     if (spec === undefined) return false;
@@ -221,8 +235,9 @@ export function validateHostRequest(value: unknown): value is HostRequest {
     if (spec.type === "ids" && !ids(item, spec.max)) return false;
     if (spec.type === "offset" && !integer(item, 0)) return false;
     if (spec.type === "limit" && !integer(item, 1, spec.max)) return false;
+    if (spec.type === "batch" && batchProblem(item) !== undefined) return false;
   }
-  return true;
+  return isJsonValue(value.params);
 }
 export function validateAgentError(value: unknown): value is AgentError {
   return (
@@ -309,7 +324,8 @@ export function validateEnvelope(value: unknown): value is Envelope {
         exact(p, ["request"], ["hostSessionId"]) &&
         validateHostRequest(p.request) &&
         p.request.requestId === value.id &&
-        (!own(p, "hostSessionId") || isId(p.hostSessionId))
+        (!own(p, "hostSessionId") || isId(p.hostSessionId)) &&
+        (!HOST_CONTRACT.methods[p.request.method].mutates || isId(p.hostSessionId))
       );
     case "response":
       return (

@@ -13,6 +13,7 @@ import {
   errorResult,
   frame,
   parseEnvelope,
+  type HostBatch,
   type Envelope,
   type HostResult
 } from "@ae-motion-agent/contracts";
@@ -251,6 +252,172 @@ test("browser-origin sockets and binary data are rejected", async (t) => {
   const binaryClosed = once(host, "close");
   host.send(Buffer.from("binary"));
   assert.equal((await binaryClosed)[0], 1008);
+});
+const mutation: HostBatch = {
+  schemaVersion: 1,
+  taskId: "transport",
+  summary: "Set opacity",
+  compId: 12,
+  expectRevision: "r1-test",
+  operations: [
+    {
+      op: "setProperty",
+      layer: { id: 431 },
+      path: ["ADBE Transform Group", "ADBE Opacity"],
+      value: 50
+    }
+  ]
+};
+test("mutation requires an inspected host session before connecting or dispatch", async (t) => {
+  const bridge = await setup(t),
+    host = await panel(t, bridge),
+    core = client(t, bridge);
+  let dispatched = 0;
+  host.on("message", (raw) => {
+    if (parseEnvelope(raw.toString()).kind === "request") dispatched++;
+  });
+  responds(host);
+  await assert.rejects(core.call("applyBatch", { batch: mutation }), code("STALE_STATE"));
+  await assert.rejects(
+    core.call("applyBatch", { batch: mutation }, "old-panel"),
+    code("STALE_STATE")
+  );
+  assert.equal(dispatched, 0);
+  assert.equal((await core.call("applyBatch", { batch: mutation }, "panel-1")).result.status, "ok");
+  assert.equal(dispatched, 1);
+});
+test("validated batch is snapshotted across asynchronous connection", async (t) => {
+  const bridge = await setup(t),
+    host = await panel(t, bridge),
+    core = client(t, bridge);
+  const received = receive(host, (item) => item.kind === "request");
+  responds(host);
+  const batch = structuredClone(mutation),
+    request = {
+      schemaVersion: 1 as const,
+      requestId: "snapshot",
+      method: "applyBatch" as const,
+      params: { batch }
+    };
+  const pending = core.request(request, "panel-1");
+  request.requestId = "mutated";
+  batch.operations[0] = {
+    op: "setProperty",
+    layer: { id: 999 },
+    path: ["ADBE Transform Group", "ADBE Opacity"],
+    value: 0
+  };
+  const sent = await received;
+  assert.equal(sent.id, "snapshot");
+  if (sent.kind === "request") assert.deepEqual(sent.payload.request.params, { batch: mutation });
+  assert.equal((await pending).result.requestId, "snapshot");
+});
+test("bad mutation reports the operation index without any connection", async () => {
+  const core = new AeBridgeClient({ token, port: 1 });
+  const batch = structuredClone(mutation);
+  batch.operations[0] = {
+    op: "setProperty",
+    layer: { id: 431 },
+    path: ["ADBE Transform Group", "ADBE Opacity"],
+    value: [50, 50]
+  };
+  await assert.rejects(
+    core.call("applyBatch", { batch }, "panel-1"),
+    (error) =>
+      code("INVALID_VALUE")(error) &&
+      (error as MotionAgentError).detail.operationIndex === 0 &&
+      !(error as MotionAgentError).detail.partialChanges
+  );
+});
+for (const kind of [
+  "server-timeout",
+  "client-timeout",
+  "host-disconnect",
+  "bridge-disconnect",
+  "client-close"
+] as const)
+  test("uncertain mutation " + kind + " is not reported as unchanged or replayed", async (t) => {
+    const bridge = await setup(t, { requestTimeoutMs: kind === "server-timeout" ? 30 : 500 }),
+      host = await panel(t, bridge),
+      core = client(t, bridge, { timeoutMs: kind === "client-timeout" ? 30 : 1000 });
+    const received = receive(host, (item) => item.kind === "request");
+    let dispatched = 0;
+    host.on("message", (raw) => {
+      if (parseEnvelope(raw.toString()).kind === "request") dispatched++;
+    });
+    const pending = core.call("applyBatch", { batch: mutation }, "panel-1");
+    const expected = kind.endsWith("timeout") ? "TIMEOUT" : "AE_NOT_CONNECTED";
+    const rejected = assert.rejects(
+      pending,
+      (error) => code(expected)(error) && (error as MotionAgentError).detail.partialChanges
+    );
+    await received;
+    if (kind === "host-disconnect") host.terminate();
+    if (kind === "bridge-disconnect") await bridge.close();
+    if (kind === "client-close") await core.close();
+    await rejected;
+    assert.equal(dispatched, 1);
+    if (kind.endsWith("timeout")) await assert.rejects(core.call("status", {}), code("AE_BUSY"));
+  });
+test("explicit pre-dispatch mutation refusal remains partialChanges false", async (t) => {
+  const bridge = await setup(t),
+    core = client(t, bridge);
+  await assert.rejects(
+    core.call("applyBatch", { batch: mutation }, "panel-1"),
+    (error) => code("AE_NOT_CONNECTED")(error) && !(error as MotionAgentError).detail.partialChanges
+  );
+});
+test("request-ID capacity refuses new work without evicting an old replay fence", async (t) => {
+  const bridge = await setup(t),
+    socket = new WebSocket("ws://127.0.0.1:" + bridge.port);
+  t.after(() => socket.terminate());
+  await once(socket, "open");
+  const registered = receive(socket, (item) => item.kind === "registered");
+  socket.send(
+    JSON.stringify(
+      frame("register", "reg-capacity", { role: "client", instanceId: "capacity-client", token })
+    )
+  );
+  await registered;
+  await new Promise<void>((resolve, reject) => {
+    let replies = 0;
+    const timer = setTimeout(() => reject(new Error("Capacity replies timed out")), 10000);
+    function listener(raw: WebSocket.RawData): void {
+      const item = parseEnvelope(raw.toString());
+      if (item.kind !== "error") return;
+      assert.equal(item.payload.code, "AE_NOT_CONNECTED");
+      if (++replies === 8192) {
+        clearTimeout(timer);
+        socket.removeListener("message", listener);
+        resolve();
+      }
+    }
+    socket.on("message", listener);
+    for (let i = 0; i < 8192; i++)
+      socket.send(
+        JSON.stringify(
+          frame("request", "capacity-" + i, {
+            request: { schemaVersion: 1, requestId: "capacity-" + i, method: "status", params: {} }
+          })
+        )
+      );
+  });
+  for (const [requestId, expected] of [
+    ["capacity-0", "VALIDATION_FAILED"],
+    ["capacity-new", "LIMIT_EXCEEDED"]
+  ] as const) {
+    const reply = receive(socket, (item) => item.kind === "error" && item.replyTo === requestId);
+    socket.send(
+      JSON.stringify(
+        frame("request", requestId, {
+          request: { schemaVersion: 1, requestId, method: "status", params: {} }
+        })
+      )
+    );
+    const item = await reply;
+    assert.equal(item.kind, "error");
+    if (item.kind === "error") assert.equal(item.payload.code, expected);
+  }
 });
 test("loopback and reserved-port guards hold at runtime", async () => {
   await assert.rejects(startBridge({ token, host: "0.0.0.0" as "127.0.0.1" }), /127\.0\.0\.1/);

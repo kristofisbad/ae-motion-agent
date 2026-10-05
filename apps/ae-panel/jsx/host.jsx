@@ -1,14 +1,11 @@
-// Handwritten ES3. Build substitutes only the data-only contract at the end.
-// No eval, executable request content, project writes, or undo commands.
+// Handwritten ES3. Build joins the private batch fragment and data-only contract.
+// No eval, executable request content, automatic rollback, or undo commands.
 (function (contract) {
   if (!contract || contract.schemaVersion !== 1) throw new Error("Build the host contract first.");
-  var readPaths = [
-    ["ADBE Transform Group", "ADBE Anchor Point"],
-    ["ADBE Transform Group", "ADBE Position"],
-    ["ADBE Transform Group", "ADBE Scale"],
-    ["ADBE Transform Group", "ADBE Rotate Z"],
-    ["ADBE Transform Group", "ADBE Opacity"]
-  ];
+  var readPaths = [],
+    readPathIndex;
+  for (readPathIndex = 0; readPathIndex < contract.batch.properties.length; readPathIndex += 1)
+    readPaths[readPaths.length] = contract.batch.properties[readPathIndex].path;
   function own(object, key) {
     return Object.prototype.hasOwnProperty.call(object, key);
   }
@@ -226,11 +223,15 @@
       )
         fail("VALIDATION_FAILED", "Unexpected request field.");
     schema = contract.methods[request.method].params;
+    for (key in schema)
+      if (own(schema, key) && schema[key].required && !own(request.params, key))
+        fail("VALIDATION_FAILED", "Missing method parameter.");
     for (key in request.params)
       if (own(request.params, key)) {
         if (!own(schema, key)) fail("VALIDATION_FAILED", "Unexpected method parameter.");
         spec = schema[key];
         value = request.params[key];
+        if (spec.type === "batch") validateBatch(value);
         if (spec.type === "id" && !integer(value, 1))
           fail("VALIDATION_FAILED", "Expected a positive native ID.");
         if (spec.type === "offset" && !integer(value, 0))
@@ -416,6 +417,8 @@
       projectItems: p ? p.numItems : 0,
       renderQueueItems: p ? p.renderQueue.numItems : 0,
       unsavedChanges: p ? !!p.dirty : false,
+      projectFilePresent: p ? !!p.file : false,
+      projectRevision: p && integer(p.revision, 0) ? p.revision : null,
       activeComp: p && p.activeItem instanceof CompItem ? compSummary(p.activeItem) : null,
       hostMethods: methods
     };
@@ -491,6 +494,7 @@
       nextOffset: offset + limit < fonts.length ? offset + limit : null
     };
   }
+  /* @BATCH_ENGINE@ */
   function execute(json) {
     var start = new Date().getTime(),
       request,
@@ -519,21 +523,30 @@
       else if (request.method === "inspectComp") data = inspectComp(request.params);
       else if (request.method === "inspectLayers") data = inspectLayers(request.params);
       else if (request.method === "listFonts") data = listFonts(request.params);
+      else if (request.method === "applyBatch") data = applyBatch(request.params.batch, result);
       else fail("VALIDATION_FAILED", "Unwhitelisted host method.");
       result.data = data;
+      if (request.method === "inspectComp") result.revision = stateRevision(getComp(data.comp.id));
+      if (request.method === "inspectLayers") result.revision = stateRevision(getComp(data.compId));
     } catch (error) {
       detail =
         error && typeof error.description === "string"
           ? error.description
           : "Unexpected AE host failure.";
       result.status = "error";
+      if (error && error.partialChanges) result.status = "partial";
       result.error = {
         code: error && error.agentCode ? error.agentCode : "HOST_EXCEPTION",
         message: detail.substr(0, 4096),
         retryable: false,
-        partialChanges: false,
-        hint: "Inspect AE and check the requested target before trying again."
+        partialChanges: !!(error && error.partialChanges),
+        hint: "Inspect AE and correct the target before issuing a new request."
       };
+      if (result.error.partialChanges)
+        result.error.hint =
+          "The batch may be partially applied. Inspect AE; do not replay. One manual Ctrl+Z can revert its undo group.";
+      if (error && integer(error.operationIndex, 0))
+        result.error.operationIndex = error.operationIndex;
       if (error && typeof error.line === "number")
         result.error.aeDetail = "Host line " + error.line;
     }
@@ -541,13 +554,15 @@
     encoded = stringify(result);
     if (byteLength(encoded) > contract.limits.jsonBytes) {
       result.status = "error";
+      if (result.createdLayerIds.length > 0 || result.changedLayerIds.length > 0)
+        result.status = "partial";
       result.data = null;
       result.error = {
         code: "LIMIT_EXCEEDED",
         message: "Host response exceeds the payload limit.",
         retryable: false,
-        partialChanges: false,
-        hint: "Inspect fewer layers or request a smaller font page."
+        partialChanges: result.status === "partial",
+        hint: "Inspect fewer layers or request a smaller font page; never replay a mutation."
       };
       encoded = stringify(result);
     }

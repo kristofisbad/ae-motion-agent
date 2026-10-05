@@ -1,0 +1,516 @@
+// Handwritten ES3 fragment inserted inside host.jsx's private closure, not evaluated.
+var revisionNonce =
+  new Date().getTime().toString(36) + "_" + Math.floor(Math.random() * 2147483647).toString(36);
+var revisionProject = null,
+  revisionEpoch = 0,
+  mutationSerial = 0;
+function stateRevision(comp) {
+  var p = project(),
+    signature,
+    i,
+    layer,
+    hash = 2166136261;
+  // Conservative wrapper comparison: an unfamiliar project always invalidates IDs.
+  // Real-AE checkpoint must verify stable repeated app.project access and revision.
+  if (p !== revisionProject) {
+    revisionProject = p;
+    revisionEpoch += 1;
+  }
+  if (!integer(p.revision, 0)) fail("UNSUPPORTED", "Native project revision is unavailable.");
+  if (comp.numLayers > contract.limits.inspectLayers)
+    fail("LIMIT_EXCEEDED", "Comp exceeds the current state-fencing limit.");
+  signature = stringify(compSummary(comp));
+  for (i = 1; i <= comp.numLayers; i += 1) {
+    layer = comp.layer(i);
+    signature += "|" + layer.id + ":" + layer.index + ":" + !!layer.selected;
+  }
+  for (i = 0; i < signature.length; i += 1) {
+    hash ^= signature.charCodeAt(i);
+    hash += (hash << 1) + (hash << 4) + (hash << 7) + (hash << 8) + (hash << 24);
+  }
+  return (
+    "r1-" +
+    revisionNonce +
+    "_" +
+    revisionEpoch +
+    "_" +
+    p.revision +
+    "_" +
+    mutationSerial +
+    "_" +
+    comp.id +
+    "_" +
+    (hash >>> 0).toString(36)
+  );
+}
+function batchFail(code, message, index) {
+  throw { agentCode: code, description: message, operationIndex: index };
+}
+function exactFields(value, names) {
+  var key, i, found;
+  if (!record(value)) return false;
+  for (i = 0; i < names.length; i += 1) if (!own(value, names[i])) return false;
+  for (key in value)
+    if (own(value, key)) {
+      found = false;
+      for (i = 0; i < names.length; i += 1) if (key === names[i]) found = true;
+      if (!found) return false;
+    }
+  return true;
+}
+function boundedNumber(value, min, max) {
+  return typeof value === "number" && isFinite(value) && value >= min && value <= max;
+}
+function vectorMatches(value, dimensions, min, max) {
+  var i;
+  if (!(value instanceof Array) || value.length !== dimensions) return false;
+  for (i = 0; i < value.length; i += 1) if (!boundedNumber(value[i], min, max)) return false;
+  return true;
+}
+function boundedText(value, max) {
+  return (
+    typeof value === "string" && value.length >= 1 && value.length <= max && !/[\x00]/.test(value)
+  );
+}
+function batchRef(value) {
+  return (
+    typeof value === "string" &&
+    /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(value) &&
+    value !== "constructor" &&
+    value !== "prototype" &&
+    value !== "__proto__"
+  );
+}
+function writeSpec(path) {
+  var i, spec;
+  if (!(path instanceof Array) || path.length !== 2) return null;
+  for (i = 0; i < contract.batch.properties.length; i += 1) {
+    spec = contract.batch.properties[i];
+    if (path[0] === spec.path[0] && path[1] === spec.path[1]) return spec;
+  }
+  return null;
+}
+function writeValueMatches(value, spec) {
+  if (spec.dimensions === 1) return boundedNumber(value, spec.min, spec.max);
+  return vectorMatches(value, spec.dimensions, spec.min, spec.max);
+}
+function batchField(value, type) {
+  var i, key;
+  if (type === "ref") return batchRef(value);
+  if (type === "name") return boundedText(value, 256);
+  if (type === "text") return boundedText(value, contract.batch.limits.textLength);
+  if (type === "pair") return vectorMatches(value, 2, -100000, 100000);
+  if (type === "size") return vectorMatches(value, 2, 1, 32000);
+  if (type === "rgb") return vectorMatches(value, 3, 0, 1);
+  if (type === "shape") return value === "rect" || value === "ellipse";
+  if (type === "style")
+    return (
+      exactFields(value, ["font", "size", "fill"]) &&
+      boundedText(value.font, 256) &&
+      boundedNumber(value.size, 1, 1296) &&
+      vectorMatches(value.fill, 3, 0, 1)
+    );
+  if (type === "layer")
+    return (
+      (exactFields(value, ["id"]) && integer(value.id, 1)) ||
+      (exactFields(value, ["ref"]) && batchRef(value.ref))
+    );
+  if (type === "path") return !!writeSpec(value);
+  if (type === "value")
+    return boundedNumber(value, -1000000, 1000000) || vectorMatches(value, 2, -1000000, 1000000);
+  if (type === "keys" || type === "frames") {
+    if (!(value instanceof Array) || value.length < 1 || value.length > contract.batch.limits.keys)
+      return false;
+    for (i = 0; i < value.length; i += 1) {
+      key = value[i];
+      if (type === "frames") {
+        if (!integer(key, 0) || (i > 0 && key <= value[i - 1])) return false;
+      } else if (
+        !exactFields(key, ["frame", "value", "interpolation"]) ||
+        !integer(key.frame, 0) ||
+        !batchField(key.value, "value") ||
+        (key.interpolation !== "linear" && key.interpolation !== "hold") ||
+        (i > 0 && key.frame <= value[i - 1].frame)
+      )
+        return false;
+    }
+    return true;
+  }
+  return false;
+}
+function validateBatch(batch) {
+  var refs = {},
+    budgets = {},
+    created = 0,
+    i,
+    j,
+    op,
+    fields,
+    names,
+    key,
+    spec,
+    identity,
+    count;
+  if (
+    !exactFields(batch, [
+      "schemaVersion",
+      "taskId",
+      "summary",
+      "compId",
+      "expectRevision",
+      "operations"
+    ]) ||
+    batch.schemaVersion !== 1 ||
+    !batchRef(batch.taskId) ||
+    !boundedText(batch.summary, 200) ||
+    !integer(batch.compId, 1) ||
+    typeof batch.expectRevision !== "string" ||
+    !/^r1-[A-Za-z0-9_-]{1,240}$/.test(batch.expectRevision) ||
+    !(batch.operations instanceof Array) ||
+    batch.operations.length === 0
+  )
+    fail("VALIDATION_FAILED", "Invalid batch header or empty operations.");
+  if (batch.operations.length > contract.batch.limits.operations)
+    fail("LIMIT_EXCEEDED", "Too many batch operations.");
+  for (i = 0; i < batch.operations.length; i += 1) {
+    op = batch.operations[i];
+    if (!record(op) || typeof op.op !== "string" || !own(contract.batch.operations, op.op))
+      batchFail("VALIDATION_FAILED", "Unwhitelisted batch operation.", i);
+    fields = contract.batch.operations[op.op];
+    names = ["op"];
+    for (key in fields) if (own(fields, key)) names[names.length] = key;
+    if (!exactFields(op, names))
+      batchFail("VALIDATION_FAILED", "Missing or unexpected operation field.", i);
+    for (key in fields)
+      if (own(fields, key) && !batchField(op[key], fields[key])) {
+        if (fields[key] === "path")
+          batchFail("PROPERTY_NOT_FOUND", "Unsupported property path.", i);
+        batchFail("INVALID_VALUE", "Invalid " + key + " for " + op.op + ".", i);
+      }
+    if (op.op === "createText" || op.op === "createShape") {
+      if (own(refs, "$" + op.ref))
+        batchFail("VALIDATION_FAILED", "Duplicate created-layer reference.", i);
+      refs["$" + op.ref] = true;
+      created += 1;
+      if (created > contract.batch.limits.createdLayers)
+        batchFail("LIMIT_EXCEEDED", "Too many layers created by one batch.", i);
+    } else {
+      if (own(op.layer, "ref") && !own(refs, "$" + op.layer.ref))
+        batchFail("VALIDATION_FAILED", "Layer reference must be created before use.", i);
+      spec = writeSpec(op.path);
+      if (op.op === "setProperty" && !writeValueMatches(op.value, spec))
+        batchFail("INVALID_VALUE", "Value does not match the property dimensions or range.", i);
+      if (op.op === "setKeyframes") {
+        for (j = 0; j < op.keys.length; j += 1)
+          if (!writeValueMatches(op.keys[j].value, spec))
+            batchFail(
+              "INVALID_VALUE",
+              "Key value does not match the property dimensions or range.",
+              i
+            );
+        identity = "$ref:" + op.layer.ref;
+        if (own(op.layer, "id")) identity = "$id:" + op.layer.id;
+        identity += "/" + spec.path.join("/");
+        count = (budgets[identity] || 0) + op.keys.length;
+        budgets[identity] = count;
+        if (count > contract.batch.limits.keys)
+          batchFail("LIMIT_EXCEEDED", "Too many keys for one property in this batch.", i);
+      }
+    }
+  }
+}
+function installedFont(name) {
+  var groups, g, f, font;
+  if (!app.fonts || !app.fonts.allFonts)
+    fail("UNSUPPORTED", "Installed font enumeration is unavailable.");
+  groups = app.fonts.allFonts;
+  for (g = 0; g < groups.length; g += 1)
+    for (f = 0; f < groups[g].length; f += 1) {
+      font = groups[g][f];
+      if (!font.isSubstitute && font.postScriptName === name) return font;
+    }
+  fail("FONT_MISSING", "The requested PostScript font is not installed.");
+}
+function targetLayer(comp, target) {
+  var layer;
+  if (typeof project().layerByID !== "function")
+    fail("UNSUPPORTED", "Native layer ID lookup is unavailable.");
+  layer = project().layerByID(target.id);
+  if (!layer || !layer.containingComp || layer.containingComp.id !== comp.id)
+    fail("LAYER_NOT_FOUND", "A target layer is missing from the requested comp.");
+  if (layer.locked) fail("LAYER_LOCKED", "The target layer is locked.");
+  if (layer.threeDLayer || layer instanceof CameraLayer || layer instanceof LightLayer)
+    fail("UNSUPPORTED", "Stage 1 writes support 2D layers only.");
+  return layer;
+}
+function targetProperty(layer, path, animated) {
+  var property = layer,
+    i,
+    spec = writeSpec(path),
+    value;
+  for (i = 0; i < path.length && property; i += 1) property = property.property(path[i]);
+  if (!property) fail("PROPERTY_NOT_FOUND", "The target property does not exist.");
+  if (property.isSeparationLeader && property.dimensionsSeparated)
+    fail("UNSUPPORTED", "Separated dimensions require a later compiler; no property was changed.");
+  if (property.expressionEnabled)
+    fail("UNSUPPORTED", "Expression-driven properties are not writable in Stage 1.");
+  if (typeof property.setValue !== "function")
+    fail("PROPERTY_NOT_FOUND", "The target property is not writable.");
+  if (animated && !property.canVaryOverTime)
+    fail("PROPERTY_NOT_ANIMATABLE", "The target property cannot be animated.");
+  value = propertyValue(property.value, spec.dimensions);
+  if (spec.dimensions === 1) {
+    if (typeof value !== "number" || !isFinite(value))
+      fail("INVALID_VALUE", "Native property has an unexpected value type.");
+  } else if (!vectorMatches(value, spec.dimensions, -9007199254740991, 9007199254740991))
+    fail("INVALID_VALUE", "Native property has an unexpected value type.");
+  return property;
+}
+function timeIndex(times, time) {
+  var i;
+  for (i = 0; i < times.length; i += 1) if (Math.abs(times[i] - time) < 0.0000001) return i;
+  return -1;
+}
+function frameTime(comp, frame) {
+  var time = frame * comp.frameDuration;
+  if (!isFinite(time) || time >= comp.duration - 0.0000001)
+    fail("INVALID_VALUE", "Key frame must fall inside the target composition.");
+  return time;
+}
+function preflightBatch(batch) {
+  var comp = getComp(batch.compId),
+    targets = {},
+    fonts = {},
+    models = {},
+    selections = [],
+    created = 0,
+    i,
+    j,
+    op,
+    identity,
+    layer,
+    property,
+    times,
+    time,
+    index;
+  if (stateRevision(comp) !== batch.expectRevision)
+    fail("STALE_STATE", "The project or comp changed since inspection. Inspect again.");
+  if (
+    !boundedNumber(comp.frameDuration, 0.000001, 1000) ||
+    !boundedNumber(comp.duration, 0.000001, 10000000)
+  )
+    fail("INVALID_VALUE", "Invalid native composition timing.");
+  for (i = 0; i < comp.selectedLayers.length; i += 1)
+    selections[selections.length] = comp.selectedLayers[i].id;
+  for (i = 0; i < batch.operations.length; i += 1) {
+    op = batch.operations[i];
+    try {
+      if (op.op === "createText" || op.op === "createShape") {
+        created += 1;
+        if (comp.numLayers + created > contract.limits.inspectLayers)
+          fail("LIMIT_EXCEEDED", "Created layers would exceed the comp state-fencing limit.");
+        targets["$ref:" + op.ref] = null;
+        if (op.op === "createText") fonts["$" + op.ref] = installedFont(op.style.font);
+        continue;
+      }
+      identity = "$ref:" + op.layer.ref;
+      layer = null;
+      if (own(op.layer, "id")) {
+        identity = "$id:" + op.layer.id;
+        layer = targetLayer(comp, op.layer);
+        targets[identity] = layer;
+      }
+      property = null;
+      if (layer) property = targetProperty(layer, op.path, op.op !== "setProperty");
+      identity += "/" + op.path.join("/");
+      if (!own(models, identity)) {
+        times = [];
+        if (property) {
+          if (property.numKeys > contract.limits.inspectKeys)
+            fail("LIMIT_EXCEEDED", "Property has too many keys for safe preflight.");
+          for (j = 1; j <= property.numKeys; j += 1) {
+            if (property.isSpatial && property.keyRoving(j))
+              fail("UNSUPPORTED", "Roving keys are not supported in Stage 1.");
+            times[times.length] = property.keyTime(j);
+          }
+        }
+        models[identity] = times;
+      }
+      times = models[identity];
+      if (op.op === "setProperty" && times.length > 0)
+        fail("INVALID_VALUE", "Explicitly remove existing keys before assigning a static value.");
+      if (op.op === "setKeyframes")
+        for (j = 0; j < op.keys.length; j += 1) {
+          time = frameTime(comp, op.keys[j].frame);
+          if (timeIndex(times, time) < 0) times[times.length] = time;
+          if (times.length > contract.limits.inspectKeys)
+            fail("LIMIT_EXCEEDED", "Resulting property exceeds the key inspection limit.");
+        }
+      if (op.op === "removeKeyframes")
+        for (j = 0; j < op.frames.length; j += 1) {
+          time = frameTime(comp, op.frames[j]);
+          index = timeIndex(times, time);
+          if (index < 0) fail("INVALID_VALUE", "No key exists at a requested removal frame.");
+          times.splice(index, 1);
+        }
+    } catch (error) {
+      error.operationIndex = i;
+      throw error;
+    }
+  }
+  return { comp: comp, targets: targets, fonts: fonts, selections: selections };
+}
+function uniqueId(ids, value) {
+  var i;
+  for (i = 0; i < ids.length; i += 1) if (ids[i] === value) return;
+  ids[ids.length] = value;
+}
+function markCreated(layer, taskId) {
+  var comment = layer.comment || "";
+  if (comment.length > 0) comment += "\n";
+  layer.comment = comment + "AEMotionAgent:v1 task=" + taskId;
+}
+function configureBatchLayer(layer, op, font) {
+  var source,
+    doc,
+    root,
+    groupIndex,
+    contents,
+    geometry,
+    sizeName,
+    shapes = contract.batch.shapes;
+  layer.name = op.name;
+  if (op.op === "createText") {
+    source = layer.property("ADBE Text Properties").property("ADBE Text Document");
+    doc = source.value;
+    doc.fontObject = font;
+    doc.fontSize = op.style.size;
+    doc.applyFill = true;
+    doc.fillColor = op.style.fill;
+    doc.applyStroke = false;
+    source.setValue(doc);
+  } else {
+    root = layer.property(shapes.root);
+    groupIndex = root.addProperty(shapes.group).propertyIndex;
+    contents = root.property(groupIndex).property(shapes.contents);
+    geometry = shapes.rect;
+    sizeName = shapes.rectSize;
+    if (op.shape === "ellipse") {
+      geometry = shapes.ellipse;
+      sizeName = shapes.ellipseSize;
+    }
+    contents.addProperty(geometry).property(sizeName).setValue(op.size);
+    // Adding to an indexed group invalidates held wrappers: reacquire every time.
+    contents = root.property(groupIndex).property(shapes.contents);
+    contents.addProperty(shapes.fill).property(shapes.fillColor).setValue(op.fill);
+  }
+  layer.property("ADBE Transform Group").property("ADBE Position").setValue(op.position);
+}
+function restoreBatchSelection(comp, ids) {
+  var i,
+    layer,
+    current = comp.selectedLayers,
+    unchanged = current.length === ids.length;
+  if (unchanged)
+    for (i = 0; i < ids.length; i += 1) if (current[i].id !== ids[i]) unchanged = false;
+  if (unchanged) return;
+  for (i = 0; i < current.length; i += 1) current[i].selected = false;
+  // Restore captured click order, not comp index order; never infer by name.
+  for (i = 0; i < ids.length; i += 1) {
+    layer = project().layerByID(ids[i]);
+    if (!layer || !layer.containingComp || layer.containingComp.id !== comp.id)
+      fail("LAYER_NOT_FOUND", "A selected layer disappeared during the batch.");
+    layer.selected = true;
+  }
+}
+function applyBatch(batch, result) {
+  var context = preflightBatch(batch),
+    comp = context.comp,
+    refs = {},
+    opened = false,
+    attempted = false,
+    creationAttempted = false,
+    i = 0,
+    j,
+    op,
+    layer,
+    property,
+    time,
+    keyIndex,
+    interpolation,
+    caught = null,
+    completed = 0;
+  try {
+    app.beginUndoGroup("AE Motion Agent: " + batch.summary.substr(0, 80));
+    opened = true;
+    for (i = 0; i < batch.operations.length; i += 1) {
+      op = batch.operations[i];
+      attempted = true;
+      /* @HOST_TEST_OPERATION_BOUNDARY@ */
+      if (op.op === "createText" || op.op === "createShape") {
+        creationAttempted = true;
+        if (op.op === "createText") layer = comp.layers.addText(op.text);
+        else layer = comp.layers.addShape();
+        uniqueId(result.createdLayerIds, layer.id);
+        uniqueId(result.changedLayerIds, layer.id);
+        refs[op.ref] = layer.id;
+        context.targets["$ref:" + op.ref] = layer;
+        markCreated(layer, batch.taskId);
+        configureBatchLayer(layer, op, context.fonts["$" + op.ref]);
+      } else {
+        layer = context.targets["$ref:" + op.layer.ref];
+        if (own(op.layer, "id")) layer = context.targets["$id:" + op.layer.id];
+        uniqueId(result.changedLayerIds, layer.id);
+        property = targetProperty(layer, op.path, op.op !== "setProperty");
+        if (op.op === "setProperty") property.setValue(op.value);
+        else if (op.op === "setKeyframes")
+          for (j = 0; j < op.keys.length; j += 1) {
+            time = frameTime(comp, op.keys[j].frame);
+            property.setValueAtTime(time, op.keys[j].value);
+            keyIndex = property.nearestKeyIndex(time);
+            interpolation = KeyframeInterpolationType.LINEAR;
+            if (op.keys[j].interpolation === "hold") interpolation = KeyframeInterpolationType.HOLD;
+            property.setInterpolationTypeAtKey(keyIndex, interpolation, interpolation);
+          }
+        else if (op.op === "removeKeyframes")
+          for (j = op.frames.length - 1; j >= 0; j -= 1) {
+            time = frameTime(comp, op.frames[j]);
+            keyIndex = property.nearestKeyIndex(time);
+            if (Math.abs(property.keyTime(keyIndex) - time) >= 0.0000001)
+              fail("INVALID_VALUE", "The removal key changed after preflight.");
+            property.removeKey(keyIndex);
+          }
+      }
+      completed += 1;
+    }
+  } catch (error) {
+    caught = error;
+  } finally {
+    if (opened) {
+      try {
+        if (creationAttempted) restoreBatchSelection(comp, context.selections);
+      } catch (selectionError) {
+        if (!caught) caught = selectionError;
+      } finally {
+        try {
+          app.endUndoGroup();
+        } catch (undoError) {
+          if (!caught) caught = undoError;
+        }
+      }
+    }
+  }
+  if (attempted) mutationSerial += 1;
+  result.data = { compId: comp.id, completedOperations: completed, createdRefs: refs };
+  try {
+    result.revision = stateRevision(comp);
+  } catch (revisionError) {
+    if (!caught) caught = revisionError;
+  }
+  if (caught) {
+    caught.operationIndex = Math.min(i, batch.operations.length - 1);
+    caught.partialChanges = attempted;
+    throw caught;
+  }
+  return result.data;
+}

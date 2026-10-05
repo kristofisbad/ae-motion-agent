@@ -16,6 +16,10 @@ async function main(): Promise<void> {
     throw new Error(
       "Usage: query-client <token-file> status|inspectComp|inspectLayers|listFonts [params-json]"
     );
+  if (HOST_CONTRACT.methods[method as HostMethod].mutates)
+    throw new Error(
+      "ae:query is read-only; mutations require an inspected revision and pinned host session through the typed core."
+    );
   const params: unknown = JSON.parse(raw);
   if (!isRecord(params)) throw new Error("Parameters must be a JSON object.");
   const client = new AeBridgeClient({ token: readFileSync(tokenFile, "utf8").trim() });

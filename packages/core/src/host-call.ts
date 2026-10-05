@@ -1,5 +1,6 @@
 // Browser-safe boundary: the only dynamic portion of evalScript is URI-encoded JSON.
 import {
+  HOST_CONTRACT,
   LIMITS,
   agentError,
   errorResult,
@@ -40,6 +41,13 @@ export function callHost(host: CepHost, request: HostRequest): Promise<HostResul
       );
       return;
     }
+    const mutates = HOST_CONTRACT.methods[request.method].mutates;
+    const unknown = {
+      partialChanges: mutates,
+      hint: mutates
+        ? "The mutation outcome may be unknown. Inspect AE; do not replay."
+        : "Check AE for a modal dialog and inspect again."
+    };
     try {
       host.evalScript(script, (raw) => {
         if (raw === "AEMOTIONAGENT_HOST_NOT_LOADED") {
@@ -58,7 +66,7 @@ export function callHost(host: CepHost, request: HostRequest): Promise<HostResul
             errorResult(
               request.requestId,
               agentError("HOST_EXCEPTION", "AE could not evaluate the fixed host entry.", {
-                hint: "Check AE for a modal dialog; do not replay a mutation."
+                ...unknown
               })
             )
           );
@@ -75,14 +83,21 @@ export function callHost(host: CepHost, request: HostRequest): Promise<HostResul
           resolve(
             errorResult(
               request.requestId,
-              agentError("HOST_EXCEPTION", "AE returned malformed or uncorrelated host data.")
+              agentError(
+                "HOST_EXCEPTION",
+                "AE returned malformed or uncorrelated host data.",
+                unknown
+              )
             )
           );
         }
       });
     } catch {
       resolve(
-        errorResult(request.requestId, agentError("HOST_EXCEPTION", "CEP host dispatch failed."))
+        errorResult(
+          request.requestId,
+          agentError("HOST_EXCEPTION", "CEP host dispatch failed.", unknown)
+        )
       );
     }
   });

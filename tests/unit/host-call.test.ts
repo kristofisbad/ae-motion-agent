@@ -86,6 +86,91 @@ test("valid host errors are returned intact without retry", async () => {
   assert.deepEqual(result, expected);
   assert.equal(calls, 1);
 });
+const mutation: HostRequest = {
+  schemaVersion: 1,
+  requestId: "mutation",
+  method: "applyBatch",
+  params: {
+    batch: {
+      schemaVersion: 1,
+      taskId: "test",
+      summary: "Set opacity",
+      compId: 12,
+      expectRevision: "r1-test",
+      operations: [
+        {
+          op: "setProperty",
+          layer: { id: 431 },
+          path: ["ADBE Transform Group", "ADBE Opacity"],
+          value: 50
+        }
+      ]
+    }
+  }
+};
+for (const raw of [
+  "",
+  "EvalScript error.",
+  "not json",
+  JSON.stringify(errorResult("other", agentError("HOST_EXCEPTION", "Wrong request")))
+])
+  test("uncertain mutation callback flags unknown changes: " + raw, async () => {
+    const result = await callHost(
+      {
+        evalScript(_script, callback) {
+          callback(raw);
+        }
+      },
+      mutation
+    );
+    assert.equal(result.error?.partialChanges, true);
+    assert.match(result.error!.hint, /do not replay/);
+  });
+test("missing host is a known pre-mutation refusal", async () => {
+  const result = await callHost(
+    {
+      evalScript(_script, callback) {
+        callback("AEMOTIONAGENT_HOST_NOT_LOADED");
+      }
+    },
+    mutation
+  );
+  assert.equal(result.error?.partialChanges, false);
+});
+test("synchronous mutation dispatch failure preserves uncertainty", async () => {
+  const result = await callHost(
+    {
+      evalScript() {
+        throw new Error("Dispatch failed");
+      }
+    },
+    mutation
+  );
+  assert.equal(result.error?.partialChanges, true);
+});
+test("trusted partial results preserve failing index, IDs and revision without retry", async () => {
+  const expected = {
+    ...errorResult(
+      "mutation",
+      agentError("HOST_EXCEPTION", "Native failure", { partialChanges: true, operationIndex: 1 })
+    ),
+    status: "partial",
+    createdLayerIds: [123],
+    revision: "r1-next"
+  };
+  let calls = 0;
+  const result = await callHost(
+    {
+      evalScript(_script, callback) {
+        calls++;
+        callback(JSON.stringify(expected));
+      }
+    },
+    mutation
+  );
+  assert.deepEqual(result, expected);
+  assert.equal(calls, 1);
+});
 test("synchronous CEP exception becomes a structured failure", async () => {
   const result = await callHost(
     {
