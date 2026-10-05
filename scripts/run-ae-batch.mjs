@@ -5,9 +5,9 @@ import { resolve } from "node:path";
 import { withAeSession } from "./ae-session.mjs";
 
 const root = resolve(import.meta.dirname, "..");
-if (process.argv.slice(2).length !== 1 || process.argv[2] !== "--confirm-empty-project")
+if (process.argv.slice(2).length !== 1 || process.argv[2] !== "--owner-ready")
   throw new Error(
-    "Ask the owner for a fresh empty, unsaved throwaway AE project, then pass --confirm-empty-project. This suite mutates it; nothing is reset or saved automatically."
+    "Owner consent is required. Once the owner says ready, pass --owner-ready; do not ask again or require an empty/unsaved project. Tests use only owned scratch comps and never reset, save or close the project."
   );
 if (process.platform === "win32")
   throw new Error("Run from WSL with the linked ae-extendscript-wsl skill.");

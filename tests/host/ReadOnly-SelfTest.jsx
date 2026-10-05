@@ -6,7 +6,14 @@
     lines = [],
     beforeItems,
     beforeQueue,
-    beforeDirty;
+    beforeDirty,
+    beforeIds;
+  function itemIds() {
+    var ids = [],
+      i;
+    for (i = 1; i <= app.project.numItems; i += 1) ids[ids.length] = app.project.item(i).id;
+    return ids.join(",");
+  }
   function check(condition, label) {
     if (condition) passed += 1;
     else {
@@ -25,8 +32,8 @@
   }
   try {
     if (!runner || !runner.unattended) throw new Error("Use the guarded read-only test runner.");
-    if (!app.project || app.project.numItems !== 0 || app.project.renderQueue.numItems !== 0)
-      throw new Error("Read-only checkpoint tests require an empty throwaway project.");
+    if (!app.project) throw new Error("AE project API is unavailable.");
+    beforeIds = itemIds();
     beforeItems = app.project.numItems;
     beforeQueue = app.project.renderQueue.numItems;
     beforeDirty = app.project.dirty;
@@ -36,12 +43,22 @@
     if (!host.exists) throw new Error("Build the host before testing.");
     $.evalFile(host);
     check(call("status").indexOf('"status":"ok"') >= 0, "status succeeds");
+    var inspected = call("inspectComp"),
+      missingId = 1,
+      itemIndex,
+      existingIds = {};
+    if (app.project.activeItem instanceof CompItem)
+      check(
+        inspected.indexOf('"status":"ok"') >= 0 ||
+          inspected.indexOf('"code":"LIMIT_EXCEEDED"') >= 0,
+        "active comp inspection succeeds or reports its size limit"
+      );
+    else check(inspected.indexOf('"code":"NO_ACTIVE_COMP"') >= 0, "no active comp fails clearly");
+    for (itemIndex = 1; itemIndex <= app.project.numItems; itemIndex += 1)
+      existingIds["i" + app.project.item(itemIndex).id] = true;
+    while (existingIds["i" + missingId]) missingId += 1;
     check(
-      call("inspectComp").indexOf('"code":"NO_ACTIVE_COMP"') >= 0,
-      "no active comp fails clearly"
-    );
-    check(
-      call("inspectComp", '{"compId":999999}').indexOf('"code":"COMP_NOT_FOUND"') >= 0,
+      call("inspectComp", '{"compId":' + missingId + "}").indexOf('"code":"COMP_NOT_FOUND"') >= 0,
       "missing comp fails clearly"
     );
     var fonts = call("listFonts", '{"limit":1}');
@@ -69,7 +86,8 @@
       check(
         app.project.numItems === beforeItems &&
           app.project.renderQueue.numItems === beforeQueue &&
-          app.project.dirty === beforeDirty,
+          app.project.dirty === beforeDirty &&
+          itemIds() === beforeIds,
         "project and queue remain unchanged"
       );
   }

@@ -21,7 +21,9 @@ const check = spawnSync(
   { encoding: "utf8", timeout: 15_000 }
 );
 if (check.error || check.status !== 0 || JSON.parse(check.stdout).length !== 1)
-  throw new Error("Open exactly one AE 2026 session with an empty throwaway project first.");
+  throw new Error(
+    "Exactly one already-running AE 2026 session is required; no project-state gate."
+  );
 await withAeSession("ae-motion-agent-read-only", async (session) => {
   session.markLaunched();
   const result = spawnSync(

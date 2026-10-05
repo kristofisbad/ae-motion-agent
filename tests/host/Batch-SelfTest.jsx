@@ -1,5 +1,5 @@
-// Mutating native checkpoint suite. Run only with owner permission in an empty,
-// unsaved throwaway project. Cleanup touches only this harness's marked comps.
+// One owner "ready" authorizes this session; no empty/unsaved-project gate.
+// Create and clean only this harness's marked scratch comps, never owner items.
 (function () {
   var runner = $.global.AE_SELFTEST,
     passed = 0,
@@ -19,7 +19,15 @@
     layer,
     raw,
     before,
-    original;
+    original,
+    originalItems,
+    originalQueue;
+  function itemIds() {
+    var ids = [],
+      i;
+    for (i = 1; i <= app.project.numItems; i += 1) ids[ids.length] = app.project.item(i).id;
+    return ids.join(",");
+  }
   function check(condition, label) {
     if (condition) passed += 1;
     else {
@@ -165,14 +173,11 @@
     );
   }
   try {
-    require(runner && runner.unattended, "Use the guarded mutation runner after owner permission.");
+    require(runner && runner.unattended, "Use the guarded runner for the authorized session.");
     require(/^26\./.test(app.version), "After Effects 2026 is required.");
-    require(app.project &&
-      app.project.numItems === 0 &&
-      app.project.renderQueue.numItems === 0 &&
-      !app.project.file &&
-      !app.project
-        .dirty, "An empty, clean, unsaved throwaway project is required. Nothing was reset.");
+    require(app.project, "AE project API is unavailable.");
+    originalItems = itemIds();
+    originalQueue = app.project.renderQueue.numItems;
     require(host.exists && failureHost.exists, "Build and use the guarded mutation runner.");
     check(app.project === app.project, "Repeated app.project access has stable identity");
     require(typeof app.project.revision === "number", "Native project revision must be available.");
@@ -456,10 +461,10 @@
         lines[lines.length] = "Owned scratch cleanup failed; inspect before continuing.";
       }
     }
-    if (scratch.length > 0)
+    if (typeof originalItems === "string")
       check(
-        app.project.numItems === 0 && app.project.renderQueue.numItems === 0,
-        "Only owned scratch comps removed; project/queue empty (not saved/reset)"
+        itemIds() === originalItems && app.project.renderQueue.numItems === originalQueue,
+        "Owned scratch comps removed; original project items and queue preserved (not saved/reset)"
       );
   }
   if (runner)
