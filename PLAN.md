@@ -5,7 +5,9 @@ Current stage: **Stage 2 — Plan format, validator, compiler and fake AE, no AI
 CEP mutations/readback, owner-confirmed one-step undo, native panel sizing,
 bridge recovery and owner-performed AE restart are verified. Checkpoint 1
 passed on 2026-10-05; its resulting contract is in §9. Stage 2 implementation
-has not started. No usable AI/MCP product yet.
+is in progress: its bounded plan-to-batch core passes automatic and native
+fixture checks. The broader v1 vocabulary and native CEP core integration are
+still pending; Checkpoint 2 is not complete. No usable AI/MCP product yet.
 Target: Windows 11 + **Adobe After Effects 2026**, developed from WSL.
 Quality target: editable, good-looking, approximately correct motion graphics,
 not pixel-perfect reconstruction.
@@ -296,6 +298,43 @@ The unit the AI submits for create/edit work.
 - Ease classes: `linear`, `hold`, `ease`, `easeIn`, `easeOut`, plus
   `custom` (speed/influence) for templates.
 
+Current Stage 2 first profile (automatic and native fixture coverage; CEP core
+integration and the wider v1 vocabulary pending):
+
+- Implemented: text, rect/ellipse shapes, the five transform aliases in §4.1,
+  static assignment, merge/update/removal of exact keys, `setParent` and owned
+  `delete`. Colors are exactly `#RRGGBB`; optional creation names default to ref.
+  The broader operation vocabulary above, polygon/path and custom easing are
+  reserved and return `UNSUPPORTED`; they are not available capabilities yet.
+- Named easing uses zero-speed Bezier endpoints with 1/3 influence on eased
+  sides; non-eased sides remain genuinely linear. Spatial properties use one
+  KeyframeEase per side; native Scale requires three even on 2D layers (verified
+  by AE 26.5's refusal of two entries and passing three-entry readback). Plan
+  values remain two-component. Disable auto/continuous temporal flags only on
+  explicitly updated eased keys; preserve all unspecified keys.
+- Parenting explicitly preserves local transforms via `setParentWithJump`,
+  without AE's implicit compensation/rewriting of user keys. Position values
+  are in parent space. Detect cycles in the simulated complete parent graph.
+  Delete refuses non-owned layers, use-after-delete, and parents with live
+  children; detach or delete children explicitly first. No plan-controlled
+  user-layer deletion override.
+- `capturePlanContext` reads a complete bounded comp/property snapshot and exact
+  fonts with one pinned host session and unchanged revision throughout. Reject
+  mixed revisions, malformed paging and missing capability fields from older
+  builds. Font context is bounded to 10,000 names; existing payload/inspection
+  limits still apply. Missing/separated/expression/roving/non-animatable targets
+  fail before dispatch; the native preflight remains authoritative.
+- `compilePlan` emits canonical byte-stable batches and deterministic task IDs
+  without clocks/randomness. Frames remain integers until the native host
+  converts using frameDuration. One compiled operation equals one source index.
+  Direct callers cannot smuggle sparse arrays, accessors, custom prototypes,
+  non-finite numbers, executable values or oversized/deep data.
+- `applyPlan` snapshots before awaits and rechecks the pinned revision. Dry run
+  returns compiled data, never native IDs or an undo group, and does not claim
+  native preflight passed. Applied results preserve indexed errors/actual IDs;
+  dispatched uncertainty or inconsistent success/unchanged callbacks reports
+  partial/unknown changes without replay. No MCP adapter is implemented.
+
 ### 4.4 SceneSpec (Stage 7)
 
 Declarative description of a whole scene, compiled into EditPlans.
@@ -367,8 +406,9 @@ mismatched build. Errors name the operation index that failed.
 `applyBatch.params.batch` contains `schemaVersion: 1`, `taskId`, `summary`,
 explicit `compId`, the last inspected opaque `expectRevision`, and a nonempty
 `operations` array. It is a developer/core interface, not an AI-facing schema.
-The Stage 2 compiler will translate EditPlan into it; no compiler or MCP tools
-are implemented in Stage 1.
+The Stage 2 compiler translates EditPlan into this format, extended by the
+current profile in §4.3. The Stage 1 baseline itself contains no compiler or
+MCP tools.
 
 - Five whitelisted operations: `createText`, `createShape` (rect/ellipse),
   `setProperty`, `setKeyframes`, `removeKeyframes`. New layers use unique
@@ -702,6 +742,27 @@ workflow and guarded helper.
 Goal: define what the AI will send and make it impossible to send something
 unsafe.
 
+Implementation sequence (no stage advancement until the full checkpoint):
+
+1. Establish a bounded first profile: the five verified batch operations,
+   `setParent` and owned-only `delete`; the five 2D transform aliases,
+   `#RRGGBB` colors, named easing and strict, versioned results. Unimplemented
+   v1 operations/custom easing return `UNSUPPORTED`, never approximate or run
+   raw code. The broader vocabulary in §4.3 remains pending Stage 2 work.
+2. Validate against a session-pinned, revision-consistent detailed inspection.
+   Simulate ordered key changes, deletions and the parent graph before compile;
+   native preflight remains authoritative. Reject separated Position explicitly
+   (allowed by §4.1), expressions, roving keys and unsafe hierarchy changes.
+3. Compile deterministically, retaining integer frames in the batch (the host
+   alone converts with native frameDuration). Named ease classes become bounded
+   temporal ease descriptors, instantiated as KeyframeEase only in the host.
+   Keep one compiled operation per source operation so indices stay identical.
+4. Add dry run/execution and an independent in-memory host model, with shared
+   contract fixtures covering valid/invalid plans, timeout and partial failure.
+5. Verify host extensions and the five compiled plans in guarded scratch-only
+   AE tests, then implement/verify the remaining v1 vocabulary before declaring
+   Checkpoint 2 complete. No MCP, template engine or production render work.
+
 Tasks:
 
 - [ ] `packages/contracts`: EditPlan v1 (§4.3), ToolResult, error codes,
@@ -712,10 +773,21 @@ Tasks:
 - [ ] Compiler: EditPlan → host batch; friendly property aliases → matchName
       paths; frames → times; ease classes → AE KeyframeEase; separated
       dimensions handled.
-- [ ] Executor: dry run, execute, map host errors to operation index, build
-      ToolResult.
-- [ ] Fake AE: in-memory comp/layer model implementing the same host
-      interface, with error injection (locked layer, missing layer, timeout).
+- [x] Executor: dry run, execute, map host errors to operation index, build
+      ToolResult (current profile; native CEP integration still pending).
+- [x] Fake AE: independent in-memory comp/layer model implementing `PlanHost`,
+      with locked/missing-layer, partial failure and dispatched timeout/fence
+      injection. Coverage currently includes every implemented operation.
+- [x] First-profile contract/semantic validator/compiler and ES3 extensions:
+      seven operations, five aliases, named easing, ordered key/parent/deletion
+      simulation and strict data-only schemas/results.
+- [x] Guarded native runner and five handwritten compiler fixtures, with
+      ownership/selection/cleanup/consent refusal unit coverage.
+- [x] Run those fixtures in real AE 2026 and verify the new host paths.
+- [ ] Verify the typed core executor through the matching installed CEP build;
+      the native harness qualifies compiled operation data, not that integration.
+- [ ] Complete the broader v1 vocabulary/custom easing with matching native and
+      fake coverage; earlier unchecked tasks remain open for that scope.
 
 Tests:
 
@@ -726,7 +798,34 @@ Tests:
 - 🎬 5 hand-written plans (text slide, shape pop, opacity fade, parent + move,
   multi-layer) execute correctly in real AE and read back as expected.
 
-✅ **Checkpoint 2:** plans run safely in real AE without any AI. Tag `stage-2`.
+Current evidence — 2026-10-05, AE 26.5x89:
+
+- Automatic `npm run check` passes **362 tests** (360 pass, 2 Windows-only
+  skips in WSL). Focused Windows lease/native-window guard tests pass **7/7**.
+  Compiler/validator coverage exceeds 30 cases; the independent fake covers
+  all seven current operations, state/session changes, ordered keys/hierarchy,
+  dry run, ownership, partial failure, timeout fencing and malformed callbacks.
+- **86/86 native checks** pass across the five Node-compiled handwritten plans:
+  text slide, Scale overshoot, opacity fade, local-preserving parent + move and
+  multiple layers. Readback verifies native IDs, text/style, frame/value pairs,
+  all eased property dimensions, exact incoming/outgoing interpolation and
+  ownership/refusal/selected deletion. The native Scale ABI takes three ease
+  entries even on a 2D layer; shared descriptors, compiler and tests enforce it.
+- The changed host also passes **46/46** Stage 1 batch regression checks and
+  **7/7** read-only checks. Scratch cleanup preserves original item IDs and queue;
+  no project save/reset/close, scripted Undo or AE process termination.
+- A completed native FAIL exposed the Scale ABI mismatch. Its synchronous
+  harness completed cleanup; the original report omitted the AE version, so
+  the conservative matcher retained its lease. Correlated read-only status and
+  missing-comp callbacks proved cleanup/completion before releasing only that
+  exact reservation. Reports now carry the version; the runner records its
+  immutable owner/completion/release state under ignored `.local/stage-2/`.
+- The successful native reservation is completed/released; no desktop lease is
+  active. Private evidence remains ignored. No `stage-2` tag or stage advancement
+  until the remaining vocabulary and integration requirements pass.
+
+✅ **Checkpoint 2 (pending):** plans run safely in real AE without any AI.
+Tag `stage-2` only after all remaining Stage 2 scope is verified.
 
 ### Stage 3 — MCP server: the AI takes control (M)
 
@@ -981,10 +1080,10 @@ stage plan), park, or drop.
 
 ## 12. Next action
 
-Begin **Stage 2** from its recorded scope in §9: define EditPlan/ToolResult,
-validate and deterministically compile through the existing typed host contract,
-add the executor/fake AE and verify the five hand-written native plans. Stage 1
-is shipped; its owner undo/restart reservations are completed and released.
-Keep native tests scratch-only and respect new exact shared leases; never reuse
-historical reservation metadata. Do not build the MCP adapter, templates or
-rendering before their stages.
+Continue **Stage 2**: complete the remaining v1 vocabulary and verify the
+executor against the matching installed CEP build. The bounded core/fake AE and
+five compiled native plans already pass; do not redo completed interactive
+reviews or advance to MCP yet. Stage 1 and the first-profile native reservations
+are completed/released. Keep native tests scratch-only with fresh exact shared
+leases; never reuse historical reservation metadata. No MCP adapter, templates
+or production rendering before their stages.

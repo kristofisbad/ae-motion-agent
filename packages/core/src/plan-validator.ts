@@ -1,0 +1,176 @@
+import {
+  BATCH_CONTRACT,
+  LIMITS,
+  PROPERTY_ALIASES,
+  agentError,
+  contextProblem,
+  planProblem,
+  type AgentError,
+  type EditPlan,
+  type LayerState,
+  type LayerTarget,
+  type PlanContext,
+  type PropertyState
+} from "@ae-motion-agent/contracts";
+import { MotionAgentError } from "./errors";
+
+export function layerIdentity(target: LayerTarget): string {
+  return "id" in target ? "id:" + target.id : "ref:" + target.ref;
+}
+interface Model {
+  state: LayerState;
+  parent: string | null;
+  alive: boolean;
+}
+export function defaultProperties(position: [number, number]): PropertyState[] {
+  const values = [[0, 0], position, [100, 100], 0, 100];
+  return BATCH_CONTRACT.properties.map((spec, index) => ({
+    path: [...spec.path],
+    value: values[index]!,
+    keys: [],
+    expressionEnabled: false,
+    dimensionsSeparated: false,
+    canVaryOverTime: true,
+    rovingKeys: false
+  }));
+}
+// Semantic preflight against an inspected snapshot, never an AE mutation. The
+// independent native preflight repeats authority checks at dispatch time.
+export function validatePlan(plan: unknown, context: PlanContext): AgentError | undefined {
+  const structural = planProblem(plan) ?? contextProblem(context);
+  if (structural) return structural;
+  const typed = plan as EditPlan;
+  if (typed.target.compId !== context.comp.id)
+    return agentError("COMP_NOT_FOUND", "The plan targets a different comp than the inspection.");
+  if (typed.target.expectRevision !== context.revision)
+    return agentError("STALE_STATE", "The plan revision does not match its inspection.");
+  const models = new Map<string, Model>(
+    context.layers.map((state) => [
+      "id:" + state.id,
+      {
+        state: structuredClone(state),
+        parent: state.parentId === null ? null : "id:" + state.parentId,
+        alive: true
+      }
+    ])
+  );
+  let created = 0;
+  function reject(code: AgentError["code"], message: string): never {
+    throw new MotionAgentError(agentError(code, message));
+  }
+  function resolve(target: LayerTarget): Model {
+    const model = models.get(layerIdentity(target));
+    if (!model?.alive)
+      reject(
+        "LAYER_NOT_FOUND",
+        "The inspected layer is missing or was deleted earlier in the plan."
+      );
+    if (model.state.locked) reject("LAYER_LOCKED", "The inspected target is locked.");
+    if (model.state.threeD || model.state.type === "camera" || model.state.type === "light")
+      reject("UNSUPPORTED", "Only 2D layers are writable.");
+    return model;
+  }
+  function time(frame: number): number {
+    const seconds = frame * context.comp.frameDuration;
+    if (!Number.isFinite(seconds) || seconds >= context.comp.durationSeconds - 0.0000001)
+      reject("INVALID_VALUE", "Key frame must be inside the actual comp duration.");
+    return seconds;
+  }
+  for (const [operationIndex, op] of typed.operations.entries()) {
+    try {
+      if (op.op === "createText" || op.op === "createShape") {
+        if (context.comp.layerCount + ++created > LIMITS.inspectLayers)
+          reject("LIMIT_EXCEEDED", "Created layers would exceed the comp inspection limit.");
+        if (op.op === "createText" && !context.fonts.includes(op.style.font))
+          reject("FONT_MISSING", "The exact PostScript font is not installed.");
+        models.set("ref:" + op.ref, {
+          alive: true,
+          parent: null,
+          state: {
+            id: 0,
+            parentId: null,
+            type: op.op === "createText" ? "text" : "shape",
+            locked: false,
+            threeD: false,
+            owned: true,
+            properties: defaultProperties(op.position)
+          }
+        });
+        continue;
+      }
+      const model = resolve(op.layer);
+      const identity = layerIdentity(op.layer);
+      if (op.op === "setParent") {
+        if (op.parent !== null) resolve(op.parent);
+        let ancestor = op.parent === null ? null : layerIdentity(op.parent);
+        const visited = new Set<string>([identity]);
+        while (ancestor !== null) {
+          if (visited.has(ancestor)) reject("INVALID_VALUE", "Parenting would create a cycle.");
+          visited.add(ancestor);
+          const parent = models.get(ancestor);
+          if (!parent?.alive)
+            reject("LAYER_NOT_FOUND", "Parent hierarchy is missing from the inspected comp.");
+          ancestor = parent.parent;
+        }
+        model.parent = op.parent === null ? null : layerIdentity(op.parent);
+        continue;
+      }
+      if (op.op === "delete") {
+        if (!model.state.owned)
+          reject("UNSUPPORTED", "Delete is restricted to current-version owned layers.");
+        if ([...models.values()].some((entry) => entry.alive && entry.parent === identity))
+          reject("INVALID_VALUE", "Explicitly detach or delete children before deleting a parent.");
+        model.alive = false;
+        continue;
+      }
+      const path = PROPERTY_ALIASES[op.property];
+      const property = model.state.properties.find(
+        (entry) => entry.path.join("/") === path.join("/")
+      );
+      if (!property) reject("PROPERTY_NOT_FOUND", "The inspected property is unavailable.");
+      if (property.expressionEnabled || property.dimensionsSeparated || property.rovingKeys)
+        reject("UNSUPPORTED", "Expressions, separated Position and roving keys are not writable.");
+      const spec = BATCH_CONTRACT.properties.find((entry) => entry.path[1] === path[1])!;
+      if (
+        spec.dimensions === 1
+          ? typeof property.value !== "number"
+          : !Array.isArray(property.value) ||
+            property.value.length !== 2 ||
+            !property.value.every((part) => typeof part === "number")
+      )
+        reject("INVALID_VALUE", "The inspected native value has unexpected dimensions.");
+      if (op.op !== "setProperty" && !property.canVaryOverTime)
+        reject("PROPERTY_NOT_ANIMATABLE", "The inspected property cannot be animated.");
+      if (op.op === "setProperty" && property.keys.length > 0)
+        reject("INVALID_VALUE", "Explicitly remove existing keys before assigning a static value.");
+      if (op.op === "setKeyframes")
+        for (const key of op.keys) {
+          const seconds = time(key.frame);
+          const index = property.keys.findIndex(
+            (entry) => Math.abs(entry.timeSeconds - seconds) < 0.0000001
+          );
+          if (index < 0) property.keys.push({ timeSeconds: seconds, value: key.value });
+          else property.keys[index] = { timeSeconds: seconds, value: key.value };
+          if (property.keys.length > LIMITS.inspectKeys)
+            reject("LIMIT_EXCEEDED", "Resulting property exceeds the key inspection limit.");
+        }
+      if (op.op === "removeKeyframes")
+        for (const frame of op.frames) {
+          const seconds = time(frame);
+          const index = property.keys.findIndex(
+            (entry) => Math.abs(entry.timeSeconds - seconds) < 0.0000001
+          );
+          if (index < 0)
+            reject(
+              "INVALID_VALUE",
+              "No inspected or earlier-created key exists at a removal frame."
+            );
+          property.keys.splice(index, 1);
+        }
+    } catch (error) {
+      if (!(error instanceof MotionAgentError)) throw error;
+      return { ...error.detail, operationIndex };
+    }
+  }
+  return undefined;
+}

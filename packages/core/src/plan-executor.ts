@@ -1,0 +1,344 @@
+import { randomUUID } from "node:crypto";
+import {
+  LIMITS,
+  PLAN_LIMITS,
+  agentError,
+  contextProblem,
+  isId,
+  isRecord,
+  validateHostResult,
+  type AgentError,
+  type HostReply,
+  type HostRequest,
+  type JsonValue,
+  type PlanContext,
+  type ToolResult
+} from "@ae-motion-agent/contracts";
+import { compilePlan } from "./plan-compiler";
+import { MotionAgentError } from "./errors";
+
+export interface PlanHost {
+  request(request: HostRequest, hostSessionId?: string): Promise<HostReply>;
+}
+function fail(code: AgentError["code"], message: string, partialChanges = false): never {
+  throw new MotionAgentError(
+    agentError(code, message, {
+      partialChanges,
+      hint: partialChanges
+        ? "The mutation outcome may be unknown. Inspect AE; do not replay."
+        : "Inspect again before applying a corrected plan."
+    })
+  );
+}
+function checked(reply: HostReply, request: HostRequest, pin?: string, mutates = false): HostReply {
+  if (
+    !isRecord(reply) ||
+    !isId(reply.hostSessionId) ||
+    !validateHostResult(reply.result) ||
+    reply.result.requestId !== request.requestId
+  )
+    fail("PROTOCOL_MISMATCH", "Uncorrelated or malformed host result.", mutates);
+  if (reply.result.status === "partial" && !reply.result.error!.partialChanges)
+    fail("PROTOCOL_MISMATCH", "Inconsistent partial result.", mutates);
+  if (pin !== undefined && reply.hostSessionId !== pin)
+    fail("STALE_STATE", "The inspected host session changed.", mutates);
+  return reply;
+}
+function requireOk(reply: HostReply): void {
+  if (reply.result.status !== "ok") throw new MotionAgentError(reply.result.error!);
+}
+async function read(host: PlanHost, request: HostRequest, pin?: string): Promise<HostReply> {
+  const reply = checked(await host.request(request, pin), request, pin);
+  requireOk(reply);
+  return reply;
+}
+function record(value: JsonValue, mutates = false): Record<string, JsonValue> {
+  if (!isRecord(value))
+    fail("PROTOCOL_MISMATCH", "Host returned invalid structured data.", mutates);
+  return value as Record<string, JsonValue>;
+}
+function request(method: "inspectComp", params: { compId: number }): HostRequest;
+function request(
+  method: "inspectLayers",
+  params: { compId: number; layerIds: number[] }
+): HostRequest;
+function request(method: "listFonts", params: { offset: number; limit: number }): HostRequest;
+function request(method: string, params: unknown): HostRequest {
+  return { schemaVersion: 1, requestId: randomUUID(), method, params } as HostRequest;
+}
+
+// A multi-call read must describe ONE project revision and host session. Full
+// comp details are bounded by the existing inspection/payload limits; no paging
+// or mixed-revision snapshots. Fonts are exact installed PostScript names.
+export async function capturePlanContext(host: PlanHost, compId: number): Promise<PlanContext> {
+  if (!Number.isSafeInteger(compId) || compId < 1)
+    fail("INVALID_VALUE", "Expected a positive comp ID.");
+  const first = await read(host, request("inspectComp", { compId }));
+  const firstData = record(first.result.data);
+  if (
+    !Array.isArray(firstData.layers) ||
+    !first.result.revision ||
+    firstData.layers.length > LIMITS.inspectLayers
+  )
+    fail("PROTOCOL_MISMATCH", "Missing comp layers or revision.");
+  const ids = firstData.layers.map((layer) => record(layer).id);
+  if (
+    !ids.every((id) => typeof id === "number" && Number.isSafeInteger(id) && id > 0) ||
+    new Set(ids).size !== ids.length
+  )
+    fail("PROTOCOL_MISMATCH", "Invalid inspected layer IDs.");
+  const details = await read(
+    host,
+    request("inspectLayers", { compId, layerIds: ids as number[] }),
+    first.hostSessionId
+  );
+  if (details.result.revision !== first.result.revision)
+    fail("STALE_STATE", "The comp changed during detailed inspection.");
+  const detailData = record(details.result.data);
+  if (
+    detailData.compId !== compId ||
+    !Array.isArray(detailData.layers) ||
+    detailData.layers.length !== ids.length
+  )
+    fail("PROTOCOL_MISMATCH", "Incomplete detailed inspection.");
+  const fonts: string[] = [];
+  let offset = 0,
+    total: number | undefined;
+  while (true) {
+    const page = await read(
+      host,
+      request("listFonts", { offset, limit: LIMITS.fontPage }),
+      first.hostSessionId
+    );
+    const data = record(page.result.data);
+    if (
+      !Array.isArray(data.fonts) ||
+      !Number.isSafeInteger(data.total) ||
+      typeof data.total !== "number" ||
+      data.total < 0 ||
+      data.offset !== offset ||
+      data.fonts.length > LIMITS.fontPage
+    )
+      fail("PROTOCOL_MISMATCH", "Malformed font page.");
+    if (data.total > PLAN_LIMITS.fonts)
+      fail("LIMIT_EXCEEDED", "Installed font list exceeds the plan context limit.");
+    if (total !== undefined && total !== data.total)
+      fail("STALE_STATE", "Installed fonts changed during inspection.");
+    total = data.total;
+    for (const font of data.fonts) {
+      const name = record(font).postScriptName;
+      if (typeof name !== "string" || !name || fonts.includes(name))
+        fail("PROTOCOL_MISMATCH", "Invalid or duplicate PostScript font.");
+      fonts.push(name);
+    }
+    if (data.nextOffset === null) {
+      if (fonts.length !== total) fail("PROTOCOL_MISMATCH", "Incomplete font list.");
+      break;
+    }
+    if (
+      data.fonts.length !== LIMITS.fontPage ||
+      data.nextOffset !== offset + LIMITS.fontPage ||
+      data.nextOffset >= total
+    )
+      fail("PROTOCOL_MISMATCH", "Font paging did not advance consistently.");
+    offset = data.nextOffset;
+  }
+  const last = await read(host, request("inspectComp", { compId }), first.hostSessionId);
+  if (last.result.revision !== first.result.revision)
+    fail("STALE_STATE", "The comp changed during inspection.");
+  const comp = record(firstData.comp!);
+  const layers = detailData.layers.map((layer) => {
+    const entry = record(layer);
+    if (!Array.isArray(entry.properties)) fail("PROTOCOL_MISMATCH", "Missing property inspection.");
+    return {
+      id: entry.id,
+      parentId: entry.parentId,
+      type: entry.type,
+      locked: entry.locked,
+      threeD: entry.threeD,
+      owned: entry.owned,
+      properties: entry.properties.map((item) => {
+        const property = record(item);
+        if (!Array.isArray(property.keys)) fail("PROTOCOL_MISMATCH", "Missing key inspection.");
+        return {
+          path: property.path,
+          value: property.value,
+          expressionEnabled: property.expressionEnabled,
+          dimensionsSeparated: property.dimensionsSeparated,
+          canVaryOverTime: property.canVaryOverTime,
+          rovingKeys: property.rovingKeys,
+          keys: property.keys.map((key) => {
+            const entry = record(key);
+            return { timeSeconds: entry.timeSeconds, value: entry.value };
+          })
+        };
+      })
+    };
+  });
+  const context = {
+    schemaVersion: 1,
+    hostSessionId: first.hostSessionId,
+    revision: first.result.revision,
+    comp: {
+      id: comp.id,
+      width: comp.width,
+      height: comp.height,
+      frameRate: comp.frameRate,
+      frameDuration: comp.frameDuration,
+      durationSeconds: comp.durationSeconds,
+      layerCount: comp.layerCount
+    },
+    layers,
+    fonts
+  };
+  const issue = contextProblem(context);
+  if (issue) throw new MotionAgentError(issue);
+  if (
+    context.comp.id !== compId ||
+    layers.some((layer) => !ids.includes(layer.id!)) ||
+    new Set(layers.map((layer) => layer.id)).size !== ids.length
+  )
+    fail("PROTOCOL_MISMATCH", "Inspection changed target identity.");
+  return context as PlanContext;
+}
+export interface ApplyPlanOptions {
+  requestId: string;
+  dryRun?: boolean;
+}
+export async function applyPlan(
+  host: PlanHost,
+  plan: unknown,
+  context: PlanContext,
+  options: ApplyPlanOptions
+): Promise<ToolResult> {
+  if (!isId(options.requestId)) fail("VALIDATION_FAILED", "Expected a valid unique request ID.");
+  const requestId = options.requestId,
+    dryRun = options.dryRun === true;
+  const started = Date.now();
+  let mutating = false;
+  const base: ToolResult = {
+    schemaVersion: 1,
+    requestId,
+    tool: "ae_apply_plan",
+    status: "ok",
+    data: null,
+    warnings: [],
+    createdLayerIds: [],
+    changedLayerIds: [],
+    durationMs: 0
+  };
+  try {
+    if (options.dryRun !== undefined && typeof options.dryRun !== "boolean")
+      fail("VALIDATION_FAILED", "dryRun must be a boolean.");
+    // Compile/snapshot synchronously before any async boundary. Caller changes
+    // cannot affect the request, assumptions or session pin already validated.
+    const compiled = compilePlan(plan, context);
+    base.hostSessionId = compiled.hostSessionId;
+    base.revision = compiled.batch.expectRevision;
+    const current = await read(
+      host,
+      request("inspectComp", { compId: compiled.batch.compId }),
+      compiled.hostSessionId
+    );
+    if (current.result.revision !== compiled.batch.expectRevision)
+      fail("STALE_STATE", "The inspected comp changed before execution.");
+    if (dryRun)
+      return {
+        ...base,
+        data: JSON.parse(
+          JSON.stringify({ dryRun: true, batch: compiled.batch, assumptions: compiled.assumptions })
+        ) as JsonValue,
+        warnings: [
+          "Dry run only. Native preflight still runs on apply; no layers or keys were changed."
+        ],
+        durationMs: Date.now() - started
+      };
+    const mutation: HostRequest = {
+      schemaVersion: 1,
+      requestId,
+      method: "applyBatch",
+      params: { batch: compiled.batch }
+    };
+    mutating = true;
+    const reply = checked(
+      await host.request(mutation, compiled.hostSessionId),
+      mutation,
+      compiled.hostSessionId,
+      true
+    );
+    const result = reply.result;
+    base.createdLayerIds = [...result.createdLayerIds];
+    base.changedLayerIds = [...result.changedLayerIds];
+    if (
+      result.error &&
+      !result.error.partialChanges &&
+      (result.createdLayerIds.length > 0 || result.changedLayerIds.length > 0)
+    )
+      fail("PROTOCOL_MISMATCH", "Host reported changes with an unchanged error.", true);
+    if (
+      result.error?.operationIndex !== undefined &&
+      result.error.operationIndex >= compiled.batch.operations.length
+    )
+      fail("PROTOCOL_MISMATCH", "Host returned an out-of-range operation index.", true);
+    if (result.status === "ok") {
+      const data = record(result.data, true);
+      if (
+        data.compId !== compiled.batch.compId ||
+        data.completedOperations !== compiled.batch.operations.length ||
+        !isRecord(data.createdRefs) ||
+        typeof result.revision !== "string" ||
+        !/^r1-[A-Za-z0-9_-]{1,240}$/.test(result.revision)
+      )
+        fail("PROTOCOL_MISMATCH", "Host success was incomplete.", true);
+      const refs = compiled.batch.operations
+        .filter((op) => op.op === "createText" || op.op === "createShape")
+        .map((op) => op.ref);
+      const createdRefs = data.createdRefs;
+      if (
+        Object.keys(createdRefs).length !== refs.length ||
+        result.createdLayerIds.length !== refs.length ||
+        new Set(Object.values(createdRefs)).size !== refs.length ||
+        refs.some((ref) => !result.createdLayerIds.includes(createdRefs[ref] as number))
+      )
+        fail("PROTOCOL_MISMATCH", "Created references did not match the compiled plan.", true);
+      const allowedChanges = new Set(result.createdLayerIds);
+      for (const op of compiled.batch.operations)
+        if ("layer" in op && "id" in op.layer) allowedChanges.add(op.layer.id);
+      if (
+        result.changedLayerIds.length !== allowedChanges.size ||
+        result.changedLayerIds.some((id) => !allowedChanges.has(id))
+      )
+        fail("PROTOCOL_MISMATCH", "Host changes did not match explicit plan targets.", true);
+    }
+    return {
+      ...result,
+      tool: base.tool,
+      hostSessionId: reply.hostSessionId,
+      status: result.error?.partialChanges ? "partial" : result.status,
+      durationMs: Date.now() - started,
+      data: result.data,
+      warnings: [...result.warnings, ...compiled.assumptions]
+    };
+  } catch (error) {
+    const detail =
+      error instanceof MotionAgentError
+        ? error.detail
+        : agentError(
+            "HOST_EXCEPTION",
+            mutating
+              ? "Unexpected executor failure; mutation outcome may be unknown."
+              : "Unexpected executor failure before mutation.",
+            {
+              partialChanges: mutating,
+              hint: mutating ? "Inspect AE; do not replay." : "Inspect and correct the plan."
+            }
+          );
+    delete base.revision;
+    return {
+      ...base,
+      status: detail.partialChanges ? "partial" : "error",
+      error: detail,
+      durationMs: Date.now() - started
+    };
+  }
+}

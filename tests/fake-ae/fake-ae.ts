@@ -1,0 +1,522 @@
+// Independent in-memory HOST model. Does not evaluate JSX, use native API stubs,
+// or call the production compiler/semantic validator. Shared wire validation is
+// deliberate: real bridge and fake host reject the same batch vocabulary.
+import {
+  BATCH_CONTRACT,
+  LIMITS,
+  agentError,
+  batchProblem,
+  errorResult,
+  validateHostRequest,
+  type AgentError,
+  type BatchKey,
+  type HostBatch,
+  type HostReply,
+  type HostRequest,
+  type JsonValue,
+  type LayerTarget,
+  type Pair,
+  type PropertyPath,
+  type PropertyValue
+} from "@ae-motion-agent/contracts";
+import { MotionAgentError, type PlanHost } from "@ae-motion-agent/core";
+
+export interface FakeProperty {
+  path: PropertyPath;
+  value: PropertyValue;
+  keys: { time: number; value: PropertyValue; key: BatchKey }[];
+  expressionEnabled: boolean;
+  dimensionsSeparated: boolean;
+  canVaryOverTime: boolean;
+  rovingKeys: boolean;
+}
+export interface FakeLayer {
+  id: number;
+  name: string;
+  type: "text" | "shape" | "null" | "footage" | "precomp" | "camera" | "light";
+  comment: string;
+  locked: boolean;
+  threeD: boolean;
+  selected: boolean;
+  parentId: number | null;
+  properties: FakeProperty[];
+  text?: { text: string; font: string; size: number; fill: number[] };
+  geometry?: { shape: "rect" | "ellipse"; size: Pair; fill: number[] };
+}
+export interface FakeComp {
+  id: number;
+  width: number;
+  height: number;
+  frameRate: number;
+  frameDuration: number;
+  durationSeconds: number;
+  layers: FakeLayer[];
+}
+interface Shadow {
+  layer: FakeLayer;
+  parent: string | null;
+  alive: boolean;
+}
+const ownership = /(^|\r?\n)AEMotionAgent:v1 task=[A-Za-z0-9_-]+( tpl=[A-Za-z0-9_-]+)?(\r?\n|$)/;
+function identity(target: LayerTarget) {
+  return "id" in target ? "id:" + target.id : "ref:" + target.ref;
+}
+function properties(position: Pair): FakeProperty[] {
+  return BATCH_CONTRACT.properties.map((spec) => ({
+    path: spec.path,
+    value:
+      spec.dimensions === 1
+        ? spec.path[1] === "ADBE Opacity"
+          ? 100
+          : 0
+        : ((spec.path[1] === "ADBE Position"
+            ? [...position]
+            : spec.path[1] === "ADBE Scale"
+              ? [100, 100]
+              : [0, 0]) as Pair),
+    keys: [],
+    expressionEnabled: false,
+    dimensionsSeparated: false,
+    canVaryOverTime: true,
+    rovingKeys: false
+  }));
+}
+function newLayer(id: number, type: FakeLayer["type"], position: Pair = [0, 0]): FakeLayer {
+  return {
+    id,
+    name: "Layer",
+    type,
+    comment: "",
+    locked: false,
+    threeD: false,
+    selected: false,
+    parentId: null,
+    properties: properties(position)
+  };
+}
+function reject(code: AgentError["code"], message: string, operationIndex?: number): never {
+  throw new MotionAgentError(
+    agentError(code, message, operationIndex === undefined ? {} : { operationIndex })
+  );
+}
+export class FakeAe implements PlanHost {
+  readonly comps = new Map<number, FakeComp>();
+  readonly requests: HostRequest[] = [];
+  readonly usedIds = new Set<string>();
+  fonts = ["ArialMT"];
+  projectOpen = true;
+  activeCompId: number | undefined = 12;
+  hostSessionId = "fake_session_1";
+  undoGroups = 0;
+  undoDepth = 0;
+  failOperation: number | undefined;
+  timeoutNextMutation = false;
+  private generation = 1;
+  private revisionNumber = 1;
+  private nextId = 431;
+  private pending: (() => HostReply) | undefined;
+  constructor(fps = 30) {
+    this.comps.set(12, {
+      id: 12,
+      width: 1920,
+      height: 1080,
+      frameRate: fps,
+      frameDuration: 1 / fps,
+      durationSeconds: 2,
+      layers: []
+    });
+  }
+  revision(compId: number) {
+    return "r1-fake_" + this.generation + "_" + this.revisionNumber + "_" + compId;
+  }
+  addLayer(type: FakeLayer["type"] = "text", comment = ""): FakeLayer {
+    const layer = newLayer(this.nextId++, type);
+    layer.comment = comment;
+    this.comps.get(12)!.layers.unshift(layer);
+    this.revisionNumber++;
+    return layer;
+  }
+  edit(layer: FakeLayer, run: (layer: FakeLayer) => void) {
+    run(layer);
+    this.revisionNumber++;
+  }
+  restart() {
+    this.generation++;
+    this.hostSessionId = "fake_session_" + this.generation;
+    this.usedIds.clear();
+    this.pending = undefined;
+  }
+  completePending(): HostReply {
+    if (!this.pending) throw new Error("No dispatched callback is pending");
+    const complete = this.pending;
+    this.pending = undefined;
+    return complete();
+  }
+  private comp(compId?: number): FakeComp {
+    if (!this.projectOpen) reject("NO_PROJECT", "Open a project.");
+    if (compId === undefined) compId = this.activeCompId;
+    if (compId === undefined) reject("NO_ACTIVE_COMP", "Open a comp.");
+    const comp = this.comps.get(compId);
+    if (!comp) reject("COMP_NOT_FOUND", "The comp no longer exists.");
+    return comp;
+  }
+  private summary(comp: FakeComp): JsonValue {
+    return {
+      id: comp.id,
+      name: "Fake comp",
+      width: comp.width,
+      height: comp.height,
+      frameRate: comp.frameRate,
+      frameDuration: comp.frameDuration,
+      durationSeconds: comp.durationSeconds,
+      durationFrames: Math.round(comp.durationSeconds / comp.frameDuration),
+      timeSeconds: 0,
+      layerCount: comp.layers.length
+    };
+  }
+  private layerData(layer: FakeLayer, comp: FakeComp, detail = false): JsonValue {
+    return {
+      id: layer.id,
+      name: layer.name,
+      index: comp.layers.indexOf(layer) + 1,
+      parentId: layer.parentId,
+      type: layer.type,
+      locked: layer.locked,
+      threeD: layer.threeD,
+      selected: layer.selected,
+      enabled: true,
+      owned: ownership.test(layer.comment),
+      inPoint: 0,
+      outPoint: comp.durationSeconds,
+      startTime: 0,
+      ...(detail
+        ? {
+            properties: layer.properties.map((property) => ({
+              path: [...property.path],
+              value: property.value,
+              expressionEnabled: property.expressionEnabled,
+              dimensionsSeparated: property.dimensionsSeparated,
+              canVaryOverTime: property.canVaryOverTime,
+              rovingKeys: property.rovingKeys,
+              keys: property.keys.map((key) => ({
+                timeSeconds: key.time,
+                frame: key.time / comp.frameDuration,
+                value: key.value
+              }))
+            })),
+            ...(layer.text ? { text: layer.text } : {})
+          }
+        : {})
+    };
+  }
+  private preflight(batch: HostBatch, comp: FakeComp): void {
+    if (batch.expectRevision !== this.revision(comp.id))
+      reject("STALE_STATE", "The comp changed since inspection.");
+    const models = new Map<string, Shadow>(
+      comp.layers.map((layer) => [
+        "id:" + layer.id,
+        {
+          layer: structuredClone(layer),
+          parent: layer.parentId === null ? null : "id:" + layer.parentId,
+          alive: true
+        }
+      ])
+    );
+    let created = 0;
+    function target(target: LayerTarget): Shadow {
+      const model = models.get(identity(target));
+      if (!model?.alive) reject("LAYER_NOT_FOUND", "Target missing or deleted.");
+      if (model.layer.locked) reject("LAYER_LOCKED", "Target is locked.");
+      if (model.layer.threeD || model.layer.type === "camera" || model.layer.type === "light")
+        reject("UNSUPPORTED", "Only 2D targets supported.");
+      return model;
+    }
+    function time(frame: number): number {
+      const time = frame * comp.frameDuration;
+      if (!Number.isFinite(time) || time >= comp.durationSeconds - 0.0000001)
+        reject("INVALID_VALUE", "Frame outside comp.");
+      return time;
+    }
+    for (const [operationIndex, op] of batch.operations.entries()) {
+      try {
+        if (op.op === "createText" || op.op === "createShape") {
+          if (comp.layers.length + ++created > LIMITS.inspectLayers)
+            reject("LIMIT_EXCEEDED", "Comp layer limit exceeded.");
+          if (op.op === "createText" && !this.fonts.includes(op.style.font))
+            reject("FONT_MISSING", "Exact font missing.");
+          const layer = newLayer(0, op.op === "createText" ? "text" : "shape", op.position);
+          layer.comment = "AEMotionAgent:v1 task=" + batch.taskId;
+          models.set("ref:" + op.ref, { layer, parent: null, alive: true });
+          continue;
+        }
+        const model = target(op.layer);
+        if (op.op === "setParent") {
+          if (op.parent !== null) target(op.parent);
+          const visited = new Set([identity(op.layer)]);
+          let ancestor = op.parent === null ? null : identity(op.parent);
+          while (ancestor !== null) {
+            if (visited.has(ancestor)) reject("INVALID_VALUE", "Parent cycle.");
+            visited.add(ancestor);
+            const entry = models.get(ancestor);
+            if (!entry?.alive) reject("LAYER_NOT_FOUND", "Missing parent.");
+            ancestor = entry.parent;
+          }
+          model.parent = op.parent === null ? null : identity(op.parent);
+          continue;
+        }
+        if (op.op === "delete") {
+          if (!ownership.test(model.layer.comment)) reject("UNSUPPORTED", "Not an owned layer.");
+          if (
+            [...models.values()].some((entry) => entry.alive && entry.parent === identity(op.layer))
+          )
+            reject("INVALID_VALUE", "Detach children first.");
+          model.alive = false;
+          continue;
+        }
+        const property = model.layer.properties.find(
+          (property) => property.path.join("/") === op.path.join("/")
+        );
+        if (!property) reject("PROPERTY_NOT_FOUND", "Missing property.");
+        if (property.expressionEnabled || property.dimensionsSeparated || property.rovingKeys)
+          reject("UNSUPPORTED", "Unsafe property.");
+        const spec = BATCH_CONTRACT.properties.find((spec) => spec.path[1] === op.path[1])!;
+        if (
+          spec.dimensions === 1
+            ? typeof property.value !== "number"
+            : !Array.isArray(property.value) || property.value.length !== 2
+        )
+          reject("INVALID_VALUE", "Unexpected native dimensions.");
+        if (op.op !== "setProperty" && !property.canVaryOverTime)
+          reject("PROPERTY_NOT_ANIMATABLE", "Static-only property.");
+        if (op.op === "setProperty" && property.keys.length)
+          reject("INVALID_VALUE", "Remove keys before static assignment.");
+        if (op.op === "setKeyframes")
+          for (const key of op.keys) {
+            const seconds = time(key.frame);
+            const index = property.keys.findIndex(
+              (entry) => Math.abs(entry.time - seconds) < 0.0000001
+            );
+            const entry = { time: seconds, value: key.value, key };
+            if (index < 0) property.keys.push(entry);
+            else property.keys[index] = entry;
+            if (property.keys.length > LIMITS.inspectKeys) reject("LIMIT_EXCEEDED", "Key limit.");
+          }
+        if (op.op === "removeKeyframes")
+          for (const frame of op.frames) {
+            const seconds = time(frame);
+            const index = property.keys.findIndex(
+              (entry) => Math.abs(entry.time - seconds) < 0.0000001
+            );
+            if (index < 0) reject("INVALID_VALUE", "No removal key.");
+            property.keys.splice(index, 1);
+          }
+      } catch (error) {
+        if (error instanceof MotionAgentError)
+          throw new MotionAgentError({ ...error.detail, operationIndex });
+        throw error;
+      }
+    }
+  }
+  private execute(request: Extract<HostRequest, { method: "applyBatch" }>): HostReply {
+    const batch = request.params.batch,
+      comp = this.comp(batch.compId);
+    this.preflight(batch, comp);
+    const refs: Record<string, number> = {},
+      created: number[] = [],
+      changed: number[] = [];
+    let completed = 0;
+    const layer = (target: LayerTarget): FakeLayer => {
+      const id = "id" in target ? target.id : refs[target.ref];
+      const layer = comp.layers.find((layer) => layer.id === id);
+      if (!layer) reject("LAYER_NOT_FOUND", "Target disappeared.");
+      return layer;
+    };
+    this.undoGroups++;
+    this.undoDepth++;
+    let error: AgentError | undefined;
+    try {
+      for (const [index, op] of batch.operations.entries()) {
+        if (this.failOperation === index)
+          throw new MotionAgentError(
+            agentError("HOST_EXCEPTION", "Injected native failure.", { operationIndex: index })
+          );
+        if (op.op === "createText" || op.op === "createShape") {
+          const createdLayer = newLayer(
+            this.nextId++,
+            op.op === "createText" ? "text" : "shape",
+            structuredClone(op.position)
+          );
+          created.push(createdLayer.id);
+          changed.push(createdLayer.id);
+          refs[op.ref] = createdLayer.id;
+          createdLayer.name = op.name;
+          createdLayer.comment = "AEMotionAgent:v1 task=" + batch.taskId;
+          if (op.op === "createText")
+            createdLayer.text = {
+              text: op.text,
+              font: op.style.font,
+              size: op.style.size,
+              fill: [...op.style.fill]
+            };
+          else createdLayer.geometry = { shape: op.shape, size: [...op.size], fill: [...op.fill] };
+          comp.layers.unshift(createdLayer);
+        } else {
+          const target = layer(op.layer);
+          if (!changed.includes(target.id)) changed.push(target.id);
+          if (op.op === "setParent")
+            target.parentId = op.parent === null ? null : layer(op.parent).id;
+          else if (op.op === "delete") comp.layers.splice(comp.layers.indexOf(target), 1);
+          else {
+            const property = target.properties.find((property) => property.path[1] === op.path[1])!;
+            if (op.op === "setProperty") property.value = structuredClone(op.value);
+            if (op.op === "setKeyframes")
+              for (const key of op.keys) {
+                const time = key.frame * comp.frameDuration,
+                  index = property.keys.findIndex(
+                    (entry) => Math.abs(entry.time - time) < 0.0000001
+                  );
+                const entry = {
+                  time,
+                  value: structuredClone(key.value),
+                  key: structuredClone(key)
+                };
+                if (index < 0) property.keys.push(entry);
+                else property.keys[index] = entry;
+                property.keys.sort((a, b) => a.time - b.time);
+              }
+            if (op.op === "removeKeyframes")
+              for (const frame of op.frames)
+                property.keys.splice(
+                  property.keys.findIndex(
+                    (entry) => Math.abs(entry.time - frame * comp.frameDuration) < 0.0000001
+                  ),
+                  1
+                );
+          }
+        }
+        completed++;
+      }
+    } catch (caught) {
+      error = {
+        ...(caught instanceof MotionAgentError
+          ? caught.detail
+          : agentError("HOST_EXCEPTION", "Unknown fake host failure.")),
+        operationIndex: completed,
+        partialChanges: true,
+        hint: "Inspect AE; do not replay. One manual Ctrl+Z can revert the undo group."
+      };
+    } finally {
+      this.undoDepth--;
+      this.revisionNumber++;
+    }
+    return {
+      hostSessionId: this.hostSessionId,
+      result: {
+        schemaVersion: 1,
+        requestId: request.requestId,
+        status: error ? "partial" : "ok",
+        data: { compId: comp.id, completedOperations: completed, createdRefs: refs },
+        createdLayerIds: created,
+        changedLayerIds: changed,
+        warnings: [],
+        durationMs: 0,
+        revision: this.revision(comp.id),
+        ...(error ? { error } : {})
+      }
+    };
+  }
+  async request(input: HostRequest, pin?: string): Promise<HostReply> {
+    if (this.pending)
+      throw new MotionAgentError(agentError("AE_BUSY", "A dispatched callback is still pending."));
+    if (pin !== undefined && pin !== this.hostSessionId)
+      throw new MotionAgentError(agentError("STALE_STATE", "Host session changed."));
+    if (input.method === "applyBatch" && pin === undefined)
+      throw new MotionAgentError(agentError("STALE_STATE", "Inspect and pin the host session."));
+    if (input.method === "applyBatch") {
+      const issue = batchProblem(input.params.batch);
+      if (issue) throw new MotionAgentError(issue);
+    }
+    if (!validateHostRequest(input))
+      throw new MotionAgentError(agentError("VALIDATION_FAILED", "Malformed host request."));
+    if (this.usedIds.has(input.requestId))
+      throw new MotionAgentError(agentError("VALIDATION_FAILED", "Never replay request IDs."));
+    if (this.usedIds.size >= 8192)
+      throw new MotionAgentError(agentError("LIMIT_EXCEEDED", "Replay fence capacity."));
+    this.usedIds.add(input.requestId);
+    const request = structuredClone(input);
+    this.requests.push(request);
+    try {
+      if (request.method === "applyBatch") {
+        if (this.timeoutNextMutation) {
+          this.timeoutNextMutation = false;
+          this.pending = () => this.execute(request);
+          throw new MotionAgentError(
+            agentError("TIMEOUT", "Dispatched callback timed out.", {
+              partialChanges: true,
+              hint: "Inspect AE; do not replay."
+            })
+          );
+        }
+        return this.execute(request);
+      }
+      let data: JsonValue;
+      let revision: string | undefined;
+      if (request.method === "status")
+        data = { projectOpen: this.projectOpen, projectItems: this.comps.size };
+      else if (request.method === "listFonts") {
+        const offset = request.params.offset ?? 0,
+          limit = request.params.limit ?? 100;
+        const fonts = [...this.fonts].sort();
+        data = {
+          fonts: fonts
+            .slice(offset, offset + limit)
+            .map((name) => ({ postScriptName: name, familyName: "", styleName: "" })),
+          total: fonts.length,
+          offset,
+          nextOffset: offset + limit < fonts.length ? offset + limit : null
+        };
+      } else {
+        const comp = this.comp(request.params.compId);
+        revision = this.revision(comp.id);
+        if (request.method === "inspectComp")
+          data = {
+            comp: this.summary(comp),
+            layers: comp.layers.map((layer) => this.layerData(layer, comp))
+          };
+        else {
+          const ids =
+            request.params.layerIds ??
+            comp.layers.filter((layer) => layer.selected).map((layer) => layer.id);
+          data = {
+            compId: comp.id,
+            layers: ids.map((id) => {
+              const layer = comp.layers.find((layer) => layer.id === id);
+              if (!layer) reject("LAYER_NOT_FOUND", "Missing detail target.");
+              return this.layerData(layer, comp, true);
+            })
+          };
+        }
+      }
+      return {
+        hostSessionId: this.hostSessionId,
+        result: {
+          schemaVersion: 1,
+          requestId: request.requestId,
+          status: "ok",
+          data,
+          warnings: [],
+          createdLayerIds: [],
+          changedLayerIds: [],
+          durationMs: 0,
+          ...(revision ? { revision } : {})
+        }
+      };
+    } catch (error) {
+      if (!(error instanceof MotionAgentError) || error.detail.partialChanges) throw error;
+      return {
+        hostSessionId: this.hostSessionId,
+        result: errorResult(request.requestId, error.detail)
+      };
+    }
+  }
+}

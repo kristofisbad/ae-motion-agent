@@ -115,6 +115,7 @@ function batchField(value, type) {
       (exactFields(value, ["id"]) && integer(value.id, 1)) ||
       (exactFields(value, ["ref"]) && batchRef(value.ref))
     );
+  if (type === "parent") return value === null || batchField(value, "layer");
   if (type === "path") return !!writeSpec(value);
   if (type === "value")
     return boundedNumber(value, -1000000, 1000000) || vectorMatches(value, 2, -1000000, 1000000);
@@ -126,10 +127,12 @@ function batchField(value, type) {
       if (type === "frames") {
         if (!integer(key, 0) || (i > 0 && key <= value[i - 1])) return false;
       } else if (
-        !exactFields(key, ["frame", "value", "interpolation"]) ||
+        !validBatchKeyFields(key) ||
         !integer(key.frame, 0) ||
         !batchField(key.value, "value") ||
-        (key.interpolation !== "linear" && key.interpolation !== "hold") ||
+        (key.interpolation !== "linear" &&
+          key.interpolation !== "hold" &&
+          key.interpolation !== "bezier") ||
         (i > 0 && key.frame <= value[i - 1].frame)
       )
         return false;
@@ -137,6 +140,39 @@ function batchField(value, type) {
     return true;
   }
   return false;
+}
+function validTemporalArray(value) {
+  var i, ease;
+  if (!(value instanceof Array) || value.length < 1 || value.length > 3) return false;
+  for (i = 0; i < value.length; i += 1) {
+    ease = value[i];
+    if (
+      !exactFields(ease, ["speed", "influence"]) ||
+      !boundedNumber(ease.speed, 0, 1000000) ||
+      !boundedNumber(ease.influence, 0.1, 100)
+    )
+      return false;
+  }
+  return true;
+}
+function validBatchKeyFields(key) {
+  if (record(key) && key.interpolation === "bezier")
+    return (
+      exactFields(key, [
+        "frame",
+        "value",
+        "interpolation",
+        "inInterpolation",
+        "outInterpolation",
+        "incoming",
+        "outgoing"
+      ]) &&
+      (key.inInterpolation === "linear" || key.inInterpolation === "bezier") &&
+      (key.outInterpolation === "linear" || key.outInterpolation === "bezier") &&
+      validTemporalArray(key.incoming) &&
+      validTemporalArray(key.outgoing)
+    );
+  return exactFields(key, ["frame", "value", "interpolation"]);
 }
 function validateBatch(batch) {
   var refs = {},
@@ -150,6 +186,7 @@ function validateBatch(batch) {
     key,
     spec,
     identity,
+    easeDimensions,
     count;
   if (
     !exactFields(batch, [
@@ -197,6 +234,12 @@ function validateBatch(batch) {
     } else {
       if (own(op.layer, "ref") && !own(refs, "$" + op.layer.ref))
         batchFail("VALIDATION_FAILED", "Layer reference must be created before use.", i);
+      if (op.op === "setParent") {
+        if (op.parent !== null && own(op.parent, "ref") && !own(refs, "$" + op.parent.ref))
+          batchFail("VALIDATION_FAILED", "Parent reference must be created before use.", i);
+        continue;
+      }
+      if (op.op === "delete") continue;
       spec = writeSpec(op.path);
       if (op.op === "setProperty" && !writeValueMatches(op.value, spec))
         batchFail("INVALID_VALUE", "Value does not match the property dimensions or range.", i);
@@ -208,6 +251,14 @@ function validateBatch(batch) {
               "Key value does not match the property dimensions or range.",
               i
             );
+        easeDimensions = spec.temporalDimensions;
+        for (j = 0; j < op.keys.length; j += 1)
+          if (
+            op.keys[j].interpolation === "bezier" &&
+            (op.keys[j].incoming.length !== easeDimensions ||
+              op.keys[j].outgoing.length !== easeDimensions)
+          )
+            batchFail("INVALID_VALUE", "Temporal ease dimensions do not match the property.", i);
         identity = "$ref:" + op.layer.ref;
         if (own(op.layer, "id")) identity = "$id:" + op.layer.id;
         identity += "/" + spec.path.join("/");
@@ -240,7 +291,7 @@ function targetLayer(comp, target) {
     fail("LAYER_NOT_FOUND", "A target layer is missing from the requested comp.");
   if (layer.locked) fail("LAYER_LOCKED", "The target layer is locked.");
   if (layer.threeDLayer || layer instanceof CameraLayer || layer instanceof LightLayer)
-    fail("UNSUPPORTED", "Stage 1 writes support 2D layers only.");
+    fail("UNSUPPORTED", "Writes support 2D layers only.");
   return layer;
 }
 function targetProperty(layer, path, animated) {
@@ -251,9 +302,9 @@ function targetProperty(layer, path, animated) {
   for (i = 0; i < path.length && property; i += 1) property = property.property(path[i]);
   if (!property) fail("PROPERTY_NOT_FOUND", "The target property does not exist.");
   if (property.isSeparationLeader && property.dimensionsSeparated)
-    fail("UNSUPPORTED", "Separated dimensions require a later compiler; no property was changed.");
+    fail("UNSUPPORTED", "Separated Position is unsupported; no property was changed.");
   if (property.expressionEnabled)
-    fail("UNSUPPORTED", "Expression-driven properties are not writable in Stage 1.");
+    fail("UNSUPPORTED", "Expression-driven properties are not writable.");
   if (typeof property.setValue !== "function")
     fail("PROPERTY_NOT_FOUND", "The target property is not writable.");
   if (animated && !property.canVaryOverTime)
@@ -277,11 +328,22 @@ function frameTime(comp, frame) {
     fail("INVALID_VALUE", "Key frame must fall inside the target composition.");
   return time;
 }
+function targetIdentity(target) {
+  if (own(target, "id")) return "$id:" + target.id;
+  return "$ref:" + target.ref;
+}
+function ownedLayer(layer) {
+  return /(^|\r?\n)AEMotionAgent:v1 task=[A-Za-z0-9_-]+( tpl=[A-Za-z0-9_-]+)?(\r?\n|$)/.test(
+    layer.comment || ""
+  );
+}
 function preflightBatch(batch) {
   var comp = getComp(batch.compId),
     targets = {},
     fonts = {},
     models = {},
+    graph = {},
+    deleted = {},
     selections = [],
     created = 0,
     i,
@@ -289,10 +351,13 @@ function preflightBatch(batch) {
     op,
     identity,
     layer,
+    parent,
+    ancestor,
     property,
     times,
     time,
-    index;
+    index,
+    key;
   if (stateRevision(comp) !== batch.expectRevision)
     fail("STALE_STATE", "The project or comp changed since inspection. Inspect again.");
   if (
@@ -302,6 +367,21 @@ function preflightBatch(batch) {
     fail("INVALID_VALUE", "Invalid native composition timing.");
   for (i = 0; i < comp.selectedLayers.length; i += 1)
     selections[selections.length] = comp.selectedLayers[i].id;
+  for (i = 1; i <= comp.numLayers; i += 1) {
+    layer = comp.layer(i);
+    graph["$id:" + layer.id] = layer.parent ? "$id:" + layer.parent.id : null;
+  }
+  function resolve(target) {
+    var identity = targetIdentity(target),
+      layer = null;
+    if (own(deleted, identity))
+      fail("LAYER_NOT_FOUND", "A layer was deleted earlier in this batch.");
+    if (own(target, "id")) {
+      layer = targetLayer(comp, target);
+      targets[identity] = layer;
+    } else if (!own(targets, identity)) fail("LAYER_NOT_FOUND", "Unknown created-layer reference.");
+    return layer;
+  }
   for (i = 0; i < batch.operations.length; i += 1) {
     op = batch.operations[i];
     try {
@@ -310,15 +390,44 @@ function preflightBatch(batch) {
         if (comp.numLayers + created > contract.limits.inspectLayers)
           fail("LIMIT_EXCEEDED", "Created layers would exceed the comp state-fencing limit.");
         targets["$ref:" + op.ref] = null;
+        graph["$ref:" + op.ref] = null;
         if (op.op === "createText") fonts["$" + op.ref] = installedFont(op.style.font);
         continue;
       }
-      identity = "$ref:" + op.layer.ref;
-      layer = null;
-      if (own(op.layer, "id")) {
-        identity = "$id:" + op.layer.id;
-        layer = targetLayer(comp, op.layer);
-        targets[identity] = layer;
+      identity = targetIdentity(op.layer);
+      layer = resolve(op.layer);
+      if (op.op === "setParent") {
+        if (layer && typeof layer.setParentWithJump !== "function")
+          fail("UNSUPPORTED", "Native local-preserving parenting is unavailable.");
+        parent = null;
+        if (op.parent !== null) {
+          resolve(op.parent);
+          parent = targetIdentity(op.parent);
+        }
+        ancestor = parent;
+        for (j = 0; ancestor !== null; j += 1) {
+          if (ancestor === identity || j > contract.limits.inspectLayers)
+            fail("INVALID_VALUE", "Parenting would create a cycle.");
+          if (!own(graph, ancestor))
+            fail("LAYER_NOT_FOUND", "Parent hierarchy is missing from the comp.");
+          ancestor = graph[ancestor];
+        }
+        graph[identity] = parent;
+        continue;
+      }
+      if (op.op === "delete") {
+        if (layer && !ownedLayer(layer))
+          fail("UNSUPPORTED", "Delete requires a complete current-version ownership marker.");
+        if (layer && typeof layer.remove !== "function")
+          fail("UNSUPPORTED", "Layer deletion is unavailable.");
+        for (key in graph)
+          if (own(graph, key) && !own(deleted, key) && graph[key] === identity)
+            fail(
+              "INVALID_VALUE",
+              "Explicitly detach or delete children before deleting their parent."
+            );
+        deleted[identity] = true;
+        continue;
       }
       property = null;
       if (layer) property = targetProperty(layer, op.path, op.op !== "setProperty");
@@ -330,7 +439,7 @@ function preflightBatch(batch) {
             fail("LIMIT_EXCEEDED", "Property has too many keys for safe preflight.");
           for (j = 1; j <= property.numKeys; j += 1) {
             if (property.isSpatial && property.keyRoving(j))
-              fail("UNSUPPORTED", "Roving keys are not supported in Stage 1.");
+              fail("UNSUPPORTED", "Roving keys are unsupported.");
             times[times.length] = property.keyTime(j);
           }
         }
@@ -341,6 +450,15 @@ function preflightBatch(batch) {
         fail("INVALID_VALUE", "Explicitly remove existing keys before assigning a static value.");
       if (op.op === "setKeyframes")
         for (j = 0; j < op.keys.length; j += 1) {
+          if (
+            op.keys[j].interpolation === "bezier" &&
+            (typeof KeyframeEase !== "function" ||
+              (property &&
+                (typeof property.setTemporalEaseAtKey !== "function" ||
+                  typeof property.setTemporalAutoBezierAtKey !== "function" ||
+                  typeof property.setTemporalContinuousAtKey !== "function")))
+          )
+            fail("UNSUPPORTED", "Native temporal easing is unavailable.");
           time = frameTime(comp, op.keys[j].frame);
           if (timeIndex(times, time) < 0) times[times.length] = time;
           if (times.length > contract.limits.inspectKeys)
@@ -358,6 +476,10 @@ function preflightBatch(batch) {
       throw error;
     }
   }
+  // Intentionally deleted selected layers are not restored; all surviving
+  // selections retain their click order. Never select a replacement by name.
+  for (i = selections.length - 1; i >= 0; i -= 1)
+    if (own(deleted, "$id:" + selections[i])) selections.splice(i, 1);
   return { comp: comp, targets: targets, fonts: fonts, selections: selections };
 }
 function uniqueId(ids, value) {
@@ -423,6 +545,13 @@ function restoreBatchSelection(comp, ids) {
     layer.selected = true;
   }
 }
+function nativeEase(descriptors) {
+  var result = [],
+    i;
+  for (i = 0; i < descriptors.length; i += 1)
+    result[result.length] = new KeyframeEase(descriptors[i].speed, descriptors[i].influence);
+  return result;
+}
 function applyBatch(batch, result) {
   var context = preflightBatch(batch),
     comp = context.comp,
@@ -461,25 +590,57 @@ function applyBatch(batch, result) {
         layer = context.targets["$ref:" + op.layer.ref];
         if (own(op.layer, "id")) layer = context.targets["$id:" + op.layer.id];
         uniqueId(result.changedLayerIds, layer.id);
-        property = targetProperty(layer, op.path, op.op !== "setProperty");
-        if (op.op === "setProperty") property.setValue(op.value);
-        else if (op.op === "setKeyframes")
-          for (j = 0; j < op.keys.length; j += 1) {
-            time = frameTime(comp, op.keys[j].frame);
-            property.setValueAtTime(time, op.keys[j].value);
-            keyIndex = property.nearestKeyIndex(time);
-            interpolation = KeyframeInterpolationType.LINEAR;
-            if (op.keys[j].interpolation === "hold") interpolation = KeyframeInterpolationType.HOLD;
-            property.setInterpolationTypeAtKey(keyIndex, interpolation, interpolation);
-          }
-        else if (op.op === "removeKeyframes")
-          for (j = op.frames.length - 1; j >= 0; j -= 1) {
-            time = frameTime(comp, op.frames[j]);
-            keyIndex = property.nearestKeyIndex(time);
-            if (Math.abs(property.keyTime(keyIndex) - time) >= 0.0000001)
-              fail("INVALID_VALUE", "The removal key changed after preflight.");
-            property.removeKey(keyIndex);
-          }
+        if (op.op === "setParent") {
+          property = null;
+          if (op.parent !== null) property = context.targets[targetIdentity(op.parent)];
+          layer.setParentWithJump(property);
+        } else if (op.op === "delete") {
+          creationAttempted = true;
+          layer.remove();
+        } else {
+          property = targetProperty(layer, op.path, op.op !== "setProperty");
+          if (op.op === "setProperty") property.setValue(op.value);
+          else if (op.op === "setKeyframes")
+            for (j = 0; j < op.keys.length; j += 1) {
+              time = frameTime(comp, op.keys[j].frame);
+              property.setValueAtTime(time, op.keys[j].value);
+              keyIndex = property.nearestKeyIndex(time);
+              interpolation = KeyframeInterpolationType.LINEAR;
+              if (op.keys[j].interpolation === "hold")
+                interpolation = KeyframeInterpolationType.HOLD;
+              if (op.keys[j].interpolation === "bezier") {
+                // Establish both Bezier sides before touching flags/ease; AE only
+                // applies temporal-auto/continuous controls to Bezier keys.
+                property.setInterpolationTypeAtKey(
+                  keyIndex,
+                  KeyframeInterpolationType.BEZIER,
+                  KeyframeInterpolationType.BEZIER
+                );
+                property.setTemporalAutoBezierAtKey(keyIndex, false);
+                property.setTemporalContinuousAtKey(keyIndex, false);
+                property.setTemporalEaseAtKey(
+                  keyIndex,
+                  nativeEase(op.keys[j].incoming),
+                  nativeEase(op.keys[j].outgoing)
+                );
+                interpolation = KeyframeInterpolationType.LINEAR;
+                if (op.keys[j].inInterpolation === "bezier")
+                  interpolation = KeyframeInterpolationType.BEZIER;
+                time = KeyframeInterpolationType.LINEAR;
+                if (op.keys[j].outInterpolation === "bezier")
+                  time = KeyframeInterpolationType.BEZIER;
+                property.setInterpolationTypeAtKey(keyIndex, interpolation, time);
+              } else property.setInterpolationTypeAtKey(keyIndex, interpolation, interpolation);
+            }
+          else if (op.op === "removeKeyframes")
+            for (j = op.frames.length - 1; j >= 0; j -= 1) {
+              time = frameTime(comp, op.frames[j]);
+              keyIndex = property.nearestKeyIndex(time);
+              if (Math.abs(property.keyTime(keyIndex) - time) >= 0.0000001)
+                fail("INVALID_VALUE", "The removal key changed after preflight.");
+              property.removeKey(keyIndex);
+            }
+        }
       }
       completed += 1;
     }

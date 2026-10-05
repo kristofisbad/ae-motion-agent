@@ -11,7 +11,10 @@ No AI image/video generation.
 Checkpoints 0 and 1 passed in real AE 2026. The typed transport/inspection/batch
 engine, 46 native batch checks, production CEP readback, one-step owner Undo,
 panel sizing, bridge recovery and owner-normal AE restart are verified.
-Stage 2 implementation has not started; no MCP/AI product exists yet.
+Stage 2's first plan profile, compiler/executor and independent fake AE are
+implemented; 86 native compiled-plan checks and the 46/7 batch/read-only
+regressions pass. Wider v1 operations and native CEP core integration remain
+pending; Checkpoint 2 is not complete. No MCP/AI product yet.
 Stage 1 undo/restart reservations are completed and released, not active leases.
 Never automate AE exit. `PLAN.md` is canonical for scope, architecture,
 contracts, stages, checkpoints and tests. Read it fully before any work.
@@ -72,7 +75,7 @@ Run from the repository root with Node 22+:
 - `npm run typecheck`, `npm run lint`, `npm run format:check` — focused checks.
 - `npm run format` — format maintained sources/docs; shared skill links are excluded.
 - `npm run build` — `dist/ae-panel` and `dist/query-client.cjs`; no token generation.
-- `npm test` — compile and run Node unit/contract/browser-stub tests, no AE needed.
+- `npm test` — compile and run Node unit/contract/fake-AE/browser-stub tests, no AE needed.
 - `npm run panel:install` — pair and atomically install only our user-level CEP folder.
   Refuses foreign/duplicate bundles; does not change ACLs or Adobe preferences.
 - `npm run ae:query -- status` — read-only query; also `inspectComp`, `inspectLayers`,
@@ -88,6 +91,15 @@ Run from the repository root with Node 22+:
   Uses ignored fixed fault-injected host source for the partial-failure check.
   Timeout/no trusted report retains the shared lease. Manual undo and live CEP
   mutation verification are separate; this suite does not prove those.
+- `npm run test:ae:plans -- --owner-ready` — compile five fixed handwritten plans,
+  insert only trusted batch data into a guarded ES3 harness, and verify native
+  transforms/easing/parenting/owned deletion in newly marked scratch comps.
+  Reuses the single current-session authorization and exact shared lease rules;
+  never targets existing artwork. Binds only batch comp ID/revision to the fresh
+  native fixture; it does not prove MCP or end-to-end CEP executor integration.
+  Restores the panel's prior host module; timeout/no trusted report retains lease.
+  Exact reservation/completion/release data live in ignored
+  `.local/stage-2/native-session.json`; completed records are historical.
 - `npm run clean` — removes only `.build/` and `dist/`; preserves pairing/evidence.
 
 The committed CI runs automatic checks on Ubuntu and Windows with Node 22.
@@ -109,11 +121,24 @@ owner evidence passes. Checkpoint 1's resulting contract is in `PLAN.md` §9.
   reinspection for subsequent plans.
 - Properties are addressed by matchName paths, never localized names. Time in
   plans is integer frames converted with the comp's real frame rate.
-  Stage 1 writes only five 2D transforms; refuse separated dimensions, active
-  expressions and roving keys. Merge keys and remove only explicitly named
+  The current plan profile writes five 2D transforms; refuse separated Position,
+  active expressions and roving keys. Merge keys and remove only explicitly named
   frames; static assignment requires no keys. Preflight simulates key state.
+  Named easing compiles to explicit native temporal interpolation/KeyframeEase;
+  spatial properties take one ease descriptor; AE's native Scale requires three
+  even for 2D layers, independent of its normalized two-component plan values.
+- `setParent` preserves local transforms with `setParentWithJump`, never silently
+  compensates or rewrites user keys. Position is in parent space. Simulate the
+  full parent graph; refuse cycles. Delete is current-version owned-only with no
+  AI-supplied override, and refuses parents with live children. Explicitly detach
+  or delete children first; restore only surviving selected IDs.
 - Contracts own low-level batch descriptors/properties in
-  `packages/contracts/src/batch.ts`; both Node and ES3 validate them. This is not the Stage 2 EditPlan compiler/fake AE.
+  `packages/contracts/src/batch.ts`; both Node and ES3 validate them. EditPlan,
+  aliases, current/reserved capabilities and the future adapter schema live in
+  `plan.ts`; normalized inspected state lives in `inspection.ts`. Core compilation
+  is deterministic and emits one host operation per plan operation. `PlanHost`
+  is the narrow bridge/fake interface; the fake model under `tests/fake-ae` never
+  evaluates JSX or calls the production semantic validator.
   Missing native project revision fails closed. AE 26.5 checks confirm stable
   project-wrapper identity and native revision invalidation.
 - Created layers carry the `AEMotionAgent:v1` comment marker; preserve any

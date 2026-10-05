@@ -1,0 +1,107 @@
+import { existsSync } from "node:fs";
+import { mkdir, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { resolve } from "node:path";
+import { build } from "esbuild";
+import { withAeSession } from "./ae-session.mjs";
+
+const root = resolve(import.meta.dirname, "..");
+if (process.argv.slice(2).length !== 1 || process.argv[2] !== "--owner-ready")
+  throw new Error(
+    "Owner consent is required. Once the owner says ready, pass --owner-ready; do not ask again or require an empty/unsaved project. Tests use only owned scratch comps and never reset, save or close the project."
+  );
+if (process.platform === "win32")
+  throw new Error("Run from WSL with the linked ae-extendscript-wsl skill.");
+const runner = resolve(root, ".agents/skills/ae-extendscript-wsl/scripts/run-ae-selftest.mjs");
+if (!existsSync(runner) || !existsSync(resolve(root, "dist/ae-panel/jsx/host.jsx")))
+  throw new Error("Build first and link the required ae-extendscript-wsl skill.");
+const processes = spawnSync(
+  "powershell.exe",
+  [
+    "-NoProfile",
+    "-NonInteractive",
+    "-Command",
+    'ConvertTo-Json -InputObject @(Get-CimInstance Win32_Process | Where-Object {$_.Name -eq "AfterFX.exe"} | ForEach-Object {$_.ProcessId})'
+  ],
+  { encoding: "utf8", timeout: 15000 }
+);
+if (processes.error || processes.status !== 0 || JSON.parse(processes.stdout).length !== 1)
+  throw new Error(
+    "Exactly one already-running AE 2026 session is required; no project-state gate."
+  );
+let review;
+try {
+  await withAeSession("ae-motion-agent-compiled-plans", async (session) => {
+    await mkdir(resolve(root, ".local/stage-2"), { recursive: true });
+    await build({
+      entryPoints: [resolve(root, "scripts/compile-ae-plans.ts")],
+      bundle: true,
+      platform: "node",
+      target: "node22",
+      format: "cjs",
+      outfile: resolve(root, ".local/stage-2/compile-fixtures.cjs")
+    });
+    const generated = spawnSync(
+      process.execPath,
+      [resolve(root, ".local/stage-2/compile-fixtures.cjs")],
+      { cwd: root, encoding: "utf8" }
+    );
+    if (generated.error) throw generated.error;
+    if (generated.status !== 0)
+      throw new Error(
+        "Compiler fixture preparation failed before any AE dispatch: " + generated.stderr
+      );
+    review = {
+      owner: session.owner,
+      leasePath: resolve(
+        session.temp.leaseRoot ?? session.temp.wsl,
+        "figma-to-ae-auto-session.lock"
+      ),
+      aePid: JSON.parse(processes.stdout)[0],
+      phase: "dispatching",
+      knownHostCompletion: false,
+      noHostRequestInFlight: false,
+      leaseReleased: false
+    };
+    await writeFile(
+      resolve(root, ".local/stage-2/native-session.json"),
+      JSON.stringify(review, null, 2) + "\n"
+    );
+    session.markLaunched();
+    const result = spawnSync(
+      process.execPath,
+      [runner, "--timeout", "180", resolve(root, ".local/stage-2/CompiledPlans-SelfTest.jsx")],
+      { cwd: root, encoding: "utf8", maxBuffer: 1024 * 1024 }
+    );
+    const output = (result.stdout ?? "") + (result.stderr ?? "");
+    await writeFile(resolve(root, ".local/stage-2/native-last.log"), output);
+    if (result.stdout) process.stdout.write(result.stdout);
+    if (result.stderr) process.stderr.write(result.stderr);
+    if (/^(PASS|FAIL) CompiledPlans-SelfTest\.jsx: \d+ passed, \d+ failed; AE /m.test(output)) {
+      session.confirmComplete();
+      review.phase = "native-report-complete";
+      review.knownHostCompletion = true;
+      review.noHostRequestInFlight = true;
+    }
+    if (result.error) throw result.error;
+    if (!session.canClean)
+      throw new Error(
+        "No trusted native completion report. Shared lease retained; stop desktop tests."
+      );
+    if (result.status !== 0)
+      throw new Error(
+        "Native compiled-plan suite completed with failures; inspect .local/stage-2/native-last.log."
+      );
+  });
+} finally {
+  if (review) {
+    // withAeSession's finally has finished; absence now confirms its exact
+    // release, never permits adopting or expiring a retained reservation.
+    review.leaseReleased = review.knownHostCompletion && !existsSync(review.leasePath);
+    if (review.leaseReleased) review.phase = "native-complete-and-lease-released";
+    await writeFile(
+      resolve(root, ".local/stage-2/native-session.json"),
+      JSON.stringify(review, null, 2) + "\n"
+    );
+  }
+}

@@ -1,0 +1,152 @@
+import {
+  BATCH_CONTRACT,
+  type EditPlan,
+  type PlanContext,
+  type PlanOperation
+} from "@ae-motion-agent/contracts";
+export function planContext(fps = 30): PlanContext {
+  return {
+    schemaVersion: 1,
+    hostSessionId: "fixture_session",
+    revision: "r1-fixture",
+    comp: {
+      id: 12,
+      width: 1920,
+      height: 1080,
+      frameRate: fps,
+      frameDuration: 1 / fps,
+      durationSeconds: 2,
+      layerCount: 1
+    },
+    fonts: ["ArialMT"],
+    layers: [
+      {
+        id: 431,
+        parentId: null,
+        type: "text",
+        locked: false,
+        threeD: false,
+        owned: false,
+        properties: BATCH_CONTRACT.properties.map((spec) => ({
+          path: [...spec.path],
+          value: spec.dimensions === 1 ? 100 : [100, 100],
+          keys: [],
+          expressionEnabled: false,
+          dimensionsSeparated: false,
+          canVaryOverTime: true,
+          rovingKeys: false
+        }))
+      }
+    ]
+  };
+}
+export const title: PlanOperation = {
+  op: "createText",
+  ref: "title",
+  text: "HELLO",
+  style: { font: "ArialMT", size: 120, fill: "#FFFFFF" },
+  position: [960, 700]
+};
+export const card: PlanOperation = {
+  op: "createShape",
+  ref: "card",
+  shape: "rect",
+  size: [300, 200],
+  fill: "#0080FF",
+  position: [960, 540]
+};
+export function editPlan(
+  context: PlanContext,
+  operations: PlanOperation[] = [structuredClone(title)]
+): EditPlan {
+  return {
+    schemaVersion: 1,
+    target: { compId: context.comp.id, expectRevision: context.revision },
+    intent: "Handwritten motion plan",
+    assumptions: [],
+    operations: structuredClone(operations)
+  };
+}
+// The checkpoint fixtures are ordinary plans, not a second compiler/host API.
+// Each uses only created refs so native tests never target owner artwork.
+export function handwrittenPlans(context: PlanContext): Record<string, EditPlan> {
+  const text = {
+    ...title,
+    style: { font: context.fonts[0]!, size: 120, fill: "#FFFFFF" }
+  } as PlanOperation;
+  return {
+    textSlide: editPlan(context, [
+      text,
+      {
+        op: "setKeyframes",
+        layer: { ref: "title" },
+        property: "position",
+        keys: [
+          { frame: 0, value: [960, 700], ease: "easeOut" },
+          { frame: 15, value: [960, 500], ease: "easeIn" }
+        ]
+      }
+    ]),
+    shapePop: editPlan(context, [
+      card,
+      {
+        op: "setKeyframes",
+        layer: { ref: "card" },
+        property: "scale",
+        keys: [
+          { frame: 0, value: [0, 0], ease: "easeOut" },
+          { frame: 8, value: [115, 115], ease: "ease" },
+          { frame: 15, value: [100, 100], ease: "easeIn" }
+        ]
+      }
+    ]),
+    opacityFade: editPlan(context, [
+      text,
+      {
+        op: "setKeyframes",
+        layer: { ref: "title" },
+        property: "opacity",
+        keys: [
+          { frame: 0, value: 0, ease: "linear" },
+          { frame: 15, value: 100, ease: "hold" }
+        ]
+      }
+    ]),
+    parentMove: editPlan(context, [
+      { ...card, position: [300, 300] } as PlanOperation,
+      { ...text, position: [60, 50] } as PlanOperation,
+      { op: "setParent", layer: { ref: "title" }, parent: { ref: "card" } },
+      {
+        op: "setKeyframes",
+        layer: { ref: "card" },
+        property: "position",
+        keys: [
+          { frame: 0, value: [300, 300], ease: "linear" },
+          { frame: 15, value: [500, 300], ease: "easeIn" }
+        ]
+      }
+    ]),
+    multiLayer: editPlan(context, [
+      text,
+      card,
+      {
+        ...card,
+        ref: "circle",
+        shape: "ellipse",
+        size: [100, 100],
+        fill: "#FF8000",
+        position: [300, 400]
+      } as PlanOperation,
+      { op: "setProperty", layer: { ref: "title" }, property: "rotation", value: 15 },
+      {
+        op: "setKeyframes",
+        layer: { ref: "circle" },
+        property: "anchorPoint",
+        keys: [
+          { frame: 0, value: [0, 0], ease: "ease" },
+          { frame: 15, value: [10, 20], ease: "ease" }
+        ]
+      }
+    ])
+  };
+}

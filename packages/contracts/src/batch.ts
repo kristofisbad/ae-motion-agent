@@ -6,13 +6,39 @@ export const BATCH_CONTRACT = {
     {
       path: ["ADBE Transform Group", "ADBE Anchor Point"],
       dimensions: 2,
+      temporalDimensions: 1,
       min: -100000,
       max: 100000
     },
-    { path: ["ADBE Transform Group", "ADBE Position"], dimensions: 2, min: -100000, max: 100000 },
-    { path: ["ADBE Transform Group", "ADBE Scale"], dimensions: 2, min: -10000, max: 10000 },
-    { path: ["ADBE Transform Group", "ADBE Rotate Z"], dimensions: 1, min: -360000, max: 360000 },
-    { path: ["ADBE Transform Group", "ADBE Opacity"], dimensions: 1, min: 0, max: 100 }
+    {
+      path: ["ADBE Transform Group", "ADBE Position"],
+      dimensions: 2,
+      temporalDimensions: 1,
+      min: -100000,
+      max: 100000
+    },
+    // AE 26.5 requires three temporal-ease entries for Scale even on 2D layers.
+    {
+      path: ["ADBE Transform Group", "ADBE Scale"],
+      dimensions: 2,
+      temporalDimensions: 3,
+      min: -10000,
+      max: 10000
+    },
+    {
+      path: ["ADBE Transform Group", "ADBE Rotate Z"],
+      dimensions: 1,
+      temporalDimensions: 1,
+      min: -360000,
+      max: 360000
+    },
+    {
+      path: ["ADBE Transform Group", "ADBE Opacity"],
+      dimensions: 1,
+      temporalDimensions: 1,
+      min: 0,
+      max: 100
+    }
   ],
   // These addProperty matchNames passed the verified AE 2026 source harnesses.
   shapes: {
@@ -38,7 +64,9 @@ export const BATCH_CONTRACT = {
     },
     setProperty: { layer: "layer", path: "path", value: "value" },
     setKeyframes: { layer: "layer", path: "path", keys: "keys" },
-    removeKeyframes: { layer: "layer", path: "path", frames: "frames" }
+    removeKeyframes: { layer: "layer", path: "path", frames: "frames" },
+    setParent: { layer: "layer", parent: "parent" },
+    delete: { layer: "layer" }
   }
 } as const;
 export type Pair = [number, number];
@@ -46,11 +74,23 @@ export type Rgb = [number, number, number];
 export type LayerTarget = { id: number } | { ref: string };
 export type PropertyPath = (typeof BATCH_CONTRACT.properties)[number]["path"];
 export type PropertyValue = number | Pair;
-export interface BatchKey {
+export interface TemporalEase {
+  speed: number;
+  influence: number;
+}
+export type BatchKey = {
   frame: number;
   value: PropertyValue;
-  interpolation: "linear" | "hold";
-}
+} & (
+  | { interpolation: "linear" | "hold" }
+  | {
+      interpolation: "bezier";
+      inInterpolation: "linear" | "bezier";
+      outInterpolation: "linear" | "bezier";
+      incoming: TemporalEase[];
+      outgoing: TemporalEase[];
+    }
+);
 export type BatchOperation =
   | {
       op: "createText";
@@ -71,7 +111,11 @@ export type BatchOperation =
     }
   | { op: "setProperty"; layer: LayerTarget; path: PropertyPath; value: PropertyValue }
   | { op: "setKeyframes"; layer: LayerTarget; path: PropertyPath; keys: BatchKey[] }
-  | { op: "removeKeyframes"; layer: LayerTarget; path: PropertyPath; frames: number[] };
+  | { op: "removeKeyframes"; layer: LayerTarget; path: PropertyPath; frames: number[] }
+  // setParent uses setParentWithJump: keep local transforms unchanged, no implicit
+  // compensation of user keys. Position values are always in parent space.
+  | { op: "setParent"; layer: LayerTarget; parent: LayerTarget | null }
+  | { op: "delete"; layer: LayerTarget };
 export interface HostBatch {
   schemaVersion: 1;
   taskId: string;
@@ -160,6 +204,8 @@ function field(value: unknown, kind: string): boolean {
         ((exact(value, ["id"]) && integer(value.id, 1)) ||
           (exact(value, ["ref"]) && ref(value.ref)))
       );
+    case "parent":
+      return value === null || field(value, "layer");
     case "path":
       return propertySpec(value) !== undefined;
     case "value":
@@ -172,10 +218,29 @@ function field(value: unknown, kind: string): boolean {
         Array.from(value).every(
           (key, i) =>
             record(key) &&
-            exact(key, ["frame", "value", "interpolation"]) &&
+            exact(
+              key,
+              key.interpolation === "bezier"
+                ? [
+                    "frame",
+                    "value",
+                    "interpolation",
+                    "inInterpolation",
+                    "outInterpolation",
+                    "incoming",
+                    "outgoing"
+                  ]
+                : ["frame", "value", "interpolation"]
+            ) &&
             integer(key.frame, 0) &&
             field(key.value, "value") &&
-            (key.interpolation === "linear" || key.interpolation === "hold") &&
+            (key.interpolation === "linear" ||
+              key.interpolation === "hold" ||
+              (key.interpolation === "bezier" &&
+                (key.inInterpolation === "linear" || key.inInterpolation === "bezier") &&
+                (key.outInterpolation === "linear" || key.outInterpolation === "bezier") &&
+                temporalArray(key.incoming) &&
+                temporalArray(key.outgoing))) &&
             (i === 0 || key.frame > value[i - 1].frame)
         )
       );
@@ -191,6 +256,20 @@ function field(value: unknown, kind: string): boolean {
     default:
       return false;
   }
+}
+function temporalArray(value: unknown): boolean {
+  return (
+    Array.isArray(value) &&
+    value.length >= 1 &&
+    value.length <= 3 &&
+    Array.from(value).every(
+      (ease) =>
+        record(ease) &&
+        exact(ease, ["speed", "influence"]) &&
+        number(ease.speed, 0, 1000000) &&
+        number(ease.influence, 0.1, 100)
+    )
+  );
 }
 function problem(code: AgentError["code"], message: string, operationIndex?: number): AgentError {
   return {
@@ -255,6 +334,17 @@ export function batchProblem(batch: unknown): AgentError | undefined {
       const layer = op.layer as LayerTarget;
       if ("ref" in layer && !refs.has(layer.ref))
         return problem("VALIDATION_FAILED", "Layer reference must be created before use.", index);
+      if (op.op === "setParent") {
+        const parent = op.parent as LayerTarget | null;
+        if (parent !== null && "ref" in parent && !refs.has(parent.ref))
+          return problem(
+            "VALIDATION_FAILED",
+            "Parent reference must be created before use.",
+            index
+          );
+        continue;
+      }
+      if (op.op === "delete") continue;
       const spec = propertySpec(op.path)!;
       if (op.op === "setProperty" && !valueMatches(op.value, spec))
         return problem(
@@ -268,6 +358,19 @@ export function batchProblem(batch: unknown): AgentError | undefined {
           return problem(
             "INVALID_VALUE",
             "Key value does not match the property dimensions or range.",
+            index
+          );
+        const easeDimensions = spec.temporalDimensions;
+        if (
+          keys.some(
+            (key) =>
+              key.interpolation === "bezier" &&
+              (key.incoming.length !== easeDimensions || key.outgoing.length !== easeDimensions)
+          )
+        )
+          return problem(
+            "INVALID_VALUE",
+            "Temporal ease dimensions do not match the property.",
             index
           );
         const identity =

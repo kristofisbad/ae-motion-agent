@@ -291,9 +291,7 @@
       inPoint: layer.inPoint,
       outPoint: layer.outPoint,
       startTime: layer.startTime,
-      owned: /(^|\r?\n)AEMotionAgent:v1 task=[A-Za-z0-9_-]+( tpl=[A-Za-z0-9_-]+)?(\r?\n|$)/.test(
-        layer.comment || ""
-      )
+      owned: ownedLayer(layer)
     };
   }
   function compSummary(comp) {
@@ -328,6 +326,7 @@
       i,
       keys = [],
       value,
+      roving = false,
       dimensions;
     for (i = 0; i < path.length && property; i += 1) property = property.property(path[i]);
     if (!property) return null;
@@ -349,17 +348,21 @@
     } catch (readError) {
       value = null;
     }
-    for (i = 1; i <= property.numKeys; i += 1)
+    for (i = 1; i <= property.numKeys; i += 1) {
+      if (property.isSpatial && property.keyRoving(i)) roving = true;
       keys[keys.length] = {
         timeSeconds: property.keyTime(i),
         frame: property.keyTime(i) / comp.frameDuration,
         value: propertyValue(property.keyValue(i), dimensions)
       };
+    }
     return {
       path: path,
       value: value,
       keys: keys,
       expressionEnabled: !!property.expressionEnabled,
+      canVaryOverTime: !!property.canVaryOverTime,
+      rovingKeys: roving,
       dimensionsSeparated: !!(property.isSeparationLeader && property.dimensionsSeparated)
     };
   }
