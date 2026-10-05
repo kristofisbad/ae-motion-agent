@@ -4,8 +4,9 @@ Current stage: **Stage 1 — Foundation and the AE engine, no AI.**
 **Checkpoint 0 passed** in real AE 2026 on 2026-10-04, including the owner's
 single-Ctrl+Z check and read-only verification. Stage 1 transport/read-only
 foundation and the low-level batch/state-fencing implementation are in place.
-Automatic safety tests pass; native mutation verification and Checkpoint 1
-remain pending.
+Automatic safety tests, 46 real-AE batch checks and production CEP mutation
+readback pass. Checkpoint 1 remains pending one-step undo, panel sizing and
+remaining live recovery verification.
 No usable AI product yet.
 Target: Windows 11 + **Adobe After Effects 2026**, developed from WSL.
 Quality target: editable, good-looking, approximately correct motion graphics,
@@ -41,17 +42,18 @@ You: "Make HELLO slide up over 15 frames, then stagger the three icons in."
 These were decided during planning and should not be reopened without a
 concrete reason recorded in this file.
 
-| Decision         | Choice                                                                                                                                              |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Product shape    | Local tool for the owner first; a product/service may come later                                                                                    |
-| Scope of AI      | The AI **controls After Effects only**. No AI image or video generation                                                                             |
-| Agent            | No custom agent runtime or chat panel at first. Any MCP client is the agent                                                                         |
-| Code reuse       | Own `figma-to-ae` code may be reused after Stage 0 verifies it. Third-party GitHub projects are **reference only**: read for ideas, never copy code |
-| Execution safety | The AI never sends raw ExtendScript. It sends validated plans compiled by our code                                                                  |
-| Undo             | Each applied plan is one AE undo group, so one Ctrl+Z reverts it                                                                                    |
-| Quality source   | A template library tuned by the owner's motion-design taste                                                                                         |
-| Video recreation | Research experiment at the end, not a promised feature                                                                                              |
-| Platform         | Windows + AE 2026 only until v1.0                                                                                                                   |
+| Decision             | Choice                                                                                                                                                                         |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Product shape        | Local tool for the owner first; a product/service may come later                                                                                                               |
+| Scope of AI          | The AI **controls After Effects only**. No AI image or video generation                                                                                                        |
+| Agent                | No custom agent runtime or chat panel at first. Any MCP client is the agent                                                                                                    |
+| Code reuse           | Own `figma-to-ae` code may be reused after Stage 0 verifies it. Third-party GitHub projects are **reference only**: read for ideas, never copy code                            |
+| Execution safety     | The AI never sends raw ExtendScript. It sends validated plans compiled by our code                                                                                             |
+| Undo                 | Each applied plan is one AE undo group, so one Ctrl+Z reverts it                                                                                                               |
+| Quality source       | A template library tuned by the owner's motion-design taste                                                                                                                    |
+| Video recreation     | Research experiment at the end, not a promised feature                                                                                                                         |
+| Platform             | Windows + AE 2026 only until v1.0                                                                                                                                              |
+| Desktop test consent | One owner “ready” authorizes the current AE session. No repeated prompt or empty/clean/unsaved-project gate; tests isolate marked scratch comps and preserve existing artwork. |
 
 ### 1.2 How we differ from existing tools
 
@@ -393,9 +395,10 @@ are implemented in Stage 1.
 - Inspections return opaque `r1-` tokens combining host-load nonce, conservative
   project identity epoch, native `Project.revision`, host mutation serial and
   comp/ID/selection/timing signature. Missing native revision fails closed; no
-  weak fingerprint-only fallback. Stable project-wrapper access and native
-  revision invalidation still require real-AE evidence. A new host load/session
-  invalidates old state; Native IDs never recover by name.
+  weak fingerprint-only fallback. AE 26.5 verification confirms stable repeated
+  project-wrapper access, unchanged inspect tokens, and invalidation by native
+  project edits or host reload. A new host load/session invalidates old
+  state; native IDs never recover by name.
 - Mutations require a pinned inspected `hostSessionId`. Transport protocol is
   `ae-motion-agent/2`, refusing old read-only builds rather than assuming their
   mutation safety. Reinstall/reopen matching panel and client together.
@@ -403,10 +406,13 @@ are implemented in Stage 1.
   outcome as uncertain (`partialChanges: true`); explicit pre-dispatch refusals
   remain unchanged. No replay. Request IDs are never evicted within a bridge
   lifetime; capacity exhaustion refuses new work and requires a new session.
-- `ae:query` stays read-only. Native suites require owner permission, exactly
-  one running AE 2026, a clean empty unsaved throwaway project and the shared
-  desktop lease. Fault injection is an ignored, fixed test-source copy, not a
-  production operation or runtime switch. No project reset/save/close/Undo.
+- `ae:query` stays read-only. A single owner “ready” authorizes the current AE
+  test session, with no repeated prompt or empty/clean/unsaved-project gate.
+  Exactly one running AE 2026 and the shared desktop lease remain required.
+  Tests create/clean only newly marked scratch comps and verify preservation
+  of original item IDs and render-queue count. Fault injection is an ignored,
+  fixed test-source copy, not a production operation or runtime switch.
+  No project reset/save/close/Undo.
 
 ## 5. MCP tools
 
@@ -520,8 +526,10 @@ three pass for that stage's checkpoint.
 Rules:
 
 - Fake-AE success never counts as done. The real-AE test must pass too.
-- Real-AE tests run in a fresh throwaway project, never the owner's projects
-  (except the explicit Stage 4 owner check on a **copy**).
+- One owner “ready” is enough authorization for the current AE session; do not
+  require an empty, clean or unsaved project or repeat the readiness question.
+  Tests use isolated marked scratch comps in the open project, never existing
+  artwork. The explicit Stage 4 owner check still uses a permitted **copy**.
 - Tests that exercise prompts store the prompt, the plan the AI produced, the
   tool results, and a render in `tests/results/` (ignored) and a short summary
   in the stage's evidence note in this file.
@@ -617,18 +625,22 @@ Tasks:
       whitelist, size limit, structured result; real-AE read-only checks pass.
 - [x] Implement low-level `applyBatch` for createText, createShape rect/ellipse,
       setProperty, setKeyframes and removeKeyframes; full preflight, one undo
-      group + `finally`, partial-failure reporting. Node/native-API stub tests
-      pass; real-AE mutation verification is still pending.
+      group + `finally`, partial-failure reporting. Automatic boundary tests,
+      native AE batch and production CEP mutation/detail readback pass.
 - [x] Implement opaque revision/state fencing and mandatory mutation session
-      pinning. Automatic tests pass; native project-wrapper/revision semantics
-      remain part of the real-AE checkpoint, not a certified assumption.
+      pinning. Automatic and real-AE project-wrapper/revision checks pass;
+      remaining recovery checks are still part of the checkpoint.
 - [x] Node client library in `packages/core`: request IDs, strict correlation,
       timeouts, reconnect before a new request only; never replay.
 - [x] Guarded read-only real-AE runner using figma-to-ae's lease pattern and
       the linked shared skill runner. Mutation suite/runner prepared with
-      explicit throwaway confirmation and pre-mutation guards; not run yet.
-- [ ] Run the native batch suite and production CEP mutation/readback checks
-      after fresh owner permission; then owner-confirmed single-Ctrl+Z.
+      single owner-ready consent and scratch-only isolation; no project-state
+      gate. 46/46 native batch and 7/7 context-aware read-only checks pass.
+- [x] Run native batch suite and production CEP mutation/readback checks in
+      the authorized session. Live stale-session/revision and replay refusals pass.
+- [ ] Owner-confirmed single-Ctrl+Z and read-only confirmation; an owned live
+      fixture is waiting with HELLO/Card and their keyframes.
+- [ ] Complete remaining live bridge-restart/recovery verification; never kill AE.
 - [ ] Narrow/wide visual review of the installed passive panel.
 
 Tests:
@@ -663,7 +675,7 @@ Tests:
 - Avoid nested ternaries in ES3: formatters can remove parentheses required by
   AE's parser. Explicit branches plus the ES3 lint gate are required.
 - **Automatic:** clean `npm ci`, strict typecheck/build/format/ES3 checks and
-  **168/168 Node tests** cover envelopes, pairing, correlation, mutation timeout
+  **174/174 Node tests** cover envelopes, pairing, correlation, mutation timeout
   uncertainty, busy/replay/session fences, request-ID capacity, browser lifecycle,
   parser/schema parity, full-batch preflight, revision invalidation, Unicode,
   24/30/60/fractional-fps key timing, indexed shape wrappers, ordered key-state
@@ -675,14 +687,25 @@ Tests:
   comp, missing comp, installed fonts, raw-script refusal, duplicate-key refusal,
   unchanged project/queue/dirty state). The owned desktop lease was released
   after a trusted completion report.
-- **Production CEP path:** installed the distinct user-level panel, owner opened
-  it, and Windows Node 22 interop/stdio → paired bridge → CEP → new ES3 host
-  passed `status`, one-font paging, and expected `NO_ACTIVE_COMP` readback. The
-  project/queue are empty and clean; no mutation was dispatched. Private evidence
-  stays ignored. This does not certify real layer-detail readback, GUI sizing,
-  or any Stage 1 mutation/undo behaviour. The new batch build has not been
-  installed or run in AE yet; do not infer its transport/native verification
-  from the earlier read-only build.
+- **Native batch, AE 26.5x89, 2026-10-05:** **46/46** checks pass: stable project
+  identity/revisions, Unicode/font/style, native IDs, all five transform paths,
+  24/30/60/23.976/29.97-fps timing, key interpolation/removal, rect/ellipse fill,
+  full preflight refusals without earlier writes, native-edit/host-reload fences,
+  injected partial failure and ownership-scoped cleanup. Original item IDs and
+  queue count are preserved. **7/7** revised context-aware read-only checks also
+  pass. Only matching completed leases were released; no reset/save/close/Undo.
+- **Production CEP, 2026-10-05:** installed the matching `/2` panel and opened
+  it through its exactly verified menu command (no guessed command or mouse).
+  Windows Node 22 → paired bridge → installed CEP → JSX applied one four-operation
+  batch: HELLO slide and Card fade. Native IDs **112/113** in owned comp **100**;
+  detail readback confirms two position/opacity keys at frames 0/15 and ownership.
+  The prior installed host-session pin is refused (`STALE_STATE`), old revision
+  fails without changes, and replaying the request ID is refused before AE.
+  The owned fixture remains for the manual undo check; existing artwork was not
+  targeted. An exactly owned manual-review lease is held (no host call in flight),
+  recorded in `.local/stage-1/live-undo-session.json`; preserve it until owner
+  Ctrl+Z and read-only verification. Private evidence stays ignored. No automated
+  Undo, owner project save/reset/close, AE kill or uncertain mutation replay.
 
 ✅ **Checkpoint 1 remains pending:** all 🎬 tests above must pass from a script
 in real AE 2026, including owner-confirmed one-step undo. No `stage-1` tag yet.
@@ -971,10 +994,11 @@ stage plan), park, or drop.
 
 ## 12. Next action
 
-Continue **Stage 1**: obtain fresh owner permission and an empty clean unsaved
-throwaway AE 2026 project before any native mutation. Install/reopen the matching
-protocol `/2` panel, verify read-only readiness, run the guarded batch suite,
-and verify production CEP mutation/readback and one owner-confirmed Ctrl+Z.
-Review narrow/wide panel sizing. Never reset/save/close the owner's project or
+Continue **Stage 1** in the already authorized AE session. Do not repeat the
+readiness question or require an empty/clean/unsaved project. Obtain one manual
+Ctrl+Z for the waiting HELLO/Card batch under the retained owned manual-review
+reservation. Verify removal read-only, clean only the exactly owned empty
+fixture comp, and release only the matching lease. Complete live recovery checks
+and narrow/wide panel sizing. Never reset/save/close the owner's project or
 replay an uncertain mutation. Do not start EditPlan compilation, MCP tools,
 templates or rendering yet. Checkpoint 1 remains gated; no `stage-1` tag.

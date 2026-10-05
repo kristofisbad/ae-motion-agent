@@ -11,9 +11,10 @@ No AI image/video generation.
 0 passed in real AE 2026, including one manual Ctrl+Z and empty-project
 readback. Its temporary panel/probes are retired and its owned lease released.
 Stage 1 implements transport, inspection and the low-level batch/state-fencing
-engine with automatic safety tests. Native mutation/undo verification and the
-full checkpoint remain pending. `PLAN.md` is canonical for scope, architecture,
-contracts, stages, checkpoints and tests. Read it fully before any work.
+engine. 46 native batch checks and production CEP mutation/detail readback pass.
+Manual undo, panel sizing, live recovery checks and the full checkpoint remain
+pending. `PLAN.md` is canonical for scope, architecture, contracts, stages,
+checkpoints and tests. Read it fully before any work.
 
 ## How to work in this repository
 
@@ -77,11 +78,13 @@ Run from the repository root with Node 22+:
 - `npm run ae:query -- status` — read-only query; also `inspectComp`, `inspectLayers`,
   `listFonts` with a JSON params argument. On WSL the launcher uses Windows Node.
   Optional `AEMOTIONAGENT_WINDOWS_NODE` is its WSL executable path.
-- `npm run test:ae:read-only` — WSL + linked skill, exactly one running AE,
-  empty throwaway project. Seven checks, no project mutations.
-- `npm run test:ae:batch -- --confirm-empty-project` — **only after fresh owner
-  permission**, exactly one running AE 2026 with a clean empty unsaved throwaway
-  project. Mutates/cleans only marked scratch comps, never saves/resets/closes.
+- `npm run test:ae:read-only` — WSL + linked skill, exactly one running AE.
+  Seven context-aware checks, no project mutations or empty/unsaved requirement.
+- `npm run test:ae:batch -- --owner-ready` — the owner's **single “ready”**
+  authorizes tests in the current AE session; do not ask again or require an
+  empty, clean or unsaved project. Exactly one running AE 2026 and the shared
+  lease still apply. Mutates/cleans only newly marked scratch comps in the
+  current project; preserves original items/queue, never saves/resets/closes.
   Uses ignored fixed fault-injected host source for the partial-failure check.
   Timeout/no trusted report retains the shared lease. Manual undo and live CEP
   mutation verification are separate; this suite does not prove those.
@@ -110,8 +113,8 @@ Host tests are separate; no `stage-1` tag until all real-AE tests pass.
   frames; static assignment requires no keys. Preflight simulates key state.
 - Contracts own low-level batch descriptors/properties in
   `packages/contracts/src/batch.ts`; both Node and ES3 validate them. This is not the Stage 2 EditPlan compiler/fake AE.
-  Missing native project revision fails closed. Native wrapper/revision
-  behaviour still needs real-AE checkpoint evidence.
+  Missing native project revision fails closed. AE 26.5 checks confirm stable
+  project-wrapper identity and native revision invalidation.
 - Created layers carry the `AEMotionAgent:v1` comment marker; preserve any
   existing user comment text. Never modify or delete user layers unless the
   plan explicitly targets them because the user asked.
@@ -167,15 +170,22 @@ Host tests are separate; no `stage-1` tag until all real-AE tests pass.
 - Three check kinds per stage (see `PLAN.md` §8): automatic, real AE 2026, and
   owner review where marked. Fake-AE or typecheck success never proves AE
   behavior; say which checks ran and which remain manual.
-- Real-AE tests use throwaway projects, never the owner's files (Stage 4 uses
-  a copy with permission). Do not overlap sibling figma-to-ae desktop tests:
-  respect its shared Windows-temp session lease. After a timeout or uncertain
-  completion, preserve the lease/evidence and stop desktop tests until the
-  session is understood. Ask before mutating a live shared AE session.
+- One owner “ready” authorizes the current AE test session. Never repeatedly
+  ask for readiness or gate on an empty/clean/unsaved project. Tests create
+  isolated marked scratch comps in the open project and never target existing
+  artwork; Stage 4 tests of owner artwork still require a permitted copy.
+  Do not overlap sibling figma-to-ae desktop tests: respect its shared
+  Windows-temp session lease. After a timeout or uncertain completion, preserve
+  the lease/evidence and stop desktop tests until the session is understood.
   `scripts/ae-session.mjs` deliberately retains the shared legacy filename
   `figma-to-ae-auto-session.lock`; renaming it would permit overlapping tests.
   A trusted completed FAIL report releases our lease; a timeout/no-report does
-  not. Read-only logs live under ignored `.local/`.
+  not. An interactive undo review retains its owned reservation until the owner
+  acts and read-only verification completes; never run another mutation suite
+  in between. Current reservation/fixture identities are recorded in ignored
+  `.local/stage-1/live-undo-session.json` and `live-fixture.json`. Resume only
+  that exact owned lease, never adopt a foreign or uncertain run. Read-only logs
+  live under ignored `.local/`.
 - When figma-to-ae is dirty, verify an ignored snapshot of an exact committed
   revision instead of installing/building in its working tree. Record the
   revision and distinguish host tests from actual CEP transport evidence.

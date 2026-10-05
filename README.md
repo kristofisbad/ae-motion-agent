@@ -10,9 +10,9 @@ intended to be undone with a single Ctrl+Z.
 
 **Development status:** Stage 0 passed in real After Effects, including
 one-step undo. Stage 1 is in progress: the panel and read-only inspection are
-implemented. The low-level creation/animation engine has automatic safety tests
-but still needs real-AE verification; it is not ready for normal use. The AI/MCP
-server is not available yet.
+implemented. The low-level creation/animation engine passes native AE tests,
+but the full undo/recovery checkpoint is still pending; it is not ready for
+normal use. The AI/MCP server is not available yet.
 See [PLAN.md](PLAN.md) for scope and checkpoints.
 
 ## Requirements
@@ -51,8 +51,10 @@ On WSL the launcher uses Windows Node to reach the local AE bridge. If Node is
 not on the Windows PATH, set `AEMOTIONAGENT_WINDOWS_NODE` to its WSL executable
 path. No bridge terminal needs to stay open: the AE panel starts it.
 
-Use only read-only queries until the current AE checkpoint passes. Development
-batch tests require a fresh throwaway project and explicit permission.
+Use only read-only queries until the current AE checkpoint passes. For development
+tests, saying **“ready”** once is enough permission; no empty or unsaved project
+is required. Tests leave existing artwork alone and never save, close or reset
+your project.
 
 Close the panel before installing an update; reopen it with the matching build.
 If pairing fails, close older AE Motion Agent panels and reinstall; do not
