@@ -1,0 +1,200 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { readFileSync } from "node:fs";
+import { mkdtemp, mkdir, cp, readFile, rm } from "node:fs/promises";
+import { resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
+import { createContext, runInContext } from "node:vm";
+import { build } from "esbuild";
+const source = readFileSync("tests/host/Plans-SelfTest.jsx", "utf8");
+const marker = "/* @COMPILED_PLANS@ */ []";
+function fileStub() {
+  return { parent: { parent: { parent: { fullName: "C:/fixture" } } } };
+}
+for (const args of [[], ["--confirm-empty-project"]])
+  test(
+    "native plan runner requires owner-ready, not project-state confirmation: " + args.join(" "),
+    () => {
+      const result = spawnSync(process.execPath, ["scripts/run-ae-plans.mjs", ...args], {
+        encoding: "utf8"
+      });
+      assert.notEqual(result.status, 0);
+      assert.match(
+        result.stderr,
+        /Once the owner says ready, pass --owner-ready; do not ask again/
+      );
+      assert.equal(result.stdout, "");
+    }
+  );
+test("fixture preparation uses the real compiler and writes only ignored trusted data, with no AE dispatch", async () => {
+  const directory = await mkdtemp(resolve(tmpdir(), "ae-plan-fixtures-"));
+  try {
+    await mkdir(resolve(directory, "tests/host"), { recursive: true });
+    await mkdir(resolve(directory, ".local/stage-2"), { recursive: true });
+    await cp("tests/host/Plans-SelfTest.jsx", resolve(directory, "tests/host/Plans-SelfTest.jsx"));
+    await build({
+      entryPoints: [resolve("scripts/compile-ae-plans.ts")],
+      bundle: true,
+      platform: "node",
+      target: "node22",
+      format: "cjs",
+      outfile: resolve(directory, "prepare.cjs")
+    });
+    const result = spawnSync(process.execPath, [resolve(directory, "prepare.cjs")], {
+      cwd: directory,
+      encoding: "utf8"
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /No AE requests sent/);
+    const generated = await readFile(
+      resolve(directory, ".local/stage-2/CompiledPlans-SelfTest.jsx"),
+      "utf8"
+    );
+    assert.ok(!generated.includes(marker));
+    assert.match(generated, /"name":"parentMove"/);
+    assert.match(generated, /"interpolation":"bezier"/);
+    assert.match(generated, /"taskId":"p_[a-f0-9]{32}"/);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+for (const queue of [0, 2])
+  test(
+    "native plan harness reaches host in a saved/dirty/nonempty project; pending queue=" + queue,
+    () => {
+      let reports = 0,
+        loads = 0;
+      const project = {
+        revision: 1,
+        numItems: 2,
+        renderQueue: { numItems: queue },
+        item(i: number) {
+          return { id: i };
+        }
+      };
+      for (const field of ["file", "dirty"])
+        Object.defineProperty(project, field, {
+          get() {
+            throw new Error("Must not gate on project " + field);
+          }
+        });
+      const context = createContext({
+        app: { version: "26.5", project },
+        File: fileStub,
+        $: {
+          fileName: "C:/fixture/tests/host/Plans-SelfTest.jsx",
+          evalFile() {
+            loads++;
+            throw { description: "Controlled pre-fixture stop" };
+          },
+          global: {
+            AE_SELFTEST: {
+              report(pass: boolean, summary: string) {
+                assert.equal(pass, false);
+                assert.match(summary, /^\d+ passed, \d+ failed; AE 26\.5$/);
+                reports++;
+              }
+            }
+          }
+        }
+      });
+      runInContext(
+        source.replace(
+          marker,
+          JSON.stringify(Array.from({ length: 5 }, () => ({ name: "fixture" })))
+        ),
+        context
+      );
+      assert.equal(loads, 1);
+      assert.equal(reports, 1);
+      assert.equal(project.numItems, 2);
+      assert.equal(project.renderQueue.numItems, queue);
+    }
+  );
+for (const corrupt of [false, true])
+  test(
+    "native plan failure cleanup removes only its exact scratch marker; corrupted=" + corrupt,
+    () => {
+      const original = { id: 1, comment: "Owner artwork" },
+        items: object[] = [original];
+      let removed = 0,
+        depth = 0,
+        reports = 0;
+      const project = {
+        get numItems() {
+          return items.length;
+        },
+        revision: 1,
+        renderQueue: { numItems: 0 },
+        item(i: number) {
+          return items[i - 1];
+        },
+        items: {
+          addComp() {
+            const comp = {
+              id: 99,
+              comment: "",
+              width: 1920,
+              height: 1080,
+              frameRate: 30,
+              duration: 2,
+              remove() {
+                assert.equal(depth, 1);
+                assert.notEqual(comp, original);
+                items.splice(items.indexOf(comp), 1);
+                removed++;
+              }
+            };
+            items.push(comp);
+            return comp;
+          }
+        }
+      };
+      const priorHost = {
+        execute() {
+          const scratch = items[1] as { comment: string };
+          if (corrupt) scratch.comment = "Foreign marker";
+          return '{"status":"error"}';
+        }
+      };
+      const global = {
+        AEMotionAgent: priorHost,
+        AE_SELFTEST: {
+          report(pass: boolean, summary: string) {
+            assert.equal(pass, false);
+            assert.match(summary, /^\d+ passed, \d+ failed; AE 26\.5$/);
+            reports++;
+          }
+        }
+      };
+      const context = createContext({
+        CompItem: function () {},
+        app: {
+          version: "26.5",
+          project,
+          beginUndoGroup() {
+            depth++;
+          },
+          endUndoGroup() {
+            depth--;
+          }
+        },
+        File: fileStub,
+        $: { fileName: "C:/fixture/tests/host/Plans-SelfTest.jsx", evalFile() {}, global }
+      });
+      runInContext(
+        source.replace(
+          marker,
+          JSON.stringify(Array.from({ length: 5 }, () => ({ name: "fixture", batch: {} })))
+        ),
+        context
+      );
+      assert.equal(reports, 1);
+      assert.equal(removed, corrupt ? 0 : 1);
+      assert.equal(depth, 0);
+      assert.equal(items[0], original);
+      assert.equal(original.comment, "Owner artwork");
+      assert.equal(global.AEMotionAgent, priorHost);
+    }
+  );

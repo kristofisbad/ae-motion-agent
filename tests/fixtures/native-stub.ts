@@ -6,7 +6,8 @@ function TextLayer() {}
 function ShapeLayer() {}
 function CameraLayer() {}
 function LightLayer() {}
-var KeyframeInterpolationType = { LINEAR: "linear", HOLD: "hold" };
+var KeyframeInterpolationType = { LINEAR: "linear", HOLD: "hold", BEZIER: "bezier" };
+function KeyframeEase(speed, influence) { this.speed = speed; this.influence = influence; }
 var comp = new CompItem();
 comp.id = 12; comp.name = "Test comp"; comp.width = 3840; comp.height = 2160;
 comp.frameRate = 30; comp.frameDuration = 1 / 30; comp.duration = 2; comp.time = 0;
@@ -27,6 +28,9 @@ function nativeProperty(initial, label) {
     nearestKeyIndex: function (time) { var best = 0; for (var i = 1; i < p.keys.length; i++) if (Math.abs(p.keys[i].time-time) < Math.abs(p.keys[best].time-time)) best = i; return best+1; },
     keyTime: function (i) { return p.keys[i-1].time; }, keyValue: function (i) { return p.keys[i-1].value; },
     setInterpolationTypeAtKey: function(i, incoming, outgoing) { write(label + ":interpolation"); p.keys[i-1].incoming = incoming; p.keys[i-1].outgoing = outgoing; },
+    setTemporalEaseAtKey: function(i, incoming, outgoing) { write(label + ":ease"); var dimensions = label === "scale" ? 3 : 1; if (incoming.length !== dimensions || outgoing.length !== dimensions) throw {description: "Wrong temporal ease dimensions"}; p.keys[i-1].incomingEase = incoming; p.keys[i-1].outgoingEase = outgoing; },
+    setTemporalAutoBezierAtKey: function(i, enabled) { write(label + ":autoBezier"); p.keys[i-1].autoBezier = enabled; },
+    setTemporalContinuousAtKey: function(i, enabled) { write(label + ":continuous"); p.keys[i-1].continuous = enabled; },
     removeKey: function(i) { write(label + ":remove"); p.keys.splice(i-1,1); }, keyRoving: function () { return false; }
   };
   Object.defineProperty(p, "numKeys", { get: function () { return p.keys.length; } }); return p;
@@ -61,6 +65,8 @@ function makeLayer(type) {
   layer.sourceText = nativeProperty(doc, "text"); layer.root = shapeRoot(layer);
   layer.property = function(name) { if (name === "ADBE Transform Group") return {property: function(key) {return layer.transforms[key] || null;}}; if (name === "ADBE Text Properties") return {property: function(key) {return key === "ADBE Text Document" ? layer.sourceText : null;}}; if (name === "ADBE Root Vectors Group") return layer.root; return null; };
   layer.sourceRectAtTime = function () { return {left:0, top:0, width:100, height:100}; };
+  layer.setParentWithJump = function (parent) { write("parent"); layer.parent = parent; };
+  layer.remove = function () { write("delete"); allLayers.splice(allLayers.indexOf(layer), 1); };
   return layer;
 }
 comp.layers = {addText: function (text) {write("create:text"); var layer = makeLayer("text"); layer.sourceText.value.text = text; allLayers.forEach(function(l) {l.selected=false;}); allLayers.unshift(layer); return layer;}, addShape: function () {write("create:shape"); var layer=makeLayer("shape"); allLayers.forEach(function(l) {l.selected=false;}); allLayers.unshift(layer); return layer;}};

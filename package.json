@@ -22,6 +22,7 @@
     "ae:query": "node scripts/ae-query.mjs",
     "test:ae:read-only": "node scripts/run-ae-read-only.mjs",
     "test:ae:batch": "node scripts/run-ae-batch.mjs",
+    "test:ae:plans": "node scripts/run-ae-plans.mjs",
     "clean": "node scripts/clean.mjs"
   },
   "devDependencies": {

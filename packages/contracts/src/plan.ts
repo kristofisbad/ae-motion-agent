@@ -1,0 +1,391 @@
+import {
+  BATCH_CONTRACT,
+  batchProblem,
+  propertySpec,
+  type BatchOperation,
+  type BatchKey,
+  type HostBatch,
+  type LayerTarget,
+  type Pair,
+  type PropertyValue,
+  type PropertyPath
+} from "./batch";
+import { LIMITS, type AgentError } from "./index";
+
+export const PROPERTY_ALIASES = {
+  anchorPoint: BATCH_CONTRACT.properties[0].path,
+  position: BATCH_CONTRACT.properties[1].path,
+  scale: BATCH_CONTRACT.properties[2].path,
+  rotation: BATCH_CONTRACT.properties[3].path,
+  opacity: BATCH_CONTRACT.properties[4].path
+} as const;
+export type PropertyAlias = keyof typeof PROPERTY_ALIASES;
+export const EASE_CLASSES = ["linear", "hold", "ease", "easeIn", "easeOut"] as const;
+export type EaseClass = (typeof EASE_CLASSES)[number];
+export const PLAN_LIMITS = {
+  ...BATCH_CONTRACT.limits,
+  assumptions: 32,
+  assumptionLength: 512,
+  intentLength: 200,
+  fonts: 10000
+} as const;
+export const RESERVED_PLAN_OPERATIONS = [
+  "createNull",
+  "createSolid",
+  "setText",
+  "setTextStyle",
+  "setFill",
+  "setStroke",
+  "setOrder",
+  "setTiming",
+  "rename",
+  "duplicate",
+  "createComp",
+  "precompose"
+] as const;
+export interface PlanKey {
+  frame: number;
+  value: PropertyValue;
+  ease: EaseClass;
+}
+export type PlanOperation =
+  | {
+      op: "createText";
+      ref: string;
+      name?: string;
+      text: string;
+      style: { font: string; size: number; fill: string };
+      position: Pair;
+    }
+  | {
+      op: "createShape";
+      ref: string;
+      name?: string;
+      shape: "rect" | "ellipse";
+      size: Pair;
+      fill: string;
+      position: Pair;
+    }
+  | { op: "setProperty"; layer: LayerTarget; property: PropertyAlias; value: PropertyValue }
+  | { op: "setKeyframes"; layer: LayerTarget; property: PropertyAlias; keys: PlanKey[] }
+  | { op: "removeKeyframes"; layer: LayerTarget; property: PropertyAlias; frames: number[] }
+  | { op: "setParent"; layer: LayerTarget; parent: LayerTarget | null }
+  | { op: "delete"; layer: LayerTarget };
+export interface EditPlan {
+  schemaVersion: 1;
+  target: { compId: number; expectRevision: string };
+  intent: string;
+  assumptions: string[];
+  operations: PlanOperation[];
+}
+
+// Direct core callers receive the same data-only restrictions as JSON callers.
+// Never invoke accessors/toJSON, accept sparse arrays, or serialize a custom prototype.
+export function isPlainJson(value: unknown, depth = 0): boolean {
+  if (depth > LIMITS.jsonDepth) return false;
+  if (value === null || typeof value === "string" || typeof value === "boolean") return true;
+  if (typeof value === "number") return Number.isFinite(value);
+  if (typeof value !== "object") return false;
+  const array = Array.isArray(value);
+  const prototype = Object.getPrototypeOf(value) as unknown;
+  if (array ? prototype !== Array.prototype : prototype !== Object.prototype && prototype !== null)
+    return false;
+  const keys = Reflect.ownKeys(value);
+  if (array && keys.length !== value.length + 1) return false;
+  for (const key of keys) {
+    if (array && key === "length") continue;
+    if (typeof key !== "string" || ["__proto__", "constructor", "prototype"].includes(key))
+      return false;
+    if (array && !/^(0|[1-9][0-9]*)$/.test(key)) return false;
+    const descriptor = Object.getOwnPropertyDescriptor(value, key)!;
+    if (
+      !("value" in descriptor) ||
+      !descriptor.enumerable ||
+      !isPlainJson(descriptor.value, depth + 1)
+    )
+      return false;
+  }
+  return true;
+}
+function record(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+function own(value: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+function exact(value: Record<string, unknown>, fields: string[], optional: string[] = []): boolean {
+  return (
+    fields.every((key) => own(value, key)) &&
+    Object.keys(value).every((key) => fields.includes(key) || optional.includes(key))
+  );
+}
+function text(value: unknown, max: number): value is string {
+  return (
+    typeof value === "string" && value.length > 0 && value.length <= max && !value.includes("\0")
+  );
+}
+function issue(code: AgentError["code"], message: string, operationIndex?: number): AgentError {
+  return {
+    code,
+    message,
+    retryable: false,
+    partialChanges: false,
+    hint: "Inspect the target and correct the plan before applying.",
+    ...(operationIndex === undefined ? {} : { operationIndex })
+  };
+}
+export function colorRgb(hex: string): [number, number, number] {
+  return [
+    parseInt(hex.slice(1, 3), 16) / 255,
+    parseInt(hex.slice(3, 5), 16) / 255,
+    parseInt(hex.slice(5, 7), 16) / 255
+  ];
+}
+export function temporalKey(key: PlanKey, path: PropertyPath): BatchKey {
+  if (key.ease === "linear" || key.ease === "hold")
+    return { frame: key.frame, value: key.value, interpolation: key.ease };
+  // Zero endpoint speed with 1/3 influence is AE's easy ease. Non-eased
+  // sides stay truly LINEAR; temporal ease is set before interpolation types.
+  const incoming = 100 / 3;
+  const outgoing = 100 / 3;
+  const dimensions = propertySpec(path)!.temporalDimensions; // native ABI, not value dimensions
+  return {
+    frame: key.frame,
+    value: key.value,
+    interpolation: "bezier",
+    inInterpolation: key.ease === "easeOut" ? "linear" : "bezier",
+    outInterpolation: key.ease === "easeIn" ? "linear" : "bezier",
+    incoming: Array.from({ length: dimensions }, () => ({ speed: 0, influence: incoming })),
+    outgoing: Array.from({ length: dimensions }, () => ({ speed: 0, influence: outgoing }))
+  };
+}
+// Pure normalization shared by structural validation and the deterministic compiler.
+// Call only after planProblem succeeds; no native data or side effects here.
+export function planOperations(plan: EditPlan): BatchOperation[] {
+  return plan.operations.map((op): BatchOperation => {
+    if (op.op === "createText")
+      return {
+        ...op,
+        name: op.name ?? op.ref,
+        style: { ...op.style, fill: colorRgb(op.style.fill) }
+      };
+    if (op.op === "createShape") return { ...op, name: op.name ?? op.ref, fill: colorRgb(op.fill) };
+    if (op.op === "delete" || op.op === "setParent") return { ...op };
+    const path = PROPERTY_ALIASES[op.property];
+    if (op.op === "setProperty") return { op: op.op, layer: op.layer, path, value: op.value };
+    if (op.op === "removeKeyframes") return { op: op.op, layer: op.layer, path, frames: op.frames };
+    return { op: op.op, layer: op.layer, path, keys: op.keys.map((key) => temporalKey(key, path)) };
+  });
+}
+export function planProblem(value: unknown): AgentError | undefined {
+  if (!isPlainJson(value))
+    return issue("VALIDATION_FAILED", "Plans must contain only dense, finite JSON data.");
+  if (new TextEncoder().encode(JSON.stringify(value)).length > LIMITS.jsonBytes)
+    return issue("LIMIT_EXCEEDED", "Plan exceeds the payload limit.");
+  if (
+    !record(value) ||
+    !exact(value, ["schemaVersion", "target", "intent", "assumptions", "operations"]) ||
+    value.schemaVersion !== 1 ||
+    !record(value.target) ||
+    !exact(value.target, ["compId", "expectRevision"]) ||
+    !text(value.intent, PLAN_LIMITS.intentLength) ||
+    !Array.isArray(value.assumptions) ||
+    value.assumptions.length > PLAN_LIMITS.assumptions ||
+    !value.assumptions.every((item) => text(item, PLAN_LIMITS.assumptionLength)) ||
+    !Array.isArray(value.operations)
+  )
+    return issue("VALIDATION_FAILED", "Invalid EditPlan header.");
+  for (const [index, op] of value.operations.entries()) {
+    if (!record(op) || typeof op.op !== "string")
+      return issue("VALIDATION_FAILED", "Invalid plan operation.", index);
+    if ((RESERVED_PLAN_OPERATIONS as readonly string[]).includes(op.op))
+      return issue(
+        "UNSUPPORTED",
+        op.op + " is not implemented in the current plan profile.",
+        index
+      );
+    const creation = op.op === "createText" || op.op === "createShape";
+    const fields: Record<string, string[]> = {
+      createText: ["ref", "text", "style", "position"],
+      createShape: ["ref", "shape", "size", "fill", "position"],
+      setProperty: ["layer", "property", "value"],
+      setKeyframes: ["layer", "property", "keys"],
+      removeKeyframes: ["layer", "property", "frames"],
+      setParent: ["layer", "parent"],
+      delete: ["layer"]
+    };
+    if (!own(fields, op.op) || !exact(op, ["op", ...fields[op.op]!], creation ? ["name"] : []))
+      return issue("VALIDATION_FAILED", "Missing, unknown or executable plan fields.", index);
+    if (creation && own(op, "name") && !text(op.name, 256))
+      return issue("INVALID_VALUE", "Invalid layer name.", index);
+    if (op.op === "createShape" && (op.shape === "polygon" || op.shape === "path"))
+      return issue("UNSUPPORTED", "Only rect and ellipse geometry is implemented.", index);
+    if (
+      !creation &&
+      op.op !== "delete" &&
+      op.op !== "setParent" &&
+      (typeof op.property !== "string" || !own(PROPERTY_ALIASES, op.property))
+    )
+      return issue("PROPERTY_NOT_FOUND", "Unsupported property alias.", index);
+    const color = op.op === "createText" && record(op.style) ? op.style.fill : op.fill;
+    if (creation && (typeof color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(color)))
+      return issue("INVALID_VALUE", "Colors must be #RRGGBB.", index);
+    if (op.op === "createText" && (!record(op.style) || !exact(op.style, ["font", "size", "fill"])))
+      return issue("INVALID_VALUE", "Invalid text style.", index);
+    if (op.op === "setKeyframes") {
+      if (!Array.isArray(op.keys) || op.keys.length === 0)
+        return issue("INVALID_VALUE", "Expected nonempty keys.", index);
+      for (const key of op.keys) {
+        if (!record(key) || !exact(key, ["frame", "value", "ease"]))
+          return issue("INVALID_VALUE", "Invalid plan key.", index);
+        if (key.ease === "custom")
+          return issue("UNSUPPORTED", "Custom template easing is not implemented.", index);
+        if (typeof key.ease !== "string" || !(EASE_CLASSES as readonly string[]).includes(key.ease))
+          return issue("INVALID_VALUE", "Unknown ease class.", index);
+      }
+    }
+  }
+  const plan = value as unknown as EditPlan;
+  const batch: HostBatch = {
+    schemaVersion: 1,
+    taskId: "validate",
+    summary: plan.intent,
+    compId: plan.target.compId,
+    expectRevision: plan.target.expectRevision,
+    operations: planOperations(plan)
+  };
+  return batchProblem(batch);
+}
+export function validateEditPlan(value: unknown): value is EditPlan {
+  return planProblem(value) === undefined;
+}
+
+// The future MCP adapter consumes this schema; it must not hand-copy a schema.
+// Capability lists and the runtime validator use the same aliases/eases/limits.
+const targetSchema = {
+  oneOf: [
+    objectSchema({ id: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER } }),
+    objectSchema({
+      ref: {
+        type: "string",
+        pattern: "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
+        not: { enum: ["constructor", "prototype", "__proto__"] }
+      }
+    })
+  ]
+};
+function objectSchema(properties: Record<string, unknown>, optional: string[] = []) {
+  return {
+    type: "object",
+    additionalProperties: false,
+    properties,
+    required: Object.keys(properties).filter((key) => !optional.includes(key))
+  };
+}
+function stringSchema(maxLength: number) {
+  return { type: "string", minLength: 1, maxLength, pattern: "^[^\\u0000]+$" };
+}
+function vectorSchema(size: number, minimum: number, maximum: number) {
+  return {
+    type: "array",
+    minItems: size,
+    maxItems: size,
+    items: { type: "number", minimum, maximum }
+  };
+}
+const colorSchema = { type: "string", pattern: "^#[0-9a-fA-F]{6}$" };
+const valueSchema = {
+  oneOf: [
+    { type: "number", minimum: -1000000, maximum: 1000000 },
+    vectorSchema(2, -1000000, 1000000)
+  ]
+};
+const propertySchema = { type: "string", enum: Object.keys(PROPERTY_ALIASES) };
+const nameSchema = stringSchema(256);
+const refSchema = (targetSchema.oneOf[1]!.properties as Record<string, unknown>).ref;
+const operationSchemas = [
+  objectSchema(
+    {
+      op: { const: "createText" },
+      ref: refSchema,
+      name: nameSchema,
+      text: stringSchema(PLAN_LIMITS.textLength),
+      style: objectSchema({
+        font: nameSchema,
+        size: { type: "number", minimum: 1, maximum: 1296 },
+        fill: colorSchema
+      }),
+      position: vectorSchema(2, -100000, 100000)
+    },
+    ["name"]
+  ),
+  objectSchema(
+    {
+      op: { const: "createShape" },
+      ref: refSchema,
+      name: nameSchema,
+      shape: { enum: ["rect", "ellipse"] },
+      size: vectorSchema(2, 1, 32000),
+      fill: colorSchema,
+      position: vectorSchema(2, -100000, 100000)
+    },
+    ["name"]
+  ),
+  objectSchema({
+    op: { const: "setProperty" },
+    layer: targetSchema,
+    property: propertySchema,
+    value: valueSchema
+  }),
+  objectSchema({
+    op: { const: "setKeyframes" },
+    layer: targetSchema,
+    property: propertySchema,
+    keys: {
+      type: "array",
+      minItems: 1,
+      maxItems: PLAN_LIMITS.keys,
+      items: objectSchema({
+        frame: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+        value: valueSchema,
+        ease: { enum: EASE_CLASSES }
+      })
+    }
+  }),
+  objectSchema({
+    op: { const: "removeKeyframes" },
+    layer: targetSchema,
+    property: propertySchema,
+    frames: {
+      type: "array",
+      minItems: 1,
+      maxItems: PLAN_LIMITS.keys,
+      items: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER }
+    }
+  }),
+  objectSchema({
+    op: { const: "setParent" },
+    layer: targetSchema,
+    parent: { oneOf: [targetSchema, { type: "null" }] }
+  }),
+  objectSchema({ op: { const: "delete" }, layer: targetSchema })
+];
+export const EDIT_PLAN_SCHEMA = objectSchema({
+  schemaVersion: { const: 1 },
+  target: objectSchema({
+    compId: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+    expectRevision: { type: "string", pattern: "^r1-[A-Za-z0-9_-]{1,240}$" }
+  }),
+  intent: stringSchema(PLAN_LIMITS.intentLength),
+  assumptions: {
+    type: "array",
+    maxItems: PLAN_LIMITS.assumptions,
+    items: stringSchema(PLAN_LIMITS.assumptionLength)
+  },
+  operations: {
+    type: "array",
+    minItems: 1,
+    maxItems: PLAN_LIMITS.operations,
+    items: { oneOf: operationSchemas }
+  }
+});

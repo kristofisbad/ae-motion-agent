@@ -1,5 +1,8 @@
 import { BATCH_CONTRACT, batchProblem, type HostBatch } from "./batch";
 export * from "./batch";
+export * from "./plan";
+export * from "./inspection";
+export * from "./tool-result";
 
 export const SCHEMA_VERSION = 1;
 // Mutations require the session-pinned protocol; refuse older read-only bridges.
@@ -188,7 +191,7 @@ function ids(value: unknown, max: number = LIMITS.inspectLayers): value is numbe
   return (
     Array.isArray(value) &&
     value.length <= max &&
-    value.every((id) => integer(id, 1)) &&
+    Array.from(value).every((id) => integer(id, 1)) &&
     new Set(value).size === value.length
   );
 }
@@ -196,7 +199,7 @@ export function isJsonValue(value: unknown, depth = 0): value is JsonValue {
   if (depth > LIMITS.jsonDepth) return false;
   if (value === null || typeof value === "string" || typeof value === "boolean") return true;
   if (typeof value === "number") return Number.isFinite(value);
-  if (Array.isArray(value)) return value.every((item) => isJsonValue(item, depth + 1));
+  if (Array.isArray(value)) return Array.from(value).every((item) => isJsonValue(item, depth + 1));
   return (
     isRecord(value) &&
     Object.entries(value).every(
