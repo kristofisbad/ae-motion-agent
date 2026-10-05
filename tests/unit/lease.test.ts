@@ -20,6 +20,21 @@ test("shared legacy lease refuses overlap and releases only its owner", async (t
   await release();
   await assert.rejects(readFile(f.file), { code: "ENOENT" });
 });
+test("session exposes its exact immutable owner for guarded native helpers", async (t) => {
+  const f = await fixture(t);
+  await withAeSession(
+    "test-only",
+    async (session) => {
+      assert.deepEqual(session.owner, JSON.parse(await readFile(f.file, "utf8")));
+      assert.match(session.owner.requestId, /^[0-9a-f-]{36}$/);
+      assert.equal(Reflect.set(session.owner, "requestId", "foreign"), false);
+      assert.equal(Reflect.set(session, "owner", { requestId: "foreign" }), false);
+      assert.deepEqual(session.owner, JSON.parse(await readFile(f.file, "utf8")));
+    },
+    { wsl: f.root, windows: "test-only", leaseRoot: f.root }
+  );
+  await assert.rejects(readFile(f.file), { code: "ENOENT" });
+});
 test("changed ownership is preserved, never reclaimed by age or label", async (t) => {
   const f = await fixture(t);
   const release = await acquireAeLease(f.root, f.owner);

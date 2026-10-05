@@ -6,8 +6,10 @@ single-Ctrl+Z check and read-only verification. Stage 1 transport/read-only
 foundation and the low-level batch/state-fencing implementation are in place.
 Automatic safety tests, 46 real-AE batch checks and production CEP mutation
 readback pass. Owner-confirmed one-step undo and read-only cleanup verification
-also pass. Checkpoint 1 remains pending panel sizing and live recovery checks.
-No usable AI product yet.
+also pass. Native panel sizing and managed/abrupt bridge recovery pass.
+Checkpoint 1 still requires an owner-performed normal AE restart and read-only
+new-session verification; the agent never exits or kills AE. No usable AI
+product yet.
 Target: Windows 11 + **Adobe After Effects 2026**, developed from WSL.
 Quality target: editable, good-looking, approximately correct motion graphics,
 not pixel-perfect reconstruction.
@@ -617,7 +619,7 @@ Tasks:
       `local.ae-motion-agent`; no Figma business logic.
 - [x] Passive CEP panel: implemented, browser-stub tested and installed;
       authenticated production CEP-to-host queries pass. Connection/error/last
-      task UI has no settings. Narrow/wide visual review remains open.
+      task UI has no settings. Native minimum/default/wide visual review passes.
 - [x] Panel installer script (user-level CEP folder; update only our own
       extension; side by side with figma-to-ae), including pairing and duplicate
       bundle refusal.
@@ -641,18 +643,28 @@ Tasks:
 - [x] Owner-confirmed single-Ctrl+Z and read-only confirmation: HELLO/Card
       and all keys removed; separately created fixture comp stayed empty.
       Exactly owned empty fixture cleaned and matching reservation released.
-- [ ] Complete remaining live bridge-restart/recovery verification; never kill AE.
-- [ ] Narrow/wide visual review of the installed passive panel.
+- [x] Live managed panel/bridge close/reopen and abrupt stop of only the
+      verified bridge-owning CEP renderer. Existing client disconnect/reconnect,
+      old-session refusal and unchanged native project state pass. AE was not killed.
+- [x] Native panel review at minimum/default/wide sizes (180×60, 280×90,
+      600×120 CSS pixels): connected/task and missing-comp error states.
+      Captured only the panel child; restored review-time geometry/minimization.
+      Long errors wrap with vertical scrolling at the minimum size; no real mouse.
+- [ ] Owner performs one normal AE restart and reopens the panel. Verify new
+      AE PID/host session, old-pin refusal and unchanged new-session state with
+      read-only calls. Never automate AE exit or save/close the owner's project.
 
 Tests:
 
 - 🤖 Envelope validation, request/response correlation, timeout, reconnect.
+  Defensive `NO_PROJECT` API-null guard uses a native-API boundary stub; never
+  reset or close the owner's project to manufacture that unavailable API state.
 - 🎬 Create text → 2 position keyframes → read back values → one Ctrl+Z
   reverts the entire batch. A separately prepared test comp is not part of that
   batch and stays empty until ownership-scoped cleanup.
 - 🎬 Unicode text (`Ünïcødé ✓ 日本`), 24/30/60 fps comps, 3840×2160 comp.
 - 🎬 Failure cases return the right code and leave the project unchanged:
-  no project, no active comp, stale layer ID, locked layer, wrong property,
+  no active comp, stale layer ID, locked layer, wrong property,
   wrong value type, missing font, AE restarted mid-session, bridge killed.
 
 #### Current Stage 1 foundation contract and verification
@@ -677,7 +689,8 @@ Tests:
 - Avoid nested ternaries in ES3: formatters can remove parentheses required by
   AE's parser. Explicit branches plus the ES3 lint gate are required.
 - **Automatic:** clean `npm ci`, strict typecheck/build/format/ES3 checks and
-  **174/174 Node tests** cover envelopes, pairing, correlation, mutation timeout
+  **177 Node tests** (175 cross-platform plus 2 Windows-only native safety-guard
+  checks) cover envelopes, pairing, correlation, mutation timeout
   uncertainty, busy/replay/session fences, request-ID capacity, browser lifecycle,
   parser/schema parity, full-batch preflight, revision invalidation, Unicode,
   24/30/60/fractional-fps key timing, indexed shape wrappers, ordered key-state
@@ -718,9 +731,35 @@ Tests:
   matching completed lease and archived disposable live helpers. Nothing was
   saved, reset or closed; no scripted Undo or uncertain mutation replay.
 
+- **Native panel review, AE 26.5x89, 2026-10-05:** cropped real CEP screenshots
+  at 180×60, 280×90 and 600×120 CSS pixels (Windows DPI 120) show readable
+  connected/task and missing-comp error states. Long messages wrap and scroll
+  vertically at the minimum size; no horizontal clipping. Restored each review's
+  child geometry and AE minimization; paired status data/session stay unchanged.
+  No desktop/full-AE captures or mouse automation. Private images remain ignored.
+- **Live recovery, AE 26.5x89, 2026-10-05:** managed close of only the verified
+  floating outer panel stops its bridge. Reopen gives different bridge/host
+  session IDs; the same client reconnects only for a new request and refuses the
+  old pin with `STALE_STATE`. An abrupt stop of only the proved bridge renderer
+  (PID 14280, never a process tree) also passes those checks; AE PID **3752**
+  survives and native project status data are identical before/after.
+  Initial close of the embedded PlugPlug frame disconnected Node but left stale
+  menu-manager state; stopped tests and preserved the lease until correlated
+  callback, no-listener/no-renderer and destroyed-root evidence established
+  completion. The verified menu closed the stale managed container, then reopened
+  normally. Correct managed-outer close passes. No production startup defect was
+  established; never close a CEF/PlugPlug child again. Only exact completed leases
+  were released. The repeatable project-local `ae-bridge-verification` skill
+  provides a guarded native helper and recovery/interactive-reservation workflow.
+  A later optional helper-close qualification could not start: baseline returned
+  pre-dispatch `AE_NOT_CONNECTED` with no panel/listener. No window/host action
+  was sent; the exact held lease was released only after that completed refusal
+  was understood. This is not evidence of an AE restart or a dispatched timeout.
+
 ✅ **Checkpoint 1 remains pending:** mutation/readback/owner-confirmed one-step
-undo pass, but live recovery and panel sizing still need verification. All 🎬
-tests above must be covered in real AE 2026 before a `stage-1` tag.
+undo, bridge recovery and native panel sizing pass. Only the owner-performed
+normal AE restart/new-session check remains. Do not tag `stage-1` or start Stage 2
+until its real-AE read-only verification passes.
 
 ### Stage 2 — Plan format, validator, compiler, fake AE (M)
 
@@ -1006,10 +1045,14 @@ stage plan), park, or drop.
 
 ## 12. Next action
 
-Continue **Stage 1** in the already authorized AE session. Do not repeat the
-readiness question or require an empty/clean/unsaved project. Manual undo,
-read-only confirmation and owned fixture cleanup passed; that reservation is
-completed and released, not an active lease to reuse. Complete live recovery
-checks and narrow/wide panel sizing with normal shared-session coordination.
-Never reset/save/close the owner's project or replay an uncertain mutation. Do not start EditPlan compilation, MCP tools,
-templates or rendering yet. Checkpoint 1 remains gated; no `stage-1` tag.
+Finish **Stage 1** after the owner normally restarts AE and reopens the panel;
+this is a required manual application action, not another readiness prompt or
+project-state gate. Preserve the owner's choice of project and saving; never
+exit/kill AE or reset/save/close the project for this check. Verify a new AE
+PID/session, reject the old pin and compare new-session read-only state.
+The active reservation is ignored `.local/stage-1/ae-restart-review.json`; no
+host call is in flight. Read its phase and exact shared lease before resuming;
+completed undo/recovery records are not active leases to reuse.
+Panel sizing and managed/abrupt bridge recovery pass. Do not start EditPlan
+compilation, MCP tools, templates or rendering yet. No `stage-1` tag until the
+remaining real-AE check passes.

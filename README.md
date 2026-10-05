@@ -11,8 +11,9 @@ intended to be undone with a single Ctrl+Z.
 **Development status:** Stage 0 passed in real After Effects, including
 one-step undo. Stage 1 is in progress: the panel and read-only inspection are
 implemented. The low-level creation/animation engine passes native AE tests,
-including one-step undo. Panel/recovery checks still remain; it is not ready
-for normal use. The AI/MCP server is not available yet.
+including one-step undo. Native panel sizing and bridge recovery pass; the
+normal AE restart check remains before the checkpoint. It is not ready for
+normal use. The AI/MCP server is not available yet.
 See [PLAN.md](PLAN.md) for scope and checkpoints.
 
 ## Requirements
@@ -56,7 +57,10 @@ tests, saying **“ready”** once is enough permission; no empty or unsaved pro
 is required. Tests leave existing artwork alone and never save, close or reset
 your project.
 
-Close the panel before installing an update; reopen it with the matching build.
+Close the panel normally before installing an update; reopen it with the
+matching build. If the bridge disconnects, reopen **Window → Extensions →
+AE Motion Agent** and inspect again; never repeat an uncertain creation/edit.
+A previous session's inspection is no longer valid after reopening/restarting.
 If pairing fails, close older AE Motion Agent panels and reinstall; do not
 remove another tool's extension.
 Keep `.ae-motion-agent-token` private. Builds contain no pairing secrets.
