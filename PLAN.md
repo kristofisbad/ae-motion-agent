@@ -3,7 +3,9 @@
 Current stage: **Stage 1 — Foundation and the AE engine, no AI.**
 **Checkpoint 0 passed** in real AE 2026 on 2026-10-04, including the owner's
 single-Ctrl+Z check and read-only verification. Stage 1 transport/read-only
-foundation is implemented; mutation engine and Checkpoint 1 are pending.
+foundation and the low-level batch/state-fencing implementation are in place.
+Automatic safety tests pass; native mutation verification and Checkpoint 1
+remain pending.
 No usable AI product yet.
 Target: Windows 11 + **Adobe After Effects 2026**, developed from WSL.
 Quality target: editable, good-looking, approximately correct motion graphics,
@@ -255,7 +257,7 @@ The unit the AI submits for create/edit work.
 ```json
 {
   "schemaVersion": 1,
-  "target": { "compId": 12, "expectRevision": "r-9f2c" },
+  "target": { "compId": 12, "expectRevision": "r1-inspected" },
   "intent": "Create HELLO and slide it up over 15 frames",
   "assumptions": ["Using active comp 'Main' 1920x1080 30fps"],
   "operations": [
@@ -358,6 +360,53 @@ mismatched build. Errors name the operation index that failed.
 | Payload size                    | 2 MB                 |
 
 ---
+
+### 4.8 Stage 1 low-level host batch (not EditPlan)
+
+`applyBatch.params.batch` contains `schemaVersion: 1`, `taskId`, `summary`,
+explicit `compId`, the last inspected opaque `expectRevision`, and a nonempty
+`operations` array. It is a developer/core interface, not an AI-facing schema.
+The Stage 2 compiler will translate EditPlan into it; no compiler or MCP tools
+are implemented in Stage 1.
+
+- Five whitelisted operations: `createText`, `createShape` (rect/ellipse),
+  `setProperty`, `setKeyframes`, `removeKeyframes`. New layers use unique
+  defined-before-use refs; existing layers use native IDs scoped to the comp.
+- Creation requires a name and 2D position. Text requires an installed exact
+  PostScript font, size and RGB fill; no substitute/fallback or font download.
+  Shapes require a size and RGB fill. Contracts own verified shape matchNames.
+- Writes use only the five 2D transform matchName paths (anchor, position,
+  scale, Z rotation, opacity). Dimensions/ranges come from the shared table.
+  Refuse locked, 3D/camera/light, missing, expression-driven, separated-position
+  and roving-key targets rather than guess. Static assignment requires no keys.
+- Keys specify integer comp-relative frames, values and explicit temporal
+  `linear`/`hold` interpolation. Merge/update preserves unspecified keys;
+  removal names exact frames and refuses missing keys. Preflight simulates
+  key state in operation order. Frames must be inside the actual comp duration.
+  The 60-key budget is cumulative per target/property across the whole batch.
+- Node and ES3 validate the same data-only descriptors, references, values and
+  budgets. AE additionally preflights all native targets/fonts/timing before
+  opening one undo group. Created IDs are recorded immediately; failure stops
+  and reports zero-based operation index, completed count, IDs and partial
+  changes without rollback. Restore captured layer selection inside the group;
+  reach `endUndoGroup` through `finally`, including failure paths.
+- Inspections return opaque `r1-` tokens combining host-load nonce, conservative
+  project identity epoch, native `Project.revision`, host mutation serial and
+  comp/ID/selection/timing signature. Missing native revision fails closed; no
+  weak fingerprint-only fallback. Stable project-wrapper access and native
+  revision invalidation still require real-AE evidence. A new host load/session
+  invalidates old state; Native IDs never recover by name.
+- Mutations require a pinned inspected `hostSessionId`. Transport protocol is
+  `ae-motion-agent/2`, refusing old read-only builds rather than assuming their
+  mutation safety. Reinstall/reopen matching panel and client together.
+  Timeouts/disconnects/malformed callbacks mark an already dispatched mutation's
+  outcome as uncertain (`partialChanges: true`); explicit pre-dispatch refusals
+  remain unchanged. No replay. Request IDs are never evicted within a bridge
+  lifetime; capacity exhaustion refuses new work and requires a new session.
+- `ae:query` stays read-only. Native suites require owner permission, exactly
+  one running AE 2026, a clean empty unsaved throwaway project and the shared
+  desktop lease. Fault injection is an ignored, fixed test-source copy, not a
+  production operation or runtime switch. No project reset/save/close/Undo.
 
 ## 5. MCP tools
 
@@ -566,16 +615,21 @@ Tasks:
       bundle refusal.
 - [x] Host entry `$.global.AEMotionAgent.execute(json)`: restricted JSON parse,
       whitelist, size limit, structured result; real-AE read-only checks pass.
-- [ ] Host operations: read-only `status`, `inspectComp`, `inspectLayers`,
-      `listFonts` implemented. Next: `applyBatch` (createText, createShape
-      rect/ellipse, setProperty, setKeyframes, removeKeyframes), full preflight
-      validation, one undo group + `finally`, partial-failure reporting.
-- [ ] `revision` token for state (e.g. hash of comp layer IDs + modification
-      counters) to detect stale plans.
+- [x] Implement low-level `applyBatch` for createText, createShape rect/ellipse,
+      setProperty, setKeyframes and removeKeyframes; full preflight, one undo
+      group + `finally`, partial-failure reporting. Node/native-API stub tests
+      pass; real-AE mutation verification is still pending.
+- [x] Implement opaque revision/state fencing and mandatory mutation session
+      pinning. Automatic tests pass; native project-wrapper/revision semantics
+      remain part of the real-AE checkpoint, not a certified assumption.
 - [x] Node client library in `packages/core`: request IDs, strict correlation,
       timeouts, reconnect before a new request only; never replay.
 - [x] Guarded read-only real-AE runner using figma-to-ae's lease pattern and
-      the linked shared skill runner. Extend it for mutation suites next.
+      the linked shared skill runner. Mutation suite/runner prepared with
+      explicit throwaway confirmation and pre-mutation guards; not run yet.
+- [ ] Run the native batch suite and production CEP mutation/readback checks
+      after fresh owner permission; then owner-confirmed single-Ctrl+Z.
+- [ ] Narrow/wide visual review of the installed passive panel.
 
 Tests:
 
@@ -596,7 +650,8 @@ Tests:
   non-finite numbers and excessive nesting are refused.
 - Bridge is authenticated loopback only. Reject browser origins and binary
   messages. One AE panel owns a host session; no newest/closest-host selection.
-  Pin the returned host-session ID when addressing previously inspected state.
+  Pin the returned host-session ID when addressing previously inspected state;
+  mutations require it. Protocol `/2` refuses old read-only bridges.
 - One host request in flight. A timeout or requester disconnect does not free
   the busy fence. Late completion releases it without replay; host disconnect
   fails pending calls. Pairing is private installed configuration, not build
@@ -608,10 +663,14 @@ Tests:
 - Avoid nested ternaries in ES3: formatters can remove parentheses required by
   AE's parser. Explicit branches plus the ES3 lint gate are required.
 - **Automatic:** clean `npm ci`, strict typecheck/build/format/ES3 checks and
-  **90/90 Node tests** cover envelopes, pairing, correlation, timeout fences, no replay,
-  reconnect/session invalidation, browser-stub lifecycle, parser/schema parity,
-  Unicode inspection, ownership boundaries and safe installation. Zero known
-  dependency vulnerabilities. CI is configured; remote results are separate.
+  **168/168 Node tests** cover envelopes, pairing, correlation, mutation timeout
+  uncertainty, busy/replay/session fences, request-ID capacity, browser lifecycle,
+  parser/schema parity, full-batch preflight, revision invalidation, Unicode,
+  24/30/60/fractional-fps key timing, indexed shape wrappers, ordered key-state
+  simulation, grouping/failure/ownership/selection and native-runner guards.
+  Native-API stubs are unit boundary tests, not the Stage 2 fake-AE engine or
+  evidence of AE behaviour. Clean locked installation reports zero known
+  vulnerabilities. CI is configured; remote results are separate.
 - **Real AE 26.5x89, 2026-10-04:** **7/7 read-only checks** pass (status, no active
   comp, missing comp, installed fonts, raw-script refusal, duplicate-key refusal,
   unchanged project/queue/dirty state). The owned desktop lease was released
@@ -621,7 +680,9 @@ Tests:
   passed `status`, one-font paging, and expected `NO_ACTIVE_COMP` readback. The
   project/queue are empty and clean; no mutation was dispatched. Private evidence
   stays ignored. This does not certify real layer-detail readback, GUI sizing,
-  or any Stage 1 mutation/undo behaviour.
+  or any Stage 1 mutation/undo behaviour. The new batch build has not been
+  installed or run in AE yet; do not infer its transport/native verification
+  from the earlier read-only build.
 
 ✅ **Checkpoint 1 remains pending:** all 🎬 tests above must pass from a script
 in real AE 2026, including owner-confirmed one-step undo. No `stage-1` tag yet.
@@ -910,9 +971,10 @@ stage plan), park, or drop.
 
 ## 12. Next action
 
-Continue **Stage 1**: verify the installed passive panel's live connection,
-then implement revision fencing and the fully preflighted low-level mutation
-engine with guarded real-AE suites. Require a fresh throwaway session before
-mutations; never reset/save/close the owner's project automatically. Do not
-start EditPlan compilation, MCP tools, templates or rendering yet. Checkpoint 1
-remains gated on the full real-AE suite and one manual undo.
+Continue **Stage 1**: obtain fresh owner permission and an empty clean unsaved
+throwaway AE 2026 project before any native mutation. Install/reopen the matching
+protocol `/2` panel, verify read-only readiness, run the guarded batch suite,
+and verify production CEP mutation/readback and one owner-confirmed Ctrl+Z.
+Review narrow/wide panel sizing. Never reset/save/close the owner's project or
+replay an uncertain mutation. Do not start EditPlan compilation, MCP tools,
+templates or rendering yet. Checkpoint 1 remains gated; no `stage-1` tag.

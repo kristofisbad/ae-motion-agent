@@ -2,8 +2,12 @@ import { randomBytes } from "node:crypto";
 import { WebSocket } from "ws";
 import {
   BRIDGE_PORT,
+  HOST_CONTRACT,
   LIMITS,
   agentError,
+  batchProblem,
+  isId,
+  isRecord,
   frame,
   isToken,
   parseEnvelope,
@@ -23,12 +27,21 @@ export interface ClientOptions {
   handshakeTimeoutMs?: number;
 }
 interface Pending {
+  mutates: boolean;
   timer: ReturnType<typeof setTimeout>;
   resolve(message: Envelope): void;
   reject(error: Error): void;
 }
 function id(): string {
   return randomBytes(16).toString("hex");
+}
+function uncertain(error: Error, mutates: boolean): Error {
+  if (!mutates || !(error instanceof MotionAgentError)) return error;
+  return new MotionAgentError({
+    ...error.detail,
+    partialChanges: true,
+    hint: "The mutation outcome may be unknown. Inspect AE; do not replay."
+  });
 }
 
 export class AeBridgeClient {
@@ -53,7 +66,7 @@ export class AeBridgeClient {
   private failPending(error: Error): void {
     for (const pending of this.pending.values()) {
       clearTimeout(pending.timer);
-      pending.reject(error);
+      pending.reject(uncertain(error, pending.mutates));
     }
     this.pending.clear();
   }
@@ -158,18 +171,23 @@ export class AeBridgeClient {
       return Promise.reject(
         new MotionAgentError(agentError("VALIDATION_FAILED", "Request ID is already in flight."))
       );
+    const mutates =
+      message.kind === "request" && HOST_CONTRACT.methods[message.payload.request.method].mutates;
     return new Promise<Envelope>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(message.id);
         reject(
           new MotionAgentError(
             agentError("TIMEOUT", "Request timed out; it was not replayed.", {
-              hint: "Check the AE panel. Inspect before issuing a new request."
+              partialChanges: mutates,
+              hint: mutates
+                ? "The mutation outcome may be unknown. Inspect AE; do not replay."
+                : "Check the AE panel. Inspect before issuing a new request."
             })
           )
         );
       }, timeoutMs);
-      this.pending.set(message.id, { timer, resolve, reject });
+      this.pending.set(message.id, { mutates, timer, resolve, reject });
       socket.send(text, (error) => {
         // Node writable callbacks may report success as null or undefined.
         if (error == null) return;
@@ -178,26 +196,43 @@ export class AeBridgeClient {
           this.pending.delete(message.id);
           clearTimeout(timer);
           reject(
-            new MotionAgentError(agentError("AE_NOT_CONNECTED", "Request could not be sent."))
+            uncertain(
+              new MotionAgentError(agentError("AE_NOT_CONNECTED", "Request could not be sent.")),
+              mutates
+            )
           );
         }
       });
     });
   }
   async request(request: HostRequest, hostSessionId?: string): Promise<HostReply> {
+    if (isRecord(request) && request.method === "applyBatch" && isRecord(request.params)) {
+      const issue = batchProblem(request.params.batch);
+      if (issue !== undefined) throw new MotionAgentError(issue);
+    }
     if (!validateHostRequest(request))
       throw new MotionAgentError(agentError("VALIDATION_FAILED", "Invalid host request."));
+    // Snapshot before the async connection boundary: caller mutation must not
+    // change the already validated batch or its request/response correlation.
+    const snapshot = JSON.parse(JSON.stringify(request)) as HostRequest;
+    const mutates = HOST_CONTRACT.methods[snapshot.method].mutates;
+    if ((hostSessionId !== undefined && !isId(hostSessionId)) || (mutates && !isId(hostSessionId)))
+      throw new MotionAgentError(
+        agentError("STALE_STATE", "Inspect first and pin its host session before mutation.")
+      );
     // Reconnect only before a NEW request. No failed/in-flight request is replayed.
     await this.connect();
     const reply = await this.exchange(
-      frame("request", request.requestId, {
-        request,
+      frame("request", snapshot.requestId, {
+        request: snapshot,
         ...(hostSessionId === undefined ? {} : { hostSessionId })
       }),
       this.options.timeoutMs ?? LIMITS.requestTimeoutMs
     );
     if (reply.kind !== "response")
-      throw new MotionAgentError(agentError("PROTOCOL_MISMATCH", "Unexpected host reply."));
+      throw new MotionAgentError(
+        agentError("PROTOCOL_MISMATCH", "Unexpected host reply.", { partialChanges: mutates })
+      );
     return reply.payload;
   }
   call<M extends HostMethod>(

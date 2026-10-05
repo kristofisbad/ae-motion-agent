@@ -10,9 +10,10 @@ No AI image/video generation.
 **Current stage: Stage 1 — foundation and typed AE engine, no AI.** Checkpoint
 0 passed in real AE 2026, including one manual Ctrl+Z and empty-project
 readback. Its temporary panel/probes are retired and its owned lease released.
-Stage 1 currently implements transport and read-only inspection; `applyBatch`,
-revision fencing and the full checkpoint are still pending. `PLAN.md` is the canonical source for scope, architecture, contracts, stages,
-checkpoints, and tests. Read it fully before any work.
+Stage 1 implements transport, inspection and the low-level batch/state-fencing
+engine with automatic safety tests. Native mutation/undo verification and the
+full checkpoint remain pending. `PLAN.md` is canonical for scope, architecture,
+contracts, stages, checkpoints and tests. Read it fully before any work.
 
 ## How to work in this repository
 
@@ -35,9 +36,9 @@ checkpoints, and tests. Read it fully before any work.
 - Bridge: `ws` WebSocket on `127.0.0.1:38422` with pairing token (distinct
   from figma-to-ae's `38421`). WSL NAT requires Windows Node for the server;
   launch through interop without exposing the bridge beyond loopback.
-- AE host: hand-written **ES3** JSX (`apps/ae-panel/jsx/host.jsx`), copied, not
-  transpiled. No `let`/`const`, arrows, template strings, native `JSON`, or
-  modern array helpers. Avoid nested ternaries: Prettier can remove parentheses
+- AE host: hand-written **ES3** JSX (`apps/ae-panel/jsx/host.jsx` with the private
+  `batch.jsx` fragment concatenated at build), never transpiled. No `let`/`const`,
+  arrows, template strings, native `JSON`, or modern array helpers. Avoid nested ternaries: Prettier can remove parentheses
   that AE's parser requires. Use branches; `npm run lint` enforces this.
   Build substitutes the trusted data-only `HOST_CONTRACT` literal into the host;
   it never transpiles JSX. Use only verified property `matchName`s — a wrong
@@ -78,6 +79,12 @@ Run from the repository root with Node 22+:
   Optional `AEMOTIONAGENT_WINDOWS_NODE` is its WSL executable path.
 - `npm run test:ae:read-only` — WSL + linked skill, exactly one running AE,
   empty throwaway project. Seven checks, no project mutations.
+- `npm run test:ae:batch -- --confirm-empty-project` — **only after fresh owner
+  permission**, exactly one running AE 2026 with a clean empty unsaved throwaway
+  project. Mutates/cleans only marked scratch comps, never saves/resets/closes.
+  Uses ignored fixed fault-injected host source for the partial-failure check.
+  Timeout/no trusted report retains the shared lease. Manual undo and live CEP
+  mutation verification are separate; this suite does not prove those.
 - `npm run clean` — removes only `.build/` and `dist/`; preserves pairing/evidence.
 
 The committed CI runs automatic checks on Ubuntu and Windows with Node 22.
@@ -98,15 +105,26 @@ Host tests are separate; no `stage-1` tag until all real-AE tests pass.
   reinspection for subsequent plans.
 - Properties are addressed by matchName paths, never localized names. Time in
   plans is integer frames converted with the comp's real frame rate.
+  Stage 1 writes only five 2D transforms; refuse separated dimensions, active
+  expressions and roving keys. Merge keys and remove only explicitly named
+  frames; static assignment requires no keys. Preflight simulates key state.
+- Contracts own low-level batch descriptors/properties in
+  `packages/contracts/src/batch.ts`; both Node and ES3 validate them. This is not the Stage 2 EditPlan compiler/fake AE.
+  Missing native project revision fails closed. Native wrapper/revision
+  behaviour still needs real-AE checkpoint evidence.
 - Created layers carry the `AEMotionAgent:v1` comment marker; preserve any
   existing user comment text. Never modify or delete user layers unless the
   plan explicitly targets them because the user asked.
 - Never auto-save, save over, or close the user's project.
 - Bridge binds to loopback only; validate envelopes and payload size. No other
   network calls. One paired AE panel at a time; never replace a connected host
-  by guessing. Pin host-session IDs when addressing previously inspected state.
+  by guessing. Mutations require the inspected host-session ID and revision.
+  Protocol `ae-motion-agent/2` rejects older read-only bridges; update client and
+  panel together. `ae:query` must remain read-only.
 - A timeout or requester disconnect does not free the in-flight host fence.
   Wait for the actual callback or host disconnect; never replay a request.
+  Dispatched mutation timeouts/disconnects/malformed callbacks report unknown
+  changes, never unchanged. Do not evict used request IDs; refuse at capacity.
 - Pairing lives in ignored `.ae-motion-agent-token` and installed `pairing.json`,
   never source/bundles, command-line token values or logs.
 - MCP tool schemas come from `packages/contracts`; do not hand-duplicate them.

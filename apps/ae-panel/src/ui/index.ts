@@ -81,7 +81,8 @@ async function dispatch(target: WebSocket, sessionId: string, request: HostReque
     return;
   }
   busy = true;
-  if (taskNode !== null) taskNode.textContent = "Inspecting…";
+  if (taskNode !== null)
+    taskNode.textContent = request.method === "applyBatch" ? "Applying…" : "Inspecting…";
   const result = await callHost(host, request);
   // The fence is released only by AE's actual callback, not a client timeout.
   busy = false;
@@ -92,7 +93,9 @@ async function dispatch(target: WebSocket, sessionId: string, request: HostReque
   if (taskNode !== null)
     taskNode.textContent =
       result.status === "ok"
-        ? "Last task: " + request.method + "."
+        ? request.method === "applyBatch"
+          ? "Last task: " + request.params.batch.summary + "."
+          : "Last task: " + request.method + "."
         : (result.error?.message ?? "Host call failed.");
 }
 async function connect(): Promise<void> {

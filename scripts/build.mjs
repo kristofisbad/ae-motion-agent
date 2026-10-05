@@ -54,10 +54,15 @@ const host = await readFile(resolve(root, "apps/ae-panel/jsx/host.jsx"), "utf8")
 const placeholder = "/* @HOST_CONTRACT@ */ {}";
 if (host.split(placeholder).length !== 2)
   throw new Error("Host contract placeholder must occur exactly once.");
-// Handwritten host stays ES3; this inserts trusted schema DATA, never transpiles JSX.
+const engineMarker = "/* @BATCH_ENGINE@ */";
+if (host.split(engineMarker).length !== 2) throw new Error("Batch engine marker must occur once.");
+const batchEngine = await readFile(resolve(root, "apps/ae-panel/jsx/batch.jsx"), "utf8");
+// Concatenate handwritten ES3 and trusted schema DATA, never transpile or eval JSX.
 await writeFile(
   resolve(panel, "jsx/host.jsx"),
-  host.replace(placeholder, JSON.stringify(HOST_CONTRACT)),
+  host
+    .replace(engineMarker, () => batchEngine)
+    .replace(placeholder, () => JSON.stringify(HOST_CONTRACT)),
   "utf8"
 );
 process.stdout.write(

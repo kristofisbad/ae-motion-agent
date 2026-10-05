@@ -81,8 +81,15 @@ async function check(directory) {
       }
       if (ts.isIdentifier(node) && forbiddenGlobals.has(node.text))
         error(node, "Forbidden host global " + node.text);
-      if (ts.isPropertyAccessExpression(node) && forbiddenMethods.has(node.name.text))
-        error(node, "Unavailable ES3 helper " + node.name.text);
+      if (ts.isPropertyAccessExpression(node) && forbiddenMethods.has(node.name.text)) {
+        // JSON data may legitimately contain keys/values/entries; those are not
+        // method calls. Still refuse Object helper references, including aliases.
+        const dataAccess =
+          ["keys", "values", "entries"].includes(node.name.text) &&
+          !(ts.isCallExpression(node.parent) && node.parent.expression === node) &&
+          !(ts.isIdentifier(node.expression) && node.expression.text === "Object");
+        if (!dataAccess) error(node, "Unavailable ES3 helper " + node.name.text);
+      }
       if (ts.isStringLiteral(node) && /[^\x00-\x7f]/.test(node.getText(source)))
         error(node, "Escape non-ASCII host literals as \\uXXXX.");
       ts.forEachChild(node, visit);

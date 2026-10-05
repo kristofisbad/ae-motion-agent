@@ -111,11 +111,17 @@ export async function startBridge(options: BridgeOptions): Promise<BridgeHandle>
     // A disconnected requester does not cancel an already dispatched host call.
     // Keep the busy fence until its real reply or the panel disconnects.
   }
-  function remember(requestId: string): boolean {
-    if (seen.has(requestId)) return false;
-    if (seen.size >= 8192) seen.delete(seen.values().next().value as string);
+  function remember(requestId: string): AgentError | undefined {
+    if (seen.has(requestId))
+      return agentError("VALIDATION_FAILED", "Duplicate request ID; requests are never replayed.");
+    // Never evict a mutation ID and accidentally permit its replay later.
+    if (seen.size >= 8192)
+      return agentError(
+        "LIMIT_EXCEEDED",
+        "Bridge request-ID capacity reached. Restart the owning bridge, reopen the panel and inspect the new session."
+      );
     seen.add(requestId);
-    return true;
+    return undefined;
   }
 
   server.on("connection", (socket, request) => {
@@ -215,12 +221,9 @@ export async function startBridge(options: BridgeOptions): Promise<BridgeHandle>
         return;
       }
       if (message.kind === "request" && peer.role === "client") {
-        if (!remember(message.id)) {
-          error(
-            socket,
-            agentError("VALIDATION_FAILED", "Duplicate request ID; requests are never replayed."),
-            message.id
-          );
+        const duplicate = remember(message.id);
+        if (duplicate !== undefined) {
+          error(socket, duplicate, message.id);
           return;
         }
         if (panel === undefined) {

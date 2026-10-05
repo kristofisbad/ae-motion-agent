@@ -1,6 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { test } from "node:test";
 import { createContext, runInContext } from "node:vm";
 import {
@@ -9,6 +7,7 @@ import {
   validateHostResult,
   type HostResult
 } from "@ae-motion-agent/contracts";
+import { hostSource } from "../fixtures/host-source";
 
 function fixture() {
   const context = createContext({});
@@ -34,7 +33,7 @@ function fixture() {
     layer.sourceRectAtTime = function () { return { left: 0, top: -90, width: 400, height: 90 }; };
     comp.numLayers = 1; comp.layer = function () { return layer; }; comp.selectedLayers = [layer];
     var app = { version: "26.5-fake", project: { numItems: 1, activeItem: comp, renderQueue: { numItems: 0 },
-      dirty: false, item: function () { return comp; }, layerByID: function (id) { return id === layer.id ? layer : null; } },
+      dirty: false, revision: 1, item: function () { return comp; }, layerByID: function (id) { return id === layer.id ? layer : null; } },
       fonts: { allFonts: [[{ postScriptName: "ArialMT", familyName: "Arial", styleName: "Regular", isSubstitute: false },
         { postScriptName: "ArialMT", familyName: "Arial", styleName: "Regular", isSubstitute: false },
         { postScriptName: "Missing", isSubstitute: true }], [{ postScriptName: "Arial-BoldMT", familyName: "Arial", styleName: "Bold" }]] },
@@ -43,11 +42,7 @@ function fixture() {
   `,
     context
   );
-  const source = readFileSync(resolve("apps/ae-panel/jsx/host.jsx"), "utf8").replace(
-    "/* @HOST_CONTRACT@ */ {}",
-    JSON.stringify(HOST_CONTRACT)
-  );
-  runInContext(source, context);
+  runInContext(hostSource(), context);
   function executeRaw(json: string): HostResult {
     const value: unknown = JSON.parse(
       runInContext(
@@ -87,7 +82,9 @@ test("reader returns native IDs, values, keys, Unicode and normalized 2D dimensi
 test("empty selection is a valid empty inspection", () => {
   const { call, context } = fixture();
   runInContext("comp.selectedLayers = []", context);
-  assert.deepEqual(call("inspectLayers").data, { compId: 12, layers: [] });
+  const result = call("inspectLayers");
+  assert.deepEqual(result.data, { compId: 12, layers: [] });
+  assert.match(result.revision!, /^r1-/);
 });
 test("comp inspection has stable IDs, timing and strict ownership boundaries", () => {
   const { call, context } = fixture();

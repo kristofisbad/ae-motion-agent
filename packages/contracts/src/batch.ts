@@ -1,0 +1,283 @@
+import type { AgentError } from "./index";
+
+export const BATCH_CONTRACT = {
+  limits: { operations: 300, createdLayers: 100, keys: 60, textLength: 10000 },
+  properties: [
+    {
+      path: ["ADBE Transform Group", "ADBE Anchor Point"],
+      dimensions: 2,
+      min: -100000,
+      max: 100000
+    },
+    { path: ["ADBE Transform Group", "ADBE Position"], dimensions: 2, min: -100000, max: 100000 },
+    { path: ["ADBE Transform Group", "ADBE Scale"], dimensions: 2, min: -10000, max: 10000 },
+    { path: ["ADBE Transform Group", "ADBE Rotate Z"], dimensions: 1, min: -360000, max: 360000 },
+    { path: ["ADBE Transform Group", "ADBE Opacity"], dimensions: 1, min: 0, max: 100 }
+  ],
+  // These addProperty matchNames passed the verified AE 2026 source harnesses.
+  shapes: {
+    group: "ADBE Vector Group",
+    contents: "ADBE Vectors Group",
+    root: "ADBE Root Vectors Group",
+    rect: "ADBE Vector Shape - Rect",
+    ellipse: "ADBE Vector Shape - Ellipse",
+    rectSize: "ADBE Vector Rect Size",
+    ellipseSize: "ADBE Vector Ellipse Size",
+    fill: "ADBE Vector Graphic - Fill",
+    fillColor: "ADBE Vector Fill Color"
+  },
+  operations: {
+    createText: { ref: "ref", name: "name", text: "text", style: "style", position: "pair" },
+    createShape: {
+      ref: "ref",
+      name: "name",
+      shape: "shape",
+      size: "size",
+      fill: "rgb",
+      position: "pair"
+    },
+    setProperty: { layer: "layer", path: "path", value: "value" },
+    setKeyframes: { layer: "layer", path: "path", keys: "keys" },
+    removeKeyframes: { layer: "layer", path: "path", frames: "frames" }
+  }
+} as const;
+export type Pair = [number, number];
+export type Rgb = [number, number, number];
+export type LayerTarget = { id: number } | { ref: string };
+export type PropertyPath = (typeof BATCH_CONTRACT.properties)[number]["path"];
+export type PropertyValue = number | Pair;
+export interface BatchKey {
+  frame: number;
+  value: PropertyValue;
+  interpolation: "linear" | "hold";
+}
+export type BatchOperation =
+  | {
+      op: "createText";
+      ref: string;
+      name: string;
+      text: string;
+      style: { font: string; size: number; fill: Rgb };
+      position: Pair;
+    }
+  | {
+      op: "createShape";
+      ref: string;
+      name: string;
+      shape: "rect" | "ellipse";
+      size: Pair;
+      fill: Rgb;
+      position: Pair;
+    }
+  | { op: "setProperty"; layer: LayerTarget; path: PropertyPath; value: PropertyValue }
+  | { op: "setKeyframes"; layer: LayerTarget; path: PropertyPath; keys: BatchKey[] }
+  | { op: "removeKeyframes"; layer: LayerTarget; path: PropertyPath; frames: number[] };
+export interface HostBatch {
+  schemaVersion: 1;
+  taskId: string;
+  summary: string;
+  compId: number;
+  expectRevision: string;
+  operations: BatchOperation[];
+}
+function record(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+function own(value: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+function exact(value: Record<string, unknown>, fields: string[]): boolean {
+  return (
+    fields.every((key) => own(value, key)) &&
+    Object.keys(value).every((key) => fields.includes(key))
+  );
+}
+function number(value: unknown, min: number, max: number): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= min && value <= max;
+}
+function integer(value: unknown, min: number): value is number {
+  return number(value, min, Number.MAX_SAFE_INTEGER) && Number.isInteger(value);
+}
+function vector(value: unknown, dimensions: number, min: number, max: number): boolean {
+  return (
+    Array.isArray(value) &&
+    value.length === dimensions &&
+    Array.from(value).every((item) => number(item, min, max))
+  );
+}
+function text(value: unknown, max: number): value is string {
+  return (
+    typeof value === "string" && value.length >= 1 && value.length <= max && !/[\x00]/.test(value)
+  );
+}
+function ref(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(value) &&
+    !["constructor", "prototype", "__proto__"].includes(value)
+  );
+}
+export function propertySpec(
+  path: unknown
+): (typeof BATCH_CONTRACT.properties)[number] | undefined {
+  if (!Array.isArray(path) || path.length !== 2) return undefined;
+  return BATCH_CONTRACT.properties.find(
+    (spec) => spec.path[0] === path[0] && spec.path[1] === path[1]
+  );
+}
+function valueMatches(value: unknown, spec: (typeof BATCH_CONTRACT.properties)[number]): boolean {
+  return spec.dimensions === 1
+    ? number(value, spec.min, spec.max)
+    : vector(value, spec.dimensions, spec.min, spec.max);
+}
+function field(value: unknown, kind: string): boolean {
+  switch (kind) {
+    case "ref":
+      return ref(value);
+    case "name":
+      return text(value, 256);
+    case "text":
+      return text(value, BATCH_CONTRACT.limits.textLength);
+    case "pair":
+      return vector(value, 2, -100000, 100000);
+    case "size":
+      return vector(value, 2, 1, 32000);
+    case "rgb":
+      return vector(value, 3, 0, 1);
+    case "shape":
+      return value === "rect" || value === "ellipse";
+    case "style":
+      return (
+        record(value) &&
+        exact(value, ["font", "size", "fill"]) &&
+        text(value.font, 256) &&
+        number(value.size, 1, 1296) &&
+        vector(value.fill, 3, 0, 1)
+      );
+    case "layer":
+      return (
+        record(value) &&
+        ((exact(value, ["id"]) && integer(value.id, 1)) ||
+          (exact(value, ["ref"]) && ref(value.ref)))
+      );
+    case "path":
+      return propertySpec(value) !== undefined;
+    case "value":
+      return number(value, -1000000, 1000000) || vector(value, 2, -1000000, 1000000);
+    case "keys":
+      return (
+        Array.isArray(value) &&
+        value.length >= 1 &&
+        value.length <= BATCH_CONTRACT.limits.keys &&
+        Array.from(value).every(
+          (key, i) =>
+            record(key) &&
+            exact(key, ["frame", "value", "interpolation"]) &&
+            integer(key.frame, 0) &&
+            field(key.value, "value") &&
+            (key.interpolation === "linear" || key.interpolation === "hold") &&
+            (i === 0 || key.frame > value[i - 1].frame)
+        )
+      );
+    case "frames":
+      return (
+        Array.isArray(value) &&
+        value.length >= 1 &&
+        value.length <= BATCH_CONTRACT.limits.keys &&
+        Array.from(value).every(
+          (frame, i) => integer(frame, 0) && (i === 0 || frame > value[i - 1])
+        )
+      );
+    default:
+      return false;
+  }
+}
+function problem(code: AgentError["code"], message: string, operationIndex?: number): AgentError {
+  return {
+    code,
+    message,
+    retryable: false,
+    partialChanges: false,
+    hint: "Inspect the target and correct the batch before applying.",
+    ...(operationIndex === undefined ? {} : { operationIndex })
+  };
+}
+// Structural/value preflight; native existence/locks/font/state are checked in AE.
+export function batchProblem(batch: unknown): AgentError | undefined {
+  if (
+    !record(batch) ||
+    !exact(batch, [
+      "schemaVersion",
+      "taskId",
+      "summary",
+      "compId",
+      "expectRevision",
+      "operations"
+    ]) ||
+    batch.schemaVersion !== 1 ||
+    !ref(batch.taskId) ||
+    !text(batch.summary, 200) ||
+    !integer(batch.compId, 1) ||
+    typeof batch.expectRevision !== "string" ||
+    !/^r1-[A-Za-z0-9_-]{1,240}$/.test(batch.expectRevision) ||
+    !Array.isArray(batch.operations) ||
+    batch.operations.length === 0
+  )
+    return problem("VALIDATION_FAILED", "Invalid batch header or empty operations.");
+  if (batch.operations.length > BATCH_CONTRACT.limits.operations)
+    return problem("LIMIT_EXCEEDED", "Too many batch operations.");
+  const refs = new Set<string>();
+  const budgets = new Map<string, number>();
+  let created = 0;
+  for (const [index, op] of batch.operations.entries()) {
+    if (!record(op) || typeof op.op !== "string" || !own(BATCH_CONTRACT.operations, op.op))
+      return problem("VALIDATION_FAILED", "Unwhitelisted batch operation.", index);
+    const fields = BATCH_CONTRACT.operations[
+      op.op as keyof typeof BATCH_CONTRACT.operations
+    ] as Record<string, string>;
+    if (!exact(op, ["op", ...Object.keys(fields)]))
+      return problem("VALIDATION_FAILED", "Missing or unexpected operation field.", index);
+    for (const [key, kind] of Object.entries(fields)) {
+      if (!field(op[key], kind))
+        return problem(
+          kind === "path" ? "PROPERTY_NOT_FOUND" : "INVALID_VALUE",
+          "Invalid " + key + " for " + op.op + ".",
+          index
+        );
+    }
+    if (op.op === "createText" || op.op === "createShape") {
+      if (refs.has(op.ref as string))
+        return problem("VALIDATION_FAILED", "Duplicate created-layer reference.", index);
+      refs.add(op.ref as string);
+      if (++created > BATCH_CONTRACT.limits.createdLayers)
+        return problem("LIMIT_EXCEEDED", "Too many layers created by one batch.", index);
+    } else {
+      const layer = op.layer as LayerTarget;
+      if ("ref" in layer && !refs.has(layer.ref))
+        return problem("VALIDATION_FAILED", "Layer reference must be created before use.", index);
+      const spec = propertySpec(op.path)!;
+      if (op.op === "setProperty" && !valueMatches(op.value, spec))
+        return problem(
+          "INVALID_VALUE",
+          "Value does not match the property dimensions or range.",
+          index
+        );
+      if (op.op === "setKeyframes") {
+        const keys = op.keys as BatchKey[];
+        if (keys.some((key) => !valueMatches(key.value, spec)))
+          return problem(
+            "INVALID_VALUE",
+            "Key value does not match the property dimensions or range.",
+            index
+          );
+        const identity =
+          ("id" in layer ? "id:" + layer.id : "ref:" + layer.ref) + "/" + spec.path.join("/");
+        const count = (budgets.get(identity) ?? 0) + keys.length;
+        budgets.set(identity, count);
+        if (count > BATCH_CONTRACT.limits.keys)
+          return problem("LIMIT_EXCEEDED", "Too many keys for one property in this batch.", index);
+      }
+    }
+  }
+  return undefined;
+}
