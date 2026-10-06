@@ -3,7 +3,19 @@ import type { AgentError } from "./index";
 export const TEXT_DOCUMENT_PATH = ["ADBE Text Properties", "ADBE Text Document"] as const;
 export const BATCH_CONTRACT = {
   textDocumentPath: TEXT_DOCUMENT_PATH,
-  limits: { operations: 300, createdLayers: 100, keys: 60, textLength: 10000 },
+  limits: {
+    operations: 300,
+    createdLayers: 100,
+    keys: 60,
+    textLength: 10000,
+    sourceInventory: 10000
+  },
+  layerTypes: {
+    createText: "text",
+    createShape: "shape",
+    createNull: "null",
+    createSolid: "footage"
+  },
   properties: [
     {
       path: ["ADBE Transform Group", "ADBE Anchor Point"],
@@ -64,6 +76,8 @@ export const BATCH_CONTRACT = {
       fill: "rgb",
       position: "pair"
     },
+    createNull: { ref: "ref", name: "name", position: "pair" },
+    createSolid: { ref: "ref", name: "name", size: "solidSize", fill: "rgb", position: "pair" },
     setProperty: { layer: "layer", path: "path", value: "value" },
     setKeyframes: { layer: "layer", path: "path", keys: "keys" },
     removeKeyframes: { layer: "layer", path: "path", frames: "frames" },
@@ -120,6 +134,8 @@ export type BatchOperation =
       fill: Rgb;
       position: Pair;
     }
+  | { op: "createNull"; ref: string; name: string; position: Pair }
+  | { op: "createSolid"; ref: string; name: string; size: Pair; fill: Rgb; position: Pair }
   | { op: "setProperty"; layer: LayerTarget; path: PropertyPath; value: PropertyValue }
   | { op: "setKeyframes"; layer: LayerTarget; path: PropertyPath; keys: BatchKey[] }
   | { op: "removeKeyframes"; layer: LayerTarget; path: PropertyPath; frames: number[] }
@@ -210,6 +226,8 @@ function field(value: unknown, kind: string): boolean {
       return vector(value, 2, -100000, 100000);
     case "size":
       return vector(value, 2, 1, 32000);
+    case "solidSize":
+      return vector(value, 2, 4, 30000) && (value as number[]).every(Number.isInteger);
     case "rgb":
       return vector(value, 3, 0, 1);
     case "shape":
@@ -357,7 +375,7 @@ export function batchProblem(batch: unknown): AgentError | undefined {
           index
         );
     }
-    if (op.op === "createText" || op.op === "createShape") {
+    if (own(BATCH_CONTRACT.layerTypes, op.op)) {
       if (refs.has(op.ref as string))
         return problem("VALIDATION_FAILED", "Duplicate created-layer reference.", index);
       refs.add(op.ref as string);

@@ -1,0 +1,284 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { posix } from "node:path";
+const resolve = posix.resolve;
+import { test } from "node:test";
+import { createContext, runInContext } from "node:vm";
+
+const runnerSource = readFileSync("scripts/run-ae-plans.mjs", "utf8")
+  .replace(/^import .*;\n/gm, "")
+  .replace("import.meta.dirname", '"/fixture/scripts"');
+const planReport = "PASS CompiledPlans-SelfTest.jsx: 214 passed, 0 failed; AE 26.5\n";
+const resourceReport = "PASS CompiledResources-SelfTest.jsx: 80 passed, 0 failed; AE 26.5\n";
+for (const [label, output, complete, failed] of [
+  ["both complete", planReport + resourceReport, true, false],
+  ["only baseline", planReport, false, true],
+  ["only resources", resourceReport, false, true],
+  ["trusted resource FAIL", planReport + resourceReport.replace("PASS", "FAIL"), true, true],
+  [
+    "missing second report on timeout",
+    planReport + "Stopping: an AE request may still be running\n",
+    false,
+    true
+  ],
+  [
+    "uncertainty despite report text",
+    planReport + resourceReport + "Stopping: an AE request may still be running\n",
+    false,
+    true
+  ]
+] as const)
+  test("multi-harness coordinator requires every completion: " + label, async () => {
+    let launched = false,
+      confirmed = false,
+      released = false;
+    const writes = new Map<string, string>(),
+      dispatched: string[][] = [];
+    const owner = Object.freeze({
+      requestId: "new-own-id",
+      workspace: "/fixture/temp",
+      label: "test"
+    });
+    const context = createContext({
+      process: {
+        argv: ["node", "runner", "--owner-ready"],
+        platform: "linux",
+        execPath: "node",
+        stdout: { write() {} },
+        stderr: { write() {} }
+      },
+      resolve,
+      existsSync(path: string) {
+        return path.endsWith(".lock") ? !released : true;
+      },
+      async mkdir() {},
+      async build() {},
+      async writeFile(path: string, text: string) {
+        writes.set(path, text);
+      },
+      spawnSync(name: string, args: string[]) {
+        if (name === "powershell.exe") return { status: 0, stdout: "[4312]" };
+        if (args[0]!.endsWith("compile-fixtures.cjs")) return { status: 0, stdout: "" };
+        dispatched.push(args);
+        return { status: failed ? 1 : 0, stdout: output, stderr: "" };
+      },
+      async withAeSession(_label: string, run: (session: object) => Promise<void>) {
+        const session = {
+          owner,
+          temp: { leaseRoot: "/fixture/temp" },
+          markLaunched() {
+            launched = true;
+          },
+          confirmComplete() {
+            confirmed = true;
+          },
+          get canClean() {
+            return !launched || confirmed;
+          }
+        };
+        try {
+          await run(session);
+        } finally {
+          released = session.canClean;
+        }
+      }
+    });
+    const run = runInContext(
+      "(async function () {" + runnerSource + "})()",
+      context
+    ) as Promise<void>;
+    if (failed)
+      await assert.rejects(run, complete ? /completed with failures/ : /Shared lease retained/);
+    else await run;
+    assert.equal(confirmed, complete);
+    assert.equal(released, complete);
+    assert.equal(launched, true);
+    assert.equal(dispatched.length, 1);
+    assert.equal(dispatched[0]!.filter((arg) => arg.endsWith("-SelfTest.jsx")).length, 2);
+    assert.deepEqual(JSON.parse(writes.get("/fixture/.local/stage-2/selftest-owner.json")!), owner);
+    const review = JSON.parse(writes.get("/fixture/.local/stage-2/native-session.json")!) as {
+      knownHostCompletion: boolean;
+      leaseReleased: boolean;
+    };
+    assert.equal(review.knownHostCompletion, complete);
+    assert.equal(review.leaseReleased, complete);
+  });
+
+const harnessSource = readFileSync("tests/host/Resources-SelfTest.jsx", "utf8");
+for (const mode of ["normal", "foreignSource", "externalUse", "foreignFolder"])
+  test("resource harness cleanup honors exact identity, metadata and use: " + mode, () => {
+    let depth = 0,
+      reports = 0,
+      removedComp = false,
+      removedSource = false,
+      removedFolder = false;
+    const original = { id: 1, comment: "Owner artwork", parentFolder: { id: 2 } },
+      items: object[] = [original];
+    class FootageItem {}
+    class FolderItem {}
+    const folder = Object.assign(new FolderItem(), {
+      id: 101,
+      comment: "AEMotionAgent:v1 task=fixture",
+      parentFolder: { id: 2 },
+      get numItems() {
+        return removedSource ? 0 : 1;
+      },
+      remove() {
+        assert.equal(depth, 1);
+        items.splice(items.indexOf(folder), 1);
+        removedFolder = true;
+      }
+    });
+    const source = Object.assign(new FootageItem(), {
+      id: 102,
+      comment: "AEMotionAgent:v1 task=fixture",
+      parentFolder: folder,
+      width: 64,
+      height: 32,
+      pixelAspect: 1.5,
+      mainSource: { color: [0.1, 0.2, 0.3] },
+      remove() {
+        assert.equal(depth, 1);
+        items.splice(items.indexOf(source), 1);
+        removedSource = true;
+      }
+    });
+    Object.defineProperty(source, "usedIn", {
+      get() {
+        return mode === "externalUse" ? [{ id: 999 }] : [];
+      }
+    });
+    Object.defineProperty(folder, "numItems", {
+      get() {
+        return removedSource ? 0 : 1;
+      }
+    });
+    const sentinel = {
+      id: 123,
+      name: "",
+      comment: "",
+      selected: false,
+      property() {
+        return {
+          property() {
+            return {
+              value: [20, 30],
+              setValue() {
+                assert.equal(depth, 1);
+              }
+            };
+          }
+        };
+      }
+    };
+    const comp = {
+      id: 99,
+      comment: "",
+      width: 1920,
+      height: 1080,
+      pixelAspect: 1.5,
+      frameRate: 30,
+      duration: 2,
+      usedIn: [],
+      selectedLayers: [sentinel],
+      layers: {
+        addShape() {
+          return sentinel;
+        }
+      },
+      remove() {
+        assert.equal(depth, 1);
+        items.splice(items.indexOf(comp), 1);
+        removedComp = true;
+      }
+    };
+    let mutations = 0;
+    const priorHost = {
+      execute(json: string) {
+        const request = JSON.parse(json) as { method: string };
+        if (request.method === "inspectComp") return '{"status":"ok","revision":"r1-test"}';
+        if (request.method === "applyBatch") {
+          mutations++;
+          items.push(folder, source);
+          // Trusted completed error, with owned created-resource data, then cleanup.
+          return '{"status":"error","createdRefs":{},"createdSourceRefs":{"s":102},"createdFolderIds":[101],"createdItemIds":[102,101]}';
+        }
+        throw new Error("Unexpected request");
+      }
+    };
+    // Change metadata only after remember() has recorded the owned identities.
+    Object.defineProperty(comp, "selectedLayers", {
+      get() {
+        if (mode === "foreignSource") source.comment = "Foreign owner";
+        if (mode === "foreignFolder") folder.comment = "Foreign owner";
+        return [sentinel];
+      }
+    });
+    const project = {
+      revision: 1,
+      rootFolder: { id: 2 },
+      renderQueue: { numItems: 0 },
+      get numItems() {
+        return items.length;
+      },
+      item(i: number) {
+        return items[i - 1];
+      },
+      items: {
+        addComp() {
+          items.push(comp);
+          return comp;
+        }
+      }
+    };
+    const global = {
+      AEMotionAgent: priorHost,
+      AE_SELFTEST: {
+        report(pass: boolean) {
+          assert.equal(pass, false);
+          reports++;
+        }
+      }
+    };
+    const context = createContext({
+      FootageItem,
+      FolderItem,
+      testSource: source,
+      app: {
+        version: "26.5",
+        project,
+        beginUndoGroup() {
+          depth++;
+        },
+        endUndoGroup() {
+          depth--;
+        }
+      },
+      File: function () {
+        return { parent: { parent: { parent: { fullName: "C:/fixture" } } } };
+      },
+      $: {
+        fileName: "C:/fixture/.local/stage-2/CompiledResources-SelfTest.jsx",
+        evalFile() {},
+        global
+      }
+    });
+    runInContext("testSource.mainSource.color = [0.1, 0.2, 0.3]", context);
+    const fixtures = Array.from({ length: 3 }, () => ({
+      name: "fixture",
+      batch: { taskId: "fixture", operations: [] }
+    }));
+    runInContext(
+      harnessSource.replace("/* @RESOURCE_PLANS@ */ []", JSON.stringify(fixtures)),
+      context
+    );
+    assert.equal(mutations, 1);
+    assert.equal(reports, 1);
+    assert.equal(depth, 0);
+    assert.equal(removedComp, true);
+    assert.equal(removedSource, mode === "normal" || mode === "foreignFolder");
+    assert.equal(removedFolder, mode === "normal");
+    assert.equal(items[0], original);
+    assert.equal(original.comment, "Owner artwork");
+    assert.equal(global.AEMotionAgent, priorHost);
+  });

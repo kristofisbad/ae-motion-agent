@@ -118,6 +118,59 @@ export function editingPlans(context: PlanContext): Record<string, EditPlan> {
     ])
   };
 }
+export function resourcePlans(context: PlanContext): Record<string, EditPlan> {
+  return {
+    nativeResources: editPlan(context, [
+      { op: "createNull", ref: "control", position: [100, 120] },
+      {
+        op: "createSolid",
+        ref: "background",
+        name: "Backdrop",
+        size: [640, 360],
+        fill: "#1234AB",
+        position: [960, 540]
+      },
+      { op: "setParent", layer: { ref: "background" }, parent: { ref: "control" } },
+      {
+        op: "setKeyframes",
+        layer: { ref: "control" },
+        property: "position",
+        keys: [
+          { frame: 0, value: [100, 120], ease: "easeOut" },
+          { frame: 15, value: [180, 160], ease: "easeIn" }
+        ]
+      },
+      {
+        op: "setKeyframes",
+        layer: { ref: "background" },
+        property: "opacity",
+        keys: [
+          { frame: 0, value: 0, ease: "linear" },
+          { frame: 15, value: 100, ease: "hold" }
+        ]
+      },
+      { op: "setOrder", layer: { ref: "background" }, index: 2 }
+    ]),
+    resourcePartial: editPlan(context, [
+      { op: "createSolid", ref: "partial", size: [64, 32], fill: "#FF8000", position: [20, 30] },
+      { op: "rename", layer: { ref: "partial" }, name: "Not reached" }
+    ]),
+    solidBounds: editPlan(context, [
+      { op: "createSolid", ref: "small", size: [4, 4], fill: "#00FF80", position: [-25, 50] },
+      { op: "createSolid", ref: "wide", size: [30000, 4], fill: "#00FF80", position: [500, 0] },
+      { op: "createSolid", ref: "tall", size: [4, 30000], fill: "#00FF80", position: [0, 500] },
+      {
+        op: "createSolid",
+        ref: "same",
+        name: "small",
+        size: [4, 4],
+        fill: "#00FF80",
+        position: [-25, 50]
+      },
+      { op: "createNull", ref: "secondControl", name: "Other controller", position: [0, 0] }
+    ])
+  };
+}
 // The checkpoint fixtures are ordinary plans, not a second compiler/host API.
 // Each uses only created refs so native tests never target owner artwork.
 export function handwrittenPlans(context: PlanContext): Record<string, EditPlan> {

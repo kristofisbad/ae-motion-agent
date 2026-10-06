@@ -108,6 +108,8 @@ function batchField(value, type) {
   if (type === "index") return integer(value, 1);
   if (type === "pair") return vectorMatches(value, 2, -100000, 100000);
   if (type === "size") return vectorMatches(value, 2, 1, 32000);
+  if (type === "solidSize")
+    return vectorMatches(value, 2, 4, 30000) && integer(value[0], 4) && integer(value[1], 4);
   if (type === "rgb") return vectorMatches(value, 3, 0, 1);
   if (type === "shape") return value === "rect" || value === "ellipse";
   if (type === "style")
@@ -246,7 +248,7 @@ function validateBatch(batch) {
           batchFail("PROPERTY_NOT_FOUND", "Unsupported property path.", i);
         batchFail("INVALID_VALUE", "Invalid " + key + " for " + op.op + ".", i);
       }
-    if (op.op === "createText" || op.op === "createShape") {
+    if (own(contract.batch.layerTypes, op.op)) {
       if (own(refs, "$" + op.ref))
         batchFail("VALIDATION_FAILED", "Duplicate created-layer reference.", i);
       refs["$" + op.ref] = true;
@@ -583,6 +585,7 @@ function preflightBatch(batch) {
     graph = {},
     deleted = {},
     selections = [],
+    originalItems = null,
     layerCount = comp.numLayers,
     i,
     j,
@@ -625,7 +628,27 @@ function preflightBatch(batch) {
   for (i = 0; i < batch.operations.length; i += 1) {
     op = batch.operations[i];
     try {
-      if (op.op === "createText" || op.op === "createShape") {
+      if (own(contract.batch.layerTypes, op.op)) {
+        if (op.op === "createNull" || op.op === "createSolid") {
+          if (
+            !boundedNumber(comp.pixelAspect, 0.01, 100) ||
+            !boundedNumber(comp.duration, 0.000001, 10800)
+          )
+            fail("INVALID_VALUE", "Invalid native null/solid timing or pixel aspect.");
+          if (
+            (op.op === "createNull" && typeof comp.layers.addNull !== "function") ||
+            (op.op === "createSolid" && typeof comp.layers.addSolid !== "function")
+          )
+            fail("UNSUPPORTED", "Native null/solid creation is unavailable.");
+          if (!originalItems) {
+            if (project().numItems > contract.batch.limits.sourceInventory)
+              fail("LIMIT_EXCEEDED", "Project exceeds the safe source-creation inventory limit.");
+            originalItems = {};
+            originalItems["$" + project().rootFolder.id] = true;
+            for (j = 1; j <= project().numItems; j += 1)
+              originalItems["$" + project().item(j).id] = true;
+          }
+        }
         layerCount += 1;
         if (layerCount > contract.limits.inspectLayers)
           fail("LIMIT_EXCEEDED", "Created layers would exceed the comp state-fencing limit.");
@@ -748,7 +771,13 @@ function preflightBatch(batch) {
   }
   // Keep every original selection ID until execution finishes. A scheduled
   // delete may never run after a partial failure; filter actual survivors then.
-  return { comp: comp, targets: targets, fonts: fonts, selections: selections };
+  return {
+    comp: comp,
+    targets: targets,
+    fonts: fonts,
+    selections: selections,
+    originalItems: originalItems
+  };
 }
 function uniqueId(ids, value) {
   var i;
@@ -759,6 +788,30 @@ function markCreated(layer, taskId) {
   var comment = layer.comment || "";
   if (comment.length > 0) comment += "\n";
   layer.comment = comment + "AEMotionAgent:v1 task=" + taskId;
+}
+function recordBatchSource(layer, op, taskId, context, sourceRefs, itemIds, folderIds) {
+  var source = layer.source,
+    folder,
+    newFolder = false,
+    i;
+  if (
+    !(source instanceof FootageItem) ||
+    !(source.mainSource instanceof SolidSource) ||
+    own(context.originalItems, "$" + source.id)
+  )
+    fail("HOST_EXCEPTION", "Native creation did not return new solid-source footage.");
+  // Record every native identity before comment/configuration writes can fail.
+  sourceRefs[op.ref] = source.id;
+  uniqueId(itemIds, source.id);
+  folder = source.parentFolder;
+  if (folder instanceof FolderItem && !own(context.originalItems, "$" + folder.id)) {
+    newFolder = true;
+    for (i = 0; i < folderIds.length; i += 1) if (folderIds[i] === folder.id) newFolder = false;
+    uniqueId(itemIds, folder.id);
+    uniqueId(folderIds, folder.id);
+  }
+  markCreated(source, taskId);
+  if (newFolder) markCreated(folder, taskId);
 }
 function configureBatchLayer(layer, op, font) {
   var source,
@@ -779,7 +832,7 @@ function configureBatchLayer(layer, op, font) {
     doc.fillColor = op.style.fill;
     doc.applyStroke = false;
     source.setValue(doc);
-  } else {
+  } else if (op.op === "createShape") {
     root = layer.property(shapes.root);
     groupIndex = root.addProperty(shapes.group).propertyIndex;
     contents = root.property(groupIndex).property(shapes.contents);
@@ -793,6 +846,11 @@ function configureBatchLayer(layer, op, font) {
     // Adding to an indexed group invalidates held wrappers: reacquire every time.
     contents = root.property(groupIndex).property(shapes.contents);
     contents.addProperty(shapes.fill).property(shapes.fillColor).setValue(op.fill);
+  }
+  if (op.op === "createNull" || op.op === "createSolid") {
+    layer.startTime = 0;
+    layer.inPoint = 0;
+    layer.outPoint = layer.containingComp.duration;
   }
   layer.property("ADBE Transform Group").property("ADBE Position").setValue(op.position);
 }
@@ -850,6 +908,9 @@ function applyBatch(batch, result) {
   var context = preflightBatch(batch),
     comp = context.comp,
     refs = {},
+    sourceRefs = {},
+    itemIds = [],
+    folderIds = [],
     opened = false,
     attempted = false,
     selectionMayChange = false,
@@ -872,14 +933,26 @@ function applyBatch(batch, result) {
       op = batch.operations[i];
       attempted = true;
       /* @HOST_TEST_OPERATION_BOUNDARY@ */
-      if (op.op === "createText" || op.op === "createShape") {
+      if (own(contract.batch.layerTypes, op.op)) {
         selectionMayChange = true;
         if (op.op === "createText") layer = comp.layers.addText(op.text);
-        else layer = comp.layers.addShape();
+        else if (op.op === "createShape") layer = comp.layers.addShape();
+        else if (op.op === "createNull") layer = comp.layers.addNull(comp.duration);
+        else
+          layer = comp.layers.addSolid(
+            op.fill,
+            op.name,
+            op.size[0],
+            op.size[1],
+            comp.pixelAspect,
+            comp.duration
+          );
         uniqueId(result.createdLayerIds, layer.id);
         uniqueId(result.changedLayerIds, layer.id);
         refs[op.ref] = layer.id;
         context.targets["$ref:" + op.ref] = layer;
+        if (op.op === "createNull" || op.op === "createSolid")
+          recordBatchSource(layer, op, batch.taskId, context, sourceRefs, itemIds, folderIds);
         markCreated(layer, batch.taskId);
         configureBatchLayer(layer, op, context.fonts["$" + op.ref]);
       } else {
@@ -982,7 +1055,14 @@ function applyBatch(batch, result) {
     }
   }
   if (attempted) mutationSerial += 1;
-  result.data = { compId: comp.id, completedOperations: completed, createdRefs: refs };
+  result.data = {
+    compId: comp.id,
+    completedOperations: completed,
+    createdRefs: refs,
+    createdSourceRefs: sourceRefs,
+    createdItemIds: itemIds,
+    createdFolderIds: folderIds
+  };
   try {
     result.revision = stateRevision(comp);
   } catch (revisionError) {

@@ -290,9 +290,7 @@ export async function applyPlan(
         !/^r1-[A-Za-z0-9_-]{1,240}$/.test(result.revision)
       )
         fail("PROTOCOL_MISMATCH", "Host success was incomplete.", true);
-      const refs = compiled.batch.operations
-        .filter((op) => op.op === "createText" || op.op === "createShape")
-        .map((op) => op.ref);
+      const refs = compiled.batch.operations.filter((op) => "ref" in op).map((op) => op.ref);
       const createdRefs = data.createdRefs;
       if (
         Object.keys(createdRefs).length !== refs.length ||
@@ -301,6 +299,34 @@ export async function applyPlan(
         refs.some((ref) => !result.createdLayerIds.includes(createdRefs[ref] as number))
       )
         fail("PROTOCOL_MISMATCH", "Created references did not match the compiled plan.", true);
+      const sourceRefs = compiled.batch.operations
+        .filter((op) => op.op === "createNull" || op.op === "createSolid")
+        .map((op) => op.ref);
+      if (
+        !isRecord(data.createdSourceRefs) ||
+        !Array.isArray(data.createdItemIds) ||
+        !Array.isArray(data.createdFolderIds)
+      )
+        fail("PROTOCOL_MISMATCH", "Host omitted created project-item identities.", true);
+      const sourceIds = Object.values(data.createdSourceRefs);
+      const itemIds = data.createdItemIds;
+      const folderIds = data.createdFolderIds;
+      if (
+        Object.keys(data.createdSourceRefs).length !== sourceRefs.length ||
+        sourceRefs.some(
+          (ref) => !Object.prototype.hasOwnProperty.call(data.createdSourceRefs, ref)
+        ) ||
+        ![...sourceIds, ...itemIds, ...folderIds].every(
+          (id) => typeof id === "number" && Number.isSafeInteger(id) && id > 0
+        ) ||
+        new Set(sourceIds).size !== sourceRefs.length ||
+        new Set([...sourceIds, ...folderIds]).size !== sourceIds.length + folderIds.length ||
+        folderIds.length > sourceRefs.length ||
+        itemIds.length !== sourceIds.length + folderIds.length ||
+        new Set(itemIds).size !== itemIds.length ||
+        [...sourceIds, ...folderIds].some((id) => !itemIds.includes(id))
+      )
+        fail("PROTOCOL_MISMATCH", "Created project items did not match the compiled plan.", true);
       const allowedChanges = new Set(result.createdLayerIds);
       for (const op of compiled.batch.operations)
         if ("layer" in op && "id" in op.layer) allowedChanges.add(op.layer.id);
