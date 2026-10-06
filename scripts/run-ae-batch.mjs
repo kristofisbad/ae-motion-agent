@@ -41,10 +41,19 @@ await withAeSession("ae-motion-agent-batch", async (session) => {
     resolve(root, ".local/stage-1/failure-host.jsx"),
     source.replace(marker, 'if (i === 1) fail("HOST_EXCEPTION", "Injected checkpoint failure");')
   );
+  const ownerFile = resolve(root, ".local/stage-1/selftest-owner.json");
+  await writeFile(ownerFile, JSON.stringify(session.owner) + "\n");
   session.markLaunched();
   const result = spawnSync(
     process.execPath,
-    [runner, "--timeout", "180", resolve(root, "tests/host/Batch-SelfTest.jsx")],
+    [
+      runner,
+      "--lease-owner",
+      ownerFile,
+      "--timeout",
+      "180",
+      resolve(root, "tests/host/Batch-SelfTest.jsx")
+    ],
     { cwd: root, encoding: "utf8", maxBuffer: 1024 * 1024 }
   );
   const output = (result.stdout ?? "") + (result.stderr ?? "");

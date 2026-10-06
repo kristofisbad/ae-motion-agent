@@ -35,15 +35,16 @@ test("session exposes its exact immutable owner for guarded native helpers", asy
   );
   await assert.rejects(readFile(f.file), { code: "ENOENT" });
 });
-test("changed ownership is preserved, never reclaimed by age or label", async (t) => {
-  const f = await fixture(t);
-  const release = await acquireAeLease(f.root, f.owner);
-  assert.ok(release);
-  const other = { ...f.owner, requestId: "foreign" };
-  await writeFile(f.file, JSON.stringify(other));
-  await assert.rejects(release(), /preserved/);
-  assert.deepEqual(JSON.parse(await readFile(f.file, "utf8")), other);
-});
+for (const field of ["requestId", "workspace", "label"])
+  test("changed lease " + field + " is preserved, never reclaimed", async (t) => {
+    const f = await fixture(t);
+    const release = await acquireAeLease(f.root, f.owner);
+    assert.ok(release);
+    const other = { ...f.owner, [field]: "foreign" };
+    await writeFile(f.file, JSON.stringify(other));
+    await assert.rejects(release(), /preserved/);
+    assert.deepEqual(JSON.parse(await readFile(f.file, "utf8")), other);
+  });
 test("known completion releases lease even if checks reported failure", async (t) => {
   const f = await fixture(t);
   await assert.rejects(

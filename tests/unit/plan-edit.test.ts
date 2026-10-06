@@ -154,13 +154,15 @@ for (const [index, spec] of BATCH_CONTRACT.properties.entries())
           layer: { id: 431 },
           property,
           keys: [
+            { frame: 0, value: spec.dimensions === 1 ? 0 : [0, 0], ease: "linear" },
             {
-              frame: 0,
+              frame: 15,
               value: spec.dimensions === 1 ? 50 : [50, 50],
               ease: "custom",
               incoming,
               outgoing
-            }
+            },
+            { frame: 30, value: spec.dimensions === 1 ? 100 : [100, 100], ease: "linear" }
           ]
         }
       ]);
@@ -168,7 +170,7 @@ for (const [index, spec] of BATCH_CONTRACT.properties.entries())
       const op = first.batch.operations[0]!;
       assert.equal(op.op, "setKeyframes");
       if (op.op !== "setKeyframes") return;
-      const key = op.keys[0]!;
+      const key = op.keys[1]!;
       assert.equal(key.interpolation, "bezier");
       if (key.interpolation !== "bezier") return;
       assert.equal(key.inInterpolation, "bezier");
@@ -248,6 +250,130 @@ test("custom descriptors are forbidden on a named ease; custom Scale requires th
     assert.equal(planProblem(plan)?.code, "INVALID_VALUE");
   }
 });
+for (const side of ["incoming", "outgoing"] as const)
+  test(
+    "custom " +
+      side +
+      " nonzero speed requires a neighbor after this operation's complete value merge",
+    () => {
+      const context = planContext();
+      const key = {
+        frame: 15,
+        value: 50,
+        ease: "custom" as const,
+        incoming: [{ speed: 0, influence: 20 }],
+        outgoing: [{ speed: 0, influence: 80 }]
+      };
+      key[side][0]!.speed = 12;
+      const custom: PlanOperation = {
+        op: "setKeyframes",
+        layer: { id: 431 },
+        property: "opacity",
+        keys: [key]
+      };
+      const neighbor: PlanOperation = {
+        op: "setKeyframes",
+        layer: { id: 431 },
+        property: "opacity",
+        keys: [{ frame: side === "incoming" ? 0 : 30, value: 100, ease: "linear" }]
+      };
+      assert.equal(validatePlan(editPlan(context, [custom]), context)?.code, "INVALID_VALUE");
+      assert.equal(
+        validatePlan(editPlan(context, [custom, neighbor]), context)?.operationIndex,
+        0,
+        "later operations do not count as current neighbors"
+      );
+      assert.equal(validatePlan(editPlan(context, [neighbor, custom]), context), undefined);
+      const removal: PlanOperation = {
+        op: "removeKeyframes",
+        layer: { id: 431 },
+        property: "opacity",
+        frames: [side === "incoming" ? 0 : 30]
+      };
+      const issue = validatePlan(editPlan(context, [neighbor, removal, custom]), context);
+      assert.equal(issue?.code, "INVALID_VALUE");
+      assert.equal(issue?.operationIndex, 2);
+      if (neighbor.op !== "setKeyframes" || custom.op !== "setKeyframes") return;
+      const keys = [...neighbor.keys, ...custom.keys].sort((a, b) => a.frame - b.frame);
+      assert.equal(
+        validatePlan(editPlan(context, [{ ...custom, keys }]), context),
+        undefined,
+        "all same-operation values exist before any easing is assigned"
+      );
+      context.layers[0]!.properties[4]!.keys = [
+        { timeSeconds: (side === "incoming" ? 0 : 30) * context.comp.frameDuration, value: 100 }
+      ];
+      assert.equal(
+        validatePlan(editPlan(context, [custom]), context),
+        undefined,
+        "inspected keys also count as neighbors"
+      );
+    }
+  );
+test("custom zero speeds remain valid without neighbors; one nonzero Scale axis cannot be silently discarded", () => {
+  const context = planContext();
+  const key = {
+    frame: 0,
+    value: [50, 50] as [number, number],
+    ease: "custom" as const,
+    incoming: Array.from({ length: 3 }, () => ({ speed: 0, influence: 20 })),
+    outgoing: Array.from({ length: 3 }, () => ({ speed: 0, influence: 80 }))
+  };
+  const op: PlanOperation = {
+    op: "setKeyframes",
+    layer: { id: 431 },
+    property: "scale",
+    keys: [key]
+  };
+  assert.equal(validatePlan(editPlan(context, [op]), context), undefined);
+  key.outgoing[2]!.speed = 12;
+  assert.equal(validatePlan(editPlan(context, [op]), context)?.code, "INVALID_VALUE");
+});
+for (const removed of [5, 15])
+  test(
+    "removing a neighbor cannot silently discard a previously requested custom speed at " + removed,
+    () => {
+      const context = planContext();
+      const keys = [5, 15].map((frame) => ({
+        frame,
+        value: 50,
+        ease: "custom" as const,
+        incoming: [{ speed: frame === 5 ? 0 : 12, influence: 20 }],
+        outgoing: [{ speed: frame === 15 ? 0 : 7, influence: 80 }]
+      }));
+      const write: PlanOperation = {
+        op: "setKeyframes",
+        layer: { id: 431 },
+        property: "opacity",
+        keys
+      };
+      const remove: PlanOperation = {
+        op: "removeKeyframes",
+        layer: { id: 431 },
+        property: "opacity",
+        frames: [removed]
+      };
+      const issue = validatePlan(editPlan(context, [write, remove]), context);
+      assert.equal(issue?.code, "INVALID_VALUE");
+      assert.equal(issue?.operationIndex, 1);
+      const survivor = keys.find((key) => key.frame !== removed)!;
+      const reset: PlanOperation = {
+        ...write,
+        keys: [
+          {
+            ...survivor,
+            incoming: [{ speed: 0, influence: 20 }],
+            outgoing: [{ speed: 0, influence: 80 }]
+          }
+        ]
+      };
+      assert.equal(
+        validatePlan(editPlan(context, [write, reset, remove]), context),
+        undefined,
+        "explicitly zero the now-unused side before removing its neighbor"
+      );
+    }
+  );
 test("published schema distinguishes complete custom keys from named easing and nonempty patches", () => {
   const operations = EDIT_PLAN_SCHEMA.properties.operations as {
     items: { oneOf: { properties: Record<string, unknown> }[] };

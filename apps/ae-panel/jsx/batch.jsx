@@ -366,6 +366,198 @@ function timeIndex(times, time) {
   for (i = 0; i < times.length; i += 1) if (Math.abs(times[i] - time) < 0.0000001) return i;
   return -1;
 }
+function easeData(nativeValues) {
+  var values = [],
+    i;
+  for (i = 0; i < nativeValues.length; i += 1)
+    values[values.length] = { speed: nativeValues[i].speed, influence: nativeValues[i].influence };
+  return values;
+}
+function nativeKeyState(property, index) {
+  var incoming = property.keyInInterpolationType(index),
+    outgoing = property.keyOutInterpolationType(index),
+    bezier =
+      incoming === KeyframeInterpolationType.BEZIER ||
+      outgoing === KeyframeInterpolationType.BEZIER,
+    state;
+  if (!bezier && !property.isSpatial) return null;
+  state = {
+    time: property.keyTime(index),
+    interpolation: "linear",
+    inInterpolation: "linear",
+    outInterpolation: "linear",
+    nativeIncoming: incoming,
+    nativeOutgoing: outgoing,
+    incoming: [],
+    outgoing: [],
+    automatic: false,
+    spatial: property.isSpatial,
+    spatialAuto: false,
+    spatialContinuous: false,
+    spatialIncoming: [],
+    spatialOutgoing: []
+  };
+  if (bezier) {
+    state.interpolation = "bezier";
+    if (incoming === KeyframeInterpolationType.BEZIER) state.inInterpolation = "bezier";
+    if (outgoing === KeyframeInterpolationType.BEZIER) state.outInterpolation = "bezier";
+    state.incoming = easeData(property.keyInTemporalEase(index));
+    state.outgoing = easeData(property.keyOutTemporalEase(index));
+    state.automatic =
+      property.keyTemporalAutoBezier(index) || property.keyTemporalContinuous(index);
+  }
+  if (property.isSpatial) {
+    state.spatialAuto = property.keySpatialAutoBezier(index);
+    state.spatialContinuous = property.keySpatialContinuous(index);
+    state.spatialIncoming = property.keyInSpatialTangent(index).slice(0);
+    state.spatialOutgoing = property.keyOutSpatialTangent(index).slice(0);
+  }
+  return state;
+}
+function keyWritten(op, comp, time) {
+  var i;
+  if (op.op === "setKeyframes") {
+    for (i = 0; i < op.keys.length; i += 1)
+      if (Math.abs(frameTime(comp, op.keys[i].frame) - time) < 0.0000001) return true;
+  } else {
+    for (i = 0; i < op.frames.length; i += 1)
+      if (Math.abs(frameTime(comp, op.frames[i]) - time) < 0.0000001) return true;
+  }
+  return false;
+}
+function updateKeyStates(states, op, comp, times) {
+  var i,
+    j,
+    key,
+    state,
+    replaced = [];
+  for (i = states.length - 1; i >= 0; i -= 1)
+    if (keyWritten(op, comp, states[i].time)) {
+      replaced[replaced.length] = states[i];
+      states.splice(i, 1);
+    }
+  for (i = 0; i < states.length; i += 1) {
+    state = states[i];
+    if (state.automatic || state.spatialAuto)
+      fail(
+        "UNSUPPORTED",
+        "Explicitly target automatic/continuous temporal or automatic spatial keys; untouched automatic controls cannot be preserved."
+      );
+    validateTemporalSpeedNeighbors(times, state.time, state);
+  }
+  if (op.op === "setKeyframes")
+    for (i = 0; i < op.keys.length; i += 1) {
+      key = op.keys[i];
+      state = {
+        time: frameTime(comp, key.frame),
+        interpolation: key.interpolation,
+        inInterpolation: key.inInterpolation,
+        outInterpolation: key.outInterpolation,
+        incoming: key.incoming,
+        outgoing: key.outgoing,
+        automatic: false,
+        spatialAuto: false
+      };
+      // Value/temporal writes do not disable spatial automatic controls.
+      for (j = 0; j < replaced.length; j += 1)
+        if (Math.abs(replaced[j].time - state.time) < 0.0000001 && replaced[j].spatialAuto)
+          state.spatialAuto = true;
+      if (key.interpolation === "bezier" || state.spatialAuto) states[states.length] = state;
+    }
+}
+function captureUntouchedKeys(property, op, comp) {
+  var states = [],
+    i,
+    state;
+  for (i = 1; i <= property.numKeys; i += 1)
+    if (!keyWritten(op, comp, property.keyTime(i))) {
+      state = nativeKeyState(property, i);
+      if (state && (state.automatic || state.spatialAuto))
+        fail("UNSUPPORTED", "An unrequested automatic key changed after preflight.");
+      if (state) states[states.length] = state;
+    }
+  return states;
+}
+function linearSpatialKey(property, index) {
+  var tangent = property.keyInSpatialTangent(index),
+    i;
+  for (i = 0; i < tangent.length; i += 1) tangent[i] = 0;
+  property.setSpatialAutoBezierAtKey(index, false);
+  property.setSpatialContinuousAtKey(index, false);
+  property.setSpatialTangentsAtKey(index, tangent, tangent);
+}
+function sameNativeNumbers(a, b) {
+  var i;
+  if (a.length !== b.length) return false;
+  for (i = 0; i < a.length; i += 1) if (Math.abs(a[i] - b[i]) > 0.0000001) return false;
+  return true;
+}
+function sameNativeEase(a, b) {
+  var i;
+  if (a.length !== b.length) return false;
+  for (i = 0; i < a.length; i += 1)
+    if (
+      Math.abs(a[i].speed - b[i].speed) > 0.0000001 ||
+      Math.abs(a[i].influence - b[i].influence) > 0.0000001
+    )
+      return false;
+  return true;
+}
+function restoreUntouchedKeys(property, states) {
+  var i, state, current, index;
+  for (i = 0; i < states.length; i += 1) {
+    state = states[i];
+    index = property.nearestKeyIndex(state.time);
+    if (Math.abs(property.keyTime(index) - state.time) >= 0.0000001)
+      fail("INVALID_VALUE", "An unrequested key disappeared during execution.");
+    current = nativeKeyState(property, index);
+    if (!current)
+      fail("INVALID_VALUE", "An unrequested key's interpolation changed during execution.");
+    if (
+      state.spatial &&
+      (!sameNativeNumbers(state.spatialIncoming, current.spatialIncoming) ||
+        !sameNativeNumbers(state.spatialOutgoing, current.spatialOutgoing) ||
+        state.spatialAuto !== current.spatialAuto ||
+        state.spatialContinuous !== current.spatialContinuous)
+    ) {
+      property.setSpatialAutoBezierAtKey(index, state.spatialAuto);
+      property.setSpatialContinuousAtKey(index, state.spatialContinuous);
+      property.setSpatialTangentsAtKey(index, state.spatialIncoming, state.spatialOutgoing);
+    }
+    if (
+      state.interpolation === "bezier" &&
+      (!sameNativeEase(state.incoming, current.incoming) ||
+        !sameNativeEase(state.outgoing, current.outgoing) ||
+        current.automatic)
+    ) {
+      property.setInterpolationTypeAtKey(
+        index,
+        KeyframeInterpolationType.BEZIER,
+        KeyframeInterpolationType.BEZIER
+      );
+      property.setTemporalAutoBezierAtKey(index, false);
+      property.setTemporalContinuousAtKey(index, false);
+      property.setTemporalEaseAtKey(index, nativeEase(state.incoming), nativeEase(state.outgoing));
+      property.setInterpolationTypeAtKey(index, state.nativeIncoming, state.nativeOutgoing);
+    }
+  }
+}
+function validateTemporalSpeedNeighbors(times, time, key) {
+  var i,
+    earlier = false,
+    later = false;
+  if (key.interpolation !== "bezier") return;
+  for (i = 0; i < times.length; i += 1) {
+    if (times[i] < time - 0.0000001) earlier = true;
+    if (times[i] > time + 0.0000001) later = true;
+  }
+  for (i = 0; i < key.incoming.length; i += 1)
+    if (key.inInterpolation === "bezier" && !earlier && key.incoming[i].speed !== 0)
+      fail("INVALID_VALUE", "Nonzero incoming speed requires an earlier key at this operation.");
+  for (i = 0; i < key.outgoing.length; i += 1)
+    if (key.outInterpolation === "bezier" && !later && key.outgoing[i].speed !== 0)
+      fail("INVALID_VALUE", "Nonzero outgoing speed requires a later key at this operation.");
+}
 function frameTime(comp, frame) {
   var time = frame * comp.frameDuration;
   if (!isFinite(time) || time >= comp.duration - 0.0000001)
@@ -387,6 +579,7 @@ function preflightBatch(batch) {
     fonts = {},
     createdTypes = {},
     models = {},
+    keyStates = {},
     graph = {},
     deleted = {},
     selections = [],
@@ -400,6 +593,8 @@ function preflightBatch(batch) {
     ancestor,
     property,
     times,
+    states,
+    state,
     time,
     index,
     key;
@@ -500,6 +695,7 @@ function preflightBatch(batch) {
       identity += "/" + op.path.join("/");
       if (!own(models, identity)) {
         times = [];
+        states = [];
         if (property) {
           if (property.numKeys > contract.limits.inspectKeys)
             fail("LIMIT_EXCEEDED", "Property has too many keys for safe preflight.");
@@ -507,14 +703,17 @@ function preflightBatch(batch) {
             if (property.isSpatial && property.keyRoving(j))
               fail("UNSUPPORTED", "Roving keys are unsupported.");
             times[times.length] = property.keyTime(j);
+            state = nativeKeyState(property, j);
+            if (state) states[states.length] = state;
           }
         }
         models[identity] = times;
+        keyStates[identity] = states;
       }
       times = models[identity];
       if (op.op === "setProperty" && times.length > 0)
         fail("INVALID_VALUE", "Explicitly remove existing keys before assigning a static value.");
-      if (op.op === "setKeyframes")
+      if (op.op === "setKeyframes") {
         for (j = 0; j < op.keys.length; j += 1) {
           if (
             op.keys[j].interpolation === "bezier" &&
@@ -530,6 +729,9 @@ function preflightBatch(batch) {
           if (times.length > contract.limits.inspectKeys)
             fail("LIMIT_EXCEEDED", "Resulting property exceeds the key inspection limit.");
         }
+        for (j = 0; j < op.keys.length; j += 1)
+          validateTemporalSpeedNeighbors(times, frameTime(comp, op.keys[j].frame), op.keys[j]);
+      }
       if (op.op === "removeKeyframes")
         for (j = 0; j < op.frames.length; j += 1) {
           time = frameTime(comp, op.frames[j]);
@@ -537,6 +739,8 @@ function preflightBatch(batch) {
           if (index < 0) fail("INVALID_VALUE", "No key exists at a requested removal frame.");
           times.splice(index, 1);
         }
+      if (op.op === "setKeyframes" || op.op === "removeKeyframes")
+        updateKeyStates(keyStates[identity], op, comp, times);
     } catch (error) {
       error.operationIndex = i;
       throw error;
@@ -657,6 +861,8 @@ function applyBatch(batch, result) {
     time,
     keyIndex,
     interpolation,
+    untouched,
+    originalTimes,
     caught = null,
     completed = 0;
   try {
@@ -696,11 +902,19 @@ function applyBatch(batch, result) {
           editBatchText(layer, op, context.fonts["$op:" + i]);
         else {
           property = targetProperty(layer, op.path, op.op !== "setProperty");
+          if (op.op === "setKeyframes" || op.op === "removeKeyframes")
+            untouched = captureUntouchedKeys(property, op, comp);
           if (op.op === "setProperty") property.setValue(op.value);
-          else if (op.op === "setKeyframes")
+          else if (op.op === "setKeyframes") {
+            originalTimes = [];
+            for (j = 1; j <= property.numKeys; j += 1)
+              originalTimes[originalTimes.length] = property.keyTime(j);
+            // AE can reset earlier Scale speeds when a later key value is
+            // inserted. Establish the entire operation's values before easing.
+            for (j = 0; j < op.keys.length; j += 1)
+              property.setValueAtTime(frameTime(comp, op.keys[j].frame), op.keys[j].value);
             for (j = 0; j < op.keys.length; j += 1) {
               time = frameTime(comp, op.keys[j].frame);
-              property.setValueAtTime(time, op.keys[j].value);
               keyIndex = property.nearestKeyIndex(time);
               interpolation = KeyframeInterpolationType.LINEAR;
               if (op.keys[j].interpolation === "hold")
@@ -728,8 +942,15 @@ function applyBatch(batch, result) {
                   time = KeyframeInterpolationType.BEZIER;
                 property.setInterpolationTypeAtKey(keyIndex, interpolation, time);
               } else property.setInterpolationTypeAtKey(keyIndex, interpolation, interpolation);
+              // Deterministic straight spatial segments for new keys, independent
+              // of owner preferences. Existing keys retain their spatial controls.
+              if (
+                property.isSpatial &&
+                timeIndex(originalTimes, frameTime(comp, op.keys[j].frame)) < 0
+              )
+                linearSpatialKey(property, keyIndex);
             }
-          else if (op.op === "removeKeyframes")
+          } else if (op.op === "removeKeyframes")
             for (j = op.frames.length - 1; j >= 0; j -= 1) {
               time = frameTime(comp, op.frames[j]);
               keyIndex = property.nearestKeyIndex(time);
@@ -737,6 +958,8 @@ function applyBatch(batch, result) {
                 fail("INVALID_VALUE", "The removal key changed after preflight.");
               property.removeKey(keyIndex);
             }
+          if (op.op === "setKeyframes" || op.op === "removeKeyframes")
+            restoreUntouchedKeys(property, untouched);
         }
       }
       completed += 1;

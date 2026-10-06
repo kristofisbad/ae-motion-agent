@@ -11,6 +11,7 @@ import {
   type LayerState,
   type LayerTarget,
   type PlanContext,
+  type PlanKey,
   type PropertyState
 } from "@ae-motion-agent/contracts";
 import { MotionAgentError } from "./errors";
@@ -56,6 +57,12 @@ export function validatePlan(plan: unknown, context: PlanContext): AgentError | 
     ])
   );
   let layerCount = context.comp.layerCount;
+  // Inspection supplies times/values, not native control handles. Track custom
+  // speeds introduced in this plan; native preflight also checks existing ones.
+  const customEasing = new Map<
+    PropertyState,
+    { timeSeconds: number; key: Extract<PlanKey, { ease: "custom" }> }[]
+  >();
   function reject(code: AgentError["code"], message: string): never {
     throw new MotionAgentError(agentError(code, message));
   }
@@ -183,7 +190,7 @@ export function validatePlan(plan: unknown, context: PlanContext): AgentError | 
         reject("PROPERTY_NOT_ANIMATABLE", "The inspected property cannot be animated.");
       if (op.op === "setProperty" && property.keys.length > 0)
         reject("INVALID_VALUE", "Explicitly remove existing keys before assigning a static value.");
-      if (op.op === "setKeyframes")
+      if (op.op === "setKeyframes") {
         for (const key of op.keys) {
           const seconds = time(key.frame);
           const index = property.keys.findIndex(
@@ -194,6 +201,7 @@ export function validatePlan(plan: unknown, context: PlanContext): AgentError | 
           if (property.keys.length > LIMITS.inspectKeys)
             reject("LIMIT_EXCEEDED", "Resulting property exceeds the key inspection limit.");
         }
+      }
       if (op.op === "removeKeyframes")
         for (const frame of op.frames) {
           const seconds = time(frame);
@@ -207,6 +215,35 @@ export function validatePlan(plan: unknown, context: PlanContext): AgentError | 
             );
           property.keys.splice(index, 1);
         }
+      if (op.op === "setKeyframes" || op.op === "removeKeyframes") {
+        let states = customEasing.get(property) ?? [];
+        const frames = op.op === "setKeyframes" ? op.keys.map((key) => key.frame) : op.frames;
+        states = states.filter(
+          (state) => !frames.some((frame) => Math.abs(time(frame) - state.timeSeconds) < 0.0000001)
+        );
+        if (op.op === "setKeyframes")
+          for (const key of op.keys)
+            if (key.ease === "custom") states.push({ timeSeconds: time(key.frame), key });
+        customEasing.set(property, states);
+        for (const { timeSeconds, key } of states) {
+          if (
+            !property.keys.some((entry) => entry.timeSeconds < timeSeconds - 0.0000001) &&
+            key.incoming.some((ease) => ease.speed !== 0)
+          )
+            reject(
+              "INVALID_VALUE",
+              "Nonzero incoming speed requires an earlier key at this operation."
+            );
+          if (
+            !property.keys.some((entry) => entry.timeSeconds > timeSeconds + 0.0000001) &&
+            key.outgoing.some((ease) => ease.speed !== 0)
+          )
+            reject(
+              "INVALID_VALUE",
+              "Nonzero outgoing speed requires a later key at this operation."
+            );
+        }
+      }
     } catch (error) {
       if (!(error instanceof MotionAgentError)) throw error;
       return { ...error.detail, operationIndex };

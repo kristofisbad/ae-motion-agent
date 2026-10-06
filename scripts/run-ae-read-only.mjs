@@ -25,13 +25,22 @@ if (check.error || check.status !== 0 || JSON.parse(check.stdout).length !== 1)
     "Exactly one already-running AE 2026 session is required; no project-state gate."
   );
 await withAeSession("ae-motion-agent-read-only", async (session) => {
+  await mkdir(resolve(root, ".local"), { recursive: true });
+  const ownerFile = resolve(root, ".local/read-only-selftest-owner.json");
+  await writeFile(ownerFile, JSON.stringify(session.owner) + "\n");
   session.markLaunched();
   const result = spawnSync(
     process.execPath,
-    [runner, "--timeout", "120", resolve(root, "tests/host/ReadOnly-SelfTest.jsx")],
+    [
+      runner,
+      "--lease-owner",
+      ownerFile,
+      "--timeout",
+      "120",
+      resolve(root, "tests/host/ReadOnly-SelfTest.jsx")
+    ],
     { cwd: root, encoding: "utf8", maxBuffer: 1024 * 1024 }
   );
-  await mkdir(resolve(root, ".local"), { recursive: true });
   await writeFile(
     resolve(root, ".local/ae-read-only-last.log"),
     (result.stdout ?? "") + (result.stderr ?? "")
