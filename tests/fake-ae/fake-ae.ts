@@ -48,14 +48,29 @@ export interface FakeLayer {
   threeD: boolean;
   selected: boolean;
   parentId: number | null;
+  sourceId?: number;
   properties: FakeProperty[];
   text?: { text: string; font: string; size: number; fill: number[] };
   geometry?: { shape: "rect" | "ellipse"; size: Pair; fill: number[] };
 }
+export type FakeProjectItem =
+  | { kind: "folder"; id: number; name: string; comment: string; parentId: number }
+  | {
+      kind: "footage";
+      id: number;
+      name: string;
+      comment: string;
+      parentId: number;
+      size: Pair;
+      fill: number[] | null;
+      pixelAspect: number;
+      durationSeconds: 0;
+    };
 export interface FakeComp {
   id: number;
   width: number;
   height: number;
+  pixelAspect: number;
   frameRate: number;
   frameDuration: number;
   durationSeconds: number;
@@ -126,6 +141,8 @@ function reject(code: AgentError["code"], message: string, operationIndex?: numb
 }
 export class FakeAe implements PlanHost {
   readonly comps = new Map<number, FakeComp>();
+  readonly items = new Map<number, FakeProjectItem>();
+  solidsFolderId: number | undefined;
   readonly requests: HostRequest[] = [];
   readonly usedIds = new Set<string>();
   fonts = ["ArialMT"];
@@ -139,12 +156,14 @@ export class FakeAe implements PlanHost {
   private generation = 1;
   private revisionNumber = 1;
   private nextId = 431;
+  private nextItemId = 2000;
   private pending: (() => HostReply) | undefined;
   constructor(fps = 30) {
     this.comps.set(12, {
       id: 12,
       width: 1920,
       height: 1080,
+      pixelAspect: 1,
       frameRate: fps,
       frameDuration: 1 / fps,
       durationSeconds: 2,
@@ -264,12 +283,34 @@ export class FakeAe implements PlanHost {
     }
     for (const [operationIndex, op] of batch.operations.entries()) {
       try {
-        if (op.op === "createText" || op.op === "createShape") {
+        if ("ref" in op) {
+          if (
+            (op.op === "createNull" || op.op === "createSolid") &&
+            (!Number.isFinite(comp.pixelAspect) ||
+              comp.pixelAspect < 0.01 ||
+              comp.pixelAspect > 100 ||
+              !Number.isFinite(comp.durationSeconds) ||
+              comp.durationSeconds < 0.000001 ||
+              comp.durationSeconds > 10800)
+          )
+            reject("INVALID_VALUE", "Invalid native source timing or pixel aspect.");
+          if (
+            (op.op === "createNull" || op.op === "createSolid") &&
+            this.items.size + this.comps.size > BATCH_CONTRACT.limits.sourceInventory
+          )
+            reject("LIMIT_EXCEEDED", "Project source inventory exceeds the creation limit.");
           if (++layerCount > LIMITS.inspectLayers)
             reject("LIMIT_EXCEEDED", "Comp layer limit exceeded.");
           if (op.op === "createText" && !this.fonts.includes(op.style.font))
             reject("FONT_MISSING", "Exact font missing.");
-          const layer = newLayer(0, op.op === "createText" ? "text" : "shape", op.position);
+          const layer = newLayer(0, BATCH_CONTRACT.layerTypes[op.op], op.position);
+          if (op.op === "createNull")
+            layer.properties.find((property) => property.path[1] === "ADBE Opacity")!.value = 0;
+          if (op.op === "createSolid")
+            layer.properties.find((property) => property.path[1] === "ADBE Anchor Point")!.value = [
+              op.size[0] / 2,
+              op.size[1] / 2
+            ];
           layer.comment = "AEMotionAgent:v1 task=" + batch.taskId;
           models.set("ref:" + op.ref, { layer, parent: null, alive: true });
           continue;
@@ -400,6 +441,9 @@ export class FakeAe implements PlanHost {
       comp = this.comp(batch.compId);
     this.preflight(batch, comp);
     const refs: Record<string, number> = {},
+      sourceRefs: Record<string, number> = {},
+      itemIds: number[] = [],
+      folderIds: number[] = [],
       created: number[] = [],
       changed: number[] = [];
     let completed = 0;
@@ -418,10 +462,10 @@ export class FakeAe implements PlanHost {
           throw new MotionAgentError(
             agentError("HOST_EXCEPTION", "Injected native failure.", { operationIndex: index })
           );
-        if (op.op === "createText" || op.op === "createShape") {
+        if ("ref" in op) {
           const createdLayer = newLayer(
             this.nextId++,
-            op.op === "createText" ? "text" : "shape",
+            BATCH_CONTRACT.layerTypes[op.op],
             structuredClone(op.position)
           );
           created.push(createdLayer.id);
@@ -439,8 +483,47 @@ export class FakeAe implements PlanHost {
             createdLayer.properties.find(
               (property) => property.path[1] === TEXT_DOCUMENT_PATH[1]
             )!.value = op.text;
-          } else
+          } else if (op.op === "createShape")
             createdLayer.geometry = { shape: op.shape, size: [...op.size], fill: [...op.fill] };
+          else {
+            if (this.solidsFolderId === undefined) {
+              const folderId = this.nextItemId++;
+              this.items.set(folderId, {
+                kind: "folder",
+                id: folderId,
+                name: "Solids",
+                parentId: 1,
+                comment: "AEMotionAgent:v1 task=" + batch.taskId
+              });
+              this.solidsFolderId = folderId;
+              itemIds.push(folderId);
+              folderIds.push(folderId);
+            }
+            const size: Pair = op.op === "createNull" ? [100, 100] : [...op.size];
+            const sourceId = this.nextItemId++;
+            this.items.set(sourceId, {
+              kind: "footage",
+              id: sourceId,
+              name: op.name,
+              parentId: this.solidsFolderId,
+              comment: "AEMotionAgent:v1 task=" + batch.taskId,
+              size,
+              fill: op.op === "createNull" ? null : [...op.fill],
+              pixelAspect: comp.pixelAspect,
+              durationSeconds: 0
+            });
+            sourceRefs[op.ref] = sourceId;
+            itemIds.push(sourceId);
+            createdLayer.sourceId = sourceId;
+            if (op.op === "createNull")
+              createdLayer.properties.find(
+                (property) => property.path[1] === "ADBE Opacity"
+              )!.value = 0;
+            else
+              createdLayer.properties.find(
+                (property) => property.path[1] === "ADBE Anchor Point"
+              )!.value = [size[0] / 2, size[1] / 2];
+          }
           comp.layers.unshift(createdLayer);
         } else {
           const target = layer(op.layer);
@@ -510,7 +593,14 @@ export class FakeAe implements PlanHost {
         schemaVersion: 1,
         requestId: request.requestId,
         status: error ? "partial" : "ok",
-        data: { compId: comp.id, completedOperations: completed, createdRefs: refs },
+        data: {
+          compId: comp.id,
+          completedOperations: completed,
+          createdRefs: refs,
+          createdSourceRefs: sourceRefs,
+          createdItemIds: itemIds,
+          createdFolderIds: folderIds
+        },
         createdLayerIds: created,
         changedLayerIds: changed,
         warnings: [],
@@ -557,7 +647,7 @@ export class FakeAe implements PlanHost {
       let data: JsonValue;
       let revision: string | undefined;
       if (request.method === "status")
-        data = { projectOpen: this.projectOpen, projectItems: this.comps.size };
+        data = { projectOpen: this.projectOpen, projectItems: this.comps.size + this.items.size };
       else if (request.method === "listFonts") {
         const offset = request.params.offset ?? 0,
           limit = request.params.limit ?? 100;

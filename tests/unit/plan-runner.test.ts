@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
-import { mkdtemp, mkdir, cp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, cp, readFile, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { createContext, runInContext } from "node:vm";
 import { build } from "esbuild";
+import { hostSource } from "../fixtures/host-source";
 const source = readFileSync("tests/host/Plans-SelfTest.jsx", "utf8");
 const marker = "/* @COMPILED_PLANS@ */ []";
 function fileStub() {
@@ -33,6 +34,12 @@ test("fixture preparation uses the real compiler and writes only ignored trusted
     await mkdir(resolve(directory, "tests/host"), { recursive: true });
     await mkdir(resolve(directory, ".local/stage-2"), { recursive: true });
     await cp("tests/host/Plans-SelfTest.jsx", resolve(directory, "tests/host/Plans-SelfTest.jsx"));
+    await cp(
+      "tests/host/Resources-SelfTest.jsx",
+      resolve(directory, "tests/host/Resources-SelfTest.jsx")
+    );
+    await mkdir(resolve(directory, "dist/ae-panel/jsx"), { recursive: true });
+    await writeFile(resolve(directory, "dist/ae-panel/jsx/host.jsx"), hostSource());
     await build({
       entryPoints: [resolve("scripts/compile-ae-plans.ts")],
       bundle: true,
@@ -59,6 +66,22 @@ test("fixture preparation uses the real compiler and writes only ignored trusted
     assert.match(generated, /"op":"setOrder"/);
     assert.match(generated, /"interpolation":"bezier"/);
     assert.match(generated, /"taskId":"p_[a-f0-9]{32}"/);
+    const resources = await readFile(
+      resolve(directory, ".local/stage-2/CompiledResources-SelfTest.jsx"),
+      "utf8"
+    );
+    assert.ok(!resources.includes("/* @RESOURCE_PLANS@ */ []"));
+    assert.match(resources, /"name":"nativeResources"/);
+    assert.match(resources, /"name":"solidBounds"/);
+    assert.match(resources, /"name":"resourcePartial"/);
+    assert.match(resources, /"op":"createNull"/);
+    assert.match(resources, /"op":"createSolid"/);
+    const faultHost = await readFile(
+      resolve(directory, ".local/stage-2/ResourceFaultHost.jsx"),
+      "utf8"
+    );
+    assert.match(faultHost, /if \(i === 1\) throw/);
+    assert.equal(faultHost.split("Fixed resource fixture failure").length, 2);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

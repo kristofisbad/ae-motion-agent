@@ -2,7 +2,12 @@
 // compiler's whitelisted batch DATA is inserted into the maintained ES3 harness.
 import { readFileSync, writeFileSync } from "node:fs";
 import { compilePlan } from "@ae-motion-agent/core";
-import { editingPlans, handwrittenPlans, planContext } from "../tests/fixtures/plans";
+import {
+  editingPlans,
+  handwrittenPlans,
+  planContext,
+  resourcePlans
+} from "../tests/fixtures/plans";
 const context = planContext();
 context.layers = [];
 context.comp.layerCount = 0;
@@ -21,4 +26,30 @@ writeFileSync(
   source.replace(marker, () => JSON.stringify(fixtures)),
   "utf8"
 );
-process.stdout.write("Prepared seven trusted compiler fixtures. No AE requests sent.\n");
+const resources = Object.entries(resourcePlans(context)).map(([name, plan]) => ({
+  name,
+  batch: compilePlan(plan, context).batch
+}));
+const resourceSource = readFileSync("tests/host/Resources-SelfTest.jsx", "utf8"),
+  resourceMarker = "/* @RESOURCE_PLANS@ */ []";
+if (resourceSource.split(resourceMarker).length !== 2)
+  throw new Error("Expected exactly one resource fixture marker.");
+writeFileSync(
+  ".local/stage-2/CompiledResources-SelfTest.jsx",
+  resourceSource.replace(resourceMarker, () => JSON.stringify(resources)),
+  "utf8"
+);
+const host = readFileSync("dist/ae-panel/jsx/host.jsx", "utf8"),
+  faultMarker = "/* @HOST_TEST_OPERATION_BOUNDARY@ */";
+if (host.split(faultMarker).length !== 2) throw new Error("Expected one native fault boundary.");
+writeFileSync(
+  ".local/stage-2/ResourceFaultHost.jsx",
+  host.replace(
+    faultMarker,
+    faultMarker + '\nif (i === 1) throw {description: "Fixed resource fixture failure"};'
+  ),
+  "utf8"
+);
+process.stdout.write(
+  "Prepared seven baseline and three resource compiler fixtures. No AE requests sent.\n"
+);

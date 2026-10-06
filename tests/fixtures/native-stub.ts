@@ -4,18 +4,38 @@ var events = [], groupDepth = 0, nextLayerId = 100, failAt = "";
 function CompItem() {}
 function TextLayer() {}
 function ShapeLayer() {}
+function AVLayer() {}
+function FootageItem() {}
+function FolderItem() {}
+function SolidSource() {}
 function CameraLayer() {}
 function LightLayer() {}
 var KeyframeInterpolationType = { LINEAR: "linear", HOLD: "hold", BEZIER: "bezier" };
 function KeyframeEase(speed, influence) { this.speed = speed; this.influence = influence; }
 var comp = new CompItem();
 comp.id = 12; comp.name = "Test comp"; comp.width = 3840; comp.height = 2160;
-comp.frameRate = 30; comp.frameDuration = 1 / 30; comp.duration = 2; comp.time = 0;
-var app = { version: "26.5-stub", project: { revision: 1, numItems: 1, dirty: false, file: null, activeItem: comp, renderQueue: { numItems: 0 }, item: function () { return comp; }, layerByID: function (id) { for (var i = 0; i < allLayers.length; i++) if (allLayers[i].id === id) return allLayers[i]; return null; } },
+comp.frameRate = 30; comp.frameDuration = 1 / 30; comp.duration = 2; comp.time = 0; comp.pixelAspect = 1;
+var nativeItems = [comp], nextItemId = 1000, solidFolder = null;
+var rootFolder = new FolderItem(); rootFolder.id = 1; rootFolder.comment = 'Owner root';
+var app = { version: "26.5-stub", project: { revision: 1, numItems: 1, rootFolder: rootFolder, dirty: false, file: null, activeItem: comp, renderQueue: { numItems: 0 }, item: function (i) { return nativeItems[i-1]; }, layerByID: function (id) { for (var i = 0; i < allLayers.length; i++) if (allLayers[i].id === id) return allLayers[i]; return null; } },
   fonts: { allFonts: [[{ postScriptName: "ArialMT", isSubstitute: false }]] },
   beginUndoGroup: function () { if (failAt === "begin") throw { description: "Begin failed" }; events.push("begin"); groupDepth++; },
   endUndoGroup: function () { events.push("end"); groupDepth--; if (failAt === "end") throw { description: "End failed" }; }
 };
+function nativeSource(name, size, fill, pixelAspect) {
+  if (!solidFolder) {
+    solidFolder = new FolderItem(); solidFolder.id = nextItemId++; solidFolder.name = 'Solids';
+    var folderComment = 'Native folder comment';
+    Object.defineProperty(solidFolder, 'comment', {get: function() {return folderComment;}, set: function(value) {write('folder:comment'); folderComment = value;}});
+    nativeItems.push(solidFolder);
+  }
+  var source = new FootageItem(); source.id = nextItemId++; source.name = name;
+  source.width = size[0]; source.height = size[1]; source.pixelAspect = pixelAspect;
+  source.duration = 0; source.parentFolder = solidFolder; source.mainSource = new SolidSource(); source.mainSource.color = fill;
+  var comment = 'Native source comment';
+  Object.defineProperty(source, 'comment', {get: function() {return comment;}, set: function(value) {write('source:comment'); comment = value;}});
+  nativeItems.push(source); app.project.numItems = nativeItems.length; return source;
+}
 function write(label) {
   if (groupDepth !== 1) throw { description: "Mutation outside one group" };
   events.push(label); app.project.revision++; app.project.dirty = true;
@@ -65,7 +85,8 @@ function shapeRoot(layer) {
 }
 var allLayers = [];
 function makeLayer(type) {
-  var layer = type === "text" ? new TextLayer() : new ShapeLayer();
+  var layer = type === "text" ? new TextLayer() : type === "shape" ? new ShapeLayer() : new AVLayer();
+  layer.nullLayer = type === 'null';
   layer.id = nextLayerId++; layer.name = "New"; layer.comment = "Native default comment"; layer.containingComp = comp;
   layer.inPoint = 0; layer.outPoint = comp.duration; layer.startTime = 0; layer.locked = false; layer.enabled = true; layer.selected = true; layer.parent = null; layer.threeDLayer = false;
   layer.transforms = { "ADBE Anchor Point": nativeProperty([0,0,0], "anchor"), "ADBE Position": nativeProperty([0,0,0], "position"), "ADBE Scale": nativeProperty([100,100,100], "scale"), "ADBE Rotate Z": nativeProperty(0, "rotation"), "ADBE Opacity": nativeProperty(100, "opacity") };
@@ -82,6 +103,16 @@ function makeLayer(type) {
   return layer;
 }
 comp.layers = {addText: function (text) {write("create:text"); var layer = makeLayer("text"); layer.sourceText.value.text = text; allLayers.forEach(function(l) {l.selected=false;}); allLayers.unshift(layer); return layer;}, addShape: function () {write("create:shape"); var layer=makeLayer("shape"); allLayers.forEach(function(l) {l.selected=false;}); allLayers.unshift(layer); return layer;}};
+comp.layers.addNull = function(duration) {
+  write('create:null'); var layer = makeLayer('null'); layer.source = nativeSource('Null', [100,100], [1,0,0], comp.pixelAspect);
+  layer.transforms['ADBE Opacity'].value = 0; layer.outPoint = duration;
+  allLayers.forEach(function(l) {l.selected=false;}); allLayers.unshift(layer); return layer;
+};
+comp.layers.addSolid = function(fill, name, width, height, pixelAspect, duration) {
+  write('create:solid'); var layer = makeLayer('footage'); layer.source = nativeSource(name, [width,height], fill, pixelAspect);
+  layer.transforms['ADBE Anchor Point'].value = [width/2,height/2,0]; layer.outPoint = duration;
+  allLayers.forEach(function(l) {l.selected=false;}); allLayers.unshift(layer); return layer;
+};
 comp.layer = function (i) {return allLayers[i-1];};
 Object.defineProperty(comp, "numLayers", {get: function() {return allLayers.length;}});
 Object.defineProperty(comp, "selectedLayers", {get: function() {return allLayers.filter(function(l) {return l.selected;});}});

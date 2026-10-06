@@ -34,8 +34,6 @@ export const PLAN_LIMITS = {
   fonts: 10000
 } as const;
 export const RESERVED_PLAN_OPERATIONS = [
-  "createNull",
-  "createSolid",
   "setFill",
   "setStroke",
   "setTiming",
@@ -72,6 +70,8 @@ export type PlanOperation =
       fill: string;
       position: Pair;
     }
+  | { op: "createNull"; ref: string; name?: string; position: Pair }
+  | { op: "createSolid"; ref: string; name?: string; size: Pair; fill: string; position: Pair }
   | { op: "setProperty"; layer: LayerTarget; property: PropertyAlias; value: PropertyValue }
   | { op: "setKeyframes"; layer: LayerTarget; property: PropertyAlias; keys: PlanKey[] }
   | { op: "removeKeyframes"; layer: LayerTarget; property: PropertyAlias; frames: number[] }
@@ -189,7 +189,9 @@ export function planOperations(plan: EditPlan): BatchOperation[] {
         name: op.name ?? op.ref,
         style: { ...op.style, fill: colorRgb(op.style.fill) }
       };
-    if (op.op === "createShape") return { ...op, name: op.name ?? op.ref, fill: colorRgb(op.fill) };
+    if (op.op === "createShape" || op.op === "createSolid")
+      return { ...op, name: op.name ?? op.ref, fill: colorRgb(op.fill) };
+    if (op.op === "createNull") return { ...op, name: op.name ?? op.ref };
     if (op.op === "setTextStyle")
       return {
         ...op,
@@ -240,10 +242,12 @@ export function planProblem(value: unknown): AgentError | undefined {
         op.op + " is not implemented in the current plan profile.",
         index
       );
-    const creation = op.op === "createText" || op.op === "createShape";
+    const creation = own(BATCH_CONTRACT.layerTypes, op.op);
     const fields: Record<string, string[]> = {
       createText: ["ref", "text", "style", "position"],
       createShape: ["ref", "shape", "size", "fill", "position"],
+      createNull: ["ref", "position"],
+      createSolid: ["ref", "size", "fill", "position"],
       setProperty: ["layer", "property", "value"],
       setKeyframes: ["layer", "property", "keys"],
       removeKeyframes: ["layer", "property", "frames"],
@@ -266,7 +270,11 @@ export function planProblem(value: unknown): AgentError | undefined {
     )
       return issue("PROPERTY_NOT_FOUND", "Unsupported property alias.", index);
     const color = op.op === "createText" && record(op.style) ? op.style.fill : op.fill;
-    if (creation && (typeof color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(color)))
+    if (
+      creation &&
+      op.op !== "createNull" &&
+      (typeof color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(color))
+    )
       return issue("INVALID_VALUE", "Colors must be #RRGGBB.", index);
     if (op.op === "createText" && (!record(op.style) || !exact(op.style, ["font", "size", "fill"])))
       return issue("INVALID_VALUE", "Invalid text style.", index);
@@ -391,6 +399,29 @@ const operationSchemas = [
       name: nameSchema,
       shape: { enum: ["rect", "ellipse"] },
       size: vectorSchema(2, 1, 32000),
+      fill: colorSchema,
+      position: vectorSchema(2, -100000, 100000)
+    },
+    ["name"]
+  ),
+  objectSchema(
+    {
+      op: { const: "createNull" },
+      ref: refSchema,
+      name: nameSchema,
+      position: vectorSchema(2, -100000, 100000)
+    },
+    ["name"]
+  ),
+  objectSchema(
+    {
+      op: { const: "createSolid" },
+      ref: refSchema,
+      name: nameSchema,
+      size: {
+        ...vectorSchema(2, 4, 30000),
+        items: { type: "integer", minimum: 4, maximum: 30000 }
+      },
       fill: colorSchema,
       position: vectorSchema(2, -100000, 100000)
     },

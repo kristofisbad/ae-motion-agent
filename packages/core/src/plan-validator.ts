@@ -24,8 +24,12 @@ interface Model {
   parent: string | null;
   alive: boolean;
 }
-export function defaultProperties(position: [number, number]): PropertyState[] {
-  const values = [[0, 0], position, [100, 100], 0, 100];
+export function defaultProperties(
+  position: [number, number],
+  anchorPoint: [number, number] = [0, 0],
+  opacity = 100
+): PropertyState[] {
+  const values = [anchorPoint, position, [100, 100], 0, opacity];
   return BATCH_CONTRACT.properties.map((spec, index) => ({
     path: [...spec.path],
     value: values[index]!,
@@ -86,7 +90,12 @@ export function validatePlan(plan: unknown, context: PlanContext): AgentError | 
   }
   for (const [operationIndex, op] of typed.operations.entries()) {
     try {
-      if (op.op === "createText" || op.op === "createShape") {
+      if ("ref" in op) {
+        if (
+          (op.op === "createNull" || op.op === "createSolid") &&
+          (context.comp.durationSeconds < 0.000001 || context.comp.durationSeconds > 10800)
+        )
+          reject("INVALID_VALUE", "Comp duration exceeds native null/solid timing bounds.");
         if (++layerCount > LIMITS.inspectLayers)
           reject("LIMIT_EXCEEDED", "Created layers would exceed the comp inspection limit.");
         if (op.op === "createText" && !context.fonts.includes(op.style.font))
@@ -97,12 +106,16 @@ export function validatePlan(plan: unknown, context: PlanContext): AgentError | 
           state: {
             id: 0,
             parentId: null,
-            type: op.op === "createText" ? "text" : "shape",
+            type: BATCH_CONTRACT.layerTypes[op.op],
             locked: false,
             threeD: false,
             owned: true,
             properties: [
-              ...defaultProperties(op.position),
+              ...defaultProperties(
+                op.position,
+                op.op === "createSolid" ? [op.size[0] / 2, op.size[1] / 2] : [0, 0],
+                op.op === "createNull" ? 0 : 100
+              ),
               ...(op.op === "createText"
                 ? [
                     {

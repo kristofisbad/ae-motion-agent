@@ -13,6 +13,7 @@ if (process.argv.slice(2).length !== 1 || process.argv[2] !== "--owner-ready")
 if (process.platform === "win32")
   throw new Error("Run from WSL with the linked ae-extendscript-wsl skill.");
 const runner = resolve(root, ".agents/skills/ae-extendscript-wsl/scripts/run-ae-selftest.mjs");
+const harnesses = ["CompiledPlans-SelfTest.jsx", "CompiledResources-SelfTest.jsx"];
 if (!existsSync(runner) || !existsSync(resolve(root, "dist/ae-panel/jsx/host.jsx")))
   throw new Error("Build first and link the required ae-extendscript-wsl skill.");
 const processes = spawnSync(
@@ -58,6 +59,7 @@ try {
         "figma-to-ae-auto-session.lock"
       ),
       aePid: JSON.parse(processes.stdout)[0],
+      harnesses,
       phase: "dispatching",
       knownHostCompletion: false,
       noHostRequestInFlight: false,
@@ -78,7 +80,7 @@ try {
         ownerFile,
         "--timeout",
         "180",
-        resolve(root, ".local/stage-2/CompiledPlans-SelfTest.jsx")
+        ...harnesses.map((name) => resolve(root, ".local/stage-2", name))
       ],
       { cwd: root, encoding: "utf8", maxBuffer: 1024 * 1024 }
     );
@@ -86,7 +88,15 @@ try {
     await writeFile(resolve(root, ".local/stage-2/native-last.log"), output);
     if (result.stdout) process.stdout.write(result.stdout);
     if (result.stderr) process.stderr.write(result.stderr);
-    if (/^(PASS|FAIL) CompiledPlans-SelfTest\.jsx: \d+ passed, \d+ failed; AE /m.test(output)) {
+    if (
+      harnesses.every((name) =>
+        new RegExp(
+          "^(PASS|FAIL) " + name.replace(/\./g, "\\.") + ": \\d+ passed, \\d+ failed; AE ",
+          "m"
+        ).test(output)
+      ) &&
+      !output.includes("Stopping: an AE request may still be running")
+    ) {
       session.confirmComplete();
       review.phase = "native-report-complete";
       review.knownHostCompletion = true;

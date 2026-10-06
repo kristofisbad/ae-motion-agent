@@ -5,9 +5,10 @@ Current stage: **Stage 2 — Plan format, validator, compiler and fake AE, no AI
 CEP mutations/readback, owner-confirmed one-step undo, native panel sizing,
 bridge recovery and owner-performed AE restart are verified. Checkpoint 1
 passed on 2026-10-05; its resulting contract is in §9. Stage 2 implementation
-is in progress: eleven plan operations, including static text/style edits,
-rename/order and custom easing, pass automatic and native fixture checks
-(214 compiled-plan/preservation/refusal checks, plus 46/7 batch/read-only).
+is in progress: thirteen plan operations, including native null/solid creation,
+static text/style edits, rename/order and custom easing, pass automatic and native
+fixture checks (214 plan/control checks plus 90 resource checks, and 46/7
+batch/read-only regressions).
 The remaining v1 vocabulary and native CEP core integration are still pending;
 Checkpoint 2 is not complete. No usable AI/MCP product yet.
 Target: Windows 11 + **Adobe After Effects 2026**, developed from WSL.
@@ -246,12 +247,15 @@ or checked against them. Every contract carries `schemaVersion`.
 
 ### 4.2 Ownership marker
 
-Layers created by this tool get a marker in the layer comment:
+Layers and backing project resources created by this tool get a comment marker:
 `AEMotionAgent:v1 task=<taskId> tpl=<templateId?>`. Rules:
 
 - Created layers are always marked; user layers are never re-marked.
 - Existing non-owned comment text is preserved.
-- "Remove what the agent created" only touches marked layers.
+- "Remove what the agent created" only touches marked layers. Layer deletion
+  never implicitly deletes backing footage/folders; those may be shared.
+- Native null/solid creation tags only new backing footage and newly created
+  native source folders. Never tag, rename or adopt existing project items.
 - Editing user layers is allowed only through explicit edit operations the
   user asked for, inside the undo group.
 
@@ -300,15 +304,37 @@ The unit the AI submits for create/edit work.
 - Ease classes: `linear`, `hold`, `ease`, `easeIn`, `easeOut`, plus
   `custom` (speed/influence) for templates.
 
-Current Stage 2 profile (eleven operations with automatic and native fixture
+Current Stage 2 profile (thirteen operations with automatic and native fixture
 coverage; CEP core integration and the remaining vocabulary are pending):
 
-- Implemented: text, rect/ellipse shapes, the five transform aliases in §4.1,
-  static assignment, merge/update/removal of exact keys, `setParent`, owned
-  `delete`, `setText`, `setTextStyle`, `rename` and `setOrder`. Colors are exactly
-  `#RRGGBB`; optional creation names default to ref. `createNull`, `createSolid`,
-  `setFill`, `setStroke`, `setTiming`, `duplicate`, `createComp`, `precompose` and
-  polygon/path geometry remain reserved and return `UNSUPPORTED`.
+- Implemented: text, rect/ellipse shapes, native `createNull`/`createSolid`, the
+  five transform aliases in §4.1, static assignment, merge/update/removal of exact
+  keys, `setParent`, owned `delete`, `setText`, `setTextStyle`, `rename` and
+  `setOrder`. Colors are exactly `#RRGGBB`; optional creation names default to
+  ref. `setFill`, `setStroke`, `setTiming`, `duplicate`, `createComp`, `precompose`
+  and polygon/path geometry remain reserved and return `UNSUPPORTED`.
+- `createNull` is a real 2D native null, not a shape substitute: 100×100 source,
+  zero anchor and native 0% opacity. `createSolid` requires explicit integer
+  `[width, height]` pixels (each 4–30000) and hex fill; its native anchor is the
+  source center. Both require a 2D position, start at 0 and span the actual comp.
+  Read native comp timing/PAR; refuse invalid values before mutation. Their
+  distinct backing SolidSource footage is still (duration 0), with the comp's
+  pixel aspect; never reuse a source by matching its name, dimensions or color.
+  This deliberately uses native null/solid assets rather than the shared skill's
+  usual shape-only helper rule, because these are explicit product operations.
+- Before source creation, inventory at most 10000 existing project items once
+  and include the root folder identity. No whole-project inventory is needed for
+  other operations. Tag/record new source footage and only new native folders;
+  preserve any default comment text and leave all existing items untouched.
+  Batch data always includes `createdSourceRefs` (layer ref → native item ID),
+  `createdItemIds` (sources plus new folders), and `createdFolderIds`, empty when
+  nothing was created. Record IDs before metadata/configuration writes, including
+  indexed partial failures. The executor checks successful identities/counts;
+  malformed callbacks mean unknown changes, not success/replay. Source inventory
+  and native PAR remain host authority, so dry run is not native approval.
+  Deleting an owned layer retains its source; no production asset-pruning
+  operation is introduced. Native tests remove only this run's recorded,
+  unchanged, unreferenced footage and exact empty new folders after scratch comps.
 - `setText` replaces static Source Text (empty text is allowed). `setTextStyle`
   is a nonempty patch of exact PostScript `font`, `size` and/or hex `fill`, with
   no invented defaults or bold/font substitution. Both refuse non-text, locked,
@@ -426,16 +452,17 @@ mismatched build. Errors name the operation index that failed.
 
 ### 4.7 Limits (defaults, configurable)
 
-| Limit                           | Default              |
-| ------------------------------- | -------------------- |
-| Operations per plan             | 300                  |
-| Layers created per plan         | 100                  |
-| Keyframes per property per plan | 60                   |
-| Comp duration created           | 120 s                |
-| Preview renders per task        | 6                    |
-| Correction passes per task      | 2                    |
-| Bridge request timeout          | 30 s (render: 120 s) |
-| Payload size                    | 2 MB                 |
+| Limit                                                 | Default              |
+| ----------------------------------------------------- | -------------------- |
+| Operations per plan                                   | 300                  |
+| Layers created per plan                               | 100                  |
+| Keyframes per property per plan                       | 60                   |
+| Comp duration created                                 | 120 s                |
+| Preview renders per task                              | 6                    |
+| Correction passes per task                            | 2                    |
+| Bridge request timeout                                | 30 s (render: 120 s) |
+| Payload size                                          | 2 MB                 |
+| Existing items inventoried before null/solid creation | 10000                |
 
 ---
 
@@ -836,6 +863,11 @@ Tasks:
       checks and the 46/7 batch/read-only regressions in one owner-ready AE session.
 - [x] Delegate the coordinator's immutable lease identity to the shared child
       runner; verify exact-owner matching, foreign-run refusal and no child release.
+- [x] Native `createNull`/`createSolid`: contracts/compiler/core, native and fake
+      source/default-transform models, owned project-item identities, guarded
+      creation/refusal/partial/cleanup coverage and native regressions (§4.3).
+- [x] Multi-harness runner requires both trusted completion reports; an absent
+      second report or uncertainty keeps the exact parent reservation.
 - [ ] Complete the rest of the broader v1 vocabulary with matching native and
       fake coverage; earlier unchecked tasks remain open for that scope.
 
@@ -845,17 +877,16 @@ Tests:
   byte-identical batch), invalid plans are rejected with the right code and
   operation index.
 - 🤖 Fake AE: every operation, every error path.
-- 🎬 Seven hand-written plans (text slide, shape pop, opacity fade, parent + move,
-  multi-layer, text/style/rename/order, custom easing) execute correctly in real
-  AE and read back as expected. All seven pass, including extended native
-  preservation/refusal checks.
+- 🎬 Ten hand-written plans: seven motion/edit fixtures plus native resources,
+  solid bounds and a fixed partial-failure resource fixture. All pass native
+  readback, preservation/refusal and exact scratch resource cleanup checks.
 
 Current evidence — automatic/native checks 2026-10-06, AE 26.5x89:
 
-- Automatic `npm run check`: **472 tests** (470 pass, 2 Windows-only skips
-  in WSL). Focused plan/core/fake/host-stub and lease/window-refusal checks:
-  **295/295** on Windows Node 22.23.3, without real-AE dispatch.
-  The independent fake covers all eleven operations, state/session changes,
+- Automatic `npm run check`: **546 tests** (544 pass, 2 Windows-only skips
+  in WSL). Focused plan/core/fake/host-stub, resource-coordination and lease/window
+  refusal checks: **369/369** on Windows Node 22.23.3, without real-AE dispatch.
+  The independent fake covers all thirteen operations, state/session changes,
   ordered keys/hierarchy, dry run, ownership, partial failure, timeout fencing
   and malformed callbacks. Custom-speed simulation covers same-operation and
   existing neighbors, later operations, prior removal and explicit zeroing.
@@ -873,9 +904,21 @@ Current evidence — automatic/native checks 2026-10-06, AE 26.5x89:
   New spatial Hold keys verify zero tangents/manual flags. The two-pass value/
   ease write preserves custom Scale speeds; native Scale takes three descriptors
   even for 2D layers, independently of two-component plan values.
+- **90/90 native resource checks**, in a separate guarded harness using three
+  compiler fixtures, verify real nulls/solids, distinct backing footage, integer
+  size limits (4 px, 30000 px in each dimension), exact colors/center anchor/null
+  opacity, non-square PAR and fractional-fps keys, parent/order/selection,
+  normalized null inspection, refusal before earlier creation and a fixed indexed
+  partial failure. Existing folders are not re-tagged; owned layer deletion keeps
+  footage. Exact unchanged/unreferenced source and empty-folder cleanup preserves
+  original item IDs, comments, parent folders and queue. A preliminary 23/23 probe
+  established the native defaults, not a production CEP integration result.
 - The same extended host build passes **46/46** batch regressions and **7/7**
-  read-only checks. Scratch cleanup preserves original item IDs and queue;
-  no project save/reset/close, scripted Undo or AE process termination.
+  read-only checks, for **304/304** combined compiled-plan/resource checks.
+  No project save/reset/close, scripted Undo or AE process termination.
+  Source/folder comment-write failures, missing creation APIs, large-inventory
+  refusal, and foreign/externally used resource cleanup refusals remain automatic
+  native-API-stub coverage, not independent real-AE claims.
 - Selection restoration filters actual surviving IDs after execution rather
   than scheduled deletes in preflight. Earlier reorder/delete failure cases
   remain native-API-stub coverage; the batch suite's partial-failure check does
@@ -884,8 +927,10 @@ Current evidence — automatic/native checks 2026-10-06, AE 26.5x89:
   checks in `agent-config` and the native runs above. The project passes its own
   immutable identity through an ignored owner file (`--lease-owner`); the child
   validates request/workspace/label, never adopts a foreign owner and never
-  releases the coordinator's lease. Timeout/no-trusted-report paths retain the
-  reservation until actual completion or proved pre-dispatch refusal is known.
+  releases the coordinator's lease. The plan runner waits for both requested
+  harnesses' reports; one completed report cannot release a pending second call.
+  Timeout/no-trusted-report paths retain the reservation until actual completion
+  or proved pre-dispatch refusal is known.
 - The successful native reservation is completed/released. Exact owner,
   completion/release and pre-dispatch recovery proof remain ignored under
   `.local/`; completed records are historical, not active leases. No `stage-2`
@@ -1149,8 +1194,8 @@ stage plan), park, or drop.
 
 Continue **Stage 2**: complete the remaining v1 vocabulary in bounded slices
 with independent fake/native coverage, then verify the typed executor against
-its matching installed CEP build. The eleven-operation profile and seven native
-fixtures pass 214/46/7 checks; these are not proof of end-to-end CEP core execution.
+its matching installed CEP build. The thirteen-operation profile and ten native
+fixtures pass 304/46/7 checks; these are not proof of end-to-end CEP core execution.
 Do not redo completed interactive reviews or advance to MCP. Current Stage 1/2
 reservations are completed/released; one “ready” covers the current AE process.
 Keep tests scratch-only with fresh exact shared leases and delegate the same

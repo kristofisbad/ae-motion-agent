@@ -11,10 +11,10 @@ No AI image/video generation.
 Checkpoints 0 and 1 passed in real AE 2026. The typed transport/inspection/batch
 engine, 46 native batch checks, production CEP readback, one-step owner Undo,
 panel sizing, bridge recovery and owner-normal AE restart are verified.
-Stage 2's eleven-operation profile, compiler/executor and independent fake AE
-are implemented; 214 native compiled-plan/preservation/refusal checks and the
-46/7 batch/read-only regressions pass, including static text/style edits,
-rename/order and custom easing. Remaining v1 operations and native CEP core
+Stage 2's thirteen-operation profile, compiler/executor and independent fake AE
+are implemented; 214 native plan/control checks plus 90 null/solid resource checks
+and the 46/7 batch/read-only regressions pass, including static text/style edits,
+rename/order, custom easing and owned source creation. Remaining v1 operations and native CEP core
 integration are pending; Checkpoint 2 is not complete. No MCP/AI product yet.
 Stage 1 undo/restart reservations are completed and released, not active leases.
 Never automate AE exit. `PLAN.md` is canonical for scope, architecture,
@@ -92,15 +92,17 @@ Run from the repository root with Node 22+:
   Uses ignored fixed fault-injected host source for the partial-failure check.
   Timeout/no trusted report retains the shared lease. Manual undo and live CEP
   mutation verification are separate; this suite does not prove those.
-- `npm run test:ae:plans -- --owner-ready` — compile seven fixed handwritten plans
-  (five baseline plus static text/order and custom easing), insert only trusted
-  batch data into a guarded ES3 harness, and verify native transforms/easing,
+- `npm run test:ae:plans -- --owner-ready` — compile ten fixed handwritten plans
+  (seven motion/edit plus three native-resource fixtures), insert only trusted
+  batch data into two guarded ES3 harnesses, and verify native transforms/easing,
   text/style preservation/refusals, ordering/rename, parenting, owned deletion,
-  unrequested key controls and automatic/unused-speed refusals in scratch comps.
+  key controls, null/solid sources and exact source/folder cleanup in scratch comps.
+  A fixed ignored fault-host copy verifies indexed partial source results.
   Reuses the single current-session authorization and exact shared lease rules;
   never targets existing artwork. Binds only batch comp ID/revision to the fresh
   native fixture; it does not prove MCP or end-to-end CEP executor integration.
-  Restores the panel's prior host module; timeout/no trusted report retains lease.
+  Restores the panel's prior host module; both harnesses must report trusted
+  completion. Timeout/missing second report/uncertainty retains the parent lease.
   Exact reservation/completion/release data live in ignored
   `.local/stage-2/native-session.json`; completed records are historical.
 - `npm run clean` — removes only `.build/` and `dist/`; preserves pairing/evidence.
@@ -161,8 +163,17 @@ owner evidence passes. Checkpoint 1's resulting contract is in `PLAN.md` §9.
   Missing native project revision fails closed. AE 26.5 checks confirm stable
   project-wrapper identity and native revision invalidation.
 - Created layers carry the `AEMotionAgent:v1` comment marker; preserve any
-  existing user comment text. Never modify or delete user layers unless the
-  plan explicitly targets them because the user asked.
+  existing user comment text. Native null/solid creation also records/tags new
+  backing footage and only new native folders, never existing project items.
+  Nulls retain native 0% opacity/zero anchor; solids require integer 4–30000 px
+  sizes and retain a centered anchor. Their still sources use actual comp PAR,
+  with layers spanning the comp. The creation-only inventory is bounded to
+  10000 existing project items. Batch data includes created source refs/item IDs/
+  folder IDs even on indexed partial failure; record identities before metadata
+  writes. Owned layer deletion does not delete its backing source. Tests remove
+  only exact recorded unchanged/unreferenced sources and empty new folders.
+  Never modify or delete user layers unless the plan explicitly targets them
+  because the user asked.
 - Never auto-save, save over, or close the user's project.
 - Bridge binds to loopback only; validate envelopes and payload size. No other
   network calls. One paired AE panel at a time; never replace a connected host
