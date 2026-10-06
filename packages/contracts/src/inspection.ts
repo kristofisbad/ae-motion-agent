@@ -17,6 +17,7 @@ export interface LayerState {
   locked: boolean;
   threeD: boolean;
   owned: boolean;
+  timing: { startSeconds: number; inSeconds: number; outSeconds: number };
   properties: PropertyState[];
 }
 export interface PlanContext {
@@ -94,6 +95,10 @@ export function contextProblem(value: unknown): AgentError | undefined {
       typeof layer.locked !== "boolean" ||
       typeof layer.threeD !== "boolean" ||
       typeof layer.owned !== "boolean" ||
+      !object(layer.timing) ||
+      ![layer.timing.startSeconds, layer.timing.inSeconds, layer.timing.outSeconds].every(
+        (time) => typeof time === "number" && Number.isFinite(time)
+      ) ||
       !Array.isArray(layer.properties)
     )
       return invalid();

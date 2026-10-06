@@ -81,6 +81,7 @@ export const BATCH_CONTRACT = {
   // Native paths have bounded storage; vertex + relative handle stays within
   // +/-32000. AE 26.5 silently overflows coordinates such as +/-100000.
   geometryCoordinate: 16000,
+  timingSeconds: 10800,
   shapeFields: {
     rect: { size: "size" },
     ellipse: { size: "size" },
@@ -106,7 +107,8 @@ export const BATCH_CONTRACT = {
     setText: { layer: "layer", text: "replacementText" },
     setTextStyle: { layer: "layer", style: "stylePatch" },
     rename: { layer: "layer", name: "name" },
-    setOrder: { layer: "layer", index: "index" }
+    setOrder: { layer: "layer", index: "index" },
+    setTiming: { layer: "layer", timing: "timingPatch" }
   }
 } as const;
 export type Pair = [number, number];
@@ -128,6 +130,13 @@ export interface TextStylePatch {
   font?: string;
   size?: number;
   fill?: Rgb;
+}
+// Comp-relative integer frames. Moving start shifts native keys and trim points;
+// explicitly supplied trim endpoints then override the shifted interval.
+export interface TimingPatch {
+  inFrame?: number;
+  outFrame?: number;
+  startFrame?: number;
 }
 export interface TemporalEase {
   speed: number;
@@ -169,7 +178,8 @@ export type BatchOperation =
   | { op: "setTextStyle"; layer: LayerTarget; style: TextStylePatch }
   | { op: "rename"; layer: LayerTarget; name: string }
   // Final one-based stack index in the current comp, evaluated in operation order.
-  | { op: "setOrder"; layer: LayerTarget; index: number };
+  | { op: "setOrder"; layer: LayerTarget; index: number }
+  | { op: "setTiming"; layer: LayerTarget; timing: TimingPatch };
 export interface HostBatch {
   schemaVersion: 1;
   taskId: string;
@@ -287,6 +297,16 @@ function field(value: unknown, kind: string): boolean {
         text(value.font, 256) &&
         number(value.size, 1, 1296) &&
         vector(value.fill, 3, 0, 1)
+      );
+    case "timingPatch":
+      return (
+        record(value) &&
+        Object.keys(value).length > 0 &&
+        Object.keys(value).every(
+          (key) =>
+            ["inFrame", "outFrame", "startFrame"].includes(key) &&
+            integer(value[key], -Number.MAX_SAFE_INTEGER)
+        )
       );
     case "stylePatch":
       return (
@@ -452,7 +472,8 @@ export function batchProblem(batch: unknown): AgentError | undefined {
           );
         continue;
       }
-      if (["delete", "setText", "setTextStyle", "rename", "setOrder"].includes(op.op)) continue;
+      if (["delete", "setText", "setTextStyle", "rename", "setOrder", "setTiming"].includes(op.op))
+        continue;
       const spec = propertySpec(op.path)!;
       if (op.op === "setProperty" && !valueMatches(op.value, spec))
         return problem(

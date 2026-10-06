@@ -7,7 +7,8 @@ import {
   geometryPlans,
   handwrittenPlans,
   planContext,
-  resourcePlans
+  resourcePlans,
+  timingPlans
 } from "../tests/fixtures/plans";
 const context = planContext();
 context.layers = [];
@@ -53,6 +54,19 @@ writeFileSync(
   geometrySource.replace(geometryMarker, () => JSON.stringify(geometries)),
   "utf8"
 );
+const timings = Object.entries(timingPlans(context)).map(([name, plan]) => ({
+  name,
+  batch: compilePlan(plan, context).batch
+}));
+const timingSource = readFileSync("tests/host/Timing-SelfTest.jsx", "utf8"),
+  timingMarker = "/* @TIMING_PLANS@ */ []";
+if (timingSource.split(timingMarker).length !== 2)
+  throw new Error("Expected one timing fixture marker.");
+writeFileSync(
+  ".local/stage-2/CompiledTiming-SelfTest.jsx",
+  timingSource.replace(timingMarker, () => JSON.stringify(timings)),
+  "utf8"
+);
 const host = readFileSync("dist/ae-panel/jsx/host.jsx", "utf8"),
   faultMarker = "/* @HOST_TEST_OPERATION_BOUNDARY@ */";
 if (host.split(faultMarker).length !== 2) throw new Error("Expected one native fault boundary.");
@@ -72,6 +86,14 @@ writeFileSync(
   ),
   "utf8"
 );
+writeFileSync(
+  ".local/stage-2/TimingFaultHost.jsx",
+  host.replace(
+    faultMarker,
+    faultMarker + '\nif (i === 2) throw {description: "Fixed timing fixture failure"};'
+  ),
+  "utf8"
+);
 process.stdout.write(
-  "Prepared seven baseline, three resource and three geometry compiler fixtures. No AE requests sent.\n"
+  "Prepared seven baseline, three resource, three geometry and three timing compiler fixtures. No AE requests sent.\n"
 );

@@ -4,6 +4,7 @@ import {
   propertySpec,
   temporalArray,
   type TemporalEase,
+  type TimingPatch,
   type BatchOperation,
   type BatchKey,
   type HostBatch,
@@ -37,7 +38,6 @@ export const PLAN_LIMITS = {
 export const RESERVED_PLAN_OPERATIONS = [
   "setFill",
   "setStroke",
-  "setTiming",
   "duplicate",
   "createComp",
   "precompose"
@@ -79,7 +79,8 @@ export type PlanOperation =
   | { op: "setText"; layer: LayerTarget; text: string }
   | { op: "setTextStyle"; layer: LayerTarget; style: PlanTextStylePatch }
   | { op: "rename"; layer: LayerTarget; name: string }
-  | { op: "setOrder"; layer: LayerTarget; index: number };
+  | { op: "setOrder"; layer: LayerTarget; index: number }
+  | { op: "setTiming"; layer: LayerTarget; timing: TimingPatch };
 export interface EditPlan {
   schemaVersion: 1;
   target: { compId: number; expectRevision: string };
@@ -205,7 +206,8 @@ export function planOperations(plan: EditPlan): BatchOperation[] {
       op.op === "setParent" ||
       op.op === "setText" ||
       op.op === "rename" ||
-      op.op === "setOrder"
+      op.op === "setOrder" ||
+      op.op === "setTiming"
     )
       return { ...op };
     const path = PROPERTY_ALIASES[op.property];
@@ -255,7 +257,8 @@ export function planProblem(value: unknown): AgentError | undefined {
       setText: ["layer", "text"],
       setTextStyle: ["layer", "style"],
       rename: ["layer", "name"],
-      setOrder: ["layer", "index"]
+      setOrder: ["layer", "index"],
+      setTiming: ["layer", "timing"]
     };
     if (op.op === "createShape") {
       if (typeof op.shape !== "string" || !own(BATCH_CONTRACT.shapeFields, op.shape))
@@ -555,6 +558,26 @@ const operationSchemas = [
     op: { const: "setOrder" },
     layer: targetSchema,
     index: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER }
+  }),
+  objectSchema({
+    op: { const: "setTiming" },
+    layer: targetSchema,
+    timing: {
+      ...objectSchema(
+        Object.fromEntries(
+          ["inFrame", "outFrame", "startFrame"].map((key) => [
+            key,
+            {
+              type: "integer",
+              minimum: -Number.MAX_SAFE_INTEGER,
+              maximum: Number.MAX_SAFE_INTEGER
+            }
+          ])
+        ),
+        ["inFrame", "outFrame", "startFrame"]
+      ),
+      minProperties: 1
+    }
   })
 ];
 export const EDIT_PLAN_SCHEMA = objectSchema({

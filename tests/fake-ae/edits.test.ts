@@ -4,6 +4,7 @@ import {
   TEXT_DOCUMENT_PATH,
   validateToolResult,
   type BatchOperation,
+  type BatchKey,
   type HostBatch,
   type PlanOperation
 } from "@ae-motion-agent/contracts";
@@ -344,6 +345,14 @@ for (const mode of ["temporalAutoBezier", "temporalContinuous", "spatialAutoBezi
         keys: before.properties
           .find((entry) => entry.path[1] === path[1])!
           .keys.map((entry) => entry.key)
+          .filter((key): key is BatchKey => {
+            assert.notEqual(
+              typeof key.value,
+              "string",
+              "Transform fixture cannot contain Source Text keys"
+            );
+            return true;
+          })
       };
       const interior = batch.operations[1]!;
       batch.operations = [write];

@@ -11,11 +11,11 @@ No AI image/video generation.
 Checkpoints 0 and 1 passed in real AE 2026. The typed transport/inspection/batch
 engine, 46 native batch checks, production CEP readback, one-step owner Undo,
 panel sizing, bridge recovery and owner-normal AE restart are verified.
-Stage 2's thirteen-operation profile, compiler/executor and independent fake AE
-are implemented; 237 native plan/control, 90 null/solid resource and 122 polygon/
-Bézier-path geometry checks plus the 46/7 batch/read-only regressions pass.
-The current profile also passes 230 typed-core checks through the matching installed
-production CEP build and 63 independent native readback/cleanup checks.
+Stage 2's fourteen-operation profile, compiler/executor and independent fake AE
+are implemented; 237 native plan/control, 90 resource, 122 geometry and 140 timing
+checks plus the 46/7 batch/read-only regressions pass. Matching installed production
+CEP verification covers the earlier profile (230 typed-core / 63 independent native
+checks) and timing (55 / 43).
 Remaining v1 operations are pending; Checkpoint 2 is not complete.
 No MCP/AI product yet.
 Stage 1 undo/restart reservations are completed and released, not active leases.
@@ -94,17 +94,18 @@ Run from the repository root with Node 22+:
   Uses ignored fixed fault-injected host source for the partial-failure check.
   Timeout/no trusted report retains the shared lease. Manual undo and live CEP
   mutation verification are separate; this suite does not prove those.
-- `npm run test:ae:plans -- --owner-ready` — compile thirteen fixed handwritten
-  plans (seven motion/edit, three native-resource, three geometry fixtures),
-  insert only trusted batch data into three guarded ES3 harnesses, and verify
+- `npm run test:ae:plans -- --owner-ready` — compile sixteen fixed handwritten
+  plans (seven motion/edit, three resource, three geometry, three timing fixtures),
+  insert only trusted batch data into four guarded ES3 harnesses, and verify
   native transforms/easing, text/style preservation/refusals, ordering/rename,
   parenting, owned deletion, key controls, null/solid sources, polygon/Bézier-path
-  geometry and exact scratch/source/folder cleanup. Fixed ignored fault-host
-  copies verify indexed partial resource/geometry results.
+  geometry, native trim/start offsets and exact scratch/source/folder cleanup.
+  Fixed ignored fault-host copies verify indexed partial resource/geometry/timing
+  results. Timing evidence records actual callbacks/created IDs before cleanup.
   Reuses the single current-session authorization and exact shared lease rules;
   never targets existing artwork. Binds only batch comp ID/revision to the fresh
   native fixture; it does not prove MCP or end-to-end CEP executor integration.
-  Restores the panel's prior host module; all three harnesses must report trusted
+  Restores the panel's prior host module; all four harnesses must report trusted
   completion. Timeout/missing any report/uncertainty retains the parent lease.
   Exact reservation/completion/release data live in ignored
   `.local/stage-2/native-session.json`; completed records are historical.
@@ -151,6 +152,16 @@ owner evidence passes. Checkpoint 1's resulting contract is in `PLAN.md` §9.
   New spatial keys have zero tangents/manual flags; existing spatial controls
   remain on explicit updates. The native guard checks existing handles/modes
   absent from normalized inspection; core dry run is not native approval.
+- `setTiming.timing` is a nonempty signed integer-frame in/out/start patch.
+  Start moves the native layer's keys, markers and trim points; explicit in/out
+  then override that interval without deleting keys. Bound all endpoints/start
+  to ±10800 seconds using actual frameDuration. Simulate key times/custom speeds
+  in operation order, including properties first addressed after a shift.
+  Preserve unrequested native controls/expressions/stretch. Forward trim uses
+  safe setter order and exact readback; native reverse intervals are valid and
+  permit start-only offsets, but reverse-time trim refuses `UNSUPPORTED`.
+  Capture actual native reverse endpoints/tick offsets, never assume comp end.
+  Key write/removal frames still must be nonnegative and inside the comp.
 - Shape inputs are discriminated: rect/ellipse keep `size`; native regular
   polygon uses integer 3–128 `points` and 1–16000 px `radius`, with geometry
   position/rotation/roundness zero. Path `geometry` requires explicit 2D vertices,
@@ -265,9 +276,9 @@ owner evidence passes. Checkpoint 1's resulting contract is in `PLAN.md` §9.
   and `ae-restart-review.json` are historical and their leases are released.
   Disposable helpers are archived under `.local/stage-1/retired/`.
   `withAeSession` exposes its immutable `owner` for guarded native helpers,
-  rather than reading/adopting a possibly foreign lease. The three harness runners
-  write that own identity into ignored JSON and pass `--lease-owner` to the shared
-  child, which validates request/workspace/label and never releases the parent's
+  rather than reading/adopting a possibly foreign lease. The read-only, batch and
+  plan coordinators write their own identity into ignored JSON and pass
+  `--lease-owner` to the shared child, which validates request/workspace/label and never releases the parent's
   reservation. Do not acquire a nested second lock or copy a canonical owner.
   Read-only evidence
   remains ignored under `.local/`.

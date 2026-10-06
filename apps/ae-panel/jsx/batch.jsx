@@ -123,6 +123,17 @@ function batchField(value, type) {
       boundedNumber(value.size, 1, 1296) &&
       vectorMatches(value.fill, 3, 0, 1)
     );
+  if (type === "timingPatch") {
+    if (!record(value)) return false;
+    i = 0;
+    for (key in value)
+      if (own(value, key)) {
+        if (key !== "inFrame" && key !== "outFrame" && key !== "startFrame") return false;
+        if (!integer(value[key], -9007199254740991)) return false;
+        i += 1;
+      }
+    return i > 0;
+  }
   if (type === "stylePatch")
     return (
       record(value) &&
@@ -306,7 +317,8 @@ function validateBatch(batch) {
         op.op === "setText" ||
         op.op === "setTextStyle" ||
         op.op === "rename" ||
-        op.op === "setOrder"
+        op.op === "setOrder" ||
+        op.op === "setTiming"
       )
         continue;
       spec = writeSpec(op.path);
@@ -613,6 +625,49 @@ function ownedLayer(layer) {
     layer.comment || ""
   );
 }
+function nextBatchTiming(previous, patch, comp) {
+  var start = previous.startTime,
+    incoming,
+    outgoing,
+    delta,
+    reversed = previous.inPoint > previous.outPoint;
+  if (reversed && (own(patch, "inFrame") || own(patch, "outFrame")))
+    fail("UNSUPPORTED", "Reverse-time trim is unsupported; native start-only offsets are allowed.");
+  if (own(patch, "startFrame")) start = patch.startFrame * comp.frameDuration;
+  delta = start - previous.startTime;
+  incoming = previous.inPoint + delta;
+  outgoing = previous.outPoint + delta;
+  if (own(patch, "inFrame")) incoming = patch.inFrame * comp.frameDuration;
+  if (own(patch, "outFrame")) outgoing = patch.outFrame * comp.frameDuration;
+  if (
+    !boundedNumber(start, -contract.batch.timingSeconds, contract.batch.timingSeconds) ||
+    !boundedNumber(incoming, -contract.batch.timingSeconds, contract.batch.timingSeconds) ||
+    !boundedNumber(outgoing, -contract.batch.timingSeconds, contract.batch.timingSeconds) ||
+    (reversed ? incoming <= outgoing : incoming >= outgoing)
+  )
+    fail(
+      "INVALID_VALUE",
+      "Timing requires a nonempty interval within native +/-10800-second bounds."
+    );
+  return { startTime: start, inPoint: incoming, outPoint: outgoing, delta: delta };
+}
+function editBatchTiming(layer, patch, comp) {
+  var timing = nextBatchTiming(layer, patch, comp);
+  if (own(patch, "startFrame")) layer.startTime = timing.startTime;
+  if (own(patch, "inFrame") || own(patch, "outFrame")) {
+    // AE swaps an interval when outPoint is set before an earlier inPoint.
+    // Widen first, move the leading edge, then set the requested trailing edge.
+    if (layer.outPoint <= timing.inPoint) layer.outPoint = timing.outPoint;
+    layer.inPoint = timing.inPoint;
+    layer.outPoint = timing.outPoint;
+  }
+  if (
+    Math.abs(layer.startTime - timing.startTime) > 0.0000001 ||
+    Math.abs(layer.inPoint - timing.inPoint) > 0.0000001 ||
+    Math.abs(layer.outPoint - timing.outPoint) > 0.0000001
+  )
+    fail("HOST_EXCEPTION", "Native timing readback did not match the requested interval.");
+}
 function preflightBatch(batch) {
   var comp = getComp(batch.compId),
     targets = {},
@@ -620,6 +675,7 @@ function preflightBatch(batch) {
     createdTypes = {},
     models = {},
     keyStates = {},
+    timingModels = {},
     graph = {},
     deleted = {},
     selections = [],
@@ -637,6 +693,8 @@ function preflightBatch(batch) {
     states,
     state,
     time,
+    timing,
+    propertyIdentity,
     index,
     key;
   if (stateRevision(comp) !== batch.expectRevision)
@@ -699,6 +757,12 @@ function preflightBatch(batch) {
         targets["$ref:" + op.ref] = null;
         graph["$ref:" + op.ref] = null;
         createdTypes["$ref:" + op.ref] = op.op;
+        timingModels["$ref:" + op.ref] = {
+          startTime: 0,
+          inPoint: 0,
+          outPoint: comp.duration,
+          shift: 0
+        };
         if (op.op === "createText") fonts["$" + op.ref] = installedFont(op.style.font);
         continue;
       }
@@ -738,6 +802,26 @@ function preflightBatch(batch) {
         layerCount -= 1;
         continue;
       }
+      if (op.op === "setTiming") {
+        if (!own(timingModels, identity))
+          timingModels[identity] = {
+            startTime: layer.startTime,
+            inPoint: layer.inPoint,
+            outPoint: layer.outPoint,
+            shift: 0
+          };
+        timing = nextBatchTiming(timingModels[identity], op.timing, comp);
+        timing.shift = timingModels[identity].shift + timing.delta;
+        timingModels[identity] = timing;
+        for (propertyIdentity in models)
+          if (own(models, propertyIdentity) && propertyIdentity.indexOf(identity + "/") === 0) {
+            for (j = 0; j < models[propertyIdentity].length; j += 1)
+              models[propertyIdentity][j] += timing.delta;
+            for (j = 0; j < keyStates[propertyIdentity].length; j += 1)
+              keyStates[propertyIdentity][j].time += timing.delta;
+          }
+        continue;
+      }
       if (op.op === "rename") continue;
       if (op.op === "setOrder") {
         if (op.index > layerCount)
@@ -759,6 +843,7 @@ function preflightBatch(batch) {
       }
       property = null;
       if (layer) property = targetProperty(layer, op.path, op.op !== "setProperty");
+      timing = timingModels[identity];
       identity += "/" + op.path.join("/");
       if (!own(models, identity)) {
         times = [];
@@ -769,9 +854,14 @@ function preflightBatch(batch) {
           for (j = 1; j <= property.numKeys; j += 1) {
             if (property.isSpatial && property.keyRoving(j))
               fail("UNSUPPORTED", "Roving keys are unsupported.");
-            times[times.length] = property.keyTime(j);
+            time = 0;
+            if (timing) time = timing.shift;
+            times[times.length] = property.keyTime(j) + time;
             state = nativeKeyState(property, j);
-            if (state) states[states.length] = state;
+            if (state) {
+              state.time += time;
+              states[states.length] = state;
+            }
           }
         }
         models[identity] = times;
@@ -1026,7 +1116,8 @@ function applyBatch(batch, result) {
           layer.setParentWithJump(property);
         } else if (op.op === "delete") {
           layer.remove();
-        } else if (op.op === "rename") layer.name = op.name;
+        } else if (op.op === "setTiming") editBatchTiming(layer, op.timing, comp);
+        else if (op.op === "rename") layer.name = op.name;
         else if (op.op === "setOrder") {
           if (layer.index > op.index) layer.moveBefore(comp.layer(op.index));
           else if (layer.index < op.index) layer.moveAfter(comp.layer(op.index));

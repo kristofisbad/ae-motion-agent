@@ -11,15 +11,24 @@ const runnerSource = readFileSync("scripts/run-ae-plans.mjs", "utf8")
 const planReport = "PASS CompiledPlans-SelfTest.jsx: 214 passed, 0 failed; AE 26.5\n";
 const resourceReport = "PASS CompiledResources-SelfTest.jsx: 90 passed, 0 failed; AE 26.5\n";
 const geometryReport = "PASS CompiledGeometry-SelfTest.jsx: 110 passed, 0 failed; AE 26.5\n";
-const allReports = planReport + resourceReport + geometryReport;
+const timingReport = "PASS CompiledTiming-SelfTest.jsx: 125 passed, 0 failed; AE 26.5\n";
+const allReports = planReport + resourceReport + geometryReport + timingReport;
 for (const [label, output, complete, failed] of [
   ["all complete", allReports, true, false],
   ["only baseline", planReport, false, true],
   ["only resources", resourceReport, false, true],
   ["only geometry", geometryReport, false, true],
-  ["missing geometry", planReport + resourceReport, false, true],
-  ["missing resources", planReport + geometryReport, false, true],
-  ["missing baseline", resourceReport + geometryReport, false, true],
+  ["only timing", timingReport, false, true],
+  ["missing geometry", planReport + resourceReport + timingReport, false, true],
+  ["missing resources", planReport + geometryReport + timingReport, false, true],
+  ["missing baseline", resourceReport + geometryReport + timingReport, false, true],
+  ["missing timing", planReport + resourceReport + geometryReport, false, true],
+  [
+    "trusted timing FAIL",
+    allReports.replace("PASS CompiledTiming", "FAIL CompiledTiming"),
+    true,
+    true
+  ],
   [
     "trusted resource FAIL",
     allReports.replace("PASS CompiledResources", "FAIL CompiledResources"),
@@ -111,7 +120,7 @@ for (const [label, output, complete, failed] of [
     assert.equal(released, complete);
     assert.equal(launched, true);
     assert.equal(dispatched.length, 1);
-    assert.equal(dispatched[0]!.filter((arg) => arg.endsWith("-SelfTest.jsx")).length, 3);
+    assert.equal(dispatched[0]!.filter((arg) => arg.endsWith("-SelfTest.jsx")).length, 4);
     assert.deepEqual(JSON.parse(writes.get("/fixture/.local/stage-2/selftest-owner.json")!), owner);
     const review = JSON.parse(writes.get("/fixture/.local/stage-2/native-session.json")!) as {
       knownHostCompletion: boolean;

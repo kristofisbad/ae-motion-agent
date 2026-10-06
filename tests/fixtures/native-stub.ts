@@ -97,7 +97,16 @@ function makeLayer(type) {
   var layer = type === "text" ? new TextLayer() : type === "shape" ? new ShapeLayer() : new AVLayer();
   layer.nullLayer = type === 'null';
   layer.id = nextLayerId++; layer.name = "New"; layer.comment = "Native default comment"; layer.containingComp = comp;
-  layer.inPoint = 0; layer.outPoint = comp.duration; layer.startTime = 0; layer.locked = false; layer.enabled = true; layer.selected = true; layer.parent = null; layer.threeDLayer = false;
+  var startTime = 0, inPoint = 0, outPoint = comp.duration;
+  layer.fixtureTiming = function(start, incoming, outgoing) {startTime=start;inPoint=incoming;outPoint=outgoing;};
+  Object.defineProperty(layer, 'startTime', {get: function() {return startTime;}, set: function(value) {
+    write('timing:start'); var delta = value - startTime; startTime = value; inPoint += delta; outPoint += delta;
+    Object.values(layer.transforms).concat([layer.sourceText]).forEach(function(p) {p.keys.forEach(function(k) {k.time += delta;});});
+    layer.root.groups.forEach(function(g) {g.children.forEach(function(c) {Object.values(c.properties).forEach(function(p) {p.keys.forEach(function(k) {k.time += delta;});});});});
+  }});
+  Object.defineProperty(layer, 'inPoint', {get: function() {return inPoint;}, set: function(value) {write('timing:in'); inPoint=value; if(outPoint<inPoint)outPoint=inPoint;}});
+  Object.defineProperty(layer, 'outPoint', {get: function() {return outPoint;}, set: function(value) {write('timing:out'); if(value<inPoint){outPoint=inPoint;inPoint=value;}else outPoint=value;}});
+  layer.locked = false; layer.enabled = true; layer.selected = true; layer.parent = null; layer.threeDLayer = false;
   layer.transforms = { "ADBE Anchor Point": nativeProperty([0,0,0], "anchor"), "ADBE Position": nativeProperty([0,0,0], "position"), "ADBE Scale": nativeProperty([100,100,100], "scale"), "ADBE Rotate Z": nativeProperty(0, "rotation"), "ADBE Opacity": nativeProperty(100, "opacity") };
   var doc = {text: "", font: "ArialMT", fontSize: 12, applyFill: true, fillColor: [1,1,1]};
   Object.defineProperty(doc, "fontObject", {get: function () {return {postScriptName: doc.font};}, set: function(font) {doc.font = font.postScriptName;}});

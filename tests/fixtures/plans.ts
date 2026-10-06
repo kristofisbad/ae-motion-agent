@@ -1,6 +1,8 @@
 import {
   BATCH_CONTRACT,
   TEXT_DOCUMENT_PATH,
+  PROPERTY_ALIASES,
+  type PropertyAlias,
   type EditPlan,
   type PlanContext,
   type PlanOperation
@@ -28,6 +30,7 @@ export function planContext(fps = 30): PlanContext {
         locked: false,
         threeD: false,
         owned: false,
+        timing: { startSeconds: 0, inSeconds: 0, outSeconds: 2 },
         properties: [
           ...BATCH_CONTRACT.properties.map((spec) => ({
             path: [...spec.path],
@@ -115,6 +118,59 @@ export function editingPlans(context: PlanContext): Record<string, EditPlan> {
           }))
         }))
       }))
+    ])
+  };
+}
+export function timingPlans(context: PlanContext): Record<string, EditPlan> {
+  const layer = { ref: "card" };
+  const properties = Object.keys(PROPERTY_ALIASES) as PropertyAlias[];
+  return {
+    timedMotion: editPlan(context, [
+      card,
+      ...properties.map((property, index): PlanOperation => ({
+        op: "setKeyframes",
+        layer,
+        property,
+        keys: [0, 15].map((frame) => ({
+          frame,
+          value: index >= 3 ? (frame === 0 ? 10 : 70) : frame === 0 ? [10, 20] : [70, 80],
+          ease: "custom",
+          incoming: Array.from(
+            { length: BATCH_CONTRACT.properties[index]!.temporalDimensions },
+            () => ({ speed: frame === 0 ? 0 : 8, influence: 40 })
+          ),
+          outgoing: Array.from(
+            { length: BATCH_CONTRACT.properties[index]!.temporalDimensions },
+            () => ({ speed: frame === 0 ? 12 : 0, influence: 60 })
+          )
+        }))
+      })),
+      { op: "setTiming", layer, timing: { startFrame: 10 } },
+      { op: "setTiming", layer, timing: { inFrame: 20, outFrame: 50 } },
+      { op: "setTiming", layer, timing: { startFrame: 20 } },
+      ...properties.flatMap((property, index): PlanOperation[] => [
+        {
+          op: "setKeyframes",
+          layer,
+          property,
+          keys: [{ frame: 35, value: index >= 3 ? 70 : [70, 80], ease: "ease" }]
+        },
+        { op: "removeKeyframes", layer, property, frames: [20] }
+      ]),
+      { op: "setTiming", layer, timing: { startFrame: -10, inFrame: -30, outFrame: -10 } }
+    ]),
+    timingIntervals: editPlan(context, [
+      card,
+      { op: "setTiming", layer, timing: { inFrame: 150, outFrame: 180 } },
+      { op: "setTiming", layer, timing: { inFrame: -90, outFrame: -60 } },
+      { op: "setTiming", layer, timing: { startFrame: -30 } },
+      { op: "setTiming", layer, timing: { startFrame: 30, inFrame: 5, outFrame: 30 } }
+    ]),
+    timingPartial: editPlan(context, [
+      card,
+      { op: "setTiming", layer, timing: { startFrame: 10 } },
+      { op: "setTiming", layer, timing: { startFrame: 20 } },
+      { op: "rename", layer, name: "Must not execute after fixed failure" }
     ])
   };
 }
