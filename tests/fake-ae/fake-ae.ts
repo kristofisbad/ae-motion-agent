@@ -309,7 +309,7 @@ export class FakeAe implements PlanHost {
     }
     for (const [operationIndex, op] of batch.operations.entries()) {
       try {
-        if ("ref" in op) {
+        if ("ref" in op && op.op !== "duplicate") {
           if (
             (op.op === "createNull" || op.op === "createSolid") &&
             (!Number.isFinite(comp.pixelAspect) ||
@@ -347,6 +347,15 @@ export class FakeAe implements PlanHost {
           continue;
         }
         const model = target(op.layer);
+        if (op.op === "duplicate") {
+          if (++layerCount > LIMITS.inspectLayers)
+            reject("LIMIT_EXCEEDED", "Comp layer limit exceeded.");
+          const clone = structuredClone(model.layer);
+          clone.id = 0;
+          clone.comment = "AEMotionAgent:v1 task=" + batch.taskId;
+          models.set("ref:" + op.ref, { layer: clone, parent: model.parent, alive: true });
+          continue;
+        }
         if (op.op === "setParent") {
           if (op.parent !== null) target(op.parent);
           const visited = new Set([identity(op.layer)]);
@@ -497,7 +506,26 @@ export class FakeAe implements PlanHost {
           throw new MotionAgentError(
             agentError("HOST_EXCEPTION", "Injected native failure.", { operationIndex: index })
           );
-        if ("ref" in op) {
+        if (op.op === "duplicate") {
+          const source = layer(op.layer),
+            clone = structuredClone(source);
+          clone.id = this.nextId++;
+          clone.name = op.name;
+          clone.selected = false;
+          clone.comment = clone.comment
+            .split("\n")
+            .filter(
+              (line) =>
+                !/^AEMotionAgent:v1 task=[A-Za-z0-9_-]+( tpl=[A-Za-z0-9_-]+)?\r?$/.test(line)
+            )
+            .join("\n");
+          if (clone.comment) clone.comment += "\n";
+          clone.comment += "AEMotionAgent:v1 task=" + batch.taskId;
+          refs[op.ref] = clone.id;
+          created.push(clone.id);
+          changed.push(clone.id);
+          comp.layers.splice(comp.layers.indexOf(source), 0, clone);
+        } else if ("ref" in op) {
           const createdLayer = newLayer(
             this.nextId++,
             BATCH_CONTRACT.layerTypes[op.op],

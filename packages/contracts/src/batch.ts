@@ -108,7 +108,8 @@ export const BATCH_CONTRACT = {
     setTextStyle: { layer: "layer", style: "stylePatch" },
     rename: { layer: "layer", name: "name" },
     setOrder: { layer: "layer", index: "index" },
-    setTiming: { layer: "layer", timing: "timingPatch" }
+    setTiming: { layer: "layer", timing: "timingPatch" },
+    duplicate: { layer: "layer", ref: "ref", name: "name" }
   }
 } as const;
 export type Pair = [number, number];
@@ -179,7 +180,9 @@ export type BatchOperation =
   | { op: "rename"; layer: LayerTarget; name: string }
   // Final one-based stack index in the current comp, evaluated in operation order.
   | { op: "setOrder"; layer: LayerTarget; index: number }
-  | { op: "setTiming"; layer: LayerTarget; timing: TimingPatch };
+  | { op: "setTiming"; layer: LayerTarget; timing: TimingPatch }
+  // One native layer, immediately above its source. Backing items/children are not copied.
+  | { op: "duplicate"; layer: LayerTarget; ref: string; name: string };
 export interface HostBatch {
   schemaVersion: 1;
   taskId: string;
@@ -452,7 +455,13 @@ export function batchProblem(batch: unknown): AgentError | undefined {
           index
         );
     }
-    if (own(BATCH_CONTRACT.layerTypes, op.op)) {
+    if (own(BATCH_CONTRACT.layerTypes, op.op) || op.op === "duplicate") {
+      // Resolve a copy's source before defining its new ref: no forward/self refs.
+      if (op.op === "duplicate") {
+        const source = op.layer as LayerTarget;
+        if ("ref" in source && !refs.has(source.ref))
+          return problem("VALIDATION_FAILED", "Layer reference must be created before use.", index);
+      }
       if (refs.has(op.ref as string))
         return problem("VALIDATION_FAILED", "Duplicate created-layer reference.", index);
       refs.add(op.ref as string);

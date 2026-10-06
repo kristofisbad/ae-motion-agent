@@ -54,9 +54,26 @@ MCP adapter, templates, rendering or automatic Undo.
    existing-ID offsets, full selection, stale/overflow and reverse-trim refusals.
    Independent readback checks timing plus the actual temporal ABI/flags/handles,
    not merely the layer's visible interval.
+8. For duplication slices, include existing-ID opaque sources, copy-of-copy and
+   ordered independent timing/key edits; verify the original inspection remains
+   unchanged and backing footage stays shared after an owned clone deletion.
+   Prepared keyed text/expressions/roving modes may be copied but ordinary unsafe
+   edits must refuse before an earlier clone. Record source snapshots natively,
+   including temporal/spatial handles, text style/stroke, effect/marker keys and
+   actual timing/stretch; typed inspection does not contain all of those controls.
+9. InspectComp's layer array is **stack-ordered**, whereas native selectedLayers
+   preserves **click order**. Compare the entire selected-ID set in core checks;
+   compare actual native click order separately against preparation. Do not infer
+   a changed selection by joining arrays from these different orderings.
 
 ## Independent readback, cleanup and completion
 
+- Check disposable ES3 helpers with the project's syntax/identifier rules too:
+  modern Node accepts future-reserved words such as `native` that AE refuses.
+  A bootstrap `Harness threw` message is not automatically a trusted harness
+  completion. Keep the reservation until its exact fixed-source control flow and
+  actual synchronous bootstrap/RPC reports prove no request remains outstanding;
+  never release from elapsed time, exit code or a guessed parse refusal.
 - A fixed ES3 readback harness receives only trusted fixture/result **data**,
   never executable payloads. Resolve returned IDs natively, check actual path/
   polygon/fill geometry and source dimensions/PAR/color/still duration. Use the
@@ -81,7 +98,11 @@ MCP adapter, templates, rendering or automatic Undo.
   require nonexistent later applications or assume a later existing-ID edit ran.
   Retain resources on a profile mismatch, then diagnose the actual completed
   prefix. Any separate cleanup acquires a fresh owner and verifies that exact
-  known state without weakening ownership/content/use/queue guards.
+  known state without weakening ownership/content/use/queue guards. For example,
+  do not demand deletion of a shared-source clone if that follow-up never ran:
+  explicitly require the recorded surviving clone/source/content for that prefix.
+  Cache native comp IDs before removal; removed wrappers cannot supply final
+  resource evidence safely.
 - Evidence/serialized owners/generated clients/harnesses stay ignored under
   `.local/stage-2`. Record resulting coverage in `PLAN.md`, clearly separating
   core-client assertions, independent native checks and setup checks. Installed-

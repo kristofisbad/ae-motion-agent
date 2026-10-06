@@ -237,7 +237,8 @@ export async function applyPlan(
       fail("VALIDATION_FAILED", "dryRun must be a boolean.");
     // Compile/snapshot synchronously before any async boundary. Caller changes
     // cannot affect the request, assumptions or session pin already validated.
-    const compiled = compilePlan(plan, context);
+    const compiled = compilePlan(plan, context),
+      inspectedIds = new Set(context.layers.map((layer) => layer.id));
     base.hostSessionId = compiled.hostSessionId;
     base.revision = compiled.batch.expectRevision;
     const current = await read(
@@ -301,7 +302,8 @@ export async function applyPlan(
         Object.keys(createdRefs).length !== refs.length ||
         result.createdLayerIds.length !== refs.length ||
         new Set(Object.values(createdRefs)).size !== refs.length ||
-        refs.some((ref) => !result.createdLayerIds.includes(createdRefs[ref] as number))
+        refs.some((ref) => !result.createdLayerIds.includes(createdRefs[ref] as number)) ||
+        result.createdLayerIds.some((id) => inspectedIds.has(id))
       )
         fail("PROTOCOL_MISMATCH", "Created references did not match the compiled plan.", true);
       const sourceRefs = compiled.batch.operations
@@ -334,7 +336,8 @@ export async function applyPlan(
         fail("PROTOCOL_MISMATCH", "Created project items did not match the compiled plan.", true);
       const allowedChanges = new Set(result.createdLayerIds);
       for (const op of compiled.batch.operations)
-        if ("layer" in op && "id" in op.layer) allowedChanges.add(op.layer.id);
+        if ("layer" in op && op.op !== "duplicate" && "id" in op.layer)
+          allowedChanges.add(op.layer.id);
       if (
         result.changedLayerIds.length !== allowedChanges.size ||
         result.changedLayerIds.some((id) => !allowedChanges.has(id))

@@ -4,6 +4,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { compilePlan } from "@ae-motion-agent/core";
 import {
   editingPlans,
+  duplicatePlans,
   geometryPlans,
   handwrittenPlans,
   planContext,
@@ -67,6 +68,19 @@ writeFileSync(
   timingSource.replace(timingMarker, () => JSON.stringify(timings)),
   "utf8"
 );
+const duplicates = Object.entries(duplicatePlans(context)).map(([name, plan]) => ({
+  name,
+  batch: compilePlan(plan, context).batch
+}));
+const duplicateSource = readFileSync("tests/host/Duplicate-SelfTest.jsx", "utf8"),
+  duplicateMarker = "/* @DUPLICATE_PLANS@ */ []";
+if (duplicateSource.split(duplicateMarker).length !== 2)
+  throw new Error("Expected one duplicate fixture marker.");
+writeFileSync(
+  ".local/stage-2/CompiledDuplicate-SelfTest.jsx",
+  duplicateSource.replace(duplicateMarker, () => JSON.stringify(duplicates)),
+  "utf8"
+);
 const host = readFileSync("dist/ae-panel/jsx/host.jsx", "utf8"),
   faultMarker = "/* @HOST_TEST_OPERATION_BOUNDARY@ */";
 if (host.split(faultMarker).length !== 2) throw new Error("Expected one native fault boundary.");
@@ -94,6 +108,14 @@ writeFileSync(
   ),
   "utf8"
 );
+writeFileSync(
+  ".local/stage-2/DuplicateFaultHost.jsx",
+  host.replace(
+    faultMarker,
+    faultMarker + '\nif (i === 2) throw {description: "Fixed duplicate fixture failure"};'
+  ),
+  "utf8"
+);
 process.stdout.write(
-  "Prepared seven baseline, three resource, three geometry and three timing compiler fixtures. No AE requests sent.\n"
+  "Prepared seven baseline, three resource, three geometry, three timing and three duplication compiler fixtures. No AE requests sent.\n"
 );

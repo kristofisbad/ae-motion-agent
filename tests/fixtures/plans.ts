@@ -174,6 +174,54 @@ export function timingPlans(context: PlanContext): Record<string, EditPlan> {
     ])
   };
 }
+export function duplicatePlans(context: PlanContext): Record<string, EditPlan> {
+  const layer = { ref: "card" };
+  const keys = timingPlans(context)
+    .timedMotion!.operations.filter((op) => op.op === "setKeyframes")
+    .slice(0, 5);
+  return {
+    duplicateMotion: editPlan(context, [
+      card,
+      { ...card, ref: "parent", size: [10, 10] },
+      { op: "setParent", layer, parent: { ref: "parent" } },
+      ...keys,
+      { op: "setTiming", layer, timing: { startFrame: 10 } },
+      { op: "duplicate", layer, ref: "copy" },
+      { op: "setTiming", layer, timing: { startFrame: 40 } },
+      { op: "removeKeyframes", layer: { ref: "copy" }, property: "rotation", frames: [10, 25] },
+      { op: "setProperty", layer: { ref: "copy" }, property: "rotation", value: 45 },
+      { op: "duplicate", layer: { ref: "copy" }, ref: "second", name: "Second copy" },
+      { op: "setTiming", layer: { ref: "copy" }, timing: { startFrame: 20 } },
+      { op: "removeKeyframes", layer: { ref: "second" }, property: "opacity", frames: [10, 25] },
+      { op: "setProperty", layer: { ref: "second" }, property: "opacity", value: 55 },
+      { op: "delete", layer },
+      { op: "setOrder", layer: { ref: "second" }, index: 1 }
+    ]),
+    duplicateResources: editPlan(context, [
+      { op: "createNull", ref: "controller", position: [20, 30] },
+      { op: "createSolid", ref: "solid", size: [64, 48], fill: "#123456", position: [100, 200] },
+      { op: "setParent", layer: { ref: "solid" }, parent: { ref: "controller" } },
+      { op: "duplicate", layer: { ref: "solid" }, ref: "solidCopy" },
+      { op: "duplicate", layer: { ref: "controller" }, ref: "nullCopy" },
+      { op: "duplicate", layer: { ref: "solidCopy" }, ref: "secondSolid" },
+      {
+        op: "setKeyframes",
+        layer: { ref: "solidCopy" },
+        property: "opacity",
+        keys: [
+          { frame: 0, value: 0, ease: "linear" },
+          { frame: 15, value: 100, ease: "easeIn" }
+        ]
+      }
+    ]),
+    duplicatePartial: editPlan(context, [
+      title,
+      { op: "duplicate", layer: { ref: "title" }, ref: "copy" },
+      { op: "duplicate", layer: { ref: "copy" }, ref: "second" },
+      { op: "setText", layer: { ref: "copy" }, text: "Changed copy" }
+    ])
+  };
+}
 export function resourcePlans(context: PlanContext): Record<string, EditPlan> {
   return {
     nativeResources: editPlan(context, [

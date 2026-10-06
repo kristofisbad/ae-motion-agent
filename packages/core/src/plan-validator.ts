@@ -90,7 +90,7 @@ export function validatePlan(plan: unknown, context: PlanContext): AgentError | 
   }
   for (const [operationIndex, op] of typed.operations.entries()) {
     try {
-      if ("ref" in op) {
+      if ("ref" in op && op.op !== "duplicate") {
         if (
           (op.op === "createNull" || op.op === "createSolid") &&
           (context.comp.durationSeconds < 0.000001 || context.comp.durationSeconds > 10800)
@@ -137,6 +137,19 @@ export function validatePlan(plan: unknown, context: PlanContext): AgentError | 
       }
       const model = resolve(op.layer);
       const identity = layerIdentity(op.layer);
+      if (op.op === "duplicate") {
+        if (++layerCount > LIMITS.inspectLayers)
+          reject("LIMIT_EXCEEDED", "Created layers would exceed the comp inspection limit.");
+        const clone = structuredClone(model.state);
+        clone.id = 0;
+        clone.owned = true;
+        for (const [index, property] of model.state.properties.entries()) {
+          const states = customEasing.get(property);
+          if (states) customEasing.set(clone.properties[index]!, structuredClone(states));
+        }
+        models.set("ref:" + op.ref, { state: clone, parent: model.parent, alive: true });
+        continue;
+      }
       if (op.op === "setParent") {
         if (op.parent !== null) resolve(op.parent);
         let ancestor = op.parent === null ? null : layerIdentity(op.parent);

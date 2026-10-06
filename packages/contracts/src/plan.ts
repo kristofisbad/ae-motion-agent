@@ -38,7 +38,6 @@ export const PLAN_LIMITS = {
 export const RESERVED_PLAN_OPERATIONS = [
   "setFill",
   "setStroke",
-  "duplicate",
   "createComp",
   "precompose"
 ] as const;
@@ -80,7 +79,8 @@ export type PlanOperation =
   | { op: "setTextStyle"; layer: LayerTarget; style: PlanTextStylePatch }
   | { op: "rename"; layer: LayerTarget; name: string }
   | { op: "setOrder"; layer: LayerTarget; index: number }
-  | { op: "setTiming"; layer: LayerTarget; timing: TimingPatch };
+  | { op: "setTiming"; layer: LayerTarget; timing: TimingPatch }
+  | { op: "duplicate"; layer: LayerTarget; ref: string; name?: string };
 export interface EditPlan {
   schemaVersion: 1;
   target: { compId: number; expectRevision: string };
@@ -191,7 +191,7 @@ export function planOperations(plan: EditPlan): BatchOperation[] {
       };
     if (op.op === "createShape" || op.op === "createSolid")
       return { ...op, name: op.name ?? op.ref, fill: colorRgb(op.fill) };
-    if (op.op === "createNull") return { ...op, name: op.name ?? op.ref };
+    if (op.op === "createNull" || op.op === "duplicate") return { ...op, name: op.name ?? op.ref };
     if (op.op === "setTextStyle")
       return {
         ...op,
@@ -243,7 +243,7 @@ export function planProblem(value: unknown): AgentError | undefined {
         op.op + " is not implemented in the current plan profile.",
         index
       );
-    const creation = own(BATCH_CONTRACT.layerTypes, op.op);
+    const creation = own(BATCH_CONTRACT.layerTypes, op.op) || op.op === "duplicate";
     const fields: Record<string, string[]> = {
       createText: ["ref", "text", "style", "position"],
       createShape: ["ref", "shape", "fill", "position"],
@@ -258,7 +258,8 @@ export function planProblem(value: unknown): AgentError | undefined {
       setTextStyle: ["layer", "style"],
       rename: ["layer", "name"],
       setOrder: ["layer", "index"],
-      setTiming: ["layer", "timing"]
+      setTiming: ["layer", "timing"],
+      duplicate: ["layer", "ref"]
     };
     if (op.op === "createShape") {
       if (typeof op.shape !== "string" || !own(BATCH_CONTRACT.shapeFields, op.shape))
@@ -280,7 +281,7 @@ export function planProblem(value: unknown): AgentError | undefined {
       return issue("PROPERTY_NOT_FOUND", "Unsupported property alias.", index);
     const color = op.op === "createText" && record(op.style) ? op.style.fill : op.fill;
     if (
-      creation &&
+      own(BATCH_CONTRACT.layerTypes, op.op) &&
       op.op !== "createNull" &&
       (typeof color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(color))
     )
@@ -578,7 +579,11 @@ const operationSchemas = [
       ),
       minProperties: 1
     }
-  })
+  }),
+  objectSchema(
+    { op: { const: "duplicate" }, layer: targetSchema, ref: refSchema, name: nameSchema },
+    ["name"]
+  )
 ];
 export const EDIT_PLAN_SCHEMA = objectSchema({
   schemaVersion: { const: 1 },

@@ -46,6 +46,10 @@ test("fixture preparation uses the real compiler and writes only ignored trusted
       "tests/host/Timing-SelfTest.jsx",
       resolve(directory, "tests/host/Timing-SelfTest.jsx")
     );
+    await cp(
+      "tests/host/Duplicate-SelfTest.jsx",
+      resolve(directory, "tests/host/Duplicate-SelfTest.jsx")
+    );
     await mkdir(resolve(directory, "dist/ae-panel/jsx"), { recursive: true });
     await writeFile(resolve(directory, "dist/ae-panel/jsx/host.jsx"), hostSource());
     await build({
@@ -120,6 +124,20 @@ test("fixture preparation uses the real compiler and writes only ignored trusted
     );
     assert.equal(timingFault.split("Fixed timing fixture failure").length, 2);
     assert.match(timingFault, /if \(i === 2\) throw/);
+    const duplicate = await readFile(
+      resolve(directory, ".local/stage-2/CompiledDuplicate-SelfTest.jsx"),
+      "utf8"
+    );
+    assert.ok(!duplicate.includes("/* @DUPLICATE_PLANS@ */ []"));
+    for (const name of ["duplicateMotion", "duplicateResources", "duplicatePartial"])
+      assert.ok(duplicate.includes('"name":"' + name + '"'));
+    assert.match(duplicate, /"op":"duplicate"/);
+    const duplicateFault = await readFile(
+      resolve(directory, ".local/stage-2/DuplicateFaultHost.jsx"),
+      "utf8"
+    );
+    assert.equal(duplicateFault.split("Fixed duplicate fixture failure").length, 2);
+    assert.match(duplicateFault, /if \(i === 2\) throw/);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

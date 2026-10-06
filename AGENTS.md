@@ -11,11 +11,11 @@ No AI image/video generation.
 Checkpoints 0 and 1 passed in real AE 2026. The typed transport/inspection/batch
 engine, 46 native batch checks, production CEP readback, one-step owner Undo,
 panel sizing, bridge recovery and owner-normal AE restart are verified.
-Stage 2's fourteen-operation profile, compiler/executor and independent fake AE
-are implemented; 237 native plan/control, 90 resource, 122 geometry and 140 timing
-checks plus the 46/7 batch/read-only regressions pass. Matching installed production
-CEP verification covers the earlier profile (230 typed-core / 63 independent native
-checks) and timing (55 / 43).
+Stage 2's fifteen-operation profile, compiler/executor and independent fake AE
+are implemented; 237 native plan/control, 90 resource, 122 geometry, 140 timing and
+103 duplication checks plus the 46/7 batch/read-only regressions pass. Matching
+installed production CEP verification covers the earlier profile (230 typed-core /
+63 independent native checks), timing (55 / 43) and duplication (76 / 54).
 Remaining v1 operations are pending; Checkpoint 2 is not complete.
 No MCP/AI product yet.
 Stage 1 undo/restart reservations are completed and released, not active leases.
@@ -46,7 +46,8 @@ contracts, stages, checkpoints and tests. Read it fully before any work.
 - AE host: hand-written **ES3** JSX (`apps/ae-panel/jsx/host.jsx` with the private
   `batch.jsx` fragment concatenated at build), never transpiled. No `let`/`const`,
   arrows, template strings, native `JSON`, or modern array helpers. Avoid nested ternaries: Prettier can remove parentheses
-  that AE's parser requires. Use branches; `npm run lint` enforces this.
+  that AE's parser requires. Use branches; `npm run lint` enforces this and rejects
+  ES3 future-reserved identifiers (for example `native`), even if Node parses them.
   Build substitutes the trusted data-only `HOST_CONTRACT` literal into the host;
   it never transpiles JSX. Use only verified property `matchName`s — a wrong
   `addProperty` matchName can hang AE.
@@ -94,18 +95,21 @@ Run from the repository root with Node 22+:
   Uses ignored fixed fault-injected host source for the partial-failure check.
   Timeout/no trusted report retains the shared lease. Manual undo and live CEP
   mutation verification are separate; this suite does not prove those.
-- `npm run test:ae:plans -- --owner-ready` — compile sixteen fixed handwritten
-  plans (seven motion/edit, three resource, three geometry, three timing fixtures),
-  insert only trusted batch data into four guarded ES3 harnesses, and verify
+- `npm run test:ae:plans -- --owner-ready` — compile nineteen fixed handwritten
+  plans (seven motion/edit, three resource, three geometry, three timing and three
+  duplication fixtures), insert only trusted batch data into five guarded ES3
+  harnesses, and verify
   native transforms/easing, text/style preservation/refusals, ordering/rename,
   parenting, owned deletion, key controls, null/solid sources, polygon/Bézier-path
-  geometry, native trim/start offsets and exact scratch/source/folder cleanup.
-  Fixed ignored fault-host copies verify indexed partial resource/geometry/timing
-  results. Timing evidence records actual callbacks/created IDs before cleanup.
+  geometry, native trim/start offsets, distinct clones with independent animation/
+  timing/parent state and exact scratch/source/folder cleanup. Fixed ignored fault-
+  host copies verify indexed partial resource/geometry/timing/duplication results.
+  Timing/clone evidence records actual callbacks/created IDs before cleanup and
+  captures comp IDs before removing their native wrappers.
   Reuses the single current-session authorization and exact shared lease rules;
   never targets existing artwork. Binds only batch comp ID/revision to the fresh
   native fixture; it does not prove MCP or end-to-end CEP executor integration.
-  Restores the panel's prior host module; all four harnesses must report trusted
+  Restores the panel's prior host module; all five harnesses must report trusted
   completion. Timeout/missing any report/uncertainty retains the parent lease.
   Exact reservation/completion/release data live in ignored
   `.local/stage-2/native-session.json`; completed records are historical.
@@ -162,6 +166,14 @@ owner evidence passes. Checkpoint 1's resulting contract is in `PLAN.md` §9.
   permit start-only offsets, but reverse-time trim refuses `UNSUPPORTED`.
   Capture actual native reverse endpoints/tick offsets, never assume comp end.
   Key write/removal frames still must be nonnegative and inside the comp.
+- `duplicate` copies one unlocked 2D layer immediately above its source with a
+  distinct returned ID and name defaulting to ref. It counts as creation; no
+  child/backing footage/comp is duplicated. Clone only gets fresh ownership,
+  replacing complete current-version marker lines and retaining user comments.
+  Preserve original content/ownership; expressions keep native references rather
+  than rebasing. Copy independent ordered key/custom-speed/timing/parent state,
+  including uncached properties and copy-of-copy. Pure copies can inherit unsafe
+  expression/separated/roving/keyed-text modes; subsequent edits keep normal guards.
 - Shape inputs are discriminated: rect/ellipse keep `size`; native regular
   polygon uses integer 3–128 `points` and 1–16000 px `radius`, with geometry
   position/rotation/roundness zero. Path `geometry` requires explicit 2D vertices,
@@ -178,7 +190,9 @@ owner evidence passes. Checkpoint 1's resulting contract is in `PLAN.md` §9.
   or delete children first; restore only surviving selected IDs after every
   attempted batch, including key/property/text-only edits and partial failure.
   Native writes can select an existing unselected target even without creation,
-  deletion or ordering.
+  deletion or ordering. Native selectedLayers preserves click order; inspected
+  layer arrays use stack order. Compare complete ID sets in core assertions and
+  verify actual click order separately in native checks.
 - Contracts own low-level batch descriptors/properties in
   `packages/contracts/src/batch.ts`; both Node and ES3 validate them. EditPlan,
   aliases, current/reserved capabilities and the future adapter schema live in

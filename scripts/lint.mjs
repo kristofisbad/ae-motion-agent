@@ -13,6 +13,40 @@ const forbiddenGlobals = new Set([
   "Reflect",
   "Proxy"
 ]);
+// ES3 future-reserved words remain illegal in AE even though modern Node and
+// TypeScript parse them as identifiers (including unquoted property names).
+const reservedIdentifiers = new Set([
+  "abstract",
+  "boolean",
+  "byte",
+  "char",
+  "class",
+  "const",
+  "double",
+  "enum",
+  "export",
+  "extends",
+  "final",
+  "float",
+  "goto",
+  "implements",
+  "import",
+  "int",
+  "interface",
+  "long",
+  "native",
+  "package",
+  "private",
+  "protected",
+  "public",
+  "short",
+  "static",
+  "super",
+  "synchronized",
+  "throws",
+  "transient",
+  "volatile"
+]);
 const forbiddenMethods = new Set([
   "forEach",
   "map",
@@ -81,6 +115,8 @@ async function check(directory) {
       }
       if (ts.isIdentifier(node) && forbiddenGlobals.has(node.text))
         error(node, "Forbidden host global " + node.text);
+      if (ts.isIdentifier(node) && reservedIdentifiers.has(node.text))
+        error(node, "ES3 reserved identifier " + node.text);
       if (ts.isPropertyAccessExpression(node) && forbiddenMethods.has(node.name.text)) {
         // JSON data may legitimately contain keys/values/entries; those are not
         // method calls. Still refuse Object helper references, including aliases.

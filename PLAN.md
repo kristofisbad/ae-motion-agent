@@ -5,12 +5,13 @@ Current stage: **Stage 2 — Plan format, validator, compiler and fake AE, no AI
 CEP mutations/readback, owner-confirmed one-step undo, native panel sizing,
 bridge recovery and owner-performed AE restart are verified. Checkpoint 1
 passed on 2026-10-05; its resulting contract is in §9. Stage 2 implementation
-is in progress: fourteen plan operations, including native null/solid creation,
+is in progress: fifteen plan operations, including native null/solid creation,
 static text/style edits, rename/order, custom easing, rect/ellipse/polygon/path
-geometry and native timing, pass automatic and native fixture checks (237 plan/
-control, 90 resource, 122 geometry and 140 timing checks, plus 46/7 batch/read-only
-regressions). Installed production CEP verification covers the earlier profile
-(230 typed-core / 63 independent native checks) and timing (55 / 43 checks).
+geometry, native timing and duplication, pass automatic and native fixture checks
+(237 plan/control, 90 resource, 122 geometry, 140 timing and 103 duplication checks,
+plus 46/7 batch/read-only regressions). Installed production CEP verification
+covers the earlier profile (230 typed-core / 63 independent native checks), timing
+(55 / 43) and duplication (76 / 54).
 The remaining v1 vocabulary is still pending; Checkpoint 2 is not complete. No usable AI/MCP product yet.
 Target: Windows 11 + **Adobe After Effects 2026**, developed from WSL.
 Quality target: editable, good-looking, approximately correct motion graphics,
@@ -305,15 +306,15 @@ The unit the AI submits for create/edit work.
 - Ease classes: `linear`, `hold`, `ease`, `easeIn`, `easeOut`, plus
   `custom` (speed/influence) for templates.
 
-Current Stage 2 profile (fourteen operations with automatic and native fixture
+Current Stage 2 profile (fifteen operations with automatic and native fixture
 coverage and installed-CEP core verification; remaining vocabulary is pending):
 
 - Implemented: text, rect/ellipse/polygon/path shapes, native `createNull`/
   `createSolid`, the five transform aliases in §4.1, static assignment, merge/
   update/removal of exact keys, `setParent`, owned `delete`, `setText`,
-  `setTextStyle`, `rename`, `setOrder` and `setTiming`. Colors are exactly
-  `#RRGGBB`; optional creation names default to ref. `setFill`, `setStroke`,
-  `duplicate`, `createComp` and `precompose` remain reserved and return `UNSUPPORTED`.
+  `setTextStyle`, `rename`, `setOrder`, `setTiming` and `duplicate`. Colors are
+  exactly `#RRGGBB`; optional creation/clone names default to ref. `setFill`,
+  `setStroke`, `createComp` and `precompose` remain reserved and return `UNSUPPORTED`.
 - `createShape` retains the original rect/ellipse `size` format. A `polygon`
   requires integer `points` (3–128) and `radius` (1–16000 px); it is a native
   editable polystar in polygon mode, centered with zero geometry rotation and
@@ -381,6 +382,24 @@ coverage and installed-CEP core verification; remaining vocabulary is pending):
   actual endpoints, including native tick offsets. Key write/removal frames retain
   their existing nonnegative, inside-comp bounds; timing can move existing keys
   outside those bounds without implicitly retargeting or deleting them.
+- `duplicate`: `{op: "duplicate", layer: {id}|{ref}, ref, name?}` duplicates
+  one explicitly addressed unlocked 2D layer at that
+  operation, immediately above its source. The clone name defaults to its ref,
+  not AE's auto-incremented name. Return a distinct native ID through the usual
+  created refs/IDs and count it against the same 100-created-layer/live-layer
+  limits. Copy native content, keys/controls, expressions, timing/stretch and
+  parent; do not clone children, backing footage/comps or other project items.
+  Shared sources remain untouched and do not appear as newly created resources.
+  Preserve the original, including its comments/ownership/selected state; on the
+  clone only, replace complete current-version ownership lines with this plan's
+  marker while retaining all other comment lines. Duplication itself may copy
+  separated/expression/roving/keyed text state without rewriting it; later edits
+  still enforce their ordinary guards. Simulate independent cloned key/custom-
+  speed/timing/parent state in operation order, including copy-of-copy and source
+  deletion after copying. Record the clone ID before metadata writes; native
+  API/metadata failures report indexed partial changes without replay. Directly-
+  above insertion necessarily shifts stack indices; copied expressions retain
+  native behavior, not rebased name/index/layer references.
 - Named easing uses zero-speed Bezier endpoints with 1/3 influence on eased
   sides; non-eased sides remain genuinely linear. Spatial properties use one
   KeyframeEase per side; native Scale requires three even on 2D layers (verified
@@ -871,11 +890,9 @@ Implementation sequence (no stage advancement until the full checkpoint):
    Each slice needs independent fake and native coverage. Verify the core through
    the matching installed CEP build before declaring Checkpoint 2 complete.
    No MCP, template engine or production render work.
-6. Finish the remaining vocabulary in dependency order: probe and implement native
-   `setTiming` (trim/offset and ordered key-state effects), then `duplicate`
-   (new layer identity, original comments/keys/source preserved), `setFill`/
-   `setStroke` (explicit inspected vector groups, no ambiguous first-fill guess),
-   and `createComp`/`precompose` (project fencing, returned item/moved-layer IDs).
+6. Finish the remaining vocabulary in dependency order: `setFill`/`setStroke`
+   (explicit inspected vector groups, no ambiguous first-fill guess), then
+   `createComp`/`precompose` (project fencing, returned item/moved-layer IDs).
    Add fixed fixtures and independent fake/API-boundary cases for each slice;
    recheck the installed production CEP core and all native regressions. Resolve
    native semantics from guarded scratch probes before coding assumptions.
@@ -924,8 +941,10 @@ Tasks:
 - [x] Native `setTiming`: signed integer-frame trim/start patch, ordered native
       key-state simulation, independent fake/API-boundary cases, 140 native
       checks and matching installed-CEP verification (55 core / 43 native).
-- [ ] Native `duplicate`: distinct returned layer IDs, original content/ownership
-      preserved, exact clone metadata, shared backing source and ordered refs.
+- [x] Native `duplicate`: distinct returned layer IDs, original content/ownership
+      preserved, exact clone metadata, shared backing source, ordered independent
+      refs/key/timing/parent state, 103 native checks and matching installed CEP
+      verification (76 core / 54 independent native).
 - [ ] Native `setFill`/`setStroke`: inspected explicit vector-group addressing,
       static style patch/addition, keyed/expression/ambiguous-state refusals.
 - [ ] Native `createComp`/`precompose`: empty-project creation, project/session
@@ -939,19 +958,27 @@ Tests:
   byte-identical batch), invalid plans are rejected with the right code and
   operation index.
 - 🤖 Fake AE: every operation, every error path.
-- 🎬 Sixteen hand-written plans: seven motion/edit, three native-resource,
-  three geometry and three timing fixtures, including fixed indexed partial
+- 🎬 Nineteen hand-written plans: seven motion/edit, three native-resource,
+  three geometry, three timing and three duplication fixtures, including fixed indexed partial
   failures. All pass native readback, preservation/refusal and exact scratch
   cleanup checks.
 
 Current evidence — automatic/native checks 2026-10-06, AE 26.5x89:
 
-- Automatic `npm run check`: **719 tests** (717 pass, 2 Windows-only skips
-  in WSL). Focused plan/core/fake/native-API-stub, geometry/resource/timing-
-  coordination and lease/window refusal checks: **628/628** on Windows Node
+- Duplication API probe: **39/39** checks in a fresh guarded scratch fixture
+  establish distinct native IDs, directly-above order, independent keys/text,
+  preserved original comments/timing/parent/easing/expressions, shared null/solid/
+  precomp sources and no new duplicate project items. Text/shape creation at a
+  nonzero comp time still spans 0 to native comp duration. Original item IDs,
+  comments/folders/selection/active item/queue survive exact scratch/source/folder
+  cleanup; completion is trusted and the exact lease released. This preliminary
+  probe establishes API semantics; production duplication coverage is below.
+- Automatic `npm run check`: **811 tests** (809 pass, 2 Windows-only skips
+  in WSL). Focused plan/core/fake/native-API-stub, geometry/resource/timing/clone-
+  coordination, ES3 lint and lease/window refusal checks: **720/720** on Windows Node
   22.23.3, without real-AE dispatch. Fixture compilation runs with the platform's
   native esbuild installation, not Windows Node against WSL's Linux binary.
-  The independent fake covers all fourteen operations, state/session changes,
+  The independent fake covers all fifteen operations, state/session changes,
   ordered keys/hierarchy, dry run, ownership, partial failure, timeout fencing
   and malformed callbacks. Custom-speed simulation covers same-operation and
   existing neighbors, later operations, prior removal and explicit zeroing.
@@ -993,7 +1020,8 @@ Current evidence — automatic/native checks 2026-10-06, AE 26.5x89:
   failures and foreign/externally used/queued cleanup refusals are automatic
   boundary-stub coverage, not independent real-AE claims.
 - The same extended host build passes **46/46** batch regressions and **7/7**
-  read-only checks, for **589/589** combined compiled-plan/resource/geometry/timing checks.
+  read-only checks, for **692/692** combined compiled-plan/resource/geometry/timing/
+  duplication checks.
   No project save/reset/close, scripted Undo or AE process termination.
   Source/folder comment-write failures, missing creation APIs, large-inventory
   refusal, and foreign/externally used resource cleanup refusals remain automatic
@@ -1012,6 +1040,20 @@ Current evidence — automatic/native checks 2026-10-06, AE 26.5x89:
   refuse cleanup. Project-scoped historical IDs must never recover resources in
   a different open project. Setter failures remain boundary-stub coverage, not
   independently forced native setter failures.
+- **103/103 native duplication checks** across three compiler fixtures and
+  existing-ID scenarios verify distinct IDs, directly-above and explicit final
+  order, independent copied keys/custom speeds/timing, copy-of-copy and source
+  deletion, inherited parents without child cloning, exact comments/ownership,
+  shared null/solid sources and no duplicate project items. Static/keyed text,
+  stroke/style, temporal/spatial controls, expressions, roving/separated modes,
+  effect/marker keys, reverse intervals and polygon/Bézier geometry remain native.
+  Locked/3D, missing/forward/malformed refs and clone-budget overflow refuse before
+  earlier mutations. Fixed operation-index-2 failure retains only actual completed
+  identities. Full selected-ID sets/click order and exact guarded cleanup preserve
+  original IDs/comments/folders/active item/selection/queue. Native spatial tangent
+  ABI dimensions come from actual readback; store comp IDs before removing their
+  native wrappers. Unavailable APIs, reused IDs and metadata-write failures remain
+  native-API-stub coverage, not independently forced real-AE failures.
 - **Production CEP core:** Windows Node 22.23.3 calls the real `capturePlanContext`,
   validator/compiler and `applyPlan` through the paired installed panel. Its six
   production artifacts match the build byte-for-byte; guarded managed-panel
@@ -1036,6 +1078,25 @@ Current evidence — automatic/native checks 2026-10-06, AE 26.5x89:
   readback/cleanup checks verify actual timing, easing ABI/flags/speeds/influences,
   comments/geometry and original project preservation; preparation reports **1/1**.
   All callbacks complete, exact scratch resources are cleaned and leases released.
+- **Duplication through production CEP:** the matching installed/reloaded build
+  passes **76/76** typed-core checks on all three duplication plans, an existing-ID
+  opaque text-layer copy/copy-of-copy and deletion of an owned shared-source clone.
+  Fresh native contexts, distinct IDs/refs, ordered keys/timing/parents, original
+  inspection preservation, resource results, dry-run/stale/missing-source and
+  inherited unsafe-edit refusals are checked. **54/54** independent native checks
+  verify actual geometry/text/style, custom-ease ABI, shared sources surviving
+  clone deletion and exact full opaque-source snapshots: temporal/spatial controls,
+  roving, expressions, keyed Source Text, effects/markers and trim/stretch. Native
+  selectedLayers click order is distinct from inspectComp's stack-ordered layers;
+  core assertions compare full ID sets, while native checks preserve original
+  click order. Preparation reports **1/1**; all callbacks complete, exact scratch
+  resources are cleaned and leases released. A prior completed selection-assertion
+  failure retained its exact four-plan prefix; native read-only diagnosis (53/53)
+  and separate fresh-lease cleanup (56/56) verified it without replay. An ES3 helper
+  parse refusal was resolved only from its actual synchronous bootstrap report and
+  fixed-source proof before releasing that exact lease. Maintained JSX lint now
+  rejects ES3 future-reserved identifiers such as `native`, even though Node accepts
+  them; quoted data/comment text remains legal.
 - Selection restoration runs after every attempted batch and filters actual
   surviving IDs after execution rather than scheduled deletes in preflight.
   **23 native checks** within the 237 above cover key-only write/removal/static
@@ -1049,8 +1110,8 @@ Current evidence — automatic/native checks 2026-10-06, AE 26.5x89:
   checks in `agent-config` and the native runs above. The project passes its own
   immutable identity through an ignored owner file (`--lease-owner`); the child
   validates request/workspace/label, never adopts a foreign owner and never
-  releases the coordinator's lease. The plan runner waits for all four requested
-  harnesses' reports; even three completed reports cannot release a pending call.
+  releases the coordinator's lease. The plan runner waits for all five requested
+  harnesses' reports; even four completed reports cannot release a pending call.
   Timeout/no-trusted-report paths retain the reservation until actual completion
   or proved pre-dispatch refusal is known.
 - The successful native reservation is completed/released. Exact owner,
@@ -1316,10 +1377,10 @@ stage plan), park, or drop.
 
 Continue **Stage 2**: complete the remaining v1 vocabulary in bounded slices
 with independent fake/native coverage and extend installed-CEP core verification
-to each slice. The fourteen-operation profile passes 589/46/7 harness checks;
-installed production CEP covers the earlier profile (230 core / 63 native) and
-native timing (55 / 43). Next is `duplicate`, then explicit vector fill/stroke,
-then project-fenced `createComp`/`precompose`. These five operations remain pending;
+to each slice. The fifteen-operation profile passes 692/46/7 harness checks;
+installed production CEP covers the earlier profile (230 core / 63 native),
+native timing (55 / 43) and duplication (76 / 54). Next is explicit vector
+fill/stroke, then project-fenced `createComp`/`precompose`. These four operations remain pending;
 Checkpoint 2 stays open.
 Do not redo completed interactive reviews or advance to MCP. Current Stage 1/2
 reservations are completed/released; one “ready” covers the current AE process.
