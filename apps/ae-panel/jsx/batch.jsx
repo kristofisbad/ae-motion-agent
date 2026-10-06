@@ -99,6 +99,13 @@ function batchField(value, type) {
   if (type === "ref") return batchRef(value);
   if (type === "name") return boundedText(value, 256);
   if (type === "text") return boundedText(value, contract.batch.limits.textLength);
+  if (type === "replacementText")
+    return (
+      typeof value === "string" &&
+      value.length <= contract.batch.limits.textLength &&
+      !/[\x00]/.test(value)
+    );
+  if (type === "index") return integer(value, 1);
   if (type === "pair") return vectorMatches(value, 2, -100000, 100000);
   if (type === "size") return vectorMatches(value, 2, 1, 32000);
   if (type === "rgb") return vectorMatches(value, 3, 0, 1);
@@ -109,6 +116,15 @@ function batchField(value, type) {
       boundedText(value.font, 256) &&
       boundedNumber(value.size, 1, 1296) &&
       vectorMatches(value.fill, 3, 0, 1)
+    );
+  if (type === "stylePatch")
+    return (
+      record(value) &&
+      (own(value, "font") || own(value, "size") || own(value, "fill")) &&
+      exactStylePatch(value) &&
+      (!own(value, "font") || boundedText(value.font, 256)) &&
+      (!own(value, "size") || boundedNumber(value.size, 1, 1296)) &&
+      (!own(value, "fill") || vectorMatches(value.fill, 3, 0, 1))
     );
   if (type === "layer")
     return (
@@ -140,6 +156,12 @@ function batchField(value, type) {
     return true;
   }
   return false;
+}
+function exactStylePatch(value) {
+  var key;
+  for (key in value)
+    if (own(value, key) && key !== "font" && key !== "size" && key !== "fill") return false;
+  return true;
 }
 function validTemporalArray(value) {
   var i, ease;
@@ -239,7 +261,14 @@ function validateBatch(batch) {
           batchFail("VALIDATION_FAILED", "Parent reference must be created before use.", i);
         continue;
       }
-      if (op.op === "delete") continue;
+      if (
+        op.op === "delete" ||
+        op.op === "setText" ||
+        op.op === "setTextStyle" ||
+        op.op === "rename" ||
+        op.op === "setOrder"
+      )
+        continue;
       spec = writeSpec(op.path);
       if (op.op === "setProperty" && !writeValueMatches(op.value, spec))
         batchFail("INVALID_VALUE", "Value does not match the property dimensions or range.", i);
@@ -317,6 +346,21 @@ function targetProperty(layer, path, animated) {
     fail("INVALID_VALUE", "Native property has an unexpected value type.");
   return property;
 }
+function targetText(layer) {
+  var path = contract.batch.textDocumentPath,
+    source;
+  if (!(layer instanceof TextLayer)) fail("UNSUPPORTED", "Text edits require a text layer.");
+  source = layer.property(path[0]);
+  if (source) source = source.property(path[1]);
+  if (!source || typeof source.setValue !== "function")
+    fail("PROPERTY_NOT_FOUND", "Source Text is unavailable.");
+  if (source.expressionEnabled)
+    fail("UNSUPPORTED", "Expression-driven Source Text is not writable.");
+  if (source.numKeys > 0) fail("INVALID_VALUE", "Static text edits refuse keyed Source Text.");
+  if (!source.value || typeof source.value.text !== "string")
+    fail("INVALID_VALUE", "Source Text has an unexpected value type.");
+  return source;
+}
 function timeIndex(times, time) {
   var i;
   for (i = 0; i < times.length; i += 1) if (Math.abs(times[i] - time) < 0.0000001) return i;
@@ -341,11 +385,12 @@ function preflightBatch(batch) {
   var comp = getComp(batch.compId),
     targets = {},
     fonts = {},
+    createdTypes = {},
     models = {},
     graph = {},
     deleted = {},
     selections = [],
-    created = 0,
+    layerCount = comp.numLayers,
     i,
     j,
     op,
@@ -386,11 +431,12 @@ function preflightBatch(batch) {
     op = batch.operations[i];
     try {
       if (op.op === "createText" || op.op === "createShape") {
-        created += 1;
-        if (comp.numLayers + created > contract.limits.inspectLayers)
+        layerCount += 1;
+        if (layerCount > contract.limits.inspectLayers)
           fail("LIMIT_EXCEEDED", "Created layers would exceed the comp state-fencing limit.");
         targets["$ref:" + op.ref] = null;
         graph["$ref:" + op.ref] = null;
+        createdTypes["$ref:" + op.ref] = op.op;
         if (op.op === "createText") fonts["$" + op.ref] = installedFont(op.style.font);
         continue;
       }
@@ -427,6 +473,26 @@ function preflightBatch(batch) {
               "Explicitly detach or delete children before deleting their parent."
             );
         deleted[identity] = true;
+        layerCount -= 1;
+        continue;
+      }
+      if (op.op === "rename") continue;
+      if (op.op === "setOrder") {
+        if (op.index > layerCount)
+          fail("INVALID_VALUE", "Order index exceeds the live layer count at this operation.");
+        if (
+          layer &&
+          (typeof layer.moveBefore !== "function" || typeof layer.moveAfter !== "function")
+        )
+          fail("UNSUPPORTED", "Native layer reordering is unavailable.");
+        continue;
+      }
+      if (op.op === "setText" || op.op === "setTextStyle") {
+        if (layer) targetText(layer);
+        else if (createdTypes[identity] !== "createText")
+          fail("UNSUPPORTED", "Text edits require a text layer.");
+        if (op.op === "setTextStyle" && own(op.style, "font"))
+          fonts["$op:" + i] = installedFont(op.style.font);
         continue;
       }
       property = null;
@@ -476,10 +542,8 @@ function preflightBatch(batch) {
       throw error;
     }
   }
-  // Intentionally deleted selected layers are not restored; all surviving
-  // selections retain their click order. Never select a replacement by name.
-  for (i = selections.length - 1; i >= 0; i -= 1)
-    if (own(deleted, "$id:" + selections[i])) selections.splice(i, 1);
+  // Keep every original selection ID until execution finishes. A scheduled
+  // delete may never run after a partial failure; filter actual survivors then.
   return { comp: comp, targets: targets, fonts: fonts, selections: selections };
 }
 function uniqueId(ids, value) {
@@ -528,11 +592,37 @@ function configureBatchLayer(layer, op, font) {
   }
   layer.property("ADBE Transform Group").property("ADBE Position").setValue(op.position);
 }
+function editBatchText(layer, op, font) {
+  var source = targetText(layer),
+    doc = source.value,
+    name = layer.name;
+  if (op.op === "setText") doc.text = op.text;
+  else {
+    if (own(op.style, "font")) doc.fontObject = font;
+    if (own(op.style, "size")) doc.fontSize = op.style.size;
+    if (own(op.style, "fill")) {
+      doc.applyFill = true;
+      doc.fillColor = op.style.fill;
+    }
+  }
+  source.setValue(doc);
+  // AE may rename implicitly named text when content changes. Text edits do
+  // not grant rename permission; preserve the visible name in the same group.
+  if (layer.name !== name) layer.name = name;
+}
 function restoreBatchSelection(comp, ids) {
   var i,
     layer,
+    surviving = [],
     current = comp.selectedLayers,
-    unchanged = current.length === ids.length;
+    unchanged;
+  for (i = 0; i < ids.length; i += 1) {
+    layer = project().layerByID(ids[i]);
+    if (layer && layer.containingComp && layer.containingComp.id === comp.id)
+      surviving[surviving.length] = ids[i];
+  }
+  ids = surviving;
+  unchanged = current.length === ids.length;
   if (unchanged)
     for (i = 0; i < ids.length; i += 1) if (current[i].id !== ids[i]) unchanged = false;
   if (unchanged) return;
@@ -558,7 +648,7 @@ function applyBatch(batch, result) {
     refs = {},
     opened = false,
     attempted = false,
-    creationAttempted = false,
+    selectionMayChange = false,
     i = 0,
     j,
     op,
@@ -577,7 +667,7 @@ function applyBatch(batch, result) {
       attempted = true;
       /* @HOST_TEST_OPERATION_BOUNDARY@ */
       if (op.op === "createText" || op.op === "createShape") {
-        creationAttempted = true;
+        selectionMayChange = true;
         if (op.op === "createText") layer = comp.layers.addText(op.text);
         else layer = comp.layers.addShape();
         uniqueId(result.createdLayerIds, layer.id);
@@ -595,9 +685,16 @@ function applyBatch(batch, result) {
           if (op.parent !== null) property = context.targets[targetIdentity(op.parent)];
           layer.setParentWithJump(property);
         } else if (op.op === "delete") {
-          creationAttempted = true;
+          selectionMayChange = true;
           layer.remove();
-        } else {
+        } else if (op.op === "rename") layer.name = op.name;
+        else if (op.op === "setOrder") {
+          selectionMayChange = true;
+          if (layer.index > op.index) layer.moveBefore(comp.layer(op.index));
+          else if (layer.index < op.index) layer.moveAfter(comp.layer(op.index));
+        } else if (op.op === "setText" || op.op === "setTextStyle")
+          editBatchText(layer, op, context.fonts["$op:" + i]);
+        else {
           property = targetProperty(layer, op.path, op.op !== "setProperty");
           if (op.op === "setProperty") property.setValue(op.value);
           else if (op.op === "setKeyframes")
@@ -649,7 +746,7 @@ function applyBatch(batch, result) {
   } finally {
     if (opened) {
       try {
-        if (creationAttempted) restoreBatchSelection(comp, context.selections);
+        if (selectionMayChange) restoreBatchSelection(comp, context.selections);
       } catch (selectionError) {
         if (!caught) caught = selectionError;
       } finally {

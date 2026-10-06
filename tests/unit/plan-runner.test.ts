@@ -53,6 +53,10 @@ test("fixture preparation uses the real compiler and writes only ignored trusted
     );
     assert.ok(!generated.includes(marker));
     assert.match(generated, /"name":"parentMove"/);
+    assert.match(generated, /"name":"textEdits"/);
+    assert.match(generated, /"name":"customEase"/);
+    assert.match(generated, /"op":"setTextStyle"/);
+    assert.match(generated, /"op":"setOrder"/);
     assert.match(generated, /"interpolation":"bezier"/);
     assert.match(generated, /"taskId":"p_[a-f0-9]{32}"/);
   } finally {
@@ -102,7 +106,7 @@ for (const queue of [0, 2])
       runInContext(
         source.replace(
           marker,
-          JSON.stringify(Array.from({ length: 5 }, () => ({ name: "fixture" })))
+          JSON.stringify(Array.from({ length: 7 }, () => ({ name: "fixture" })))
         ),
         context
       );
@@ -186,7 +190,7 @@ for (const corrupt of [false, true])
       runInContext(
         source.replace(
           marker,
-          JSON.stringify(Array.from({ length: 5 }, () => ({ name: "fixture", batch: {} })))
+          JSON.stringify(Array.from({ length: 7 }, () => ({ name: "fixture", batch: {} })))
         ),
         context
       );

@@ -4,6 +4,7 @@
 import {
   BATCH_CONTRACT,
   LIMITS,
+  TEXT_DOCUMENT_PATH,
   agentError,
   batchProblem,
   errorResult,
@@ -22,8 +23,8 @@ import {
 import { MotionAgentError, type PlanHost } from "@ae-motion-agent/core";
 
 export interface FakeProperty {
-  path: PropertyPath;
-  value: PropertyValue;
+  path: PropertyPath | typeof TEXT_DOCUMENT_PATH;
+  value: PropertyValue | string;
   keys: { time: number; value: PropertyValue; key: BatchKey }[];
   expressionEnabled: boolean;
   dimensionsSeparated: boolean;
@@ -91,7 +92,23 @@ function newLayer(id: number, type: FakeLayer["type"], position: Pair = [0, 0]):
     threeD: false,
     selected: false,
     parentId: null,
-    properties: properties(position)
+    properties: [
+      ...properties(position),
+      ...(type === "text"
+        ? [
+            {
+              path: TEXT_DOCUMENT_PATH,
+              value: "",
+              keys: [],
+              expressionEnabled: false,
+              dimensionsSeparated: false,
+              canVaryOverTime: true,
+              rovingKeys: false
+            }
+          ]
+        : [])
+    ],
+    ...(type === "text" ? { text: { text: "", font: "ArialMT", size: 12, fill: [1, 1, 1] } } : {})
   };
 }
 function reject(code: AgentError["code"], message: string, operationIndex?: number): never {
@@ -222,7 +239,7 @@ export class FakeAe implements PlanHost {
         }
       ])
     );
-    let created = 0;
+    let layerCount = comp.layers.length;
     function target(target: LayerTarget): Shadow {
       const model = models.get(identity(target));
       if (!model?.alive) reject("LAYER_NOT_FOUND", "Target missing or deleted.");
@@ -240,7 +257,7 @@ export class FakeAe implements PlanHost {
     for (const [operationIndex, op] of batch.operations.entries()) {
       try {
         if (op.op === "createText" || op.op === "createShape") {
-          if (comp.layers.length + ++created > LIMITS.inspectLayers)
+          if (++layerCount > LIMITS.inspectLayers)
             reject("LIMIT_EXCEEDED", "Comp layer limit exceeded.");
           if (op.op === "createText" && !this.fonts.includes(op.style.font))
             reject("FONT_MISSING", "Exact font missing.");
@@ -271,6 +288,27 @@ export class FakeAe implements PlanHost {
           )
             reject("INVALID_VALUE", "Detach children first.");
           model.alive = false;
+          layerCount--;
+          continue;
+        }
+        if (op.op === "rename") continue;
+        if (op.op === "setOrder") {
+          if (op.index > layerCount) reject("INVALID_VALUE", "Index outside live layer stack.");
+          continue;
+        }
+        if (op.op === "setText" || op.op === "setTextStyle") {
+          if (model.layer.type !== "text") reject("UNSUPPORTED", "Not a text layer.");
+          const source = model.layer.properties.find(
+            (property) => property.path.join("/") === TEXT_DOCUMENT_PATH.join("/")
+          );
+          if (!source) reject("PROPERTY_NOT_FOUND", "Missing Source Text.");
+          if (source.expressionEnabled) reject("UNSUPPORTED", "Expression-driven text.");
+          if (source.keys.length) reject("INVALID_VALUE", "Keyed Source Text.");
+          if (typeof source.value !== "string")
+            reject("INVALID_VALUE", "Invalid Source Text value.");
+          if (op.op === "setText") source.value = op.text;
+          else if (op.style.font !== undefined && !this.fonts.includes(op.style.font))
+            reject("FONT_MISSING", "Exact font missing.");
           continue;
         }
         const property = model.layer.properties.find(
@@ -351,14 +389,18 @@ export class FakeAe implements PlanHost {
           refs[op.ref] = createdLayer.id;
           createdLayer.name = op.name;
           createdLayer.comment = "AEMotionAgent:v1 task=" + batch.taskId;
-          if (op.op === "createText")
+          if (op.op === "createText") {
             createdLayer.text = {
               text: op.text,
               font: op.style.font,
               size: op.style.size,
               fill: [...op.style.fill]
             };
-          else createdLayer.geometry = { shape: op.shape, size: [...op.size], fill: [...op.fill] };
+            createdLayer.properties.find(
+              (property) => property.path[1] === TEXT_DOCUMENT_PATH[1]
+            )!.value = op.text;
+          } else
+            createdLayer.geometry = { shape: op.shape, size: [...op.size], fill: [...op.fill] };
           comp.layers.unshift(createdLayer);
         } else {
           const target = layer(op.layer);
@@ -366,6 +408,17 @@ export class FakeAe implements PlanHost {
           if (op.op === "setParent")
             target.parentId = op.parent === null ? null : layer(op.parent).id;
           else if (op.op === "delete") comp.layers.splice(comp.layers.indexOf(target), 1);
+          else if (op.op === "rename") target.name = op.name;
+          else if (op.op === "setOrder") {
+            comp.layers.splice(comp.layers.indexOf(target), 1);
+            comp.layers.splice(op.index - 1, 0, target);
+          } else if (op.op === "setText") {
+            target.text!.text = op.text;
+            target.properties.find(
+              (property) => property.path[1] === TEXT_DOCUMENT_PATH[1]
+            )!.value = op.text;
+          } else if (op.op === "setTextStyle")
+            Object.assign(target.text!, structuredClone(op.style));
           else {
             const property = target.properties.find((property) => property.path[1] === op.path[1])!;
             if (op.op === "setProperty") property.value = structuredClone(op.value);

@@ -2,6 +2,8 @@ import {
   BATCH_CONTRACT,
   batchProblem,
   propertySpec,
+  temporalArray,
+  type TemporalEase,
   type BatchOperation,
   type BatchKey,
   type HostBatch,
@@ -20,8 +22,10 @@ export const PROPERTY_ALIASES = {
   opacity: BATCH_CONTRACT.properties[4].path
 } as const;
 export type PropertyAlias = keyof typeof PROPERTY_ALIASES;
-export const EASE_CLASSES = ["linear", "hold", "ease", "easeIn", "easeOut"] as const;
+export const NAMED_EASE_CLASSES = ["linear", "hold", "ease", "easeIn", "easeOut"] as const;
+export const EASE_CLASSES = [...NAMED_EASE_CLASSES, "custom"] as const;
 export type EaseClass = (typeof EASE_CLASSES)[number];
+export type NamedEaseClass = (typeof NAMED_EASE_CLASSES)[number];
 export const PLAN_LIMITS = {
   ...BATCH_CONTRACT.limits,
   assumptions: 32,
@@ -32,21 +36,23 @@ export const PLAN_LIMITS = {
 export const RESERVED_PLAN_OPERATIONS = [
   "createNull",
   "createSolid",
-  "setText",
-  "setTextStyle",
   "setFill",
   "setStroke",
-  "setOrder",
   "setTiming",
-  "rename",
   "duplicate",
   "createComp",
   "precompose"
 ] as const;
-export interface PlanKey {
+export type PlanKey = {
   frame: number;
   value: PropertyValue;
-  ease: EaseClass;
+} & (
+  { ease: NamedEaseClass } | { ease: "custom"; incoming: TemporalEase[]; outgoing: TemporalEase[] }
+);
+export interface PlanTextStylePatch {
+  font?: string;
+  size?: number;
+  fill?: string;
 }
 export type PlanOperation =
   | {
@@ -70,7 +76,11 @@ export type PlanOperation =
   | { op: "setKeyframes"; layer: LayerTarget; property: PropertyAlias; keys: PlanKey[] }
   | { op: "removeKeyframes"; layer: LayerTarget; property: PropertyAlias; frames: number[] }
   | { op: "setParent"; layer: LayerTarget; parent: LayerTarget | null }
-  | { op: "delete"; layer: LayerTarget };
+  | { op: "delete"; layer: LayerTarget }
+  | { op: "setText"; layer: LayerTarget; text: string }
+  | { op: "setTextStyle"; layer: LayerTarget; style: PlanTextStylePatch }
+  | { op: "rename"; layer: LayerTarget; name: string }
+  | { op: "setOrder"; layer: LayerTarget; index: number };
 export interface EditPlan {
   schemaVersion: 1;
   target: { compId: number; expectRevision: string };
@@ -142,6 +152,16 @@ export function colorRgb(hex: string): [number, number, number] {
   ];
 }
 export function temporalKey(key: PlanKey, path: PropertyPath): BatchKey {
+  if (key.ease === "custom")
+    return {
+      frame: key.frame,
+      value: key.value,
+      interpolation: "bezier",
+      inInterpolation: "bezier",
+      outInterpolation: "bezier",
+      incoming: key.incoming.map((ease) => ({ ...ease })),
+      outgoing: key.outgoing.map((ease) => ({ ...ease }))
+    };
   if (key.ease === "linear" || key.ease === "hold")
     return { frame: key.frame, value: key.value, interpolation: key.ease };
   // Zero endpoint speed with 1/3 influence is AE's easy ease. Non-eased
@@ -170,7 +190,23 @@ export function planOperations(plan: EditPlan): BatchOperation[] {
         style: { ...op.style, fill: colorRgb(op.style.fill) }
       };
     if (op.op === "createShape") return { ...op, name: op.name ?? op.ref, fill: colorRgb(op.fill) };
-    if (op.op === "delete" || op.op === "setParent") return { ...op };
+    if (op.op === "setTextStyle")
+      return {
+        ...op,
+        style: {
+          ...(op.style.font === undefined ? {} : { font: op.style.font }),
+          ...(op.style.size === undefined ? {} : { size: op.style.size }),
+          ...(op.style.fill === undefined ? {} : { fill: colorRgb(op.style.fill) })
+        }
+      };
+    if (
+      op.op === "delete" ||
+      op.op === "setParent" ||
+      op.op === "setText" ||
+      op.op === "rename" ||
+      op.op === "setOrder"
+    )
+      return { ...op };
     const path = PROPERTY_ALIASES[op.property];
     if (op.op === "setProperty") return { op: op.op, layer: op.layer, path, value: op.value };
     if (op.op === "removeKeyframes") return { op: op.op, layer: op.layer, path, frames: op.frames };
@@ -212,7 +248,11 @@ export function planProblem(value: unknown): AgentError | undefined {
       setKeyframes: ["layer", "property", "keys"],
       removeKeyframes: ["layer", "property", "frames"],
       setParent: ["layer", "parent"],
-      delete: ["layer"]
+      delete: ["layer"],
+      setText: ["layer", "text"],
+      setTextStyle: ["layer", "style"],
+      rename: ["layer", "name"],
+      setOrder: ["layer", "index"]
     };
     if (!own(fields, op.op) || !exact(op, ["op", ...fields[op.op]!], creation ? ["name"] : []))
       return issue("VALIDATION_FAILED", "Missing, unknown or executable plan fields.", index);
@@ -221,9 +261,7 @@ export function planProblem(value: unknown): AgentError | undefined {
     if (op.op === "createShape" && (op.shape === "polygon" || op.shape === "path"))
       return issue("UNSUPPORTED", "Only rect and ellipse geometry is implemented.", index);
     if (
-      !creation &&
-      op.op !== "delete" &&
-      op.op !== "setParent" &&
+      ["setProperty", "setKeyframes", "removeKeyframes"].includes(op.op) &&
       (typeof op.property !== "string" || !own(PROPERTY_ALIASES, op.property))
     )
       return issue("PROPERTY_NOT_FOUND", "Unsupported property alias.", index);
@@ -232,16 +270,34 @@ export function planProblem(value: unknown): AgentError | undefined {
       return issue("INVALID_VALUE", "Colors must be #RRGGBB.", index);
     if (op.op === "createText" && (!record(op.style) || !exact(op.style, ["font", "size", "fill"])))
       return issue("INVALID_VALUE", "Invalid text style.", index);
+    if (op.op === "setTextStyle") {
+      if (
+        !record(op.style) ||
+        Object.keys(op.style).length === 0 ||
+        !exact(op.style, [], ["font", "size", "fill"]) ||
+        (own(op.style, "fill") &&
+          (typeof op.style.fill !== "string" || !/^#[0-9a-fA-F]{6}$/.test(op.style.fill)))
+      )
+        return issue("INVALID_VALUE", "Expected a nonempty font/size/fill style patch.", index);
+    }
     if (op.op === "setKeyframes") {
       if (!Array.isArray(op.keys) || op.keys.length === 0)
         return issue("INVALID_VALUE", "Expected nonempty keys.", index);
       for (const key of op.keys) {
-        if (!record(key) || !exact(key, ["frame", "value", "ease"]))
+        if (
+          !record(key) ||
+          !exact(
+            key,
+            key.ease === "custom"
+              ? ["frame", "value", "ease", "incoming", "outgoing"]
+              : ["frame", "value", "ease"]
+          )
+        )
           return issue("INVALID_VALUE", "Invalid plan key.", index);
-        if (key.ease === "custom")
-          return issue("UNSUPPORTED", "Custom template easing is not implemented.", index);
         if (typeof key.ease !== "string" || !(EASE_CLASSES as readonly string[]).includes(key.ease))
           return issue("INVALID_VALUE", "Unknown ease class.", index);
+        if (key.ease === "custom" && (!temporalArray(key.incoming) || !temporalArray(key.outgoing)))
+          return issue("INVALID_VALUE", "Invalid custom temporal easing.", index);
       }
     }
   }
@@ -303,6 +359,15 @@ const valueSchema = {
 const propertySchema = { type: "string", enum: Object.keys(PROPERTY_ALIASES) };
 const nameSchema = stringSchema(256);
 const refSchema = (targetSchema.oneOf[1]!.properties as Record<string, unknown>).ref;
+const temporalSchema = {
+  type: "array",
+  minItems: 1,
+  maxItems: 3,
+  items: objectSchema({
+    speed: { type: "number", minimum: 0, maximum: 1000000 },
+    influence: { type: "number", minimum: 0.1, maximum: 100 }
+  })
+};
 const operationSchemas = [
   objectSchema(
     {
@@ -345,11 +410,22 @@ const operationSchemas = [
       type: "array",
       minItems: 1,
       maxItems: PLAN_LIMITS.keys,
-      items: objectSchema({
-        frame: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
-        value: valueSchema,
-        ease: { enum: EASE_CLASSES }
-      })
+      items: {
+        oneOf: [
+          objectSchema({
+            frame: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+            value: valueSchema,
+            ease: { enum: NAMED_EASE_CLASSES }
+          }),
+          objectSchema({
+            frame: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+            value: valueSchema,
+            ease: { const: "custom" },
+            incoming: temporalSchema,
+            outgoing: temporalSchema
+          })
+        ]
+      }
     }
   }),
   objectSchema({
@@ -368,7 +444,33 @@ const operationSchemas = [
     layer: targetSchema,
     parent: { oneOf: [targetSchema, { type: "null" }] }
   }),
-  objectSchema({ op: { const: "delete" }, layer: targetSchema })
+  objectSchema({ op: { const: "delete" }, layer: targetSchema }),
+  objectSchema({
+    op: { const: "setText" },
+    layer: targetSchema,
+    text: { type: "string", maxLength: PLAN_LIMITS.textLength, pattern: "^[^\\u0000]*$" }
+  }),
+  objectSchema({
+    op: { const: "setTextStyle" },
+    layer: targetSchema,
+    style: {
+      ...objectSchema(
+        {
+          font: nameSchema,
+          size: { type: "number", minimum: 1, maximum: 1296 },
+          fill: colorSchema
+        },
+        ["font", "size", "fill"]
+      ),
+      minProperties: 1
+    }
+  }),
+  objectSchema({ op: { const: "rename" }, layer: targetSchema, name: nameSchema }),
+  objectSchema({
+    op: { const: "setOrder" },
+    layer: targetSchema,
+    index: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER }
+  })
 ];
 export const EDIT_PLAN_SCHEMA = objectSchema({
   schemaVersion: { const: 1 },

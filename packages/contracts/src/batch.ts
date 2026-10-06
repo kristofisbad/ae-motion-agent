@@ -1,6 +1,8 @@
 import type { AgentError } from "./index";
 
+export const TEXT_DOCUMENT_PATH = ["ADBE Text Properties", "ADBE Text Document"] as const;
 export const BATCH_CONTRACT = {
+  textDocumentPath: TEXT_DOCUMENT_PATH,
   limits: { operations: 300, createdLayers: 100, keys: 60, textLength: 10000 },
   properties: [
     {
@@ -66,7 +68,11 @@ export const BATCH_CONTRACT = {
     setKeyframes: { layer: "layer", path: "path", keys: "keys" },
     removeKeyframes: { layer: "layer", path: "path", frames: "frames" },
     setParent: { layer: "layer", parent: "parent" },
-    delete: { layer: "layer" }
+    delete: { layer: "layer" },
+    setText: { layer: "layer", text: "replacementText" },
+    setTextStyle: { layer: "layer", style: "stylePatch" },
+    rename: { layer: "layer", name: "name" },
+    setOrder: { layer: "layer", index: "index" }
   }
 } as const;
 export type Pair = [number, number];
@@ -74,6 +80,11 @@ export type Rgb = [number, number, number];
 export type LayerTarget = { id: number } | { ref: string };
 export type PropertyPath = (typeof BATCH_CONTRACT.properties)[number]["path"];
 export type PropertyValue = number | Pair;
+export interface TextStylePatch {
+  font?: string;
+  size?: number;
+  fill?: Rgb;
+}
 export interface TemporalEase {
   speed: number;
   influence: number;
@@ -115,7 +126,12 @@ export type BatchOperation =
   // setParent uses setParentWithJump: keep local transforms unchanged, no implicit
   // compensation of user keys. Position values are always in parent space.
   | { op: "setParent"; layer: LayerTarget; parent: LayerTarget | null }
-  | { op: "delete"; layer: LayerTarget };
+  | { op: "delete"; layer: LayerTarget }
+  | { op: "setText"; layer: LayerTarget; text: string }
+  | { op: "setTextStyle"; layer: LayerTarget; style: TextStylePatch }
+  | { op: "rename"; layer: LayerTarget; name: string }
+  // Final one-based stack index in the current comp, evaluated in operation order.
+  | { op: "setOrder"; layer: LayerTarget; index: number };
 export interface HostBatch {
   schemaVersion: 1;
   taskId: string;
@@ -182,6 +198,14 @@ function field(value: unknown, kind: string): boolean {
       return text(value, 256);
     case "text":
       return text(value, BATCH_CONTRACT.limits.textLength);
+    case "replacementText":
+      return (
+        typeof value === "string" &&
+        value.length <= BATCH_CONTRACT.limits.textLength &&
+        !value.includes("\0")
+      );
+    case "index":
+      return integer(value, 1);
     case "pair":
       return vector(value, 2, -100000, 100000);
     case "size":
@@ -197,6 +221,15 @@ function field(value: unknown, kind: string): boolean {
         text(value.font, 256) &&
         number(value.size, 1, 1296) &&
         vector(value.fill, 3, 0, 1)
+      );
+    case "stylePatch":
+      return (
+        record(value) &&
+        Object.keys(value).length > 0 &&
+        Object.keys(value).every((key) => ["font", "size", "fill"].includes(key)) &&
+        (!own(value, "font") || text(value.font, 256)) &&
+        (!own(value, "size") || number(value.size, 1, 1296)) &&
+        (!own(value, "fill") || vector(value.fill, 3, 0, 1))
       );
     case "layer":
       return (
@@ -257,7 +290,7 @@ function field(value: unknown, kind: string): boolean {
       return false;
   }
 }
-function temporalArray(value: unknown): boolean {
+export function temporalArray(value: unknown): value is TemporalEase[] {
   return (
     Array.isArray(value) &&
     value.length >= 1 &&
@@ -344,7 +377,7 @@ export function batchProblem(batch: unknown): AgentError | undefined {
           );
         continue;
       }
-      if (op.op === "delete") continue;
+      if (["delete", "setText", "setTextStyle", "rename", "setOrder"].includes(op.op)) continue;
       const spec = propertySpec(op.path)!;
       if (op.op === "setProperty" && !valueMatches(op.value, spec))
         return problem(

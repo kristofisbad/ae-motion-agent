@@ -2,6 +2,7 @@ import {
   BATCH_CONTRACT,
   LIMITS,
   PROPERTY_ALIASES,
+  TEXT_DOCUMENT_PATH,
   agentError,
   contextProblem,
   planProblem,
@@ -54,7 +55,7 @@ export function validatePlan(plan: unknown, context: PlanContext): AgentError | 
       }
     ])
   );
-  let created = 0;
+  let layerCount = context.comp.layerCount;
   function reject(code: AgentError["code"], message: string): never {
     throw new MotionAgentError(agentError(code, message));
   }
@@ -79,7 +80,7 @@ export function validatePlan(plan: unknown, context: PlanContext): AgentError | 
   for (const [operationIndex, op] of typed.operations.entries()) {
     try {
       if (op.op === "createText" || op.op === "createShape") {
-        if (context.comp.layerCount + ++created > LIMITS.inspectLayers)
+        if (++layerCount > LIMITS.inspectLayers)
           reject("LIMIT_EXCEEDED", "Created layers would exceed the comp inspection limit.");
         if (op.op === "createText" && !context.fonts.includes(op.style.font))
           reject("FONT_MISSING", "The exact PostScript font is not installed.");
@@ -93,7 +94,22 @@ export function validatePlan(plan: unknown, context: PlanContext): AgentError | 
             locked: false,
             threeD: false,
             owned: true,
-            properties: defaultProperties(op.position)
+            properties: [
+              ...defaultProperties(op.position),
+              ...(op.op === "createText"
+                ? [
+                    {
+                      path: [...TEXT_DOCUMENT_PATH],
+                      value: op.text,
+                      keys: [],
+                      expressionEnabled: false,
+                      dimensionsSeparated: false,
+                      canVaryOverTime: true,
+                      rovingKeys: false
+                    }
+                  ]
+                : [])
+            ]
           }
         });
         continue;
@@ -121,6 +137,30 @@ export function validatePlan(plan: unknown, context: PlanContext): AgentError | 
         if ([...models.values()].some((entry) => entry.alive && entry.parent === identity))
           reject("INVALID_VALUE", "Explicitly detach or delete children before deleting a parent.");
         model.alive = false;
+        layerCount--;
+        continue;
+      }
+      if (op.op === "rename") continue;
+      if (op.op === "setOrder") {
+        if (op.index > layerCount)
+          reject("INVALID_VALUE", "Order index exceeds the live layer count at this operation.");
+        continue;
+      }
+      if (op.op === "setText" || op.op === "setTextStyle") {
+        if (model.state.type !== "text") reject("UNSUPPORTED", "Text edits require a text layer.");
+        const source = model.state.properties.find(
+          (entry) => entry.path.join("/") === TEXT_DOCUMENT_PATH.join("/")
+        );
+        if (!source) reject("PROPERTY_NOT_FOUND", "Source Text was not inspected.");
+        if (source.expressionEnabled)
+          reject("UNSUPPORTED", "Expression-driven Source Text is not writable.");
+        if (source.keys.length > 0)
+          reject("INVALID_VALUE", "Static text edits refuse keyed Source Text.");
+        if (typeof source.value !== "string")
+          reject("INVALID_VALUE", "Source Text has an unexpected value type.");
+        if (op.op === "setText") source.value = op.text;
+        else if (op.style.font !== undefined && !context.fonts.includes(op.style.font))
+          reject("FONT_MISSING", "The exact PostScript font is not installed.");
         continue;
       }
       const path = PROPERTY_ALIASES[op.property];

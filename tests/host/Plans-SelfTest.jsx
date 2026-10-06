@@ -165,7 +165,7 @@
   try {
     require(app.project &&
       /^26\./.test(app.version), "Exactly one existing AE 2026 project API is required.");
-    require(fixtures.length === 5, "Generate the trusted compiled fixtures first.");
+    require(fixtures.length === 7, "Generate the seven trusted compiled fixtures first.");
     originalItems = ids();
     originalQueue = app.project.renderQueue.numItems;
     $.evalFile(new File(root + "/dist/ae-panel/jsx/host.jsx"));
@@ -180,6 +180,42 @@
         raw.indexOf('"completedOperations":' + batch.operations.length) >= 0,
         entry.name + " completion count"
       );
+      if (entry.name === "textEdits") {
+        layer = target(refs, { ref: "title" }, comp);
+        property = layer.property("ADBE Text Properties").property("ADBE Text Document");
+        check(
+          property.numKeys === 0 && !property.expressionEnabled,
+          "Static Source Text stays unkeyed and expression-free"
+        );
+        check(property.value.text === "WELCOME \u2713 \u65e5\u672c", "Unicode replacement text");
+        check(
+          near(property.value.fontSize, 96) &&
+            property.value.font === batch.operations[0].style.font,
+          "Patched exact font and size"
+        );
+        check(
+          same(property.value.fillColor, [1, 128 / 255, 0]) &&
+            property.value.applyFill &&
+            !property.value.applyStroke,
+          "Fill patch and unrequested stroke preserved"
+        );
+        check(layer.name === "Welcome title", "Explicit native rename");
+        check(
+          layer.comment.indexOf("AEMotionAgent:v1 task=" + batch.taskId) >= 0,
+          "Text edits preserve ownership comment"
+        );
+        check(
+          same(layer.property("ADBE Transform Group").property("ADBE Position").value, [960, 700]),
+          "Text edits preserve position"
+        );
+        check(
+          layer.index === 1 && comp.layer(2).id === refs.card && comp.numLayers === 2,
+          "Final one-based order after creation and deletion"
+        );
+        check(!app.project.layerByID(refs.temporary), "Deleted temporary ID stays absent");
+        check(comp.selectedLayers.length === 0, "Creation/order preserve original empty selection");
+        continue;
+      }
       for (j = 0; j < batch.operations.length; j += 1) {
         op = batch.operations[j];
         if (op.op === "createText" || op.op === "createShape") {
@@ -241,21 +277,31 @@
                   entry.name + " temporal ease dimensions"
                 );
                 if (incoming === KeyframeInterpolationType.BEZIER)
-                  check(
-                    near(
-                      property.keyInTemporalEase(keyIndex)[0].influence,
-                      op.keys[k].incoming[0].influence
-                    ) && near(property.keyInTemporalEase(keyIndex)[0].speed, 0),
-                    entry.name + " incoming ease"
-                  );
+                  for (var d = 0; d < op.keys[k].incoming.length; d += 1)
+                    check(
+                      near(
+                        property.keyInTemporalEase(keyIndex)[d].influence,
+                        op.keys[k].incoming[d].influence
+                      ) &&
+                        near(
+                          property.keyInTemporalEase(keyIndex)[d].speed,
+                          op.keys[k].incoming[d].speed
+                        ),
+                      entry.name + " incoming ease dimension " + d
+                    );
                 if (outgoing === KeyframeInterpolationType.BEZIER)
-                  check(
-                    near(
-                      property.keyOutTemporalEase(keyIndex)[0].influence,
-                      op.keys[k].outgoing[0].influence
-                    ) && near(property.keyOutTemporalEase(keyIndex)[0].speed, 0),
-                    entry.name + " outgoing ease"
-                  );
+                  for (var e = 0; e < op.keys[k].outgoing.length; e += 1)
+                    check(
+                      near(
+                        property.keyOutTemporalEase(keyIndex)[e].influence,
+                        op.keys[k].outgoing[e].influence
+                      ) &&
+                        near(
+                          property.keyOutTemporalEase(keyIndex)[e].speed,
+                          op.keys[k].outgoing[e].speed
+                        ),
+                      entry.name + " outgoing ease dimension " + e
+                    );
               }
               check(
                 property.keyInInterpolationType(keyIndex) === incoming &&
@@ -274,6 +320,142 @@
         entry.name + " detailed compiler capabilities"
       );
     }
+    // An implicitly named unowned scratch text proves edits do not take over
+    // ownership, silently rename, or reset unspecified document styles.
+    comp = createComp("implicitText");
+    layer = fixtureWrite(function () {
+      var layer = comp.layers.addText("Native initial"),
+        source = layer.property("ADBE Text Properties").property("ADBE Text Document"),
+        doc = source.value;
+      layer.comment = "Scratch unowned text sentinel";
+      doc.tracking = 77;
+      doc.applyFill = false;
+      doc.applyStroke = true;
+      doc.strokeWidth = 3;
+      source.setValue(doc);
+      return layer;
+    });
+    var preservedName = layer.name,
+      preservedFont = layer.property("ADBE Text Properties").property("ADBE Text Document")
+        .value.font;
+    batch = {
+      schemaVersion: 1,
+      taskId: "implicit_text",
+      summary: "Preserve unrequested text state",
+      compId: comp.id,
+      expectRevision: revision(comp),
+      operations: [
+        { op: "setText", layer: { id: layer.id }, text: "Native replacement" },
+        { op: "setTextStyle", layer: { id: layer.id }, style: { size: 72 } }
+      ]
+    };
+    raw = apply(comp, batch);
+    require(raw.indexOf('"status":"ok"') >= 0, "Implicit text edit failed: " + raw);
+    property = layer.property("ADBE Text Properties").property("ADBE Text Document");
+    check(
+      layer.name === preservedName && layer.comment === "Scratch unowned text sentinel",
+      "Unowned implicit name/comment preserved"
+    );
+    check(
+      property.value.text === "Native replacement" && near(property.value.fontSize, 72),
+      "Unowned explicit text/style edit"
+    );
+    check(
+      property.value.font === preservedFont && near(property.value.tracking, 77),
+      "Unrequested native font/tracking preserved"
+    );
+    check(
+      !property.value.applyFill &&
+        property.value.applyStroke &&
+        near(property.value.strokeWidth, 3),
+      "Unrequested fill/stroke state preserved"
+    );
+    batch.operations = [
+      { op: "setTextStyle", layer: { id: layer.id }, style: { fill: [1, 0, 0] } }
+    ];
+    raw = apply(comp, batch);
+    require(raw.indexOf('"status":"ok"') >= 0, "Fill-only text patch failed: " + raw);
+    check(
+      property.value.applyFill &&
+        same(property.value.fillColor, [1, 0, 0]) &&
+        property.value.applyStroke &&
+        near(property.value.strokeWidth, 3),
+      "Fill patch enables fill without removing stroke"
+    );
+    // Exercise new refusal paths against only this run's scratch text/shape.
+    comp = scratch[5];
+    layer = comp.layer(1);
+    fixtureWrite(function () {
+      comp.layer(2).selected = true;
+      layer.selected = true;
+    });
+    var selectedFirst = comp.selectedLayers[0].id,
+      selectedSecond = comp.selectedLayers[1].id;
+    batch = {
+      schemaVersion: 1,
+      taskId: "order_selection",
+      summary: "Order preserves selected IDs",
+      compId: comp.id,
+      expectRevision: revision(comp),
+      operations: [{ op: "setOrder", layer: { id: layer.id }, index: 2 }]
+    };
+    raw = apply(comp, batch);
+    require(raw.indexOf('"status":"ok"') >= 0, "Selected order failed: " + raw);
+    check(
+      layer.index === 2 &&
+        comp.selectedLayers.length === 2 &&
+        comp.selectedLayers[0].id === selectedFirst &&
+        comp.selectedLayers[1].id === selectedSecond,
+      "Reorder preserves captured selected IDs/order"
+    );
+    batch.operations = [{ op: "setOrder", layer: { id: layer.id }, index: 1 }];
+    raw = apply(comp, batch);
+    require(raw.indexOf('"status":"ok"') >= 0 &&
+      layer.index === 1, "Restore fixture order failed: " + raw);
+    property = layer.property("ADBE Text Properties").property("ADBE Text Document");
+    fixtureWrite(function () {
+      property.expression = "value";
+      property.expressionEnabled = true;
+    });
+    batch = {
+      schemaVersion: 1,
+      taskId: "text_refusal",
+      summary: "Static text refusal check",
+      compId: comp.id,
+      expectRevision: revision(comp),
+      operations: [{ op: "setText", layer: { id: layer.id }, text: "Refused" }]
+    };
+    raw = apply(comp, batch);
+    check(
+      raw.indexOf('"code":"UNSUPPORTED"') >= 0 &&
+        property.expressionEnabled &&
+        property.value.text === "WELCOME \u2713 \u65e5\u672c",
+      "Expression-driven text refuses without disabling expression"
+    );
+    fixtureWrite(function () {
+      property.expression = "";
+      property.setValueAtTime(0, property.value);
+    });
+    batch.operations = [{ op: "setTextStyle", layer: { id: layer.id }, style: { size: 72 } }];
+    raw = apply(comp, batch);
+    check(
+      raw.indexOf('"code":"INVALID_VALUE"') >= 0 &&
+        property.numKeys === 1 &&
+        near(property.keyValue(1).fontSize, 96),
+      "Keyed Source Text style refusal preserves keys"
+    );
+    batch.operations = [{ op: "setText", layer: { id: comp.layer(2).id }, text: "Wrong type" }];
+    raw = apply(comp, batch);
+    check(
+      raw.indexOf('"code":"UNSUPPORTED"') >= 0 && comp.numLayers === 2,
+      "Shape text edit refuses"
+    );
+    batch.operations = [{ op: "setOrder", layer: { id: layer.id }, index: 3 }];
+    raw = apply(comp, batch);
+    check(
+      raw.indexOf('"code":"INVALID_VALUE"') >= 0 && layer.index === 1,
+      "Out-of-range order refuses before moving layers"
+    );
     // Prove ownership enforcement and selected deletion using only new scratch
     // artwork. A scratch comment deliberately stands in for unowned content.
     comp = scratch[0];

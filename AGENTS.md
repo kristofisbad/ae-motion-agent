@@ -13,8 +13,11 @@ engine, 46 native batch checks, production CEP readback, one-step owner Undo,
 panel sizing, bridge recovery and owner-normal AE restart are verified.
 Stage 2's first plan profile, compiler/executor and independent fake AE are
 implemented; 86 native compiled-plan checks and the 46/7 batch/read-only
-regressions pass. Wider v1 operations and native CEP core integration remain
-pending; Checkpoint 2 is not complete. No MCP/AI product yet.
+regressions pass on that first-profile build. Static text/style edits,
+rename/order and custom easing now have automatic coverage and prepared native
+fixtures, but their native paths/regressions remain unverified. Remaining v1
+operations and native CEP core integration are pending; Checkpoint 2 is not
+complete. No MCP/AI product yet.
 Stage 1 undo/restart reservations are completed and released, not active leases.
 Never automate AE exit. `PLAN.md` is canonical for scope, architecture,
 contracts, stages, checkpoints and tests. Read it fully before any work.
@@ -91,9 +94,11 @@ Run from the repository root with Node 22+:
   Uses ignored fixed fault-injected host source for the partial-failure check.
   Timeout/no trusted report retains the shared lease. Manual undo and live CEP
   mutation verification are separate; this suite does not prove those.
-- `npm run test:ae:plans -- --owner-ready` — compile five fixed handwritten plans,
-  insert only trusted batch data into a guarded ES3 harness, and verify native
-  transforms/easing/parenting/owned deletion in newly marked scratch comps.
+- `npm run test:ae:plans -- --owner-ready` — compile seven fixed handwritten plans
+  (five baseline plus static text/order and custom easing), insert only trusted
+  batch data into a guarded ES3 harness, and verify native transforms/easing,
+  text/style preservation/refusals, ordering/rename, parenting and owned deletion
+  in newly marked scratch comps.
   Reuses the single current-session authorization and exact shared lease rules;
   never targets existing artwork. Binds only batch comp ID/revision to the fresh
   native fixture; it does not prove MCP or end-to-end CEP executor integration.
@@ -124,9 +129,17 @@ owner evidence passes. Checkpoint 1's resulting contract is in `PLAN.md` §9.
   The current plan profile writes five 2D transforms; refuse separated Position,
   active expressions and roving keys. Merge keys and remove only explicitly named
   frames; static assignment requires no keys. Preflight simulates key state.
-  Named easing compiles to explicit native temporal interpolation/KeyframeEase;
+  Static text edits require inspected, unkeyed, expression-free Source Text.
+  Style patches contain only requested font/size/fill; preserve unrequested
+  fields/stroke and comments. Text edits preserve visible names (native auto-names
+  may become explicit); only `rename` requests a different name. `setOrder.index`
+  is the final one-based native stack index at that operation, bounded by the
+  simulated live count after creations/deletions; never target by name/index.
+  Named/custom easing compiles to explicit native temporal interpolation/KeyframeEase;
   spatial properties take one ease descriptor; AE's native Scale requires three
   even for 2D layers, independent of its normalized two-component plan values.
+  Custom keys explicitly supply both arrays of bounded speed/influence descriptors
+  in these native dimensions; never infer them or accept easing code.
 - `setParent` preserves local transforms with `setParentWithJump`, never silently
   compensates or rewrites user keys. Position is in parent space. Simulate the
   full parent graph; refuse cycles. Delete is current-version owned-only with no
