@@ -4,6 +4,7 @@ var events = [], groupDepth = 0, nextLayerId = 100, failAt = "";
 function CompItem() {}
 function TextLayer() {}
 function ShapeLayer() {}
+function Shape() { this.vertices = []; this.inTangents = []; this.outTangents = []; this.closed = false; }
 function AVLayer() {}
 function FootageItem() {}
 function FolderItem() {}
@@ -70,11 +71,19 @@ function shapeRoot(layer) {
     var captured = group.generation;
     return { addProperty: function (name) {
       if (captured !== group.generation) throw {description: "Stale indexed-group wrapper"};
-      if (!["ADBE Vector Shape - Rect", "ADBE Vector Shape - Ellipse", "ADBE Vector Graphic - Fill"].includes(name)) throw {description: "Unverified matchName"};
+      if (!["ADBE Vector Shape - Rect", "ADBE Vector Shape - Ellipse", "ADBE Vector Graphic - Fill", "ADBE Vector Shape - Star", "ADBE Vector Shape - Group"].includes(name)) throw {description: "Unverified matchName"};
       write("shape:" + name); group.generation++;
       var child = {name: name, properties: {}};
       if (name === "ADBE Vector Graphic - Fill") child.properties["ADBE Vector Fill Color"] = nativeProperty([1,1,1], "fill");
-      else child.properties[name === "ADBE Vector Shape - Rect" ? "ADBE Vector Rect Size" : "ADBE Vector Ellipse Size"] = nativeProperty([100,100], "size");
+      else if (name === "ADBE Vector Shape - Group") child.properties["ADBE Vector Shape"] = nativeProperty(new Shape(), "path");
+      else if (name === "ADBE Vector Shape - Star") {
+        child.properties["ADBE Vector Star Type"] = nativeProperty(1, "polygon:type");
+        child.properties["ADBE Vector Star Points"] = nativeProperty(5, "polygon:points");
+        child.properties["ADBE Vector Star Outer Radius"] = nativeProperty(100, "polygon:radius");
+        child.properties["ADBE Vector Star Position"] = nativeProperty([0,0], "polygon:position");
+        child.properties["ADBE Vector Star Rotation"] = nativeProperty(0, "polygon:rotation");
+        child.properties["ADBE Vector Star Outer Roundess"] = nativeProperty(0, "polygon:roundness");
+      } else child.properties[name === "ADBE Vector Shape - Rect" ? "ADBE Vector Rect Size" : "ADBE Vector Ellipse Size"] = nativeProperty([100,100], "size");
       group.children.push(child);
       return {property: function (key) {return child.properties[key];}};
     }};

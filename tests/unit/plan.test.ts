@@ -421,8 +421,8 @@ const invalid: {
     operations: [{ op: "setParent", layer: { id: 431 }, parent: { ref: "future" } }]
   },
   {
-    label: "arbitrary polygon",
-    code: "UNSUPPORTED",
+    label: "polygon with rect fields",
+    code: "VALIDATION_FAILED",
     index: 0,
     operations: [card],
     plan: (p) => {
@@ -678,7 +678,7 @@ test("schema exposes only current operations and shares alias/ease/budget data",
   };
   assert.equal(operations.maxItems, BATCH_CONTRACT.limits.operations);
   assert.deepEqual(
-    operations.items.oneOf.map((entry) => entry.properties.op.const),
+    [...new Set(operations.items.oneOf.map((entry) => entry.properties.op.const))],
     Object.keys(BATCH_CONTRACT.operations)
   );
   assert.equal(validateEditPlan(editPlan(planContext())), true);

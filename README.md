@@ -13,11 +13,15 @@ including native creation/animation, one-step undo and restart recovery.
 Structured plan validation/compilation is in progress (Stage 2). The first
 bounded set of plans passes automatic and real-AE checks of creation, animation,
 parenting, owned-layer removal, static text/style edits, renaming/reordering,
-custom easing, and native null/solid creation. The latest native suites pass 304
-compiled-plan/resource checks plus 46 batch and 7 read-only regressions. Broader operations and typed-core
+custom easing, native null/solid creation, regular polygons and editable Bézier
+paths. The latest native suites pass 426 compiled-plan/resource/geometry checks
+plus 46 batch and 7 read-only regressions. Broader operations and typed-core
 execution through the installed CEP build remain pending; Stage 2 is not complete.
 Native nulls/solids create backing footage in the Project panel. Removing their
-layers does not delete that footage; it may be shared elsewhere.
+layers does not delete that footage; it may be shared elsewhere. Polygons and
+paths stay native editable shape layers without backing footage. Custom paths
+currently support one contour, up to 256 vertices and explicit relative tangents;
+local coordinates and tangent offsets are limited to ±16000 pixels.
 This is a developer foundation, not ready for normal use; the AI/MCP server is
 not available yet.
 See [PLAN.md](PLAN.md) for scope and checkpoints.

@@ -8,7 +8,9 @@ export const BATCH_CONTRACT = {
     createdLayers: 100,
     keys: 60,
     textLength: 10000,
-    sourceInventory: 10000
+    sourceInventory: 10000,
+    pathVertices: 256,
+    polygonPoints: 128
   },
   layerTypes: {
     createText: "text",
@@ -54,7 +56,8 @@ export const BATCH_CONTRACT = {
       max: 100
     }
   ],
-  // These addProperty matchNames passed the verified AE 2026 source harnesses.
+  // MatchNames verified by Stage 0 source harnesses and the guarded AE 26.5
+  // geometry probe (including the native spelling of Outer Roundess).
   shapes: {
     group: "ADBE Vector Group",
     contents: "ADBE Vectors Group",
@@ -64,7 +67,25 @@ export const BATCH_CONTRACT = {
     rectSize: "ADBE Vector Rect Size",
     ellipseSize: "ADBE Vector Ellipse Size",
     fill: "ADBE Vector Graphic - Fill",
-    fillColor: "ADBE Vector Fill Color"
+    fillColor: "ADBE Vector Fill Color",
+    pathGroup: "ADBE Vector Shape - Group",
+    pathValue: "ADBE Vector Shape",
+    polygon: "ADBE Vector Shape - Star",
+    polygonType: "ADBE Vector Star Type",
+    polygonPoints: "ADBE Vector Star Points",
+    polygonRadius: "ADBE Vector Star Outer Radius",
+    polygonPosition: "ADBE Vector Star Position",
+    polygonRotation: "ADBE Vector Star Rotation",
+    polygonRoundness: "ADBE Vector Star Outer Roundess"
+  },
+  // Native paths have bounded storage; vertex + relative handle stays within
+  // +/-32000. AE 26.5 silently overflows coordinates such as +/-100000.
+  geometryCoordinate: 16000,
+  shapeFields: {
+    rect: { size: "size" },
+    ellipse: { size: "size" },
+    polygon: { points: "polygonPoints", radius: "radius" },
+    path: { geometry: "geometry" }
   },
   operations: {
     createText: { ref: "ref", name: "name", text: "text", style: "style", position: "pair" },
@@ -72,7 +93,6 @@ export const BATCH_CONTRACT = {
       ref: "ref",
       name: "name",
       shape: "shape",
-      size: "size",
       fill: "rgb",
       position: "pair"
     },
@@ -94,6 +114,16 @@ export type Rgb = [number, number, number];
 export type LayerTarget = { id: number } | { ref: string };
 export type PropertyPath = (typeof BATCH_CONTRACT.properties)[number]["path"];
 export type PropertyValue = number | Pair;
+export interface BezierGeometry {
+  vertices: Pair[];
+  inTangents: Pair[];
+  outTangents: Pair[];
+  closed: boolean;
+}
+export type ShapeGeometry =
+  | { shape: "rect" | "ellipse"; size: Pair }
+  | { shape: "polygon"; points: number; radius: number }
+  | { shape: "path"; geometry: BezierGeometry };
 export interface TextStylePatch {
   font?: string;
   size?: number;
@@ -125,15 +155,7 @@ export type BatchOperation =
       style: { font: string; size: number; fill: Rgb };
       position: Pair;
     }
-  | {
-      op: "createShape";
-      ref: string;
-      name: string;
-      shape: "rect" | "ellipse";
-      size: Pair;
-      fill: Rgb;
-      position: Pair;
-    }
+  | ({ op: "createShape"; ref: string; name: string; fill: Rgb; position: Pair } & ShapeGeometry)
   | { op: "createNull"; ref: string; name: string; position: Pair }
   | { op: "createSolid"; ref: string; name: string; size: Pair; fill: Rgb; position: Pair }
   | { op: "setProperty"; layer: LayerTarget; path: PropertyPath; value: PropertyValue }
@@ -231,7 +253,33 @@ function field(value: unknown, kind: string): boolean {
     case "rgb":
       return vector(value, 3, 0, 1);
     case "shape":
-      return value === "rect" || value === "ellipse";
+      return typeof value === "string" && own(BATCH_CONTRACT.shapeFields, value);
+    case "polygonPoints":
+      return integer(value, 3) && value <= BATCH_CONTRACT.limits.polygonPoints;
+    case "radius":
+      return number(value, 1, BATCH_CONTRACT.geometryCoordinate);
+    case "geometry":
+      return (
+        record(value) &&
+        exact(value, ["vertices", "inTangents", "outTangents", "closed"]) &&
+        typeof value.closed === "boolean" &&
+        Array.isArray(value.vertices) &&
+        value.vertices.length >= (value.closed ? 3 : 2) &&
+        value.vertices.length <= BATCH_CONTRACT.limits.pathVertices &&
+        [value.vertices, value.inTangents, value.outTangents].every(
+          (points) =>
+            Array.isArray(points) &&
+            points.length === (value.vertices as unknown[]).length &&
+            Array.from(points).every((point) =>
+              vector(
+                point,
+                2,
+                -BATCH_CONTRACT.geometryCoordinate,
+                BATCH_CONTRACT.geometryCoordinate
+              )
+            )
+        )
+      );
     case "style":
       return (
         record(value) &&
@@ -362,9 +410,18 @@ export function batchProblem(batch: unknown): AgentError | undefined {
   for (const [index, op] of batch.operations.entries()) {
     if (!record(op) || typeof op.op !== "string" || !own(BATCH_CONTRACT.operations, op.op))
       return problem("VALIDATION_FAILED", "Unwhitelisted batch operation.", index);
-    const fields = BATCH_CONTRACT.operations[
+    let fields = BATCH_CONTRACT.operations[
       op.op as keyof typeof BATCH_CONTRACT.operations
     ] as Record<string, string>;
+    if (
+      op.op === "createShape" &&
+      typeof op.shape === "string" &&
+      own(BATCH_CONTRACT.shapeFields, op.shape)
+    )
+      fields = {
+        ...fields,
+        ...BATCH_CONTRACT.shapeFields[op.shape as keyof typeof BATCH_CONTRACT.shapeFields]
+      };
     if (!exact(op, ["op", ...Object.keys(fields)]))
       return problem("VALIDATION_FAILED", "Missing or unexpected operation field.", index);
     for (const [key, kind] of Object.entries(fields)) {

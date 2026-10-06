@@ -17,6 +17,7 @@ import {
   type HostRequest,
   type JsonValue,
   type LayerTarget,
+  type ShapeGeometry,
   type Pair,
   type PropertyPath,
   type PropertyValue
@@ -51,7 +52,7 @@ export interface FakeLayer {
   sourceId?: number;
   properties: FakeProperty[];
   text?: { text: string; font: string; size: number; fill: number[] };
-  geometry?: { shape: "rect" | "ellipse"; size: Pair; fill: number[] };
+  geometry?: ShapeGeometry & { fill: number[] };
 }
 export type FakeProjectItem =
   | { kind: "folder"; id: number; name: string; comment: string; parentId: number }
@@ -483,9 +484,23 @@ export class FakeAe implements PlanHost {
             createdLayer.properties.find(
               (property) => property.path[1] === TEXT_DOCUMENT_PATH[1]
             )!.value = op.text;
-          } else if (op.op === "createShape")
-            createdLayer.geometry = { shape: op.shape, size: [...op.size], fill: [...op.fill] };
-          else {
+          } else if (op.op === "createShape") {
+            if (op.shape === "polygon")
+              createdLayer.geometry = {
+                shape: "polygon",
+                points: op.points,
+                radius: op.radius,
+                fill: [...op.fill]
+              };
+            else if (op.shape === "path")
+              createdLayer.geometry = {
+                shape: "path",
+                geometry: structuredClone(op.geometry),
+                fill: [...op.fill]
+              };
+            else
+              createdLayer.geometry = { shape: op.shape, size: [...op.size], fill: [...op.fill] };
+          } else {
             if (this.solidsFolderId === undefined) {
               const folderId = this.nextItemId++;
               this.items.set(folderId, {

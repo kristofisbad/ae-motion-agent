@@ -38,6 +38,10 @@ test("fixture preparation uses the real compiler and writes only ignored trusted
       "tests/host/Resources-SelfTest.jsx",
       resolve(directory, "tests/host/Resources-SelfTest.jsx")
     );
+    await cp(
+      "tests/host/Geometry-SelfTest.jsx",
+      resolve(directory, "tests/host/Geometry-SelfTest.jsx")
+    );
     await mkdir(resolve(directory, "dist/ae-panel/jsx"), { recursive: true });
     await writeFile(resolve(directory, "dist/ae-panel/jsx/host.jsx"), hostSource());
     await build({
@@ -82,6 +86,21 @@ test("fixture preparation uses the real compiler and writes only ignored trusted
     );
     assert.match(faultHost, /if \(i === 1\) throw/);
     assert.equal(faultHost.split("Fixed resource fixture failure").length, 2);
+    const geometry = await readFile(
+      resolve(directory, ".local/stage-2/CompiledGeometry-SelfTest.jsx"),
+      "utf8"
+    );
+    assert.ok(!geometry.includes("/* @GEOMETRY_PLANS@ */ []"));
+    assert.match(geometry, /"name":"editableGeometry"/);
+    assert.match(geometry, /"name":"geometryBounds"/);
+    assert.match(geometry, /"name":"geometryPartial"/);
+    assert.match(geometry, /"shape":"polygon"/);
+    assert.match(geometry, /"shape":"path"/);
+    const geometryFault = await readFile(
+      resolve(directory, ".local/stage-2/GeometryFaultHost.jsx"),
+      "utf8"
+    );
+    assert.equal(geometryFault.split("Fixed geometry fixture failure").length, 2);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
