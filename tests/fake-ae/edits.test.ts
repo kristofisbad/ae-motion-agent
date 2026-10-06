@@ -220,6 +220,202 @@ test("fake validates order against prior creations/deletions, never against a pr
   assert.equal(result.status, "ok", result.error?.message);
   assert.equal(ae.comps.get(12)!.layers.length, 1);
 });
+for (const side of ["incoming", "outgoing"] as const)
+  test(
+    "independent fake host refuses nonzero unused " + side + " speeds without the core validator",
+    async () => {
+      const ae = new FakeAe();
+      const custom = {
+        frame: 15,
+        value: 50,
+        interpolation: "bezier" as const,
+        inInterpolation: "bezier" as const,
+        outInterpolation: "bezier" as const,
+        incoming: [{ speed: 0, influence: 20 }],
+        outgoing: [{ speed: 0, influence: 80 }]
+      };
+      custom[side][0]!.speed = 12;
+      const batch: HostBatch = {
+        schemaVersion: 1,
+        taskId: "fake_endpoint",
+        summary: "Independent endpoint refusal",
+        compId: 12,
+        expectRevision: ae.revision(12),
+        operations: [
+          {
+            op: "createShape",
+            ref: "card",
+            name: "Card",
+            shape: "rect",
+            size: [100, 100],
+            fill: [0, 0, 1],
+            position: [0, 0]
+          },
+          {
+            op: "setKeyframes",
+            layer: { ref: "card" },
+            path: ["ADBE Transform Group", "ADBE Opacity"],
+            keys: [custom]
+          }
+        ]
+      };
+      const result = (
+        await ae.request(
+          { schemaVersion: 1, requestId: "endpoint", method: "applyBatch", params: { batch } },
+          ae.hostSessionId
+        )
+      ).result;
+      assert.equal(result.error?.code, "INVALID_VALUE");
+      assert.equal(result.error?.operationIndex, 1);
+      assert.equal(result.error?.partialChanges, false);
+      assert.equal(ae.comps.get(12)!.layers.length, 0);
+      assert.equal(ae.undoGroups, 0);
+    }
+  );
+for (const mode of ["temporalAutoBezier", "temporalContinuous", "spatialAutoBezier"] as const)
+  test(
+    "fake preflight independently refuses unrequested " + mode + " and simulates explicit rewrites",
+    async () => {
+      const ae = new FakeAe();
+      const layer = ae.addLayer("shape");
+      const path = [
+        "ADBE Transform Group",
+        mode === "spatialAutoBezier" ? "ADBE Position" : "ADBE Scale"
+      ] as const;
+      const property = layer.properties.find((entry) => entry.path[1] === path[1])!;
+      const dimensions = mode === "spatialAutoBezier" ? 1 : 3;
+      const zero = Array.from({ length: dimensions }, () => ({ speed: 0, influence: 33 }));
+      property.keys = [5, 15].map((frame) => ({
+        time: frame / 30,
+        value: [50, 50],
+        key: {
+          frame,
+          value: [50, 50],
+          interpolation: "bezier",
+          inInterpolation: "bezier",
+          outInterpolation: "bezier",
+          incoming: zero,
+          outgoing: zero
+        }
+      }));
+      property.keys[0]![mode] = true;
+      const before = structuredClone(layer);
+      const batch: HostBatch = {
+        schemaVersion: 1,
+        taskId: "fake_modes",
+        summary: "Independent automatic control refusal",
+        compId: 12,
+        expectRevision: ae.revision(12),
+        operations: [
+          {
+            op: "createShape",
+            ref: "extra",
+            name: "Extra",
+            shape: "rect",
+            size: [100, 100],
+            fill: [0, 0, 1],
+            position: [0, 0]
+          },
+          {
+            op: "setKeyframes",
+            layer: { id: layer.id },
+            path,
+            keys: [{ frame: 10, value: [55, 60], interpolation: "linear" }]
+          }
+        ]
+      };
+      const call = async (requestId: string) =>
+        (
+          await ae.request(
+            { schemaVersion: 1, requestId, method: "applyBatch", params: { batch } },
+            ae.hostSessionId
+          )
+        ).result;
+      const refusal = await call("mode_refusal");
+      assert.equal(refusal.error?.code, "UNSUPPORTED");
+      assert.equal(refusal.error?.operationIndex, 1);
+      assert.equal(refusal.error?.partialChanges, false);
+      assert.equal(ae.undoGroups, 0);
+      assert.deepEqual(layer, before);
+      const write: BatchOperation = {
+        op: "setKeyframes",
+        layer: { id: layer.id },
+        path,
+        keys: before.properties
+          .find((entry) => entry.path[1] === path[1])!
+          .keys.map((entry) => entry.key)
+      };
+      const interior = batch.operations[1]!;
+      batch.operations = [write];
+      assert.equal((await call("mode_rewrite")).status, "ok");
+      if (mode === "spatialAutoBezier") {
+        assert.equal(property.keys[0]!.spatialAutoBezier, true);
+        batch.expectRevision = ae.revision(12);
+        batch.operations = [write, interior];
+        const result = await call("mode_later");
+        assert.equal(result.error?.code, "UNSUPPORTED");
+        assert.equal(result.error?.operationIndex, 1);
+        assert.equal(result.error?.partialChanges, false);
+        assert.equal(ae.undoGroups, 1);
+      } else assert.equal(property.keys[0]![mode], undefined);
+    }
+  );
+for (const removed of [5, 15])
+  test(
+    "fake raw preflight refuses discarding a surviving custom speed when removing " + removed,
+    async () => {
+      const ae = new FakeAe();
+      const batch: HostBatch = {
+        schemaVersion: 1,
+        taskId: "fake_removal",
+        summary: "Independent speed preservation",
+        compId: 12,
+        expectRevision: ae.revision(12),
+        operations: [
+          {
+            op: "createShape",
+            ref: "card",
+            name: "Card",
+            shape: "rect",
+            size: [100, 100],
+            fill: [0, 0, 1],
+            position: [0, 0]
+          },
+          {
+            op: "setKeyframes",
+            layer: { ref: "card" },
+            path: ["ADBE Transform Group", "ADBE Opacity"],
+            keys: [5, 15].map((frame) => ({
+              frame,
+              value: 50,
+              interpolation: "bezier",
+              inInterpolation: "bezier",
+              outInterpolation: "bezier",
+              incoming: [{ speed: frame === 5 ? 0 : 12, influence: 20 }],
+              outgoing: [{ speed: frame === 15 ? 0 : 7, influence: 80 }]
+            }))
+          },
+          {
+            op: "removeKeyframes",
+            layer: { ref: "card" },
+            path: ["ADBE Transform Group", "ADBE Opacity"],
+            frames: [removed]
+          }
+        ]
+      };
+      const result = (
+        await ae.request(
+          { schemaVersion: 1, requestId: "discard_speed", method: "applyBatch", params: { batch } },
+          ae.hostSessionId
+        )
+      ).result;
+      assert.equal(result.error?.code, "INVALID_VALUE");
+      assert.equal(result.error?.operationIndex, 2);
+      assert.equal(result.error?.partialChanges, false);
+      assert.equal(ae.comps.get(12)!.layers.length, 0);
+      assert.equal(ae.undoGroups, 0);
+    }
+  );
 test("custom easing is copied independently by the fake host and preserves other keys", async () => {
   const ae = new FakeAe();
   const context = await capturePlanContext(ae, 12);
@@ -242,7 +438,7 @@ test("custom easing is copied independently by the fake host and preserves other
             frame: 0,
             value: 0,
             ease: "custom",
-            incoming: [{ speed: 12, influence: 20 }],
+            incoming: [{ speed: 0, influence: 20 }],
             outgoing: [{ speed: 7, influence: 80 }]
           }
         ]
@@ -261,7 +457,7 @@ test("custom easing is copied independently by the fake host and preserves other
   const custom = keys[0]!.key;
   assert.equal(custom.interpolation, "bezier");
   if (custom.interpolation !== "bezier") return;
-  assert.deepEqual(custom.incoming, [{ speed: 12, influence: 20 }]);
+  assert.deepEqual(custom.incoming, [{ speed: 0, influence: 20 }]);
   assert.deepEqual(custom.outgoing, [{ speed: 7, influence: 80 }]);
   assert.equal(custom.inInterpolation, "bezier");
   assert.equal(custom.outInterpolation, "bezier");

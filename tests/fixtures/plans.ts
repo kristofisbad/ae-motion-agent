@@ -106,11 +106,11 @@ export function editingPlans(context: PlanContext): Record<string, EditPlan> {
           value: spec.dimensions === 1 ? frame + 45 : [frame + 45, frame * 2 + 40],
           ease: "custom",
           incoming: Array.from({ length: spec.temporalDimensions }, (_, i) => ({
-            speed: 12 * (i + 1),
+            speed: frame === 5 ? 0 : 12 * (i + 1),
             influence: 20 + i * 10
           })),
           outgoing: Array.from({ length: spec.temporalDimensions }, (_, i) => ({
-            speed: 7 * (i + 1),
+            speed: frame === 15 ? 0 : 7 * (i + 1),
             influence: 80 - i * 10
           }))
         }))

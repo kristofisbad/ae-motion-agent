@@ -415,21 +415,23 @@ for (const [path, incoming, outgoing] of [
         layer: { id: 431 },
         path,
         keys: [
+          { frame: 0, value: [0, 0], interpolation: "linear" },
           temporalKey(
             {
-              frame: 0,
+              frame: 15,
               value: [50, 50],
               ease: "custom",
               incoming: [...incoming],
               outgoing: [...outgoing]
             },
             path
-          )
+          ),
+          { frame: 30, value: [100, 100], interpolation: "linear" }
         ]
       }
     ]);
     assert.equal(result.status, "ok", result.error?.message);
-    const expression = "user.transforms[" + JSON.stringify(path[1]) + "].keys[0]";
+    const expression = "user.transforms[" + JSON.stringify(path[1]) + "].keys[1]";
     assert.equal(
       f.evaluate("JSON.stringify(" + expression + ".incomingEase)"),
       JSON.stringify(incoming)
@@ -441,6 +443,206 @@ for (const [path, incoming, outgoing] of [
     assert.equal(f.evaluate(expression + ".incoming"), "bezier");
     assert.equal(f.evaluate(expression + ".outgoing"), "bezier");
   });
+test("all requested Scale values exist before the first native temporal-ease call", () => {
+  const f = fixture();
+  f.evaluate(
+    "var scaleProperty=user.transforms['ADBE Scale'],originalScaleEase=scaleProperty.setTemporalEaseAtKey;scaleProperty.setTemporalEaseAtKey=function(index,incoming,outgoing){if(scaleProperty.numKeys!==2)throw {description:'Easing before complete value merge'};originalScaleEase(index,incoming,outgoing);}"
+  );
+  const zero = Array.from({ length: 3 }, () => ({ speed: 0, influence: 33 }));
+  const nonzero = Array.from({ length: 3 }, () => ({ speed: 12, influence: 50 }));
+  const result = f.apply([
+    {
+      op: "setKeyframes",
+      layer: { id: 431 },
+      path: PROPERTY_ALIASES.scale,
+      keys: [
+        temporalKey(
+          { frame: 5, value: [50, 50], ease: "custom", incoming: zero, outgoing: nonzero },
+          PROPERTY_ALIASES.scale
+        ),
+        temporalKey(
+          { frame: 15, value: [60, 70], ease: "custom", incoming: nonzero, outgoing: zero },
+          PROPERTY_ALIASES.scale
+        )
+      ]
+    }
+  ]);
+  assert.equal(result.status, "ok", result.error?.message);
+  assert.equal(f.evaluate("scaleProperty.keys[0].outgoingEase[0].speed"), 12);
+  assert.equal(f.evaluate("scaleProperty.keys[1].incomingEase[0].speed"), 12);
+  assert.equal(f.evaluate("groupDepth"), 0);
+});
+test("native merge/remove restores unrequested manual ease after API reparameterization", () => {
+  const f = fixture();
+  const zero = Array.from({ length: 3 }, () => ({ speed: 0, influence: 20 }));
+  const nonzero = Array.from({ length: 3 }, () => ({ speed: 12, influence: 80 }));
+  assert.equal(
+    f.apply([
+      {
+        op: "setKeyframes",
+        layer: { id: 431 },
+        path: PROPERTY_ALIASES.scale,
+        keys: [
+          temporalKey(
+            { frame: 5, value: [50, 50], ease: "custom", incoming: zero, outgoing: nonzero },
+            PROPERTY_ALIASES.scale
+          ),
+          temporalKey(
+            { frame: 15, value: [60, 70], ease: "custom", incoming: nonzero, outgoing: zero },
+            PROPERTY_ALIASES.scale
+          )
+        ]
+      }
+    ]).status,
+    "ok"
+  );
+  const before = f.evaluate("JSON.stringify(user.transforms['ADBE Scale'].keys)");
+  f.evaluate(
+    "var s=user.transforms['ADBE Scale'],put=s.setValueAtTime,remove=s.removeKey;function reparameterize(){s.keys.forEach(function(key){[key.incomingEase,key.outgoingEase].forEach(function(values){if(values)values.forEach(function(ease){ease.influence=40;});});});}s.setValueAtTime=function(time,value){put(time,value);reparameterize();};s.removeKey=function(index){remove(index);reparameterize();};"
+  );
+  const merge = f.apply([
+    {
+      op: "setKeyframes",
+      layer: { id: 431 },
+      path: PROPERTY_ALIASES.scale,
+      keys: [{ frame: 10, value: [55, 60], interpolation: "linear" }]
+    }
+  ]);
+  assert.equal(merge.status, "ok", merge.error?.message);
+  assert.equal(f.evaluate("JSON.stringify([s.keys[0],s.keys[2]])"), before);
+  const removal = f.apply([
+    { op: "removeKeyframes", layer: { id: 431 }, path: PROPERTY_ALIASES.scale, frames: [10] }
+  ]);
+  assert.equal(removal.status, "ok", removal.error?.message);
+  assert.equal(f.evaluate("JSON.stringify(s.keys)"), before);
+  const refusal = f.apply([
+    { op: "removeKeyframes", layer: { id: 431 }, path: PROPERTY_ALIASES.scale, frames: [15] }
+  ]);
+  assert.equal(refusal.error?.code, "INVALID_VALUE");
+  assert.equal(refusal.error?.partialChanges, false);
+  assert.equal(f.evaluate("JSON.stringify(s.keys)"), before);
+});
+for (const mode of ["autoBezier", "continuous", "spatialAuto"])
+  test("native preflight refuses unrequested " + mode + " but permits an explicit rewrite", () => {
+    const f = fixture();
+    const path = mode === "spatialAuto" ? PROPERTY_ALIASES.position : PROPERTY_ALIASES.scale;
+    const dimensions = mode === "spatialAuto" ? 1 : 3;
+    const zero = Array.from({ length: dimensions }, () => ({ speed: 0, influence: 33 }));
+    const keys = [5, 15].map((frame) =>
+      temporalKey({ frame, value: [50, 50], ease: "custom", incoming: zero, outgoing: zero }, path)
+    );
+    assert.equal(f.apply([{ op: "setKeyframes", layer: { id: 431 }, path, keys }]).status, "ok");
+    const expression = "user.transforms[" + JSON.stringify(path[1]) + "]";
+    f.evaluate(
+      expression +
+        ".isSpatial=" +
+        (mode === "spatialAuto") +
+        ";" +
+        expression +
+        ".keys[0][" +
+        JSON.stringify(mode) +
+        "]=true;events=[];"
+    );
+    const result = f.apply([
+      create,
+      {
+        op: "setKeyframes",
+        layer: { id: 431 },
+        path,
+        keys: [{ frame: 10, value: [55, 60], interpolation: "linear" }]
+      }
+    ]);
+    assert.equal(result.error?.code, "UNSUPPORTED");
+    assert.equal(result.error?.operationIndex, 1);
+    assert.equal(result.error?.partialChanges, false);
+    assert.equal(f.evaluate("events.length"), 0);
+    assert.equal(f.apply([{ op: "setKeyframes", layer: { id: 431 }, path, keys }]).status, "ok");
+    if (mode === "spatialAuto") {
+      assert.equal(
+        f.evaluate(expression + ".keys[0].spatialAuto"),
+        true,
+        "existing spatial controls are retained on explicit temporal/value writes"
+      );
+      const later = f.apply([
+        { op: "setKeyframes", layer: { id: 431 }, path, keys },
+        {
+          op: "setKeyframes",
+          layer: { id: 431 },
+          path,
+          keys: [{ frame: 10, value: [55, 60], interpolation: "linear" }]
+        }
+      ]);
+      assert.equal(later.error?.code, "UNSUPPORTED");
+      assert.equal(later.error?.operationIndex, 1);
+      assert.equal(later.error?.partialChanges, false);
+    } else assert.equal(f.evaluate(expression + ".keys[0][" + JSON.stringify(mode) + "]"), false);
+  });
+test("new spatial keys have deterministic straight controls; existing keyed controls survive updates", () => {
+  const f = fixture();
+  f.evaluate("user.transforms['ADBE Position'].isSpatial=true");
+  assert.equal(
+    f.apply([
+      {
+        op: "setKeyframes",
+        layer: { id: 431 },
+        path: PROPERTY_ALIASES.position,
+        keys: [{ frame: 0, value: [50, 50], interpolation: "hold" }]
+      }
+    ]).status,
+    "ok"
+  );
+  assert.equal(
+    f.evaluate("JSON.stringify(user.transforms['ADBE Position'].keys[0].spatialIncoming)"),
+    "[0,0,0]"
+  );
+  assert.equal(f.evaluate("user.transforms['ADBE Position'].keys[0].spatialAuto"), false);
+  f.evaluate(
+    "user.transforms['ADBE Position'].keys[0].spatialOutgoing=[10,20,0];user.transforms['ADBE Position'].keys[0].spatialContinuous=true"
+  );
+  assert.equal(
+    f.apply([
+      {
+        op: "setKeyframes",
+        layer: { id: 431 },
+        path: PROPERTY_ALIASES.position,
+        keys: [{ frame: 0, value: [60, 60], interpolation: "linear" }]
+      }
+    ]).status,
+    "ok"
+  );
+  assert.equal(
+    f.evaluate("JSON.stringify(user.transforms['ADBE Position'].keys[0].spatialOutgoing)"),
+    "[10,20,0]"
+  );
+  assert.equal(f.evaluate("user.transforms['ADBE Position'].keys[0].spatialContinuous"), true);
+});
+for (const side of ["incoming", "outgoing"] as const)
+  test(
+    "native temporal preflight refuses a nonzero unused " + side + " speed before any creation",
+    () => {
+      const f = fixture();
+      const key = temporalKey(
+        {
+          frame: 15,
+          value: 50,
+          ease: "custom",
+          incoming: [{ speed: 0, influence: 20 }],
+          outgoing: [{ speed: 0, influence: 80 }]
+        },
+        PROPERTY_ALIASES.opacity
+      );
+      if (key.interpolation !== "bezier") throw new Error("Expected custom key");
+      key[side][0]!.speed = 12;
+      const result = f.apply([
+        create,
+        { op: "setKeyframes", layer: { ref: "card" }, path: PROPERTY_ALIASES.opacity, keys: [key] }
+      ]);
+      assert.equal(result.error?.code, "INVALID_VALUE");
+      assert.equal(result.error?.operationIndex, 1);
+      assert.equal(result.error?.partialChanges, false);
+      assert.equal(f.evaluate("events.length"), 0);
+    }
+  );
 test("Node and ES3 agree on malformed edit descriptors", () => {
   for (const operation of [
     { op: "setText", layer: { id: 431 }, text: "x", code: "evil" },

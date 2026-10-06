@@ -4,6 +4,7 @@
 import {
   BATCH_CONTRACT,
   LIMITS,
+  PROPERTY_ALIASES,
   TEXT_DOCUMENT_PATH,
   agentError,
   batchProblem,
@@ -25,7 +26,14 @@ import { MotionAgentError, type PlanHost } from "@ae-motion-agent/core";
 export interface FakeProperty {
   path: PropertyPath | typeof TEXT_DOCUMENT_PATH;
   value: PropertyValue | string;
-  keys: { time: number; value: PropertyValue; key: BatchKey }[];
+  keys: {
+    time: number;
+    value: PropertyValue;
+    key: BatchKey;
+    temporalAutoBezier?: boolean;
+    temporalContinuous?: boolean;
+    spatialAutoBezier?: boolean;
+  }[];
   expressionEnabled: boolean;
   dimensionsSeparated: boolean;
   canVaryOverTime: boolean;
@@ -328,17 +336,20 @@ export class FakeAe implements PlanHost {
           reject("PROPERTY_NOT_ANIMATABLE", "Static-only property.");
         if (op.op === "setProperty" && property.keys.length)
           reject("INVALID_VALUE", "Remove keys before static assignment.");
-        if (op.op === "setKeyframes")
+        if (op.op === "setKeyframes") {
           for (const key of op.keys) {
             const seconds = time(key.frame);
             const index = property.keys.findIndex(
               (entry) => Math.abs(entry.time - seconds) < 0.0000001
             );
-            const entry = { time: seconds, value: key.value, key };
+            const entry: FakeProperty["keys"][number] = { time: seconds, value: key.value, key };
+            if (index >= 0 && property.keys[index]!.spatialAutoBezier)
+              entry.spatialAutoBezier = true;
             if (index < 0) property.keys.push(entry);
             else property.keys[index] = entry;
             if (property.keys.length > LIMITS.inspectKeys) reject("LIMIT_EXCEEDED", "Key limit.");
           }
+        }
         if (op.op === "removeKeyframes")
           for (const frame of op.frames) {
             const seconds = time(frame);
@@ -347,6 +358,35 @@ export class FakeAe implements PlanHost {
             );
             if (index < 0) reject("INVALID_VALUE", "No removal key.");
             property.keys.splice(index, 1);
+          }
+        if (op.op === "setKeyframes" || op.op === "removeKeyframes")
+          for (const entry of property.keys) {
+            const explicitlyWritten =
+              op.op === "setKeyframes" &&
+              op.keys.some((key) => Math.abs(time(key.frame) - entry.time) < 0.0000001);
+            if (
+              !explicitlyWritten &&
+              (entry.temporalAutoBezier ||
+                entry.temporalContinuous ||
+                ((spec.path[1] === PROPERTY_ALIASES.position[1] ||
+                  spec.path[1] === PROPERTY_ALIASES.anchorPoint[1]) &&
+                  entry.spatialAutoBezier))
+            )
+              reject("UNSUPPORTED", "Cannot preserve unrequested automatic controls.");
+            const key = entry.key;
+            if (key.interpolation !== "bezier") continue;
+            if (
+              key.inInterpolation === "bezier" &&
+              !property.keys.some((other) => other.time < entry.time - 0.0000001) &&
+              key.incoming.some((ease) => ease.speed !== 0)
+            )
+              reject("INVALID_VALUE", "Incoming speed on a key without an earlier neighbor.");
+            if (
+              key.outInterpolation === "bezier" &&
+              !property.keys.some((other) => other.time > entry.time + 0.0000001) &&
+              key.outgoing.some((ease) => ease.speed !== 0)
+            )
+              reject("INVALID_VALUE", "Outgoing speed on a key without a later neighbor.");
           }
       } catch (error) {
         if (error instanceof MotionAgentError)
@@ -428,11 +468,13 @@ export class FakeAe implements PlanHost {
                   index = property.keys.findIndex(
                     (entry) => Math.abs(entry.time - time) < 0.0000001
                   );
-                const entry = {
+                const entry: FakeProperty["keys"][number] = {
                   time,
                   value: structuredClone(key.value),
                   key: structuredClone(key)
                 };
+                if (index >= 0 && property.keys[index]!.spatialAutoBezier)
+                  entry.spatialAutoBezier = true;
                 if (index < 0) property.keys.push(entry);
                 else property.keys[index] = entry;
                 property.keys.sort((a, b) => a.time - b.time);

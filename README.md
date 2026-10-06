@@ -12,9 +12,10 @@ intended to be undone with a single Ctrl+Z.
 including native creation/animation, one-step undo and restart recovery.
 Structured plan validation/compilation is in progress (Stage 2). The first
 bounded set of plans passes automatic and real-AE checks of creation, animation,
-parenting and owned-layer removal. Static text/style edits, renaming/reordering
-and custom easing have automatic test coverage; their real-AE verification is
-next. The full Stage 2 checkpoint is still pending.
+parenting, owned-layer removal, static text/style edits, renaming/reordering and
+custom easing. The latest native suites pass 214 compiled-plan/control-preservation
+checks plus 46 batch and 7 read-only regressions. Broader operations and typed-core
+execution through the installed CEP build remain pending; Stage 2 is not complete.
 This is a developer foundation, not ready for normal use; the AI/MCP server is
 not available yet.
 See [PLAN.md](PLAN.md) for scope and checkpoints.
@@ -58,7 +59,9 @@ path. No bridge terminal needs to stay open: the AE panel starts it.
 The command-line client is read-only; creation/animation currently uses the
 developer-only typed core. For development tests, saying **“ready”** once is
 enough permission; no empty or unsaved project is required. Tests leave existing
-artwork alone and never save, close or reset your project.
+artwork alone and never save, close or reset your project. Native test runners
+share one Windows session lease across projects: only one suite may run at a time.
+Never remove another run's lease or launch an unguarded concurrent self-test.
 
 Close the panel normally before installing an update; reopen it with the
 matching build. If the bridge disconnects, reopen **Window → Extensions →

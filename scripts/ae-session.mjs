@@ -80,7 +80,8 @@ export async function acquireAeLease(temp, owner, legacyRoot = temp) {
       typeof recorded !== "object" ||
       Array.isArray(recorded) ||
       recorded.requestId !== owner.requestId ||
-      recorded.workspace !== owner.workspace
+      recorded.workspace !== owner.workspace ||
+      recorded.label !== owner.label
     )
       throw new Error("AE session lease ownership changed; it was preserved");
     await rm(lease, { recursive: true });

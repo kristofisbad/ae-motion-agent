@@ -11,13 +11,11 @@ No AI image/video generation.
 Checkpoints 0 and 1 passed in real AE 2026. The typed transport/inspection/batch
 engine, 46 native batch checks, production CEP readback, one-step owner Undo,
 panel sizing, bridge recovery and owner-normal AE restart are verified.
-Stage 2's first plan profile, compiler/executor and independent fake AE are
-implemented; 86 native compiled-plan checks and the 46/7 batch/read-only
-regressions pass on that first-profile build. Static text/style edits,
-rename/order and custom easing now have automatic coverage and prepared native
-fixtures, but their native paths/regressions remain unverified. Remaining v1
-operations and native CEP core integration are pending; Checkpoint 2 is not
-complete. No MCP/AI product yet.
+Stage 2's eleven-operation profile, compiler/executor and independent fake AE
+are implemented; 214 native compiled-plan/preservation/refusal checks and the
+46/7 batch/read-only regressions pass, including static text/style edits,
+rename/order and custom easing. Remaining v1 operations and native CEP core
+integration are pending; Checkpoint 2 is not complete. No MCP/AI product yet.
 Stage 1 undo/restart reservations are completed and released, not active leases.
 Never automate AE exit. `PLAN.md` is canonical for scope, architecture,
 contracts, stages, checkpoints and tests. Read it fully before any work.
@@ -97,8 +95,8 @@ Run from the repository root with Node 22+:
 - `npm run test:ae:plans -- --owner-ready` — compile seven fixed handwritten plans
   (five baseline plus static text/order and custom easing), insert only trusted
   batch data into a guarded ES3 harness, and verify native transforms/easing,
-  text/style preservation/refusals, ordering/rename, parenting and owned deletion
-  in newly marked scratch comps.
+  text/style preservation/refusals, ordering/rename, parenting, owned deletion,
+  unrequested key controls and automatic/unused-speed refusals in scratch comps.
   Reuses the single current-session authorization and exact shared lease rules;
   never targets existing artwork. Binds only batch comp ID/revision to the fresh
   native fixture; it does not prove MCP or end-to-end CEP executor integration.
@@ -140,6 +138,14 @@ owner evidence passes. Checkpoint 1's resulting contract is in `PLAN.md` §9.
   even for 2D layers, independent of its normalized two-component plan values.
   Custom keys explicitly supply both arrays of bounded speed/influence descriptors
   in these native dimensions; never infer them or accept easing code.
+  Zero speed is required on unused endpoint sides; do not remove a neighbor that
+  would discard a surviving nonzero speed without explicitly zeroing it first.
+  Write all requested key values before easing. Preserve unrequested manual
+  temporal/spatial controls across insert/remove; refuse unrequested automatic/
+  continuous temporal or automatic spatial keys rather than approximating them.
+  New spatial keys have zero tangents/manual flags; existing spatial controls
+  remain on explicit updates. The native guard checks existing handles/modes
+  absent from normalized inspection; core dry run is not native approval.
 - `setParent` preserves local transforms with `setParentWithJump`, never silently
   compensates or rewrites user keys. Position is in parent space. Simulate the
   full parent graph; refuse cycles. Delete is current-version owned-only with no
@@ -233,7 +239,11 @@ owner evidence passes. Checkpoint 1's resulting contract is in `PLAN.md` §9.
   and `ae-restart-review.json` are historical and their leases are released.
   Disposable helpers are archived under `.local/stage-1/retired/`.
   `withAeSession` exposes its immutable `owner` for guarded native helpers,
-  rather than reading/adopting a possibly foreign lease. Read-only evidence
+  rather than reading/adopting a possibly foreign lease. The three harness runners
+  write that own identity into ignored JSON and pass `--lease-owner` to the shared
+  child, which validates request/workspace/label and never releases the parent's
+  reservation. Do not acquire a nested second lock or copy a canonical owner.
+  Read-only evidence
   remains ignored under `.local/`.
 - When figma-to-ae is dirty, verify an ignored snapshot of an exact committed
   revision instead of installing/building in its working tree. Record the

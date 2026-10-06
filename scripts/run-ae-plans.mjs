@@ -67,10 +67,19 @@ try {
       resolve(root, ".local/stage-2/native-session.json"),
       JSON.stringify(review, null, 2) + "\n"
     );
+    const ownerFile = resolve(root, ".local/stage-2/selftest-owner.json");
+    await writeFile(ownerFile, JSON.stringify(session.owner) + "\n");
     session.markLaunched();
     const result = spawnSync(
       process.execPath,
-      [runner, "--timeout", "180", resolve(root, ".local/stage-2/CompiledPlans-SelfTest.jsx")],
+      [
+        runner,
+        "--lease-owner",
+        ownerFile,
+        "--timeout",
+        "180",
+        resolve(root, ".local/stage-2/CompiledPlans-SelfTest.jsx")
+      ],
       { cwd: root, encoding: "utf8", maxBuffer: 1024 * 1024 }
     );
     const output = (result.stdout ?? "") + (result.stderr ?? "");

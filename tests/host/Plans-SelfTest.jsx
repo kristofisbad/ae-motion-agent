@@ -105,6 +105,40 @@
     while ((entry = pattern.exec(match[1])) !== null) refs[entry[1]] = Number(entry[2]);
     return refs;
   }
+  function temporalState(property, time) {
+    var index = property.nearestKeyIndex(time),
+      incoming = property.keyInTemporalEase(index),
+      outgoing = property.keyOutTemporalEase(index),
+      result = [
+        property.keyTime(index),
+        property.keyValue(index),
+        String(property.keyInInterpolationType(index)),
+        String(property.keyOutInterpolationType(index)),
+        property.keyTemporalAutoBezier(index),
+        property.keyTemporalContinuous(index)
+      ],
+      i;
+    for (i = 0; i < incoming.length; i += 1)
+      result[result.length] = [incoming[i].speed, incoming[i].influence];
+    for (i = 0; i < outgoing.length; i += 1)
+      result[result.length] = [outgoing[i].speed, outgoing[i].influence];
+    if (property.isSpatial) {
+      result[result.length] = property.keySpatialAutoBezier(index);
+      result[result.length] = property.keySpatialContinuous(index);
+      result[result.length] = property.keyInSpatialTangent(index);
+      result[result.length] = property.keyOutSpatialTangent(index);
+    }
+    return result;
+  }
+  function sameState(a, b) {
+    var i;
+    if (typeof a !== typeof b) return false;
+    if (typeof a === "number") return near(a, b);
+    if (typeof a !== "object") return a === b;
+    if (a.length !== b.length) return false;
+    for (i = 0; i < a.length; i += 1) if (!sameState(a[i], b[i])) return false;
+    return true;
+  }
   function target(refs, target, comp) {
     var id = target.id,
       layer;
@@ -287,7 +321,21 @@
                           property.keyInTemporalEase(keyIndex)[d].speed,
                           op.keys[k].incoming[d].speed
                         ),
-                      entry.name + " incoming ease dimension " + d
+                      entry.name +
+                        " " +
+                        op.path[1] +
+                        " frame " +
+                        op.keys[k].frame +
+                        " incoming dimension " +
+                        d +
+                        " expected " +
+                        op.keys[k].incoming[d].speed +
+                        "/" +
+                        op.keys[k].incoming[d].influence +
+                        " got " +
+                        property.keyInTemporalEase(keyIndex)[d].speed +
+                        "/" +
+                        property.keyInTemporalEase(keyIndex)[d].influence
                     );
                 if (outgoing === KeyframeInterpolationType.BEZIER)
                   for (var e = 0; e < op.keys[k].outgoing.length; e += 1)
@@ -300,7 +348,21 @@
                           property.keyOutTemporalEase(keyIndex)[e].speed,
                           op.keys[k].outgoing[e].speed
                         ),
-                      entry.name + " outgoing ease dimension " + e
+                      entry.name +
+                        " " +
+                        op.path[1] +
+                        " frame " +
+                        op.keys[k].frame +
+                        " outgoing dimension " +
+                        e +
+                        " expected " +
+                        op.keys[k].outgoing[e].speed +
+                        "/" +
+                        op.keys[k].outgoing[e].influence +
+                        " got " +
+                        property.keyOutTemporalEase(keyIndex)[e].speed +
+                        "/" +
+                        property.keyOutTemporalEase(keyIndex)[e].influence
                     );
               }
               check(
@@ -318,6 +380,364 @@
           raw.indexOf('"rovingKeys":false') >= 0 &&
           raw.indexOf('"canVaryOverTime":true') >= 0,
         entry.name + " detailed compiler capabilities"
+      );
+    }
+    // Merge/remove an interior key while preserving the unrequested manual
+    // temporal controls and, for spatial properties, hand-shaped tangents.
+    comp = scratch[6];
+    layer = comp.layer(1);
+    var mergePaths = [
+        "ADBE Anchor Point",
+        "ADBE Position",
+        "ADBE Scale",
+        "ADBE Rotate Z",
+        "ADBE Opacity"
+      ],
+      beforeFirst,
+      beforeLast,
+      after,
+      tangentIn,
+      tangentOut;
+    for (var mergeIndex = 0; mergeIndex < mergePaths.length; mergeIndex += 1) {
+      property = layer.property("ADBE Transform Group").property(mergePaths[mergeIndex]);
+      if (property.isSpatial)
+        fixtureWrite(function () {
+          tangentIn = property.keyInSpatialTangent(1);
+          tangentOut = property.keyOutSpatialTangent(1);
+          tangentOut[0] = 20;
+          tangentOut[1] = -10;
+          property.setSpatialAutoBezierAtKey(1, false);
+          property.setSpatialContinuousAtKey(1, false);
+          property.setSpatialTangentsAtKey(1, tangentIn, tangentOut);
+          tangentIn = property.keyInSpatialTangent(2);
+          tangentOut = property.keyOutSpatialTangent(2);
+          tangentIn[0] = -15;
+          tangentIn[1] = 25;
+          property.setSpatialAutoBezierAtKey(2, false);
+          property.setSpatialContinuousAtKey(2, false);
+          property.setSpatialTangentsAtKey(2, tangentIn, tangentOut);
+        });
+      beforeFirst = temporalState(property, 5 * comp.frameDuration);
+      beforeLast = temporalState(property, 15 * comp.frameDuration);
+      batch = {
+        schemaVersion: 1,
+        taskId: "merge_controls",
+        summary: "Preserve unrequested key controls",
+        compId: comp.id,
+        expectRevision: revision(comp),
+        operations: [
+          {
+            op: "setKeyframes",
+            layer: { id: layer.id },
+            path: ["ADBE Transform Group", mergePaths[mergeIndex]],
+            keys: [{ frame: 10, value: [55, 60], interpolation: "linear" }]
+          }
+        ]
+      };
+      if (mergeIndex > 2) batch.operations[0].keys[0].value = 60;
+      raw = apply(comp, batch);
+      require(raw.indexOf('"status":"ok"') >= 0, "Interior merge failed " +
+        mergePaths[mergeIndex] +
+        ": " +
+        raw);
+      after = temporalState(property, 5 * comp.frameDuration);
+      check(
+        sameState(after, beforeFirst),
+        mergePaths[mergeIndex] +
+          " merge preserves first key: before " +
+          encode(beforeFirst) +
+          " after " +
+          encode(after)
+      );
+      after = temporalState(property, 15 * comp.frameDuration);
+      check(
+        sameState(after, beforeLast),
+        mergePaths[mergeIndex] +
+          " merge preserves last key: before " +
+          encode(beforeLast) +
+          " after " +
+          encode(after)
+      );
+      batch.expectRevision = revision(comp);
+      batch.operations = [
+        {
+          op: "removeKeyframes",
+          layer: { id: layer.id },
+          path: ["ADBE Transform Group", mergePaths[mergeIndex]],
+          frames: [10]
+        }
+      ];
+      raw = apply(comp, batch);
+      require(raw.indexOf('"status":"ok"') >= 0, "Interior removal failed " +
+        mergePaths[mergeIndex] +
+        ": " +
+        raw);
+      check(
+        sameState(temporalState(property, 5 * comp.frameDuration), beforeFirst),
+        mergePaths[mergeIndex] + " removal preserves first key"
+      );
+      check(
+        sameState(temporalState(property, 15 * comp.frameDuration), beforeLast),
+        mergePaths[mergeIndex] + " removal preserves last key"
+      );
+    }
+    // Refuse unrequested automatic controls instead of freezing or silently
+    // recomputing their handles when neighbors change.
+    for (var mode = 0; mode < 3; mode += 1) {
+      property = layer.property("ADBE Transform Group").property("ADBE Scale");
+      if (mode === 0)
+        fixtureWrite(function () {
+          property.setTemporalAutoBezierAtKey(1, true);
+        });
+      else if (mode === 1)
+        fixtureWrite(function () {
+          property.setTemporalContinuousAtKey(1, true);
+        });
+      else {
+        property = layer.property("ADBE Transform Group").property("ADBE Position");
+        fixtureWrite(function () {
+          property.setSpatialAutoBezierAtKey(1, true);
+        });
+      }
+      batch = {
+        schemaVersion: 1,
+        taskId: "automatic_refusal",
+        summary: "Refuse unrequested automatic controls",
+        compId: comp.id,
+        expectRevision: revision(comp),
+        operations: [
+          {
+            op: "createShape",
+            ref: "extra",
+            name: "Extra",
+            shape: "rect",
+            size: [100, 100],
+            fill: [0, 0, 1],
+            position: [0, 0]
+          },
+          {
+            op: "setKeyframes",
+            layer: { id: layer.id },
+            path: ["ADBE Transform Group", "ADBE Scale"],
+            keys: [{ frame: 10, value: [55, 60], interpolation: "linear" }]
+          }
+        ]
+      };
+      if (mode === 2) batch.operations[1].path[1] = "ADBE Position";
+      raw = apply(comp, batch);
+      check(
+        raw.indexOf('"code":"UNSUPPORTED"') >= 0 &&
+          raw.indexOf('"operationIndex":1') >= 0 &&
+          raw.indexOf('"partialChanges":false') >= 0 &&
+          comp.numLayers === 1,
+        "Unrequested automatic mode refuses before creation " + mode
+      );
+      var zeroIncoming = [],
+        zeroOutgoing = [],
+        easeDimensions = 3;
+      if (mode === 2) easeDimensions = 1;
+      for (var zeroIndex = 0; zeroIndex < easeDimensions; zeroIndex += 1) {
+        zeroIncoming[zeroIndex] = { speed: 0, influence: 33 };
+        zeroOutgoing[zeroIndex] = { speed: 0, influence: 33 };
+      }
+      batch.expectRevision = revision(comp);
+      batch.operations = [
+        {
+          op: "setKeyframes",
+          layer: { id: layer.id },
+          path: batch.operations[1].path,
+          keys: [
+            {
+              frame: 5,
+              value: [50, 50],
+              interpolation: "bezier",
+              inInterpolation: "bezier",
+              outInterpolation: "bezier",
+              incoming: zeroIncoming,
+              outgoing: zeroOutgoing
+            },
+            {
+              frame: 15,
+              value: [60, 70],
+              interpolation: "bezier",
+              inInterpolation: "bezier",
+              outInterpolation: "bezier",
+              incoming: zeroIncoming,
+              outgoing: zeroOutgoing
+            }
+          ]
+        }
+      ];
+      raw = apply(comp, batch);
+      check(
+        raw.indexOf('"status":"ok"') >= 0 &&
+          !property.keyTemporalAutoBezier(1) &&
+          !property.keyTemporalContinuous(1),
+        "Explicit automatic key rewrite uses requested manual temporal controls " + mode
+      );
+      if (mode === 2) {
+        var spatialBefore = temporalState(property, 5 * comp.frameDuration);
+        batch.expectRevision = revision(comp);
+        batch.operations = [
+          {
+            op: "setKeyframes",
+            layer: { id: layer.id },
+            path: ["ADBE Transform Group", "ADBE Position"],
+            keys: [{ frame: 5, value: [150, 250], interpolation: "linear" }]
+          },
+          {
+            op: "setKeyframes",
+            layer: { id: layer.id },
+            path: ["ADBE Transform Group", "ADBE Position"],
+            keys: [{ frame: 10, value: [55, 60], interpolation: "linear" }]
+          }
+        ];
+        raw = apply(comp, batch);
+        check(
+          property.keySpatialAutoBezier(1) &&
+            raw.indexOf('"code":"UNSUPPORTED"') >= 0 &&
+            raw.indexOf('"operationIndex":1') >= 0 &&
+            raw.indexOf('"partialChanges":false') >= 0 &&
+            sameState(temporalState(property, 5 * comp.frameDuration), spatialBefore),
+          "Spatial automatic mode survives explicit writes and is simulated for later operations before mutation"
+        );
+      }
+      fixtureWrite(function () {
+        if (mode === 2) property.setSpatialAutoBezierAtKey(1, false);
+        else {
+          property.setTemporalAutoBezierAtKey(1, false);
+          property.setTemporalContinuousAtKey(1, false);
+        }
+      });
+    }
+    // Removing an adjacent key must not discard a surviving custom speed.
+    property = layer.property("ADBE Transform Group").property("ADBE Opacity");
+    for (var removedNeighbor = 0; removedNeighbor < 2; removedNeighbor += 1) {
+      batch = {
+        schemaVersion: 1,
+        taskId: "neighbor_removal",
+        summary: "Preserve surviving custom speed",
+        compId: comp.id,
+        expectRevision: revision(comp),
+        operations: [
+          {
+            op: "createShape",
+            ref: "extra",
+            name: "Extra",
+            shape: "rect",
+            size: [100, 100],
+            fill: [0, 0, 1],
+            position: [0, 0]
+          },
+          {
+            op: "removeKeyframes",
+            layer: { id: layer.id },
+            path: ["ADBE Transform Group", "ADBE Opacity"],
+            frames: [5]
+          }
+        ]
+      };
+      if (removedNeighbor === 1) batch.operations[1].frames[0] = 15;
+      raw = apply(comp, batch);
+      check(
+        raw.indexOf('"code":"INVALID_VALUE"') >= 0 &&
+          raw.indexOf('"operationIndex":1') >= 0 &&
+          raw.indexOf('"partialChanges":false') >= 0 &&
+          comp.numLayers === 1 &&
+          property.numKeys === 2,
+        "Neighbor removal refuses before creation " + removedNeighbor
+      );
+    }
+    // Hold keys still receive deterministic straight spatial defaults.
+    comp = createComp("spatialHold");
+    batch = {
+      schemaVersion: 1,
+      taskId: "spatial_hold",
+      summary: "Deterministic new spatial Hold keys",
+      compId: comp.id,
+      expectRevision: revision(comp),
+      operations: [
+        {
+          op: "createShape",
+          ref: "card",
+          name: "Card",
+          shape: "rect",
+          size: [100, 100],
+          fill: [0, 0, 1],
+          position: [0, 0]
+        },
+        {
+          op: "setKeyframes",
+          layer: { ref: "card" },
+          path: ["ADBE Transform Group", "ADBE Position"],
+          keys: [
+            { frame: 5, value: [50, 50], interpolation: "hold" },
+            { frame: 15, value: [60, 70], interpolation: "hold" }
+          ]
+        }
+      ]
+    };
+    raw = apply(comp, batch);
+    require(raw.indexOf('"status":"ok"') >= 0, "Spatial Hold creation failed: " + raw);
+    property = comp.layer(1).property("ADBE Transform Group").property("ADBE Position");
+    var straight = true;
+    for (var holdKey = 1; holdKey <= property.numKeys; holdKey += 1) {
+      if (property.keySpatialAutoBezier(holdKey) || property.keySpatialContinuous(holdKey))
+        straight = false;
+      tangentIn = property.keyInSpatialTangent(holdKey);
+      tangentOut = property.keyOutSpatialTangent(holdKey);
+      for (var holdDimension = 0; holdDimension < tangentIn.length; holdDimension += 1)
+        if (!near(tangentIn[holdDimension], 0) || !near(tangentOut[holdDimension], 0))
+          straight = false;
+    }
+    check(straight, "New spatial Hold keys have zero tangents and manual spatial flags");
+    // The native host must refuse nonzero speeds on unused endpoint sides,
+    // before creating any of the earlier operations' scratch artwork.
+    for (var endpoint = 0; endpoint < 2; endpoint += 1) {
+      comp = createComp("endpointRefusal");
+      batch = {
+        schemaVersion: 1,
+        taskId: "endpoint_refusal",
+        summary: "Refuse unused temporal speed",
+        compId: comp.id,
+        expectRevision: revision(comp),
+        operations: [
+          {
+            op: "createShape",
+            ref: "card",
+            name: "Card",
+            shape: "rect",
+            size: [100, 100],
+            fill: [0, 0, 1],
+            position: [0, 0]
+          },
+          {
+            op: "setKeyframes",
+            layer: { ref: "card" },
+            path: ["ADBE Transform Group", "ADBE Opacity"],
+            keys: [
+              {
+                frame: 5,
+                value: 50,
+                interpolation: "bezier",
+                inInterpolation: "bezier",
+                outInterpolation: "bezier",
+                incoming: [{ speed: 0, influence: 20 }],
+                outgoing: [{ speed: 0, influence: 80 }]
+              }
+            ]
+          }
+        ]
+      };
+      if (endpoint === 0) batch.operations[1].keys[0].incoming[0].speed = 12;
+      else batch.operations[1].keys[0].outgoing[0].speed = 7;
+      raw = apply(comp, batch);
+      check(
+        raw.indexOf('"code":"INVALID_VALUE"') >= 0 &&
+          raw.indexOf('"operationIndex":1') >= 0 &&
+          raw.indexOf('"partialChanges":false') >= 0 &&
+          comp.numLayers === 0,
+        "Unused endpoint speed refuses before creation " + endpoint
       );
     }
     // An implicitly named unowned scratch text proves edits do not take over
