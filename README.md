@@ -14,10 +14,11 @@ Structured plan validation/compilation is in progress (Stage 2). The first
 bounded set of plans passes automatic and real-AE checks of creation, animation,
 parenting, owned-layer removal, static text/style edits, renaming/reordering,
 custom easing, native null/solid creation, regular polygons and editable Bézier
-paths, and native layer timing. The latest native suites pass 589 compiled-plan/
-resource/geometry/timing checks plus 46 batch and 7 read-only regressions. The
+paths, native layer timing and duplication. The latest native suites pass 692
+compiled-plan/resource/geometry/timing/duplication checks plus 46 batch and 7
+read-only regressions. The
 current plans also pass typed-core execution through the matching installed CEP
-build, including selection preservation during key-only and timing edits.
+build, including selection preservation during key-only, timing and clone edits.
 Broader operations remain pending; Stage 2 is not complete.
 Native nulls/solids create backing footage in the Project panel. Removing their
 layers does not delete that footage; it may be shared elsewhere. Polygons and
@@ -27,6 +28,9 @@ local coordinates and tangent offsets are limited to ±16000 pixels.
 Retiming moves the layer and its animation together; trimming preserves keys
 outside the visible interval. Reverse-time layers can be moved, but trimming
 those layers is currently refused rather than approximated.
+Duplication creates a native, independently editable layer immediately above its
+source. It preserves the original and shares backing footage or precomps; it does
+not clone children or create duplicate Project-panel assets.
 This is a developer foundation, not ready for normal use; the AI/MCP server is
 not available yet.
 See [PLAN.md](PLAN.md) for scope and checkpoints.

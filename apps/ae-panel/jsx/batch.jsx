@@ -297,7 +297,9 @@ function validateBatch(batch) {
           batchFail("PROPERTY_NOT_FOUND", "Unsupported property path.", i);
         batchFail("INVALID_VALUE", "Invalid " + key + " for " + op.op + ".", i);
       }
-    if (own(contract.batch.layerTypes, op.op)) {
+    if (own(contract.batch.layerTypes, op.op) || op.op === "duplicate") {
+      if (op.op === "duplicate" && own(op.layer, "ref") && !own(refs, "$" + op.layer.ref))
+        batchFail("VALIDATION_FAILED", "Layer reference must be created before use.", i);
       if (own(refs, "$" + op.ref))
         batchFail("VALIDATION_FAILED", "Duplicate created-layer reference.", i);
       refs["$" + op.ref] = true;
@@ -668,9 +670,27 @@ function editBatchTiming(layer, patch, comp) {
   )
     fail("HOST_EXCEPTION", "Native timing readback did not match the requested interval.");
 }
+function copyBatchKeyStates(states) {
+  var copied = [],
+    i,
+    key,
+    state;
+  for (i = 0; i < states.length; i += 1) {
+    state = {};
+    for (key in states[i])
+      if (own(states[i], key)) {
+        state[key] = states[i][key];
+        if (state[key] instanceof Array) state[key] = state[key].slice(0);
+      }
+    copied[copied.length] = state;
+  }
+  return copied;
+}
 function preflightBatch(batch) {
   var comp = getComp(batch.compId),
     targets = {},
+    origins = {},
+    originalLayers = {},
     fonts = {},
     createdTypes = {},
     models = {},
@@ -695,6 +715,7 @@ function preflightBatch(batch) {
     time,
     timing,
     propertyIdentity,
+    cloneIdentity,
     index,
     key;
   if (stateRevision(comp) !== batch.expectRevision)
@@ -708,6 +729,7 @@ function preflightBatch(batch) {
     selections[selections.length] = comp.selectedLayers[i].id;
   for (i = 1; i <= comp.numLayers; i += 1) {
     layer = comp.layer(i);
+    originalLayers["$" + layer.id] = true;
     graph["$id:" + layer.id] = layer.parent ? "$id:" + layer.parent.id : null;
   }
   function resolve(target) {
@@ -718,7 +740,12 @@ function preflightBatch(batch) {
     if (own(target, "id")) {
       layer = targetLayer(comp, target);
       targets[identity] = layer;
-    } else if (!own(targets, identity)) fail("LAYER_NOT_FOUND", "Unknown created-layer reference.");
+    } else {
+      if (!own(targets, identity)) fail("LAYER_NOT_FOUND", "Unknown created-layer reference.");
+      // A clone's native origin supplies unchanged capabilities and uncached
+      // property snapshots. Ordered times/controls are independently copied below.
+      layer = origins[identity] || null;
+    }
     return layer;
   }
   for (i = 0; i < batch.operations.length; i += 1) {
@@ -768,6 +795,40 @@ function preflightBatch(batch) {
       }
       identity = targetIdentity(op.layer);
       layer = resolve(op.layer);
+      if (op.op === "duplicate") {
+        if (layer && typeof layer.duplicate !== "function")
+          fail("UNSUPPORTED", "Native layer duplication is unavailable.");
+        layerCount += 1;
+        if (layerCount > contract.limits.inspectLayers)
+          fail("LIMIT_EXCEEDED", "Created layers would exceed the comp state-fencing limit.");
+        cloneIdentity = "$ref:" + op.ref;
+        targets[cloneIdentity] = null;
+        origins[cloneIdentity] = layer;
+        graph[cloneIdentity] = graph[identity];
+        createdTypes[cloneIdentity] = createdTypes[identity];
+        if (layer instanceof TextLayer) createdTypes[cloneIdentity] = "createText";
+        timing = timingModels[identity];
+        if (!timing)
+          timing = {
+            startTime: layer.startTime,
+            inPoint: layer.inPoint,
+            outPoint: layer.outPoint,
+            shift: 0
+          };
+        timingModels[cloneIdentity] = {
+          startTime: timing.startTime,
+          inPoint: timing.inPoint,
+          outPoint: timing.outPoint,
+          shift: timing.shift
+        };
+        for (propertyIdentity in models)
+          if (own(models, propertyIdentity) && propertyIdentity.indexOf(identity + "/") === 0) {
+            key = cloneIdentity + propertyIdentity.substr(identity.length);
+            models[key] = models[propertyIdentity].slice(0);
+            keyStates[key] = copyBatchKeyStates(keyStates[propertyIdentity]);
+          }
+        continue;
+      }
       if (op.op === "setParent") {
         if (layer && typeof layer.setParentWithJump !== "function")
           fail("UNSUPPORTED", "Native local-preserving parenting is unavailable.");
@@ -788,7 +849,7 @@ function preflightBatch(batch) {
         continue;
       }
       if (op.op === "delete") {
-        if (layer && !ownedLayer(layer))
+        if (own(op.layer, "id") && layer && !ownedLayer(layer))
           fail("UNSUPPORTED", "Delete requires a complete current-version ownership marker.");
         if (layer && typeof layer.remove !== "function")
           fail("UNSUPPORTED", "Layer deletion is unavailable.");
@@ -908,6 +969,7 @@ function preflightBatch(batch) {
   return {
     comp: comp,
     targets: targets,
+    originalLayers: originalLayers,
     fonts: fonts,
     selections: selections,
     originalItems: originalItems
@@ -922,6 +984,42 @@ function markCreated(layer, taskId) {
   var comment = layer.comment || "";
   if (comment.length > 0) comment += "\n";
   layer.comment = comment + "AEMotionAgent:v1 task=" + taskId;
+}
+function duplicateBatchLayer(source, op, batch, context, result, refs) {
+  var layer,
+    comment,
+    lines,
+    kept = [],
+    i;
+  if (typeof source.duplicate !== "function")
+    fail("UNSUPPORTED", "Native layer duplication is unavailable.");
+  layer = source.duplicate();
+  if (
+    !layer ||
+    !integer(layer.id, 1) ||
+    !layer.containingComp ||
+    layer.containingComp.id !== context.comp.id ||
+    layer.id === source.id ||
+    own(context.originalLayers, "$" + layer.id)
+  )
+    fail("HOST_EXCEPTION", "Native duplication did not return a new layer in the target comp.");
+  for (i = 0; i < result.createdLayerIds.length; i += 1)
+    if (result.createdLayerIds[i] === layer.id)
+      fail("HOST_EXCEPTION", "Native duplication reused an earlier created layer ID.");
+  // Preserve actual identity even if the following metadata writes fail.
+  uniqueId(result.createdLayerIds, layer.id);
+  uniqueId(result.changedLayerIds, layer.id);
+  refs[op.ref] = layer.id;
+  context.targets["$ref:" + op.ref] = layer;
+  comment = layer.comment || "";
+  lines = comment.split("\n");
+  for (i = 0; i < lines.length; i += 1)
+    if (!/^AEMotionAgent:v1 task=[A-Za-z0-9_-]+( tpl=[A-Za-z0-9_-]+)?\r?$/.test(lines[i]))
+      kept[kept.length] = lines[i];
+  layer.comment = kept.join("\n");
+  markCreated(layer, batch.taskId);
+  layer.name = op.name;
+  return layer;
 }
 function recordBatchSource(layer, op, taskId, context, sourceRefs, itemIds, folderIds) {
   var source = layer.source,
@@ -1109,6 +1207,11 @@ function applyBatch(batch, result) {
       } else {
         layer = context.targets["$ref:" + op.layer.ref];
         if (own(op.layer, "id")) layer = context.targets["$id:" + op.layer.id];
+        if (op.op === "duplicate") {
+          duplicateBatchLayer(layer, op, batch, context, result, refs);
+          completed += 1;
+          continue;
+        }
         uniqueId(result.changedLayerIds, layer.id);
         if (op.op === "setParent") {
           property = null;

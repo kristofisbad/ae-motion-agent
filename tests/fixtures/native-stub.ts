@@ -63,6 +63,12 @@ function nativeProperty(initial, label) {
     setTemporalContinuousAtKey: function(i, enabled) { write(label + ":continuous"); p.keys[i-1].continuous = enabled; },
     removeKey: function(i) { write(label + ":remove"); p.keys.splice(i-1,1); }, keyRoving: function () { return false; }
   };
+  p.fixtureClone = function() {
+    var copy = nativeProperty(JSON.parse(JSON.stringify(p.value)), label);
+    Object.keys(p).forEach(function(key) {if(typeof p[key] !== 'function' && key !== 'value')copy[key]=JSON.parse(JSON.stringify(p[key]));});
+    if (label === 'text') Object.defineProperty(copy.value, 'fontObject', {get:function(){return {postScriptName:copy.value.font};},set:function(font){copy.value.font=font.postScriptName;}});
+    return copy;
+  };
   Object.defineProperty(p, "numKeys", { get: function () { return p.keys.length; } }); return p;
 }
 function shapeRoot(layer) {
@@ -117,6 +123,18 @@ function makeLayer(type) {
   layer.remove = function () { write("delete"); allLayers.splice(allLayers.indexOf(layer), 1); };
   layer.moveBefore = function (other) { write("order:before"); allLayers.splice(allLayers.indexOf(layer), 1); allLayers.splice(allLayers.indexOf(other), 0, layer); };
   layer.moveAfter = function (other) { write("order:after"); allLayers.splice(allLayers.indexOf(layer), 1); allLayers.splice(allLayers.indexOf(other) + 1, 0, layer); };
+  layer.duplicate = function() {
+    write('duplicate'); var copy=makeLayer(type), name=layer.name, comment=layer.comment;
+    ['locked','enabled','parent','threeDLayer','nullLayer','stretch','source'].forEach(function(key){if(key in layer)copy[key]=layer[key];});
+    copy.fixtureTiming(layer.startTime,layer.inPoint,layer.outPoint);
+    Object.keys(layer.transforms).forEach(function(key){copy.transforms[key]=layer.transforms[key].fixtureClone();});
+    copy.sourceText=layer.sourceText.fixtureClone();
+    layer.root.groups.forEach(function(group){copy.root.groups.push({generation:group.generation,children:group.children.map(function(child){var result={name:child.name,properties:{}};Object.keys(child.properties).forEach(function(key){result.properties[key]=child.properties[key].fixtureClone();});return result;})});});
+    Object.defineProperty(copy,'name',{get:function(){return name;},set:function(value){write('duplicate:name');name=value;}});
+    Object.defineProperty(copy,'comment',{get:function(){return comment;},set:function(value){write('duplicate:comment');comment=value;}});
+    allLayers.forEach(function(other){other.selected=false;});copy.selected=true;
+    allLayers.splice(allLayers.indexOf(layer),0,copy);return copy;
+  };
   Object.defineProperty(layer, "index", {get: function() {return allLayers.indexOf(layer)+1;}});
   return layer;
 }

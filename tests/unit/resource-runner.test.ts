@@ -12,17 +12,31 @@ const planReport = "PASS CompiledPlans-SelfTest.jsx: 214 passed, 0 failed; AE 26
 const resourceReport = "PASS CompiledResources-SelfTest.jsx: 90 passed, 0 failed; AE 26.5\n";
 const geometryReport = "PASS CompiledGeometry-SelfTest.jsx: 110 passed, 0 failed; AE 26.5\n";
 const timingReport = "PASS CompiledTiming-SelfTest.jsx: 125 passed, 0 failed; AE 26.5\n";
-const allReports = planReport + resourceReport + geometryReport + timingReport;
+const duplicateReport = "PASS CompiledDuplicate-SelfTest.jsx: 90 passed, 0 failed; AE 26.5\n";
+const allReports = planReport + resourceReport + geometryReport + timingReport + duplicateReport;
 for (const [label, output, complete, failed] of [
   ["all complete", allReports, true, false],
   ["only baseline", planReport, false, true],
   ["only resources", resourceReport, false, true],
   ["only geometry", geometryReport, false, true],
   ["only timing", timingReport, false, true],
-  ["missing geometry", planReport + resourceReport + timingReport, false, true],
-  ["missing resources", planReport + geometryReport + timingReport, false, true],
-  ["missing baseline", resourceReport + geometryReport + timingReport, false, true],
-  ["missing timing", planReport + resourceReport + geometryReport, false, true],
+  ["only duplication", duplicateReport, false, true],
+  ["missing geometry", planReport + resourceReport + timingReport + duplicateReport, false, true],
+  ["missing resources", planReport + geometryReport + timingReport + duplicateReport, false, true],
+  [
+    "missing baseline",
+    resourceReport + geometryReport + timingReport + duplicateReport,
+    false,
+    true
+  ],
+  ["missing timing", planReport + resourceReport + geometryReport + duplicateReport, false, true],
+  ["missing duplication", planReport + resourceReport + geometryReport + timingReport, false, true],
+  [
+    "trusted duplication FAIL",
+    allReports.replace("PASS CompiledDuplicate", "FAIL CompiledDuplicate"),
+    true,
+    true
+  ],
   [
     "trusted timing FAIL",
     allReports.replace("PASS CompiledTiming", "FAIL CompiledTiming"),
@@ -120,7 +134,7 @@ for (const [label, output, complete, failed] of [
     assert.equal(released, complete);
     assert.equal(launched, true);
     assert.equal(dispatched.length, 1);
-    assert.equal(dispatched[0]!.filter((arg) => arg.endsWith("-SelfTest.jsx")).length, 4);
+    assert.equal(dispatched[0]!.filter((arg) => arg.endsWith("-SelfTest.jsx")).length, 5);
     assert.deepEqual(JSON.parse(writes.get("/fixture/.local/stage-2/selftest-owner.json")!), owner);
     const review = JSON.parse(writes.get("/fixture/.local/stage-2/native-session.json")!) as {
       knownHostCompletion: boolean;
