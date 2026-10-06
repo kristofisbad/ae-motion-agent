@@ -9,21 +9,38 @@ const runnerSource = readFileSync("scripts/run-ae-plans.mjs", "utf8")
   .replace(/^import .*;\n/gm, "")
   .replace("import.meta.dirname", '"/fixture/scripts"');
 const planReport = "PASS CompiledPlans-SelfTest.jsx: 214 passed, 0 failed; AE 26.5\n";
-const resourceReport = "PASS CompiledResources-SelfTest.jsx: 80 passed, 0 failed; AE 26.5\n";
+const resourceReport = "PASS CompiledResources-SelfTest.jsx: 90 passed, 0 failed; AE 26.5\n";
+const geometryReport = "PASS CompiledGeometry-SelfTest.jsx: 110 passed, 0 failed; AE 26.5\n";
+const allReports = planReport + resourceReport + geometryReport;
 for (const [label, output, complete, failed] of [
-  ["both complete", planReport + resourceReport, true, false],
+  ["all complete", allReports, true, false],
   ["only baseline", planReport, false, true],
   ["only resources", resourceReport, false, true],
-  ["trusted resource FAIL", planReport + resourceReport.replace("PASS", "FAIL"), true, true],
+  ["only geometry", geometryReport, false, true],
+  ["missing geometry", planReport + resourceReport, false, true],
+  ["missing resources", planReport + geometryReport, false, true],
+  ["missing baseline", resourceReport + geometryReport, false, true],
   [
-    "missing second report on timeout",
-    planReport + "Stopping: an AE request may still be running\n",
+    "trusted resource FAIL",
+    allReports.replace("PASS CompiledResources", "FAIL CompiledResources"),
+    true,
+    true
+  ],
+  [
+    "trusted geometry FAIL",
+    allReports.replace("PASS CompiledGeometry", "FAIL CompiledGeometry"),
+    true,
+    true
+  ],
+  [
+    "missing final report on timeout",
+    planReport + resourceReport + "Stopping: an AE request may still be running\n",
     false,
     true
   ],
   [
     "uncertainty despite report text",
-    planReport + resourceReport + "Stopping: an AE request may still be running\n",
+    allReports + "Stopping: an AE request may still be running\n",
     false,
     true
   ]
@@ -94,7 +111,7 @@ for (const [label, output, complete, failed] of [
     assert.equal(released, complete);
     assert.equal(launched, true);
     assert.equal(dispatched.length, 1);
-    assert.equal(dispatched[0]!.filter((arg) => arg.endsWith("-SelfTest.jsx")).length, 2);
+    assert.equal(dispatched[0]!.filter((arg) => arg.endsWith("-SelfTest.jsx")).length, 3);
     assert.deepEqual(JSON.parse(writes.get("/fixture/.local/stage-2/selftest-owner.json")!), owner);
     const review = JSON.parse(writes.get("/fixture/.local/stage-2/native-session.json")!) as {
       knownHostCompletion: boolean;

@@ -111,7 +111,11 @@ function batchField(value, type) {
   if (type === "solidSize")
     return vectorMatches(value, 2, 4, 30000) && integer(value[0], 4) && integer(value[1], 4);
   if (type === "rgb") return vectorMatches(value, 3, 0, 1);
-  if (type === "shape") return value === "rect" || value === "ellipse";
+  if (type === "shape") return typeof value === "string" && own(contract.batch.shapeFields, value);
+  if (type === "polygonPoints")
+    return integer(value, 3) && value <= contract.batch.limits.polygonPoints;
+  if (type === "radius") return boundedNumber(value, 1, contract.batch.geometryCoordinate);
+  if (type === "geometry") return validShapeGeometry(value);
   if (type === "style")
     return (
       exactFields(value, ["font", "size", "fill"]) &&
@@ -158,6 +162,29 @@ function batchField(value, type) {
     return true;
   }
   return false;
+}
+function validShapeGeometry(value) {
+  var arrays,
+    i,
+    j,
+    min = 2,
+    bound = contract.batch.geometryCoordinate;
+  if (
+    !exactFields(value, ["vertices", "inTangents", "outTangents", "closed"]) ||
+    typeof value.closed !== "boolean" ||
+    !(value.vertices instanceof Array)
+  )
+    return false;
+  if (value.closed) min = 3;
+  if (value.vertices.length < min || value.vertices.length > contract.batch.limits.pathVertices)
+    return false;
+  arrays = [value.vertices, value.inTangents, value.outTangents];
+  for (i = 0; i < arrays.length; i += 1) {
+    if (!(arrays[i] instanceof Array) || arrays[i].length !== value.vertices.length) return false;
+    for (j = 0; j < arrays[i].length; j += 1)
+      if (!vectorMatches(arrays[i][j], 2, -bound, bound)) return false;
+  }
+  return true;
 }
 function exactStylePatch(value) {
   var key;
@@ -237,7 +264,18 @@ function validateBatch(batch) {
     op = batch.operations[i];
     if (!record(op) || typeof op.op !== "string" || !own(contract.batch.operations, op.op))
       batchFail("VALIDATION_FAILED", "Unwhitelisted batch operation.", i);
-    fields = contract.batch.operations[op.op];
+    fields = {};
+    for (key in contract.batch.operations[op.op])
+      if (own(contract.batch.operations[op.op], key))
+        fields[key] = contract.batch.operations[op.op][key];
+    if (
+      op.op === "createShape" &&
+      typeof op.shape === "string" &&
+      own(contract.batch.shapeFields, op.shape)
+    )
+      for (key in contract.batch.shapeFields[op.shape])
+        if (own(contract.batch.shapeFields[op.shape], key))
+          fields[key] = contract.batch.shapeFields[op.shape][key];
     names = ["op"];
     for (key in fields) if (own(fields, key)) names[names.length] = key;
     if (!exactFields(op, names))
@@ -629,6 +667,12 @@ function preflightBatch(batch) {
     op = batch.operations[i];
     try {
       if (own(contract.batch.layerTypes, op.op)) {
+        if (
+          op.op === "createShape" &&
+          (typeof comp.layers.addShape !== "function" ||
+            (op.shape === "path" && typeof Shape !== "function"))
+        )
+          fail("UNSUPPORTED", "Native shape creation is unavailable.");
         if (op.op === "createNull" || op.op === "createSolid") {
           if (
             !boundedNumber(comp.pixelAspect, 0.01, 100) ||
@@ -821,6 +865,7 @@ function configureBatchLayer(layer, op, font) {
     contents,
     geometry,
     sizeName,
+    path,
     shapes = contract.batch.shapes;
   layer.name = op.name;
   if (op.op === "createText") {
@@ -836,13 +881,31 @@ function configureBatchLayer(layer, op, font) {
     root = layer.property(shapes.root);
     groupIndex = root.addProperty(shapes.group).propertyIndex;
     contents = root.property(groupIndex).property(shapes.contents);
-    geometry = shapes.rect;
-    sizeName = shapes.rectSize;
-    if (op.shape === "ellipse") {
-      geometry = shapes.ellipse;
-      sizeName = shapes.ellipseSize;
+    if (op.shape === "path") {
+      path = contents.addProperty(shapes.pathGroup).property(shapes.pathValue);
+      geometry = new Shape();
+      geometry.vertices = op.geometry.vertices;
+      geometry.inTangents = op.geometry.inTangents;
+      geometry.outTangents = op.geometry.outTangents;
+      geometry.closed = op.geometry.closed;
+      path.setValue(geometry);
+    } else if (op.shape === "polygon") {
+      path = contents.addProperty(shapes.polygon);
+      path.property(shapes.polygonType).setValue(2);
+      path.property(shapes.polygonPoints).setValue(op.points);
+      path.property(shapes.polygonRadius).setValue(op.radius);
+      path.property(shapes.polygonPosition).setValue([0, 0]);
+      path.property(shapes.polygonRotation).setValue(0);
+      path.property(shapes.polygonRoundness).setValue(0);
+    } else {
+      geometry = shapes.rect;
+      sizeName = shapes.rectSize;
+      if (op.shape === "ellipse") {
+        geometry = shapes.ellipse;
+        sizeName = shapes.ellipseSize;
+      }
+      contents.addProperty(geometry).property(sizeName).setValue(op.size);
     }
-    contents.addProperty(geometry).property(sizeName).setValue(op.size);
     // Adding to an indexed group invalidates held wrappers: reacquire every time.
     contents = root.property(groupIndex).property(shapes.contents);
     contents.addProperty(shapes.fill).property(shapes.fillColor).setValue(op.fill);

@@ -8,6 +8,7 @@ import {
   type BatchKey,
   type HostBatch,
   type LayerTarget,
+  type ShapeGeometry,
   type Pair,
   type PropertyValue,
   type PropertyPath
@@ -61,15 +62,13 @@ export type PlanOperation =
       style: { font: string; size: number; fill: string };
       position: Pair;
     }
-  | {
+  | ({
       op: "createShape";
       ref: string;
       name?: string;
-      shape: "rect" | "ellipse";
-      size: Pair;
       fill: string;
       position: Pair;
-    }
+    } & ShapeGeometry)
   | { op: "createNull"; ref: string; name?: string; position: Pair }
   | { op: "createSolid"; ref: string; name?: string; size: Pair; fill: string; position: Pair }
   | { op: "setProperty"; layer: LayerTarget; property: PropertyAlias; value: PropertyValue }
@@ -245,7 +244,7 @@ export function planProblem(value: unknown): AgentError | undefined {
     const creation = own(BATCH_CONTRACT.layerTypes, op.op);
     const fields: Record<string, string[]> = {
       createText: ["ref", "text", "style", "position"],
-      createShape: ["ref", "shape", "size", "fill", "position"],
+      createShape: ["ref", "shape", "fill", "position"],
       createNull: ["ref", "position"],
       createSolid: ["ref", "size", "fill", "position"],
       setProperty: ["layer", "property", "value"],
@@ -258,12 +257,19 @@ export function planProblem(value: unknown): AgentError | undefined {
       rename: ["layer", "name"],
       setOrder: ["layer", "index"]
     };
+    if (op.op === "createShape") {
+      if (typeof op.shape !== "string" || !own(BATCH_CONTRACT.shapeFields, op.shape))
+        return issue("UNSUPPORTED", "Unsupported shape geometry.", index);
+      fields.createShape!.push(
+        ...Object.keys(
+          BATCH_CONTRACT.shapeFields[op.shape as keyof typeof BATCH_CONTRACT.shapeFields]
+        )
+      );
+    }
     if (!own(fields, op.op) || !exact(op, ["op", ...fields[op.op]!], creation ? ["name"] : []))
       return issue("VALIDATION_FAILED", "Missing, unknown or executable plan fields.", index);
     if (creation && own(op, "name") && !text(op.name, 256))
       return issue("INVALID_VALUE", "Invalid layer name.", index);
-    if (op.op === "createShape" && (op.shape === "polygon" || op.shape === "path"))
-      return issue("UNSUPPORTED", "Only rect and ellipse geometry is implemented.", index);
     if (
       ["setProperty", "setKeyframes", "removeKeyframes"].includes(op.op) &&
       (typeof op.property !== "string" || !own(PROPERTY_ALIASES, op.property))
@@ -376,6 +382,14 @@ const temporalSchema = {
     influence: { type: "number", minimum: 0.1, maximum: 100 }
   })
 };
+// Equal array lengths remain a runtime constraint: portable JSON Schema cannot
+// compare sibling array lengths. Closed paths publish their three-point minimum.
+const pointArraySchema = {
+  type: "array",
+  minItems: 2,
+  maxItems: PLAN_LIMITS.pathVertices,
+  items: vectorSchema(2, -BATCH_CONTRACT.geometryCoordinate, BATCH_CONTRACT.geometryCoordinate)
+};
 const operationSchemas = [
   objectSchema(
     {
@@ -399,6 +413,46 @@ const operationSchemas = [
       name: nameSchema,
       shape: { enum: ["rect", "ellipse"] },
       size: vectorSchema(2, 1, 32000),
+      fill: colorSchema,
+      position: vectorSchema(2, -100000, 100000)
+    },
+    ["name"]
+  ),
+  objectSchema(
+    {
+      op: { const: "createShape" },
+      ref: refSchema,
+      name: nameSchema,
+      shape: { const: "polygon" },
+      points: { type: "integer", minimum: 3, maximum: PLAN_LIMITS.polygonPoints },
+      radius: { type: "number", minimum: 1, maximum: BATCH_CONTRACT.geometryCoordinate },
+      fill: colorSchema,
+      position: vectorSchema(2, -100000, 100000)
+    },
+    ["name"]
+  ),
+  objectSchema(
+    {
+      op: { const: "createShape" },
+      ref: refSchema,
+      name: nameSchema,
+      shape: { const: "path" },
+      geometry: {
+        oneOf: [
+          objectSchema({
+            vertices: { ...pointArraySchema, minItems: 3 },
+            inTangents: { ...pointArraySchema, minItems: 3 },
+            outTangents: { ...pointArraySchema, minItems: 3 },
+            closed: { const: true }
+          }),
+          objectSchema({
+            vertices: pointArraySchema,
+            inTangents: pointArraySchema,
+            outTangents: pointArraySchema,
+            closed: { const: false }
+          })
+        ]
+      },
       fill: colorSchema,
       position: vectorSchema(2, -100000, 100000)
     },

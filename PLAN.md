@@ -6,9 +6,9 @@ CEP mutations/readback, owner-confirmed one-step undo, native panel sizing,
 bridge recovery and owner-performed AE restart are verified. Checkpoint 1
 passed on 2026-10-05; its resulting contract is in §9. Stage 2 implementation
 is in progress: thirteen plan operations, including native null/solid creation,
-static text/style edits, rename/order and custom easing, pass automatic and native
-fixture checks (214 plan/control checks plus 90 resource checks, and 46/7
-batch/read-only regressions).
+static text/style edits, rename/order, custom easing and rect/ellipse/polygon/path
+geometry, pass automatic and native fixture checks (214 plan/control, 90 resource
+and 122 geometry checks, and 46/7 batch/read-only regressions).
 The remaining v1 vocabulary and native CEP core integration are still pending;
 Checkpoint 2 is not complete. No usable AI/MCP product yet.
 Target: Windows 11 + **Adobe After Effects 2026**, developed from WSL.
@@ -307,12 +307,28 @@ The unit the AI submits for create/edit work.
 Current Stage 2 profile (thirteen operations with automatic and native fixture
 coverage; CEP core integration and the remaining vocabulary are pending):
 
-- Implemented: text, rect/ellipse shapes, native `createNull`/`createSolid`, the
-  five transform aliases in §4.1, static assignment, merge/update/removal of exact
-  keys, `setParent`, owned `delete`, `setText`, `setTextStyle`, `rename` and
-  `setOrder`. Colors are exactly `#RRGGBB`; optional creation names default to
-  ref. `setFill`, `setStroke`, `setTiming`, `duplicate`, `createComp`, `precompose`
-  and polygon/path geometry remain reserved and return `UNSUPPORTED`.
+- Implemented: text, rect/ellipse/polygon/path shapes, native `createNull`/
+  `createSolid`, the five transform aliases in §4.1, static assignment, merge/
+  update/removal of exact keys, `setParent`, owned `delete`, `setText`,
+  `setTextStyle`, `rename` and `setOrder`. Colors are exactly `#RRGGBB`; optional
+  creation names default to ref. `setFill`, `setStroke`, `setTiming`, `duplicate`,
+  `createComp` and `precompose` remain reserved and return `UNSUPPORTED`.
+- `createShape` retains the original rect/ellipse `size` format. A `polygon`
+  requires integer `points` (3–128) and `radius` (1–16000 px); it is a native
+  editable polystar in polygon mode, centered with zero geometry rotation and
+  roundness, not a path approximation. Layer rotation remains a separate transform.
+  A `path` requires `geometry: {vertices, inTangents, outTangents, closed}`:
+  explicit 2D pairs, 2–256 vertices (at least 3 when closed), equal-length tangent
+  arrays and a boolean closed flag. Tangents are offsets relative to each vertex,
+  not absolute control points; all coordinates/offsets are in layer-local space
+  and bounded to ±16000 px, so vertices plus handles stay within ±32000 px.
+  AE silently overflows larger coordinates such as ±100000 px. Native readback
+  uses subpixel precision (verified <0.002 px at these bounds), not JS-double
+  equality. Open-path endpoint tangents are preserved, not zeroed or inferred.
+  Geometry is one contour with a solid fill; no compound-path parsing, SVG/code
+  or implied size/roundness. Polygon/path shapes create no backing footage or
+  folders. Node/ES3 validate the same discriminated fields, cardinality and bounds;
+  missing native Shape/addShape support refuses before earlier mutations.
 - `createNull` is a real 2D native null, not a shape substitute: 100×100 source,
   zero anchor and native 0% opacity. `createSolid` requires explicit integer
   `[width, height]` pixels (each 4–30000) and hex fill; its native anchor is the
@@ -463,6 +479,8 @@ mismatched build. Errors name the operation index that failed.
 | Bridge request timeout                                | 30 s (render: 120 s) |
 | Payload size                                          | 2 MB                 |
 | Existing items inventoried before null/solid creation | 10000                |
+| Vertices per created Bézier path                      | 256                  |
+| Points per created regular polygon                    | 128                  |
 
 ---
 
@@ -866,8 +884,12 @@ Tasks:
 - [x] Native `createNull`/`createSolid`: contracts/compiler/core, native and fake
       source/default-transform models, owned project-item identities, guarded
       creation/refusal/partial/cleanup coverage and native regressions (§4.3).
-- [x] Multi-harness runner requires both trusted completion reports; an absent
-      second report or uncertainty keeps the exact parent reservation.
+- [x] Multi-harness runner requires every trusted completion report; an absent
+      report or uncertainty keeps the exact parent reservation.
+- [x] Native polygon/editable Bézier-path creation: discriminated Node/ES3
+      contracts/schema, deterministic compiler, independent fake, three compiled
+      fixtures and guarded native creation/refusal/partial/cleanup coverage (§4.3).
+      All three requested harnesses must establish trusted completion.
 - [ ] Complete the rest of the broader v1 vocabulary with matching native and
       fake coverage; earlier unchecked tasks remain open for that scope.
 
@@ -877,15 +899,16 @@ Tests:
   byte-identical batch), invalid plans are rejected with the right code and
   operation index.
 - 🤖 Fake AE: every operation, every error path.
-- 🎬 Ten hand-written plans: seven motion/edit fixtures plus native resources,
-  solid bounds and a fixed partial-failure resource fixture. All pass native
-  readback, preservation/refusal and exact scratch resource cleanup checks.
+- 🎬 Thirteen hand-written plans: seven motion/edit, three native-resource and
+  three geometry fixtures, including fixed indexed partial failures. All pass
+  native readback, preservation/refusal and exact scratch cleanup checks.
 
 Current evidence — automatic/native checks 2026-10-06, AE 26.5x89:
 
-- Automatic `npm run check`: **546 tests** (544 pass, 2 Windows-only skips
-  in WSL). Focused plan/core/fake/host-stub, resource-coordination and lease/window
-  refusal checks: **369/369** on Windows Node 22.23.3, without real-AE dispatch.
+- Automatic `npm run check`: **636 tests** (634 pass, 2 Windows-only skips
+  in WSL). Focused plan/core/fake/native-API-stub, geometry/resource-coordination
+  and lease/window refusal checks: **545/545** on Windows Node 22.23.3, without
+  real-AE dispatch.
   The independent fake covers all thirteen operations, state/session changes,
   ordered keys/hierarchy, dry run, ownership, partial failure, timeout fencing
   and malformed callbacks. Custom-speed simulation covers same-operation and
@@ -913,8 +936,22 @@ Current evidence — automatic/native checks 2026-10-06, AE 26.5x89:
   footage. Exact unchanged/unreferenced source and empty-folder cleanup preserves
   original item IDs, comments, parent folders and queue. A preliminary 23/23 probe
   established the native defaults, not a production CEP integration result.
+- **122/122 native geometry checks**, across three compiler fixtures, verify
+  native regular polygons, minimum/maximum/fractional radii and point counts,
+  explicit open/closed/curved Bézier paths, 256 vertices, bounded coordinates/
+  relative handles, preserved unused endpoint tangents and solid fills. Actual
+  large-coordinate path readback has at most 0.001412 px error (<0.002 px guard).
+  Parenting, stack order, layer-versus-geometry rotation, integer-frame animation
+  at fractional fps, ownership, source-free results and selection survive.
+  Malformed/oversized geometry refuses before an earlier creation; a fixed fault
+  reports indexed partial changes and known IDs. Exact scratch cleanup preserves
+  existing item IDs/comments/parent folders and queue. A guarded 16/16 API probe
+  verified native limits/spellings and exposed overflow of rejected ±100000 px
+  coordinates. Missing native constructors/creation APIs, configuration-write
+  failures and foreign/externally used/queued cleanup refusals are automatic
+  boundary-stub coverage, not independent real-AE claims.
 - The same extended host build passes **46/46** batch regressions and **7/7**
-  read-only checks, for **304/304** combined compiled-plan/resource checks.
+  read-only checks, for **426/426** combined compiled-plan/resource/geometry checks.
   No project save/reset/close, scripted Undo or AE process termination.
   Source/folder comment-write failures, missing creation APIs, large-inventory
   refusal, and foreign/externally used resource cleanup refusals remain automatic
@@ -927,8 +964,8 @@ Current evidence — automatic/native checks 2026-10-06, AE 26.5x89:
   checks in `agent-config` and the native runs above. The project passes its own
   immutable identity through an ignored owner file (`--lease-owner`); the child
   validates request/workspace/label, never adopts a foreign owner and never
-  releases the coordinator's lease. The plan runner waits for both requested
-  harnesses' reports; one completed report cannot release a pending second call.
+  releases the coordinator's lease. The plan runner waits for all three requested
+  harnesses' reports; one/two completed reports cannot release a pending call.
   Timeout/no-trusted-report paths retain the reservation until actual completion
   or proved pre-dispatch refusal is known.
 - The successful native reservation is completed/released. Exact owner,
@@ -1194,8 +1231,9 @@ stage plan), park, or drop.
 
 Continue **Stage 2**: complete the remaining v1 vocabulary in bounded slices
 with independent fake/native coverage, then verify the typed executor against
-its matching installed CEP build. The thirteen-operation profile and ten native
-fixtures pass 304/46/7 checks; these are not proof of end-to-end CEP core execution.
+its matching installed CEP build. The thirteen-operation profile and thirteen
+native fixtures pass 426/46/7 checks; these are not proof of end-to-end CEP core
+execution.
 Do not redo completed interactive reviews or advance to MCP. Current Stage 1/2
 reservations are completed/released; one “ready” covers the current AE process.
 Keep tests scratch-only with fresh exact shared leases and delegate the same

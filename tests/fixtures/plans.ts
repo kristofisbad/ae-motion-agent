@@ -171,6 +171,118 @@ export function resourcePlans(context: PlanContext): Record<string, EditPlan> {
     ])
   };
 }
+export const polygon = {
+  op: "createShape",
+  ref: "polygon",
+  shape: "polygon",
+  points: 6,
+  radius: 70,
+  fill: "#12AB34",
+  position: [300, 400]
+} satisfies PlanOperation;
+export const curve = {
+  op: "createShape",
+  ref: "curve",
+  shape: "path",
+  geometry: {
+    vertices: [
+      [-50.5, -20.25],
+      [80.125, 90.5]
+    ],
+    inTangents: [
+      [5.5, -2.25],
+      [-30.5, 40.25]
+    ],
+    outTangents: [
+      [70.25, -15.5],
+      [10.5, -8.25]
+    ],
+    closed: false
+  },
+  fill: "#AB1234",
+  position: [600, 500]
+} satisfies PlanOperation;
+export function geometryPlans(context: PlanContext): Record<string, EditPlan> {
+  return {
+    editableGeometry: editPlan(context, [
+      polygon,
+      curve,
+      {
+        ...curve,
+        ref: "closedCurve",
+        name: "Closed curve ✓",
+        geometry: {
+          vertices: [
+            [-50, -40],
+            [60, -30],
+            [30, 80]
+          ],
+          inTangents: [
+            [10, 20],
+            [-20, 30],
+            [0, 0]
+          ],
+          outTangents: [
+            [40, -20],
+            [10, 30],
+            [-40, -10]
+          ],
+          closed: true
+        }
+      },
+      { op: "setParent", layer: { ref: "curve" }, parent: { ref: "polygon" } },
+      { op: "setOrder", layer: { ref: "closedCurve" }, index: 1 },
+      { op: "setProperty", layer: { ref: "polygon" }, property: "rotation", value: 45 },
+      {
+        op: "setKeyframes",
+        layer: { ref: "curve" },
+        property: "position",
+        keys: [
+          { frame: 0, value: [600, 500], ease: "easeOut" },
+          { frame: 15, value: [700, 450], ease: "easeIn" }
+        ]
+      }
+    ]),
+    geometryBounds: editPlan(context, [
+      { ...polygon, ref: "minimum", points: 3, radius: 1 },
+      { ...polygon, ref: "maximum", points: 128, radius: 16000 },
+      { ...polygon, ref: "fractional", points: 5, radius: 15999.12345 },
+      {
+        ...curve,
+        ref: "extremes",
+        geometry: {
+          vertices: [
+            [-16000, 16000],
+            [16000, -16000]
+          ],
+          inTangents: [
+            [-16000, 16000],
+            [16000, -16000]
+          ],
+          outTangents: [
+            [16000, -16000],
+            [-16000, 16000]
+          ],
+          closed: false
+        }
+      },
+      {
+        ...curve,
+        ref: "manyVertices",
+        geometry: {
+          vertices: Array.from({ length: 256 }, (_, i) => [
+            Math.cos((i * Math.PI) / 128) * 16000,
+            Math.sin((i * Math.PI) / 128) * 16000
+          ]),
+          inTangents: Array.from({ length: 256 }, () => [0, 0]),
+          outTangents: Array.from({ length: 256 }, () => [0, 0]),
+          closed: true
+        }
+      }
+    ]),
+    geometryPartial: editPlan(context, [polygon, curve])
+  };
+}
 // The checkpoint fixtures are ordinary plans, not a second compiler/host API.
 // Each uses only created refs so native tests never target owner artwork.
 export function handwrittenPlans(context: PlanContext): Record<string, EditPlan> {

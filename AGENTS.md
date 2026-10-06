@@ -12,9 +12,9 @@ Checkpoints 0 and 1 passed in real AE 2026. The typed transport/inspection/batch
 engine, 46 native batch checks, production CEP readback, one-step owner Undo,
 panel sizing, bridge recovery and owner-normal AE restart are verified.
 Stage 2's thirteen-operation profile, compiler/executor and independent fake AE
-are implemented; 214 native plan/control checks plus 90 null/solid resource checks
-and the 46/7 batch/read-only regressions pass, including static text/style edits,
-rename/order, custom easing and owned source creation. Remaining v1 operations and native CEP core
+are implemented; 214 native plan/control, 90 null/solid resource and 122 polygon/
+Bézier-path geometry checks plus the 46/7 batch/read-only regressions pass.
+Remaining v1 operations and native CEP core
 integration are pending; Checkpoint 2 is not complete. No MCP/AI product yet.
 Stage 1 undo/restart reservations are completed and released, not active leases.
 Never automate AE exit. `PLAN.md` is canonical for scope, architecture,
@@ -92,17 +92,18 @@ Run from the repository root with Node 22+:
   Uses ignored fixed fault-injected host source for the partial-failure check.
   Timeout/no trusted report retains the shared lease. Manual undo and live CEP
   mutation verification are separate; this suite does not prove those.
-- `npm run test:ae:plans -- --owner-ready` — compile ten fixed handwritten plans
-  (seven motion/edit plus three native-resource fixtures), insert only trusted
-  batch data into two guarded ES3 harnesses, and verify native transforms/easing,
-  text/style preservation/refusals, ordering/rename, parenting, owned deletion,
-  key controls, null/solid sources and exact source/folder cleanup in scratch comps.
-  A fixed ignored fault-host copy verifies indexed partial source results.
+- `npm run test:ae:plans -- --owner-ready` — compile thirteen fixed handwritten
+  plans (seven motion/edit, three native-resource, three geometry fixtures),
+  insert only trusted batch data into three guarded ES3 harnesses, and verify
+  native transforms/easing, text/style preservation/refusals, ordering/rename,
+  parenting, owned deletion, key controls, null/solid sources, polygon/Bézier-path
+  geometry and exact scratch/source/folder cleanup. Fixed ignored fault-host
+  copies verify indexed partial resource/geometry results.
   Reuses the single current-session authorization and exact shared lease rules;
   never targets existing artwork. Binds only batch comp ID/revision to the fresh
   native fixture; it does not prove MCP or end-to-end CEP executor integration.
-  Restores the panel's prior host module; both harnesses must report trusted
-  completion. Timeout/missing second report/uncertainty retains the parent lease.
+  Restores the panel's prior host module; all three harnesses must report trusted
+  completion. Timeout/missing any report/uncertainty retains the parent lease.
   Exact reservation/completion/release data live in ignored
   `.local/stage-2/native-session.json`; completed records are historical.
 - `npm run clean` — removes only `.build/` and `dist/`; preserves pairing/evidence.
@@ -148,6 +149,15 @@ owner evidence passes. Checkpoint 1's resulting contract is in `PLAN.md` §9.
   New spatial keys have zero tangents/manual flags; existing spatial controls
   remain on explicit updates. The native guard checks existing handles/modes
   absent from normalized inspection; core dry run is not native approval.
+- Shape inputs are discriminated: rect/ellipse keep `size`; native regular
+  polygon uses integer 3–128 `points` and 1–16000 px `radius`, with geometry
+  position/rotation/roundness zero. Path `geometry` requires explicit 2D vertices,
+  relative incoming/outgoing tangents and a closed flag: 2–256 vertices, at least
+  3 when closed, equal array lengths, every coordinate/offset within ±16000 px.
+  Native storage overflows ±100000 px; readback uses native subpixel precision,
+  not JS-double equality. Preserve open-path endpoint tangents. Source-free
+  geometry never creates/inventories footage, and indexed group wrappers must be
+  reacquired after additions. Do not use geometry creation to rewrite user paths.
 - `setParent` preserves local transforms with `setParentWithJump`, never silently
   compensates or rewrites user keys. Position is in parent space. Simulate the
   full parent graph; refuse cycles. Delete is current-version owned-only with no

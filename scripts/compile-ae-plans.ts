@@ -4,6 +4,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { compilePlan } from "@ae-motion-agent/core";
 import {
   editingPlans,
+  geometryPlans,
   handwrittenPlans,
   planContext,
   resourcePlans
@@ -39,6 +40,19 @@ writeFileSync(
   resourceSource.replace(resourceMarker, () => JSON.stringify(resources)),
   "utf8"
 );
+const geometries = Object.entries(geometryPlans(context)).map(([name, plan]) => ({
+  name,
+  batch: compilePlan(plan, context).batch
+}));
+const geometrySource = readFileSync("tests/host/Geometry-SelfTest.jsx", "utf8"),
+  geometryMarker = "/* @GEOMETRY_PLANS@ */ []";
+if (geometrySource.split(geometryMarker).length !== 2)
+  throw new Error("Expected exactly one geometry fixture marker.");
+writeFileSync(
+  ".local/stage-2/CompiledGeometry-SelfTest.jsx",
+  geometrySource.replace(geometryMarker, () => JSON.stringify(geometries)),
+  "utf8"
+);
 const host = readFileSync("dist/ae-panel/jsx/host.jsx", "utf8"),
   faultMarker = "/* @HOST_TEST_OPERATION_BOUNDARY@ */";
 if (host.split(faultMarker).length !== 2) throw new Error("Expected one native fault boundary.");
@@ -50,6 +64,14 @@ writeFileSync(
   ),
   "utf8"
 );
+writeFileSync(
+  ".local/stage-2/GeometryFaultHost.jsx",
+  host.replace(
+    faultMarker,
+    faultMarker + '\nif (i === 1) throw {description: "Fixed geometry fixture failure"};'
+  ),
+  "utf8"
+);
 process.stdout.write(
-  "Prepared seven baseline and three resource compiler fixtures. No AE requests sent.\n"
+  "Prepared seven baseline, three resource and three geometry compiler fixtures. No AE requests sent.\n"
 );
