@@ -12,10 +12,12 @@ Checkpoints 0 and 1 passed in real AE 2026. The typed transport/inspection/batch
 engine, 46 native batch checks, production CEP readback, one-step owner Undo,
 panel sizing, bridge recovery and owner-normal AE restart are verified.
 Stage 2's thirteen-operation profile, compiler/executor and independent fake AE
-are implemented; 214 native plan/control, 90 null/solid resource and 122 polygon/
+are implemented; 237 native plan/control, 90 null/solid resource and 122 polygon/
 Bézier-path geometry checks plus the 46/7 batch/read-only regressions pass.
-Remaining v1 operations and native CEP core
-integration are pending; Checkpoint 2 is not complete. No MCP/AI product yet.
+The current profile also passes 230 typed-core checks through the matching installed
+production CEP build and 63 independent native readback/cleanup checks.
+Remaining v1 operations are pending; Checkpoint 2 is not complete.
+No MCP/AI product yet.
 Stage 1 undo/restart reservations are completed and released, not active leases.
 Never automate AE exit. `PLAN.md` is canonical for scope, architecture,
 contracts, stages, checkpoints and tests. Read it fully before any work.
@@ -162,7 +164,10 @@ owner evidence passes. Checkpoint 1's resulting contract is in `PLAN.md` §9.
   compensates or rewrites user keys. Position is in parent space. Simulate the
   full parent graph; refuse cycles. Delete is current-version owned-only with no
   AI-supplied override, and refuses parents with live children. Explicitly detach
-  or delete children first; restore only surviving selected IDs.
+  or delete children first; restore only surviving selected IDs after every
+  attempted batch, including key/property/text-only edits and partial failure.
+  Native writes can select an existing unselected target even without creation,
+  deletion or ordering.
 - Contracts own low-level batch descriptors/properties in
   `packages/contracts/src/batch.ts`; both Node and ES3 validate them. EditPlan,
   aliases, current/reserved capabilities and the future adapter schema live in
@@ -217,9 +222,9 @@ owner evidence passes. Checkpoint 1's resulting contract is in `PLAN.md` §9.
   for ExtendScript/JSX, CEP, host tests, WSL↔Windows execution, and installing
   the panel into AE.
 - Project-local **`ae-bridge-verification`**: use for live transport checkpoints,
-  native panel-only captures, owned bridge recovery and resuming interactive
-  reservations. Its guarded `scripts/panel-window.ps1` requires the exact active
-  lease and verifies the CEP PID/UUID/HWND chain. Close only the managed floating
+  native panel-only captures, owned bridge recovery, installed-panel core-plan
+  verification and resuming interactive reservations. Its guarded
+  `scripts/panel-window.ps1` requires the exact active lease and verifies the CEP PID/UUID/HWND chain. Close only the managed floating
   outer panel, never a CEF/PlugPlug child. See its reference for the required
   additional proof before stopping only the owned bridge renderer; never kill AE.
 - Other project-local skills go in `.agents/skills/<name>/SKILL.md` (tracked), with a

@@ -14,9 +14,11 @@ Structured plan validation/compilation is in progress (Stage 2). The first
 bounded set of plans passes automatic and real-AE checks of creation, animation,
 parenting, owned-layer removal, static text/style edits, renaming/reordering,
 custom easing, native null/solid creation, regular polygons and editable Bézier
-paths. The latest native suites pass 426 compiled-plan/resource/geometry checks
-plus 46 batch and 7 read-only regressions. Broader operations and typed-core
-execution through the installed CEP build remain pending; Stage 2 is not complete.
+paths. The latest native suites pass 449 compiled-plan/resource/geometry checks
+plus 46 batch and 7 read-only regressions. The current plans also pass typed-core
+execution through the matching installed CEP build, including preservation of
+selection during key-only edits. Broader operations remain pending; Stage 2 is
+not complete.
 Native nulls/solids create backing footage in the Project panel. Removing their
 layers does not delete that footage; it may be shared elsewhere. Polygons and
 paths stay native editable shape layers without backing footage. Custom paths

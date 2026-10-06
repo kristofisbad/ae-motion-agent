@@ -1,6 +1,6 @@
 ---
 name: ae-bridge-verification
-description: Verify AE Motion Agent's real Windows CEP bridge from WSL, including native panel sizing, owned bridge recovery, session-pin refusal and resuming an interactive desktop reservation. Use for this repository's live transport checkpoints, not general JSX development or fake-AE tests.
+description: Verify AE Motion Agent's real Windows CEP bridge from WSL, including installed-panel core plans, native panel sizing, owned recovery, session-pin refusal and interactive desktop reservations. Use for live transport checkpoints, not general JSX development or fake-AE tests.
 ---
 
 # AE bridge verification
@@ -44,6 +44,14 @@ It requires the exact active canonical lease owner and refuses foreign windows.
 - An abrupt bridge check may stop only the single proved bridge-owning CEP
   renderer while idle, never AE, its browser parent, another extension or a
   process tree. See the reference for the additional ownership proof.
+
+## Installed-panel core plans
+
+Read [core-plans.md](references/core-plans.md) for the fixed handwritten-plan
+workflow through the actual typed core and matching production panel. Compare
+installed artifacts and prove the runtime reload; verify full selected-ID sets
+for key-only edits, actual callbacks, native refs/resources and exact cleanup.
+Compiled batch harnesses alone do not establish this integration.
 
 ## Completion and uncertain outcomes
 
