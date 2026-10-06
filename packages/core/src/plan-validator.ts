@@ -110,6 +110,7 @@ export function validatePlan(plan: unknown, context: PlanContext): AgentError | 
             locked: false,
             threeD: false,
             owned: true,
+            timing: { startSeconds: 0, inSeconds: 0, outSeconds: context.comp.durationSeconds },
             properties: [
               ...defaultProperties(
                 op.position,
@@ -158,6 +159,45 @@ export function validatePlan(plan: unknown, context: PlanContext): AgentError | 
           reject("INVALID_VALUE", "Explicitly detach or delete children before deleting a parent.");
         model.alive = false;
         layerCount--;
+        continue;
+      }
+      if (op.op === "setTiming") {
+        const old = model.state.timing;
+        const reversed = old.inSeconds > old.outSeconds;
+        if (reversed && (op.timing.inFrame !== undefined || op.timing.outFrame !== undefined))
+          reject(
+            "UNSUPPORTED",
+            "Reverse-time trim is unsupported; native start-only offsets are allowed."
+          );
+        const startSeconds =
+          op.timing.startFrame === undefined
+            ? old.startSeconds
+            : op.timing.startFrame * context.comp.frameDuration;
+        const delta = startSeconds - old.startSeconds;
+        const inSeconds =
+          op.timing.inFrame === undefined
+            ? old.inSeconds + delta
+            : op.timing.inFrame * context.comp.frameDuration;
+        const outSeconds =
+          op.timing.outFrame === undefined
+            ? old.outSeconds + delta
+            : op.timing.outFrame * context.comp.frameDuration;
+        if (
+          ![startSeconds, inSeconds, outSeconds].every(
+            (seconds) =>
+              Number.isFinite(seconds) && Math.abs(seconds) <= BATCH_CONTRACT.timingSeconds
+          ) ||
+          (reversed ? inSeconds <= outSeconds : inSeconds >= outSeconds)
+        )
+          reject(
+            "INVALID_VALUE",
+            "Timing requires a nonempty interval within native +/-10800-second bounds."
+          );
+        model.state.timing = { startSeconds, inSeconds, outSeconds };
+        for (const property of model.state.properties) {
+          for (const key of property.keys) key.timeSeconds += delta;
+          for (const state of customEasing.get(property) ?? []) state.timeSeconds += delta;
+        }
         continue;
       }
       if (op.op === "rename") continue;

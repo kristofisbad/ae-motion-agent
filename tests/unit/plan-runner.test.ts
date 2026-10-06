@@ -42,6 +42,10 @@ test("fixture preparation uses the real compiler and writes only ignored trusted
       "tests/host/Geometry-SelfTest.jsx",
       resolve(directory, "tests/host/Geometry-SelfTest.jsx")
     );
+    await cp(
+      "tests/host/Timing-SelfTest.jsx",
+      resolve(directory, "tests/host/Timing-SelfTest.jsx")
+    );
     await mkdir(resolve(directory, "dist/ae-panel/jsx"), { recursive: true });
     await writeFile(resolve(directory, "dist/ae-panel/jsx/host.jsx"), hostSource());
     await build({
@@ -101,6 +105,21 @@ test("fixture preparation uses the real compiler and writes only ignored trusted
       "utf8"
     );
     assert.equal(geometryFault.split("Fixed geometry fixture failure").length, 2);
+    const timing = await readFile(
+      resolve(directory, ".local/stage-2/CompiledTiming-SelfTest.jsx"),
+      "utf8"
+    );
+    assert.ok(!timing.includes("/* @TIMING_PLANS@ */ []"));
+    assert.match(timing, /"name":"timedMotion"/);
+    assert.match(timing, /"name":"timingIntervals"/);
+    assert.match(timing, /"name":"timingPartial"/);
+    assert.match(timing, /"op":"setTiming"/);
+    const timingFault = await readFile(
+      resolve(directory, ".local/stage-2/TimingFaultHost.jsx"),
+      "utf8"
+    );
+    assert.equal(timingFault.split("Fixed timing fixture failure").length, 2);
+    assert.match(timingFault, /if \(i === 2\) throw/);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

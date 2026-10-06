@@ -157,6 +157,11 @@ export async function capturePlanContext(host: PlanHost, compId: number): Promis
       locked: entry.locked,
       threeD: entry.threeD,
       owned: entry.owned,
+      timing: {
+        startSeconds: entry.startTime,
+        inSeconds: entry.inPoint,
+        outSeconds: entry.outPoint
+      },
       properties: entry.properties.map((item) => {
         const property = record(item);
         if (!Array.isArray(property.keys)) fail("PROTOCOL_MISMATCH", "Missing key inspection.");

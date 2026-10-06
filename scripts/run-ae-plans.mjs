@@ -16,7 +16,8 @@ const runner = resolve(root, ".agents/skills/ae-extendscript-wsl/scripts/run-ae-
 const harnesses = [
   "CompiledPlans-SelfTest.jsx",
   "CompiledResources-SelfTest.jsx",
-  "CompiledGeometry-SelfTest.jsx"
+  "CompiledGeometry-SelfTest.jsx",
+  "CompiledTiming-SelfTest.jsx"
 ];
 if (!existsSync(runner) || !existsSync(resolve(root, "dist/ae-panel/jsx/host.jsx")))
   throw new Error("Build first and link the required ae-extendscript-wsl skill.");

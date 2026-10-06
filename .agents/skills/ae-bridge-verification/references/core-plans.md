@@ -47,6 +47,13 @@ MCP adapter, templates, rendering or automatic Undo.
    set, not merely that the sentinel remains selected. Native writes/removals can
    additionally select the target; creation/reorder-only coverage misses this.
    Also delete an owned source-backed layer and verify its footage survives.
+7. For timing slices, record actual native start/in/out in preparation and compare
+   those same values in fresh core contexts. Native reverse stretch can introduce
+   tick offsets and negative endpoints; never substitute comp duration or zero.
+   Exercise repeated start/trim changes followed by exact-frame key edits,
+   existing-ID offsets, full selection, stale/overflow and reverse-trim refusals.
+   Independent readback checks timing plus the actual temporal ABI/flags/handles,
+   not merely the layer's visible interval.
 
 ## Independent readback, cleanup and completion
 
@@ -70,6 +77,11 @@ MCP adapter, templates, rendering or automatic Undo.
   a **new** lease and checks exact owned resource IDs/state, never adopts the
   completed reservation. Do not relax a content/ownership guard to make cleanup
   pass; diagnose selection-only side effects separately.
+- A failed client may have completed only a prefix of the fixture list. Do not
+  require nonexistent later applications or assume a later existing-ID edit ran.
+  Retain resources on a profile mismatch, then diagnose the actual completed
+  prefix. Any separate cleanup acquires a fresh owner and verifies that exact
+  known state without weakening ownership/content/use/queue guards.
 - Evidence/serialized owners/generated clients/harnesses stay ignored under
   `.local/stage-2`. Record resulting coverage in `PLAN.md`, clearly separating
   core-client assertions, independent native checks and setup checks. Installed-

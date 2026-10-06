@@ -18,6 +18,7 @@ import {
   type JsonValue,
   type LayerTarget,
   type ShapeGeometry,
+  type TimingPatch,
   type Pair,
   type PropertyPath,
   type PropertyValue
@@ -29,8 +30,8 @@ export interface FakeProperty {
   value: PropertyValue | string;
   keys: {
     time: number;
-    value: PropertyValue;
-    key: BatchKey;
+    value: PropertyValue | string;
+    key: BatchKey | { frame: number; value: string; interpolation: "hold" };
     temporalAutoBezier?: boolean;
     temporalContinuous?: boolean;
     spatialAutoBezier?: boolean;
@@ -49,6 +50,7 @@ export interface FakeLayer {
   threeD: boolean;
   selected: boolean;
   parentId: number | null;
+  timing: { startTime: number; inPoint: number; outPoint: number };
   sourceId?: number;
   properties: FakeProperty[];
   text?: { text: string; font: string; size: number; fill: number[] };
@@ -106,7 +108,12 @@ function properties(position: Pair): FakeProperty[] {
     rovingKeys: false
   }));
 }
-function newLayer(id: number, type: FakeLayer["type"], position: Pair = [0, 0]): FakeLayer {
+function newLayer(
+  id: number,
+  type: FakeLayer["type"],
+  position: Pair = [0, 0],
+  duration = 2
+): FakeLayer {
   return {
     id,
     name: "Layer",
@@ -116,6 +123,7 @@ function newLayer(id: number, type: FakeLayer["type"], position: Pair = [0, 0]):
     threeD: false,
     selected: false,
     parentId: null,
+    timing: { startTime: 0, inPoint: 0, outPoint: duration },
     properties: [
       ...properties(position),
       ...(type === "text"
@@ -139,6 +147,25 @@ function reject(code: AgentError["code"], message: string, operationIndex?: numb
   throw new MotionAgentError(
     agentError(code, message, operationIndex === undefined ? {} : { operationIndex })
   );
+}
+function retime(layer: FakeLayer, patch: TimingPatch, frameDuration: number) {
+  const reversed = layer.timing.inPoint > layer.timing.outPoint;
+  if (reversed && (patch.inFrame !== undefined || patch.outFrame !== undefined))
+    reject("UNSUPPORTED", "Reverse-time trims are refused; shifting the native start is allowed.");
+  const start =
+    patch.startFrame === undefined ? layer.timing.startTime : patch.startFrame * frameDuration;
+  const offset = start - layer.timing.startTime;
+  const leading =
+    patch.inFrame === undefined ? layer.timing.inPoint + offset : patch.inFrame * frameDuration;
+  const trailing =
+    patch.outFrame === undefined ? layer.timing.outPoint + offset : patch.outFrame * frameDuration;
+  if (
+    ![start, leading, trailing].every((time) => Number.isFinite(time) && Math.abs(time) <= 10800) ||
+    (reversed ? leading <= trailing : leading >= trailing)
+  )
+    reject("INVALID_VALUE", "Empty timing interval or native time overflow.");
+  layer.timing = { startTime: start, inPoint: leading, outPoint: trailing };
+  for (const property of layer.properties) for (const key of property.keys) key.time += offset;
 }
 export class FakeAe implements PlanHost {
   readonly comps = new Map<number, FakeComp>();
@@ -175,7 +202,7 @@ export class FakeAe implements PlanHost {
     return "r1-fake_" + this.generation + "_" + this.revisionNumber + "_" + compId;
   }
   addLayer(type: FakeLayer["type"] = "text", comment = ""): FakeLayer {
-    const layer = newLayer(this.nextId++, type);
+    const layer = newLayer(this.nextId++, type, [0, 0], this.comps.get(12)!.durationSeconds);
     layer.comment = comment;
     this.comps.get(12)!.layers.unshift(layer);
     this.revisionNumber++;
@@ -231,9 +258,7 @@ export class FakeAe implements PlanHost {
       selected: layer.selected,
       enabled: true,
       owned: ownership.test(layer.comment),
-      inPoint: 0,
-      outPoint: comp.durationSeconds,
-      startTime: 0,
+      ...layer.timing,
       ...(detail
         ? {
             properties: layer.properties.map((property) => ({
@@ -304,7 +329,12 @@ export class FakeAe implements PlanHost {
             reject("LIMIT_EXCEEDED", "Comp layer limit exceeded.");
           if (op.op === "createText" && !this.fonts.includes(op.style.font))
             reject("FONT_MISSING", "Exact font missing.");
-          const layer = newLayer(0, BATCH_CONTRACT.layerTypes[op.op], op.position);
+          const layer = newLayer(
+            0,
+            BATCH_CONTRACT.layerTypes[op.op],
+            op.position,
+            comp.durationSeconds
+          );
           if (op.op === "createNull")
             layer.properties.find((property) => property.path[1] === "ADBE Opacity")!.value = 0;
           if (op.op === "createSolid")
@@ -339,6 +369,10 @@ export class FakeAe implements PlanHost {
             reject("INVALID_VALUE", "Detach children first.");
           model.alive = false;
           layerCount--;
+          continue;
+        }
+        if (op.op === "setTiming") {
+          retime(model.layer, op.timing, comp.frameDuration);
           continue;
         }
         if (op.op === "rename") continue;
@@ -467,7 +501,8 @@ export class FakeAe implements PlanHost {
           const createdLayer = newLayer(
             this.nextId++,
             BATCH_CONTRACT.layerTypes[op.op],
-            structuredClone(op.position)
+            structuredClone(op.position),
+            comp.durationSeconds
           );
           created.push(createdLayer.id);
           changed.push(createdLayer.id);
@@ -546,6 +581,7 @@ export class FakeAe implements PlanHost {
           if (op.op === "setParent")
             target.parentId = op.parent === null ? null : layer(op.parent).id;
           else if (op.op === "delete") comp.layers.splice(comp.layers.indexOf(target), 1);
+          else if (op.op === "setTiming") retime(target, op.timing, comp.frameDuration);
           else if (op.op === "rename") target.name = op.name;
           else if (op.op === "setOrder") {
             comp.layers.splice(comp.layers.indexOf(target), 1);
