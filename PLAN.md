@@ -7,10 +7,11 @@ bridge recovery and owner-performed AE restart are verified. Checkpoint 1
 passed on 2026-10-05; its resulting contract is in §9. Stage 2 implementation
 is in progress: thirteen plan operations, including native null/solid creation,
 static text/style edits, rename/order, custom easing and rect/ellipse/polygon/path
-geometry, pass automatic and native fixture checks (214 plan/control, 90 resource
-and 122 geometry checks, and 46/7 batch/read-only regressions).
-The remaining v1 vocabulary and native CEP core integration are still pending;
-Checkpoint 2 is not complete. No usable AI/MCP product yet.
+geometry, pass automatic and native fixture checks (237 plan/control, 90 resource
+and 122 geometry checks, and 46/7 batch/read-only regressions). The current profile
+also passes 230 typed-core checks through the matching installed production CEP
+build and 63 independent native readback/cleanup checks.
+The remaining v1 vocabulary is still pending; Checkpoint 2 is not complete. No usable AI/MCP product yet.
 Target: Windows 11 + **Adobe After Effects 2026**, developed from WSL.
 Quality target: editable, good-looking, approximately correct motion graphics,
 not pixel-perfect reconstruction.
@@ -305,7 +306,7 @@ The unit the AI submits for create/edit work.
   `custom` (speed/influence) for templates.
 
 Current Stage 2 profile (thirteen operations with automatic and native fixture
-coverage; CEP core integration and the remaining vocabulary are pending):
+coverage and installed-CEP core verification; remaining vocabulary is pending):
 
 - Implemented: text, rect/ellipse/polygon/path shapes, native `createNull`/
   `createSolid`, the five transform aliases in §4.1, static assignment, merge/
@@ -397,7 +398,10 @@ coverage; CEP core integration and the remaining vocabulary are pending):
   are in parent space. Detect cycles in the simulated complete parent graph.
   Delete refuses non-owned layers, use-after-delete, and parents with live
   children; detach or delete children explicitly first. No plan-controlled
-  user-layer deletion override.
+  user-layer deletion override. Restore the captured surviving selected IDs
+  after every attempted batch inside its undo group, including property/key/text-
+  only edits and partial failures. Native key writes can select an existing
+  unselected target without any create/delete/reorder operation.
 - `capturePlanContext` reads a complete bounded comp/property snapshot and exact
   fonts with one pinned host session and unchanged revision throughout. Reject
   mixed revisions, malformed paging and missing capability fields from older
@@ -862,7 +866,7 @@ Tasks:
       paths; frames → times; ease classes → AE KeyframeEase; separated
       dimensions handled.
 - [x] Executor: dry run, execute, map host errors to operation index, build
-      ToolResult (current profile; native CEP integration still pending).
+      ToolResult (current profile verified through the installed production CEP).
 - [x] Fake AE: independent in-memory comp/layer model implementing `PlanHost`,
       with locked/missing-layer, partial failure and dispatched timeout/fence
       injection. Coverage currently includes every implemented operation.
@@ -872,8 +876,10 @@ Tasks:
 - [x] Guarded native runner and five handwritten compiler fixtures, with
       ownership/selection/cleanup/consent refusal unit coverage.
 - [x] Run those fixtures in real AE 2026 and verify the new host paths.
-- [ ] Verify the typed core executor through the matching installed CEP build;
-      the native harness qualifies compiled operation data, not that integration.
+- [x] Verify the current-profile typed core executor through the matching installed
+      production CEP build with fresh native inspections, compiled plans, actual
+      callbacks, independent readback and exact cleanup. Harness-only results do
+      not substitute for this integration proof.
 - [x] Static `setText`/`setTextStyle`, `rename`, one-based `setOrder`, and explicit
       custom temporal easing: contracts, compiler, semantic/native preflight,
       independent fake and guarded native fixtures.
@@ -891,7 +897,8 @@ Tasks:
       fixtures and guarded native creation/refusal/partial/cleanup coverage (§4.3).
       All three requested harnesses must establish trusted completion.
 - [ ] Complete the rest of the broader v1 vocabulary with matching native and
-      fake coverage; earlier unchecked tasks remain open for that scope.
+      fake coverage and extend installed-CEP core verification to that scope;
+      earlier unchecked tasks remain open.
 
 Tests:
 
@@ -905,15 +912,15 @@ Tests:
 
 Current evidence — automatic/native checks 2026-10-06, AE 26.5x89:
 
-- Automatic `npm run check`: **636 tests** (634 pass, 2 Windows-only skips
+- Automatic `npm run check`: **650 tests** (648 pass, 2 Windows-only skips
   in WSL). Focused plan/core/fake/native-API-stub, geometry/resource-coordination
-  and lease/window refusal checks: **545/545** on Windows Node 22.23.3, without
+  and lease/window refusal checks: **559/559** on Windows Node 22.23.3, without
   real-AE dispatch.
   The independent fake covers all thirteen operations, state/session changes,
   ordered keys/hierarchy, dry run, ownership, partial failure, timeout fencing
   and malformed callbacks. Custom-speed simulation covers same-operation and
   existing neighbors, later operations, prior removal and explicit zeroing.
-- **214/214 native checks** pass across all seven Node-compiled handwritten
+- **237/237 native checks** pass across all seven Node-compiled handwritten
   fixtures: text slide, Scale overshoot, opacity fade, parent + move, multiple
   layers, text/style/rename/order and custom easing. Readback verifies actual
   IDs, text/style (including empty/Unicode text and unrequested stroke/name/
@@ -951,14 +958,34 @@ Current evidence — automatic/native checks 2026-10-06, AE 26.5x89:
   failures and foreign/externally used/queued cleanup refusals are automatic
   boundary-stub coverage, not independent real-AE claims.
 - The same extended host build passes **46/46** batch regressions and **7/7**
-  read-only checks, for **426/426** combined compiled-plan/resource/geometry checks.
+  read-only checks, for **449/449** combined compiled-plan/resource/geometry checks.
   No project save/reset/close, scripted Undo or AE process termination.
   Source/folder comment-write failures, missing creation APIs, large-inventory
   refusal, and foreign/externally used resource cleanup refusals remain automatic
   native-API-stub coverage, not independent real-AE claims.
-- Selection restoration filters actual surviving IDs after execution rather
-  than scheduled deletes in preflight. Earlier reorder/delete failure cases
-  remain native-API-stub coverage; the batch suite's partial-failure check does
+- **Production CEP core:** Windows Node 22.23.3 calls the real `capturePlanContext`,
+  validator/compiler and `applyPlan` through the paired installed panel. Its six
+  production artifacts match the build byte-for-byte; guarded managed-panel
+  close/reopen establishes a fresh host session while preserving native status.
+  Thirteen handwritten fixtures plus two existing-ID edit plans pass **230/230**
+  client checks. Native IDs, actual keys/static values, Unicode text/font/style,
+  parenting/order/rename/deletion, source/item/folder identities, pinned revision
+  changes, dry-run/no-dispatch and stale/non-owned-delete refusals are verified.
+  **63/63** independent native checks resolve returned refs, inspect actual
+  geometry/fills and backing footage, preserve original IDs/comments/folders/
+  active-item/selection/queue and clean exact scratch comps and unchanged unused
+  sources/empty new folders. Preparation has a separate **1/1** trusted report.
+  All callbacks complete and exact leases release; no AI/MCP, renders, scripted
+  Undo or owner-project save/reset/close. This qualifies the current profile,
+  not the still-reserved operations.
+- Selection restoration runs after every attempted batch and filters actual
+  surviving IDs after execution rather than scheduled deletes in preflight.
+  **23 native checks** within the 237 above cover key-only write/removal/static
+  batches across all five transforms plus fixed indexed partial failure,
+  preserving an unselected target, selected scratch sentinel and comments.
+  **14 native-API-stub cases** cover selection side effects and partial failure
+  for property/key/removal/text/style/rename/parent-only batches.
+  Earlier reorder/delete failure cases remain native-API-stub coverage; the batch suite's partial-failure check does
   not independently prove those specific new selection cases.
 - Shared self-test delegation is verified by **16/16** filesystem/fake-interop
   checks in `agent-config` and the native runs above. The project passes its own
@@ -971,7 +998,7 @@ Current evidence — automatic/native checks 2026-10-06, AE 26.5x89:
 - The successful native reservation is completed/released. Exact owner,
   completion/release and pre-dispatch recovery proof remain ignored under
   `.local/`; completed records are historical, not active leases. No `stage-2`
-  tag or advancement until the remaining vocabulary and CEP integration pass.
+  tag or advancement until the remaining vocabulary and its CEP verification pass.
 
 ✅ **Checkpoint 2 (pending):** plans run safely in real AE without any AI.
 Tag `stage-2` only after all remaining Stage 2 scope is verified.
@@ -1230,10 +1257,11 @@ stage plan), park, or drop.
 ## 12. Next action
 
 Continue **Stage 2**: complete the remaining v1 vocabulary in bounded slices
-with independent fake/native coverage, then verify the typed executor against
-its matching installed CEP build. The thirteen-operation profile and thirteen
-native fixtures pass 426/46/7 checks; these are not proof of end-to-end CEP core
-execution.
+with independent fake/native coverage and extend installed-CEP core verification
+to each slice. The thirteen-operation profile passes 449/46/7 harness checks and
+230 typed-core plus 63 native readback/cleanup checks through the matching
+production CEP build. Remaining operations are `setFill`, `setStroke`, `setTiming`,
+`duplicate`, `createComp` and `precompose`; Checkpoint 2 stays open.
 Do not redo completed interactive reviews or advance to MCP. Current Stage 1/2
 reservations are completed/released; one “ready” covers the current AE process.
 Keep tests scratch-only with fresh exact shared leases and delegate the same

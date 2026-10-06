@@ -142,6 +142,96 @@ for (const label of ["order:before", "delete"])
       assert.equal(f.evaluate("groupDepth"), 0);
     }
   );
+for (const operation of [
+  { op: "setProperty", layer: { id: 431 }, path: PROPERTY_ALIASES.rotation, value: 45 },
+  {
+    op: "setKeyframes",
+    layer: { id: 431 },
+    path: PROPERTY_ALIASES.rotation,
+    keys: [{ frame: 0, value: 45, interpolation: "linear" }]
+  },
+  { op: "removeKeyframes", layer: { id: 431 }, path: PROPERTY_ALIASES.rotation, frames: [0] },
+  { op: "setText", layer: { id: 431 }, text: "Static text" },
+  { op: "setTextStyle", layer: { id: 431 }, style: { size: 96 } },
+  { op: "rename", layer: { id: 431 }, name: "Renamed target" },
+  { op: "setParent", layer: { id: 431 }, parent: null }
+] as BatchOperation[])
+  for (const fail of [false, true])
+    test(
+      "native edit-only selection side effect restores captured IDs within one group: " +
+        operation.op +
+        (fail ? " / partial" : ""),
+      () => {
+        const f = fixture();
+        f.evaluate(
+          "var other=makeLayer('shape');allLayers.unshift(other);other.selected=true;user.selected=false;function nativeSelect(){other.selected=false;user.selected=true;}"
+        );
+        let label: string;
+        if (operation.op === "rename") {
+          label = "rename";
+          f.evaluate(
+            "var oldName=user.name;Object.defineProperty(user,'name',{get:function(){return oldName;},set:function(value){nativeSelect();write('rename');oldName=value;}});"
+          );
+        } else {
+          let object: string, method: string;
+          if (operation.op === "setParent") {
+            object = "user";
+            method = "setParentWithJump";
+            label = "parent";
+          } else if (operation.op === "setText" || operation.op === "setTextStyle") {
+            object = "user.sourceText";
+            method = "setValue";
+            label = "text:value";
+          } else {
+            object = "user.transforms['ADBE Rotate Z']";
+            method =
+              operation.op === "setKeyframes"
+                ? "setValueAtTime"
+                : operation.op === "removeKeyframes"
+                  ? "removeKey"
+                  : "setValue";
+            label =
+              "rotation:" +
+              (operation.op === "setKeyframes"
+                ? "key"
+                : operation.op === "removeKeyframes"
+                  ? "remove"
+                  : "value");
+            if (operation.op === "removeKeyframes")
+              f.evaluate(object + ".keys=[{time:0,value:45}]");
+          }
+          f.evaluate(
+            "var originalEdit=" +
+              object +
+              "." +
+              method +
+              ";" +
+              object +
+              "." +
+              method +
+              "=function(){nativeSelect();return originalEdit.apply(this,arguments);};"
+          );
+        }
+        if (fail) f.evaluate("failAt=" + JSON.stringify(label));
+        const result = f.apply([operation]);
+        assert.equal(result.status, fail ? "partial" : "ok", result.error?.message);
+        if (fail) {
+          assert.equal(result.error?.operationIndex, 0);
+          assert.equal(result.error?.partialChanges, true);
+        }
+        assert.deepEqual(result.changedLayerIds, [431]);
+        assert.equal(f.evaluate("user.selected"), false);
+        assert.equal(
+          f.evaluate("comp.selectedLayers.length===1&&comp.selectedLayers[0].id===other.id"),
+          true
+        );
+        assert.equal(f.evaluate("user.comment"), "Never change this");
+        assert.equal(f.evaluate("other.comment"), "Native default comment");
+        assert.equal(f.evaluate("events.filter(function(e){return e==='begin';}).length"), 1);
+        assert.equal(f.evaluate("events.filter(function(e){return e==='end';}).length"), 1);
+        assert.equal(f.evaluate("groupDepth"), 0);
+      }
+    );
 test("owned selected deletion is explicit, undoable, and does not restore a deleted selection ID", () => {
   const f = fixture();
   f.evaluate("user.comment='Owner note\\nAEMotionAgent:v1 task=owned'");

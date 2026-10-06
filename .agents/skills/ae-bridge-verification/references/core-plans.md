@@ -1,0 +1,76 @@
+# Installed-panel core-plan verification
+
+Use this for Stage 2's real typed-core integration, alongside the ordinary
+compiled-plan harnesses. The latter verify batch data but bypass the production
+WebSocket/CEP executor path. Scope stays in the current `PLAN.md` profile: no AI,
+MCP adapter, templates, rendering or automatic Undo.
+
+## Establish the matching runtime
+
+- Build/typecheck/test first. Compare the installed `index.html`, `panel.css`,
+  `ui.js`, `bridge/embedded.cjs`, `jsx/host.jsx` and `CSXS/manifest.xml` with
+  `dist/ae-panel` byte-for-byte. Read pairing privately; do not log its value.
+- File equality alone does not prove a running renderer loaded the update.
+  Under a fresh exact shared lease, capture correlated read-only status and
+  prove no host request is pending. Use the guarded native window helper to
+  inspect/close only the owned managed floating panel, then the existing atomic
+  installer. Require the old loopback listener to stop before replacement.
+- Resolve the exact extension menu name in the current AE session; record and
+  recheck that current ID before reopening. Never reuse a historical numeric
+  command. Verify a new host session and preserved native status after reopening.
+  Follow `panel-windows.md`; never kill AE or close a CEF/PlugPlug child.
+
+## Exercise the actual core
+
+1. Acquire a fresh reservation with `withAeSession`; serialize only its immutable
+   `session.owner` outside the canonical lease for child delegation. Check the
+   authorized AE PID before each desktop dispatch.
+2. A guarded fixed ES3 preparation harness creates newly marked scratch comps
+   and a deliberately unowned shape sentinel per fixture. Record native comp/
+   sentinel IDs, actual dimensions/PAR/fps/duration, original project item IDs/
+   comments/folders, active-item/selection and queue. Never rebind to owner artwork.
+3. Bundle a disposable Windows Node 22 client importing the production
+   `AeBridgeClient`, `capturePlanContext`, `compilePlan` and `applyPlan` with
+   esbuild. It reads the token **file**, not a command-line token value. Validate
+   its supplied immutable identity against the active canonical owner before
+   every RPC; do not obtain that identity by adopting the canonical owner file.
+4. Build the fixed handwritten plans from `tests/fixtures/plans.ts` using each
+   fresh real context, including exact native fonts. Do not substitute the
+   fake context or rebind only the compiled batch fence: this check must exercise
+   the semantic validator, compiler, revision recheck and result mapping.
+5. Await each call once. Record correlated host/session/request IDs and returned
+   layer/source/item/folder identities. Assert the typed result and native
+   inspection agree on IDs, values/keys, revision, graph/order and text/style.
+   Verify dry run and semantic/stale refusals do not dispatch `applyBatch`.
+6. Include an existing-ID **key-only** write/remove/static-assignment batch with
+   an unselected target and a selected sentinel. Assert the complete selected-ID
+   set, not merely that the sentinel remains selected. Native writes/removals can
+   additionally select the target; creation/reorder-only coverage misses this.
+   Also delete an owned source-backed layer and verify its footage survives.
+
+## Independent readback, cleanup and completion
+
+- A fixed ES3 readback harness receives only trusted fixture/result **data**,
+  never executable payloads. Resolve returned IDs natively, check actual path/
+  polygon/fill geometry and source dimensions/PAR/color/still duration. Use the
+  native precision guard from `PLAN.md`, not JS-double equality for large paths.
+- Before cleanup, verify exact current-run comp/source/folder markers, settings,
+  known layer membership, selected IDs, and no added effects/markers or external
+  use/queue entries. Remove only recorded unchanged/unreferenced owned sources
+  and exact empty new folders after scratch comps. Preserve original IDs/comments/
+  folders/active item/selection/queue. Do not add production asset pruning.
+- Track each outstanding native harness/RPC separately. A preparation PASS
+  cannot release a later pending core call; client exit alone proves nothing.
+  Correlated actual callbacks and every requested native report must establish
+  completion. Malformed/disconnected/timed-out calls retain the exact reservation
+  and resources; stop desktop work without replay.
+- A known completed assertion failure is different from dispatch uncertainty.
+  Retain unsafe scratch resources, record the refusal, and release only the
+  exact lease when all host requests are proven complete. A later cleanup uses
+  a **new** lease and checks exact owned resource IDs/state, never adopts the
+  completed reservation. Do not relax a content/ownership guard to make cleanup
+  pass; diagnose selection-only side effects separately.
+- Evidence/serialized owners/generated clients/harnesses stay ignored under
+  `.local/stage-2`. Record resulting coverage in `PLAN.md`, clearly separating
+  core-client assertions, independent native checks and setup checks. Installed-
+  CEP success for the current profile does not finish still-reserved operations.

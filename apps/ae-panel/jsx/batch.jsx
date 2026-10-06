@@ -976,7 +976,6 @@ function applyBatch(batch, result) {
     folderIds = [],
     opened = false,
     attempted = false,
-    selectionMayChange = false,
     i = 0,
     j,
     op,
@@ -997,7 +996,6 @@ function applyBatch(batch, result) {
       attempted = true;
       /* @HOST_TEST_OPERATION_BOUNDARY@ */
       if (own(contract.batch.layerTypes, op.op)) {
-        selectionMayChange = true;
         if (op.op === "createText") layer = comp.layers.addText(op.text);
         else if (op.op === "createShape") layer = comp.layers.addShape();
         else if (op.op === "createNull") layer = comp.layers.addNull(comp.duration);
@@ -1027,11 +1025,9 @@ function applyBatch(batch, result) {
           if (op.parent !== null) property = context.targets[targetIdentity(op.parent)];
           layer.setParentWithJump(property);
         } else if (op.op === "delete") {
-          selectionMayChange = true;
           layer.remove();
         } else if (op.op === "rename") layer.name = op.name;
         else if (op.op === "setOrder") {
-          selectionMayChange = true;
           if (layer.index > op.index) layer.moveBefore(comp.layer(op.index));
           else if (layer.index < op.index) layer.moveAfter(comp.layer(op.index));
         } else if (op.op === "setText" || op.op === "setTextStyle")
@@ -1105,7 +1101,9 @@ function applyBatch(batch, result) {
   } finally {
     if (opened) {
       try {
-        if (selectionMayChange) restoreBatchSelection(comp, context.selections);
+        // Native key/property writes can select an existing target too. Restore
+        // after every attempted batch, not just creation/deletion/reordering.
+        if (attempted) restoreBatchSelection(comp, context.selections);
       } catch (selectionError) {
         if (!caught) caught = selectionError;
       } finally {

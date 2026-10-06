@@ -740,6 +740,117 @@
         "Unused endpoint speed refuses before creation " + endpoint
       );
     }
+    // Native key writes/removals can select an existing unselected target.
+    // A key-only batch must restore selection without a create/delete/order op.
+    comp = createComp("keyOnlySelection");
+    var selectionSentinel;
+    layer = fixtureWrite(function () {
+      var writable = comp.layers.addShape();
+      writable.comment = "Scratch writable target";
+      selectionSentinel = comp.layers.addShape();
+      selectionSentinel.comment = "Scratch selection sentinel";
+      writable.selected = false;
+      selectionSentinel.selected = true;
+      return writable;
+    });
+    for (var selectionPath = 0; selectionPath < mergePaths.length; selectionPath += 1) {
+      var firstValue = [50, 60],
+        lastValue = [70, 80],
+        staticValue = [100, 110];
+      if (selectionPath > 2) {
+        firstValue = 20;
+        lastValue = 30;
+        staticValue = 40;
+      }
+      property = layer.property("ADBE Transform Group").property(mergePaths[selectionPath]);
+      batch = {
+        schemaVersion: 1,
+        taskId: "key_only_selection",
+        summary: "Preserve selection for existing native keys",
+        compId: comp.id,
+        expectRevision: revision(comp),
+        operations: [
+          {
+            op: "setKeyframes",
+            layer: { id: layer.id },
+            path: ["ADBE Transform Group", mergePaths[selectionPath]],
+            keys: [
+              { frame: 0, value: firstValue, interpolation: "linear" },
+              { frame: 15, value: lastValue, interpolation: "linear" }
+            ]
+          }
+        ]
+      };
+      raw = apply(comp, batch);
+      require(raw.indexOf('"status":"ok"') >= 0, "Key-only selection write failed: " + raw);
+      check(
+        property.numKeys === 2 &&
+          same(property.keyValue(1), firstValue) &&
+          same(property.keyValue(2), lastValue),
+        "Key-only native values " + mergePaths[selectionPath]
+      );
+      check(
+        comp.selectedLayers.length === 1 &&
+          comp.selectedLayers[0].id === selectionSentinel.id &&
+          !layer.selected,
+        "Key-only writes restore exact selection " + mergePaths[selectionPath]
+      );
+      batch.operations = [
+        {
+          op: "removeKeyframes",
+          layer: { id: layer.id },
+          path: ["ADBE Transform Group", mergePaths[selectionPath]],
+          frames: [0, 15]
+        },
+        {
+          op: "setProperty",
+          layer: { id: layer.id },
+          path: ["ADBE Transform Group", mergePaths[selectionPath]],
+          value: staticValue
+        }
+      ];
+      raw = apply(comp, batch);
+      require(raw.indexOf('"status":"ok"') >= 0, "Key-only removal selection failed: " + raw);
+      check(
+        property.numKeys === 0 && same(property.value, staticValue),
+        "Key-only removal/static values " + mergePaths[selectionPath]
+      );
+      check(
+        comp.selectedLayers.length === 1 &&
+          comp.selectedLayers[0].id === selectionSentinel.id &&
+          !layer.selected,
+        "Key-only removals restore exact selection " + mergePaths[selectionPath]
+      );
+    }
+    $.evalFile(new File(root + "/.local/stage-2/ResourceFaultHost.jsx"));
+    batch.operations = [
+      {
+        op: "setKeyframes",
+        layer: { id: layer.id },
+        path: ["ADBE Transform Group", "ADBE Rotate Z"],
+        keys: [{ frame: 0, value: 25, interpolation: "linear" }]
+      },
+      { op: "rename", layer: { id: layer.id }, name: "Never reached" }
+    ];
+    raw = apply(comp, batch);
+    check(
+      raw.indexOf('"status":"partial"') >= 0 &&
+        raw.indexOf('"operationIndex":1') >= 0 &&
+        raw.indexOf('"partialChanges":true') >= 0,
+      "Key-only indexed native partial failure"
+    );
+    check(
+      comp.selectedLayers.length === 1 &&
+        comp.selectedLayers[0].id === selectionSentinel.id &&
+        !layer.selected,
+      "Key-only partial failure restores exact selection"
+    );
+    check(
+      layer.comment === "Scratch writable target" &&
+        selectionSentinel.comment === "Scratch selection sentinel",
+      "Key-only writes/failure preserve unowned scratch comments"
+    );
+    $.evalFile(new File(root + "/dist/ae-panel/jsx/host.jsx"));
     // An implicitly named unowned scratch text proves edits do not take over
     // ownership, silently rename, or reset unspecified document styles.
     comp = createComp("implicitText");
