@@ -5,9 +5,11 @@ Current stage: **Stage 2 — Plan format, validator, compiler and fake AE, no AI
 CEP mutations/readback, owner-confirmed one-step undo, native panel sizing,
 bridge recovery and owner-performed AE restart are verified. Checkpoint 1
 passed on 2026-10-05; its resulting contract is in §9. Stage 2 implementation
-is in progress: its bounded plan-to-batch core passes automatic and native
-fixture checks. The broader v1 vocabulary and native CEP core integration are
-still pending; Checkpoint 2 is not complete. No usable AI/MCP product yet.
+is in progress: its first seven plan operations pass automatic and native
+fixture checks. Static text/style edits, rename/order and custom easing now
+have automatic coverage and prepared native fixtures, not native verification.
+The remaining v1 vocabulary and native CEP core integration are still pending;
+Checkpoint 2 is not complete. No usable AI/MCP product yet.
 Target: Windows 11 + **Adobe After Effects 2026**, developed from WSL.
 Quality target: editable, good-looking, approximately correct motion graphics,
 not pixel-perfect reconstruction.
@@ -298,20 +300,39 @@ The unit the AI submits for create/edit work.
 - Ease classes: `linear`, `hold`, `ease`, `easeIn`, `easeOut`, plus
   `custom` (speed/influence) for templates.
 
-Current Stage 2 first profile (automatic and native fixture coverage; CEP core
-integration and the wider v1 vocabulary pending):
+Current Stage 2 profile (eleven operations with automatic coverage; the first
+seven have native fixture evidence. New text/order/custom paths still require
+native verification; CEP core integration and the remaining vocabulary pending):
 
 - Implemented: text, rect/ellipse shapes, the five transform aliases in §4.1,
-  static assignment, merge/update/removal of exact keys, `setParent` and owned
-  `delete`. Colors are exactly `#RRGGBB`; optional creation names default to ref.
-  The broader operation vocabulary above, polygon/path and custom easing are
-  reserved and return `UNSUPPORTED`; they are not available capabilities yet.
+  static assignment, merge/update/removal of exact keys, `setParent`, owned
+  `delete`, `setText`, `setTextStyle`, `rename` and `setOrder`. Colors are exactly
+  `#RRGGBB`; optional creation names default to ref. `createNull`, `createSolid`,
+  `setFill`, `setStroke`, `setTiming`, `duplicate`, `createComp`, `precompose` and
+  polygon/path geometry remain reserved and return `UNSUPPORTED`.
+- `setText` replaces static Source Text (empty text is allowed). `setTextStyle`
+  is a nonempty patch of exact PostScript `font`, `size` and/or hex `fill`, with
+  no invented defaults or bold/font substitution. Both refuse non-text, locked,
+  keyed or expression-driven targets before mutation. Update the existing
+  TextDocument; keep unrequested fields/stroke, comments and visible layer names.
+  If AE auto-renames text, preserving its name may make that name explicit.
+- `rename` is an explicit nonempty display name, never an identity lookup.
+  `setOrder.index` is the final one-based stack index in the current comp at
+  that operation. Validate bounds using the simulated live count after prior
+  creations/deletions, then move only the targeted layer before/after the native
+  destination. Index shifts of other layers are the intended ordering effect;
+  their contents, transforms and selected IDs are not edited.
 - Named easing uses zero-speed Bezier endpoints with 1/3 influence on eased
   sides; non-eased sides remain genuinely linear. Spatial properties use one
   KeyframeEase per side; native Scale requires three even on 2D layers (verified
   by AE 26.5's refusal of two entries and passing three-entry readback). Plan
   values remain two-component. Disable auto/continuous temporal flags only on
   explicitly updated eased keys; preserve all unspecified keys.
+  Custom keys use `ease: "custom"` plus `incoming`/`outgoing` arrays of explicit
+  `{speed, influence}` descriptors, both sides Bezier. Speeds use native property
+  units per second, bounded to 0–1,000,000; influence is 0.1–100. Require one entry for spatial,
+  rotation and opacity properties and three for native Scale. No descriptors
+  on named easing, inferred dimensions or arbitrary easing code.
 - Parenting explicitly preserves local transforms via `setParentWithJump`,
   without AE's implicit compensation/rewriting of user keys. Position values
   are in parent space. Detect cycles in the simulated complete parent graph.
@@ -747,8 +768,9 @@ Implementation sequence (no stage advancement until the full checkpoint):
 1. Establish a bounded first profile: the five verified batch operations,
    `setParent` and owned-only `delete`; the five 2D transform aliases,
    `#RRGGBB` colors, named easing and strict, versioned results. Unimplemented
-   v1 operations/custom easing return `UNSUPPORTED`, never approximate or run
-   raw code. The broader vocabulary in §4.3 remains pending Stage 2 work.
+   v1 operations return `UNSUPPORTED`, never approximate or run raw code.
+   Extend that baseline only through the bounded slices below; the remaining
+   vocabulary in §4.3 stays pending Stage 2 work.
 2. Validate against a session-pinned, revision-consistent detailed inspection.
    Simulate ordered key changes, deletions and the parent graph before compile;
    native preflight remains authoritative. Reject separated Position explicitly
@@ -760,8 +782,12 @@ Implementation sequence (no stage advancement until the full checkpoint):
 4. Add dry run/execution and an independent in-memory host model, with shared
    contract fixtures covering valid/invalid plans, timeout and partial failure.
 5. Verify host extensions and the five compiled plans in guarded scratch-only
-   AE tests, then implement/verify the remaining v1 vocabulary before declaring
-   Checkpoint 2 complete. No MCP, template engine or production render work.
+   AE tests, then extend the profile in bounded slices: static text/style edits,
+   explicit rename/order and custom temporal easing first; remaining creation,
+   geometry/style/timing, duplication and comp/precompose operations next.
+   Each slice needs independent fake and native coverage. Verify the core through
+   the matching installed CEP build before declaring Checkpoint 2 complete.
+   No MCP, template engine or production render work.
 
 Tasks:
 
@@ -786,7 +812,14 @@ Tasks:
 - [x] Run those fixtures in real AE 2026 and verify the new host paths.
 - [ ] Verify the typed core executor through the matching installed CEP build;
       the native harness qualifies compiled operation data, not that integration.
-- [ ] Complete the broader v1 vocabulary/custom easing with matching native and
+- [x] Static `setText`/`setTextStyle`, `rename`, one-based `setOrder`, and explicit
+      custom temporal easing: contracts, compiler, semantic/native preflight,
+      independent fake and guarded native fixture preparation (automatic only).
+- [ ] Run the extended seven compiled fixtures plus native refusal/preservation
+      checks and the 46/7 batch/read-only regressions in an owner-ready AE session.
+      The currently running AE process differs from the previously authorized
+      session; obtain one new “ready”, not an empty/clean/unsaved-project gate.
+- [ ] Complete the rest of the broader v1 vocabulary with matching native and
       fake coverage; earlier unchecked tasks remain open for that scope.
 
 Tests:
@@ -795,24 +828,38 @@ Tests:
   byte-identical batch), invalid plans are rejected with the right code and
   operation index.
 - 🤖 Fake AE: every operation, every error path.
-- 🎬 5 hand-written plans (text slide, shape pop, opacity fade, parent + move,
-  multi-layer) execute correctly in real AE and read back as expected.
+- 🎬 Seven hand-written plans (text slide, shape pop, opacity fade, parent + move,
+  multi-layer, text/style/rename/order, custom easing) execute correctly in real
+  AE and read back as expected. Five have passed; two extensions and the new
+  preservation/refusal checks remain pending.
 
-Current evidence — 2026-10-05, AE 26.5x89:
+Current evidence — automatic checks 2026-10-06; first-profile native evidence
+2026-10-05, AE 26.5x89:
 
-- Automatic `npm run check` passes **362 tests** (360 pass, 2 Windows-only
-  skips in WSL). Focused Windows lease/native-window guard tests pass **7/7**.
+- Automatic `npm run check` passes **450 tests** (448 pass, 2 Windows-only
+  skips in WSL). Focused plan/core/fake/host-stub and lease/window-refusal checks
+  pass **273/273** on Windows Node 22.23.3 (no real-AE dispatch).
   Compiler/validator coverage exceeds 30 cases; the independent fake covers
-  all seven current operations, state/session changes, ordered keys/hierarchy,
-  dry run, ownership, partial failure, timeout fencing and malformed callbacks.
-- **86/86 native checks** pass across the five Node-compiled handwritten plans:
+  all eleven current operations, state/session changes, ordered
+  keys/hierarchy, dry run, ownership, partial failure, timeout fencing and
+  malformed callbacks. New coverage includes exact/nonempty style patches,
+  static Source Text refusals, preservation of unrequested styles/name/comment,
+  ordered live-count bounds, and custom speed/influence descriptors/dimensions.
+  Selection restoration now filters actual surviving native IDs after execution,
+  not scheduled deletes in preflight: an earlier partial failure cannot silently
+  drop a still-present selected layer. Native-API stubs cover both early reorder
+  failure and a failed delete, not real-AE behavior.
+  Seven compiler fixtures are prepared without any AE dispatch.
+- **86/86 native checks** pass on the first-profile build across the original
+  five Node-compiled handwritten plans (not the new text/order/custom paths):
   text slide, Scale overshoot, opacity fade, local-preserving parent + move and
   multiple layers. Readback verifies native IDs, text/style, frame/value pairs,
   all eased property dimensions, exact incoming/outgoing interpolation and
   ownership/refusal/selected deletion. The native Scale ABI takes three ease
   entries even on a 2D layer; shared descriptors, compiler and tests enforce it.
-- The changed host also passes **46/46** Stage 1 batch regression checks and
-  **7/7** read-only checks. Scratch cleanup preserves original item IDs and queue;
+- That first-profile host build also passes **46/46** Stage 1 batch regression
+  checks and **7/7** read-only checks. The extended host still needs fresh native
+  regressions. Scratch cleanup preserves original item IDs and queue;
   no project save/reset/close, scripted Undo or AE process termination.
 - A completed native FAIL exposed the Scale ABI mismatch. Its synchronous
   harness completed cleanup; the original report omitted the AE version, so
@@ -1080,10 +1127,12 @@ stage plan), park, or drop.
 
 ## 12. Next action
 
-Continue **Stage 2**: complete the remaining v1 vocabulary and verify the
-executor against the matching installed CEP build. The bounded core/fake AE and
-five compiled native plans already pass; do not redo completed interactive
-reviews or advance to MCP yet. Stage 1 and the first-profile native reservations
-are completed/released. Keep native tests scratch-only with fresh exact shared
-leases; never reuse historical reservation metadata. No MCP adapter, templates
-or production rendering before their stages.
+Continue **Stage 2**: obtain one “ready” for the new AE session and run the
+extended seven compiled native fixtures plus 46/7 regressions. Static text/style,
+rename/order and custom easing have automatic coverage only; do not treat the
+original 86 native checks as proof of these new paths. Then complete the remaining
+v1 vocabulary and verify the executor against the matching installed CEP build.
+Do not redo completed interactive reviews or advance to MCP. Stage 1 and the
+first-profile native reservations are completed/released. Keep native tests
+scratch-only with fresh exact shared leases; never reuse historical reservation
+metadata. No MCP adapter, templates or production rendering before their stages.

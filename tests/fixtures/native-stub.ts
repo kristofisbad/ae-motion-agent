@@ -67,10 +67,13 @@ function makeLayer(type) {
   layer.sourceRectAtTime = function () { return {left:0, top:0, width:100, height:100}; };
   layer.setParentWithJump = function (parent) { write("parent"); layer.parent = parent; };
   layer.remove = function () { write("delete"); allLayers.splice(allLayers.indexOf(layer), 1); };
+  layer.moveBefore = function (other) { write("order:before"); allLayers.splice(allLayers.indexOf(layer), 1); allLayers.splice(allLayers.indexOf(other), 0, layer); };
+  layer.moveAfter = function (other) { write("order:after"); allLayers.splice(allLayers.indexOf(layer), 1); allLayers.splice(allLayers.indexOf(other) + 1, 0, layer); };
+  Object.defineProperty(layer, "index", {get: function() {return allLayers.indexOf(layer)+1;}});
   return layer;
 }
 comp.layers = {addText: function (text) {write("create:text"); var layer = makeLayer("text"); layer.sourceText.value.text = text; allLayers.forEach(function(l) {l.selected=false;}); allLayers.unshift(layer); return layer;}, addShape: function () {write("create:shape"); var layer=makeLayer("shape"); allLayers.forEach(function(l) {l.selected=false;}); allLayers.unshift(layer); return layer;}};
-comp.layer = function (i) {allLayers[i-1].index = i; return allLayers[i-1];};
+comp.layer = function (i) {return allLayers[i-1];};
 Object.defineProperty(comp, "numLayers", {get: function() {return allLayers.length;}});
 Object.defineProperty(comp, "selectedLayers", {get: function() {return allLayers.filter(function(l) {return l.selected;});}});
 var user = makeLayer("text"); user.name="User artwork"; user.comment="Never change this"; user.id = 431; allLayers.push(user);

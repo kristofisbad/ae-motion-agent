@@ -10,7 +10,7 @@ import {
   type HostResult,
   type PropertyAlias,
   PROPERTY_ALIASES,
-  EASE_CLASSES
+  NAMED_EASE_CLASSES
 } from "@ae-motion-agent/contracts";
 import { hostSource } from "../fixtures/host-source";
 import { nativeStub } from "../fixtures/native-stub";
@@ -49,7 +49,7 @@ const create: BatchOperation = {
   position: [300, 400]
 };
 for (const property of Object.keys(PROPERTY_ALIASES) as PropertyAlias[])
-  for (const ease of EASE_CLASSES.slice(2))
+  for (const ease of NAMED_EASE_CLASSES.slice(2))
     test(
       "ES3 host applies " + property + "/" + ease + " with correct native ease dimensions",
       () => {
@@ -122,6 +122,26 @@ for (const comment of [
     assert.equal(f.evaluate("events.length"), 0);
     assert.equal(f.evaluate("allLayers.length"), 1);
   });
+for (const label of ["order:before", "delete"])
+  test(
+    "partial failure before a planned deletion restores every actually surviving selected ID: " +
+      label,
+    () => {
+      const f = fixture();
+      f.evaluate("user.comment='AEMotionAgent:v1 task=owned';failAt=" + JSON.stringify(label));
+      const result = f.apply([
+        create,
+        { op: "setOrder", layer: { id: 431 }, index: 1 },
+        { op: "delete", layer: { id: 431 } }
+      ]);
+      assert.equal(result.status, "partial");
+      assert.equal(result.error?.operationIndex, label === "delete" ? 2 : 1);
+      assert.equal(f.evaluate("app.project.layerByID(431) === user"), true);
+      assert.equal(f.evaluate("user.selected"), true);
+      assert.equal(f.evaluate("comp.selectedLayers.length"), 1);
+      assert.equal(f.evaluate("groupDepth"), 0);
+    }
+  );
 test("owned selected deletion is explicit, undoable, and does not restore a deleted selection ID", () => {
   const f = fixture();
   f.evaluate("user.comment='Owner note\\nAEMotionAgent:v1 task=owned'");
@@ -223,6 +243,225 @@ for (const label of ["parent", "delete", "position:ease"])
     assert.equal(f.evaluate("groupDepth"), 0);
     assert.match(result.error!.hint, /do not replay/);
   });
+test("static text edits preserve unrelated native styles, names, comments and transforms", () => {
+  const f = fixture();
+  f.evaluate(
+    "user.sourceText.value.tracking=77;user.sourceText.value.applyStroke=true;user.sourceText.value.strokeWidth=3"
+  );
+  const before = f.evaluate("JSON.stringify(user.transforms)");
+  const result = f.apply([
+    { op: "setText", layer: { id: 431 }, text: "WELCOME ✓ 日本" },
+    { op: "setTextStyle", layer: { id: 431 }, style: { size: 96, fill: [1, 0.5, 0] } }
+  ]);
+  assert.equal(result.status, "ok", result.error?.message);
+  assert.deepEqual(result.changedLayerIds, [431]);
+  assert.deepEqual(result.createdLayerIds, []);
+  assert.equal(f.evaluate("user.sourceText.value.text"), "WELCOME ✓ 日本");
+  assert.equal(f.evaluate("user.sourceText.value.fontSize"), 96);
+  assert.equal(f.evaluate("user.sourceText.value.font"), "ArialMT");
+  assert.equal(f.evaluate("user.sourceText.value.tracking"), 77);
+  assert.equal(f.evaluate("user.sourceText.value.applyStroke"), true);
+  assert.equal(f.evaluate("user.sourceText.value.strokeWidth"), 3);
+  assert.equal(f.evaluate("user.sourceText.value.applyFill"), true);
+  assert.equal(f.evaluate("JSON.stringify(user.sourceText.value.fillColor)"), "[1,0.5,0]");
+  assert.equal(f.evaluate("user.name"), "User artwork");
+  assert.equal(f.evaluate("user.comment"), "Never change this");
+  assert.equal(f.evaluate("user.selected"), true);
+  assert.equal(f.evaluate("JSON.stringify(user.transforms)"), before);
+  assert.equal(f.evaluate("events.filter(function(e) {return e==='begin';}).length"), 1);
+  assert.equal(f.evaluate("groupDepth"), 0);
+});
+test("text editing restores an implicitly changed native display name without rewriting the comment", () => {
+  const f = fixture();
+  f.evaluate(
+    "var originalTextWrite=user.sourceText.setValue;user.sourceText.setValue=function(doc){originalTextWrite(doc);user.name=doc.text;}"
+  );
+  assert.equal(f.apply([{ op: "setText", layer: { id: 431 }, text: "" }]).status, "ok");
+  assert.equal(f.evaluate("user.sourceText.value.text"), "");
+  assert.equal(f.evaluate("user.name"), "User artwork");
+  assert.equal(f.evaluate("user.comment"), "Never change this");
+});
+test("native font patch uses the installed FontObject without resetting fill or stroke", () => {
+  const f = fixture();
+  f.evaluate(
+    "app.fonts.allFonts[0].push({postScriptName:'Verified-Test',isSubstitute:false});user.sourceText.value.applyFill=false;user.sourceText.value.applyStroke=true"
+  );
+  const result = f.apply([
+    { op: "setTextStyle", layer: { id: 431 }, style: { font: "Verified-Test" } }
+  ]);
+  assert.equal(result.status, "ok", result.error?.message);
+  assert.equal(f.evaluate("user.sourceText.value.font"), "Verified-Test");
+  assert.equal(f.evaluate("user.sourceText.value.applyFill"), false);
+  assert.equal(f.evaluate("user.sourceText.value.applyStroke"), true);
+});
+for (const [setup, code] of [
+  ["user.sourceText.expressionEnabled=true", "UNSUPPORTED"],
+  ["user.sourceText.keys=[{time:0,value:user.sourceText.value}]", "INVALID_VALUE"],
+  ["delete user.sourceText.setValue", "PROPERTY_NOT_FOUND"],
+  ["user.sourceText.value={text:42}", "INVALID_VALUE"],
+  ["user.locked=true", "LAYER_LOCKED"],
+  ["app.fonts.allFonts=[[{postScriptName:'ArialMT',isSubstitute:true}]]", "FONT_MISSING"]
+] as const)
+  test("native static text preflight refuses " + setup + " before any creation", () => {
+    const f = fixture();
+    f.evaluate(setup);
+    const result = f.apply([
+      create,
+      { op: "setTextStyle", layer: { id: 431 }, style: { font: "ArialMT" } }
+    ]);
+    assert.equal(result.error?.code, code, result.error?.message);
+    assert.equal(result.error?.operationIndex, 1);
+    assert.equal(result.error?.partialChanges, false);
+    assert.equal(f.evaluate("events.length"), 0);
+  });
+test("native text type preflight also checks newly created refs before writes", () => {
+  const f = fixture();
+  const result = f.apply([create, { op: "setText", layer: { ref: "card" }, text: "Wrong type" }]);
+  assert.equal(result.error?.code, "UNSUPPORTED");
+  assert.equal(result.error?.operationIndex, 1);
+  assert.equal(f.evaluate("events.length"), 0);
+});
+test("native order is a final one-based index, preserving IDs, properties and selection", () => {
+  const f = fixture();
+  const before = f.evaluate("JSON.stringify(user.transforms)");
+  const result = f.apply([
+    create,
+    { ...create, ref: "second", name: "Second" },
+    { op: "rename", layer: { id: 431 }, name: "Owner title" },
+    { op: "setOrder", layer: { id: 431 }, index: 1 },
+    { op: "setOrder", layer: { ref: "second" }, index: 3 }
+  ]);
+  assert.equal(result.status, "ok", result.error?.message);
+  assert.equal(f.evaluate("user.index"), 1);
+  assert.equal(f.evaluate("comp.layer(2).id"), result.createdLayerIds[0]);
+  assert.equal(f.evaluate("comp.layer(3).id"), result.createdLayerIds[1]);
+  assert.equal(f.evaluate("user.name"), "Owner title");
+  assert.equal(f.evaluate("user.comment"), "Never change this");
+  assert.equal(f.evaluate("user.selected"), true);
+  assert.equal(f.evaluate("JSON.stringify(user.transforms)"), before);
+  assert.equal(f.evaluate("groupDepth"), 0);
+});
+test("order-only batches restore captured selection if the native move changes it", () => {
+  const f = fixture();
+  f.evaluate(
+    "allLayers.unshift(makeLayer('shape'));allLayers[0].selected=false;var originalMove=user.moveBefore;user.moveBefore=function(other){originalMove(other);user.selected=false;}"
+  );
+  const result = f.apply([{ op: "setOrder", layer: { id: 431 }, index: 1 }]);
+  assert.equal(result.status, "ok", result.error?.message);
+  assert.equal(f.evaluate("user.index"), 1);
+  assert.equal(f.evaluate("user.selected"), true);
+  assert.equal(f.evaluate("groupDepth"), 0);
+});
+for (const operations of [
+  [{ op: "setOrder", layer: { id: 431 }, index: 2 }, create],
+  [
+    create,
+    { op: "delete", layer: { ref: "card" } },
+    { op: "setOrder", layer: { id: 431 }, index: 2 }
+  ]
+] as BatchOperation[][])
+  test("native order validates the live stack at each operation", () => {
+    const f = fixture();
+    const result = f.apply(operations);
+    assert.equal(result.error?.code, "INVALID_VALUE");
+    assert.equal(result.error?.operationIndex, operations.length === 2 ? 0 : 2);
+    assert.equal(result.error?.partialChanges, false);
+    assert.equal(f.evaluate("events.length"), 0);
+  });
+for (const operation of [
+  { op: "setText", layer: { id: 431 }, text: "New text" },
+  { op: "setTextStyle", layer: { id: 431 }, style: { size: 96 } },
+  { op: "rename", layer: { id: 431 }, name: "New name" },
+  { op: "setOrder", layer: { id: 431 }, index: 1 }
+] as BatchOperation[])
+  test("forced native edit failure is indexed and balances the undo group: " + operation.op, () => {
+    const f = fixture();
+    if (operation.op === "rename")
+      f.evaluate(
+        "var userName=user.name;Object.defineProperty(user,'name',{get:function(){return userName;},set:function(value){write('rename');userName=value;}});failAt='rename'"
+      );
+    else
+      f.evaluate(
+        "failAt=" + JSON.stringify(operation.op === "setOrder" ? "order:before" : "text:value")
+      );
+    const result = f.apply([create, operation]);
+    assert.equal(result.status, "partial", result.error?.message);
+    assert.equal(result.error?.operationIndex, 1);
+    assert.equal(result.error?.partialChanges, true);
+    assert.equal(result.createdLayerIds.length, 1);
+    assert.equal(f.evaluate("groupDepth"), 0);
+  });
+for (const [path, incoming, outgoing] of [
+  [PROPERTY_ALIASES.position, [{ speed: 12, influence: 20 }], [{ speed: 7, influence: 80 }]],
+  [
+    PROPERTY_ALIASES.scale,
+    [
+      { speed: 12, influence: 20 },
+      { speed: 24, influence: 30 },
+      { speed: 0, influence: 40 }
+    ],
+    [
+      { speed: 7, influence: 80 },
+      { speed: 14, influence: 70 },
+      { speed: 0, influence: 60 }
+    ]
+  ]
+] as const)
+  test("ES3 host preserves all explicit custom temporal descriptors for " + path[1], () => {
+    const f = fixture();
+    const result = f.apply([
+      {
+        op: "setKeyframes",
+        layer: { id: 431 },
+        path,
+        keys: [
+          temporalKey(
+            {
+              frame: 0,
+              value: [50, 50],
+              ease: "custom",
+              incoming: [...incoming],
+              outgoing: [...outgoing]
+            },
+            path
+          )
+        ]
+      }
+    ]);
+    assert.equal(result.status, "ok", result.error?.message);
+    const expression = "user.transforms[" + JSON.stringify(path[1]) + "].keys[0]";
+    assert.equal(
+      f.evaluate("JSON.stringify(" + expression + ".incomingEase)"),
+      JSON.stringify(incoming)
+    );
+    assert.equal(
+      f.evaluate("JSON.stringify(" + expression + ".outgoingEase)"),
+      JSON.stringify(outgoing)
+    );
+    assert.equal(f.evaluate(expression + ".incoming"), "bezier");
+    assert.equal(f.evaluate(expression + ".outgoing"), "bezier");
+  });
+test("Node and ES3 agree on malformed edit descriptors", () => {
+  for (const operation of [
+    { op: "setText", layer: { id: 431 }, text: "x", code: "evil" },
+    { op: "setText", layer: { id: 431 }, text: "\0" },
+    { op: "setTextStyle", layer: { id: 431 }, style: {} },
+    { op: "setTextStyle", layer: { id: 431 }, style: { font: "ArialMT", bold: true } },
+    { op: "setTextStyle", layer: { id: 431 }, style: { size: 0 } },
+    { op: "setTextStyle", layer: { id: 431 }, style: { fill: [1, 1] } },
+    { op: "rename", layer: { id: 431 }, name: "" },
+    { op: "setOrder", layer: { id: 431 }, index: 0 }
+  ]) {
+    const f = fixture();
+    const batch = f.batch([operation as BatchOperation]);
+    const issue = batchProblem(batch);
+    assert.ok(issue);
+    const result = f.call("applyBatch", { batch });
+    assert.equal(result.error?.code, issue.code);
+    assert.equal(result.error?.operationIndex, issue.operationIndex);
+    assert.equal(f.evaluate("events.length"), 0);
+  }
+});
 test("Node and ES3 agree on malformed temporal descriptors", () => {
   for (const patch of [
     { incoming: [] },

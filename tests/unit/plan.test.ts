@@ -3,7 +3,7 @@ import { test } from "node:test";
 import {
   BATCH_CONTRACT,
   EDIT_PLAN_SCHEMA,
-  EASE_CLASSES,
+  NAMED_EASE_CLASSES,
   PROPERTY_ALIASES,
   batchProblem,
   planProblem,
@@ -294,7 +294,7 @@ const invalid: {
     index: 0,
     operations: [existing],
     context: (c) => {
-      c.layers[0]!.properties.pop();
+      c.layers[0]!.properties.splice(4, 1);
     }
   },
   {
@@ -364,8 +364,8 @@ const invalid: {
     }
   },
   {
-    label: "custom template ease deferred",
-    code: "UNSUPPORTED",
+    label: "custom ease requires explicit descriptors",
+    code: "INVALID_VALUE",
     index: 0,
     operations: [key],
     plan: (p) => {
@@ -485,7 +485,7 @@ for (const entry of invalid)
     );
   });
 for (const property of Object.keys(PROPERTY_ALIASES) as PropertyAlias[])
-  for (const ease of EASE_CLASSES)
+  for (const ease of NAMED_EASE_CLASSES)
     test("compile " + property + "/" + ease + " deterministically", () => {
       const context = planContext(),
         value =

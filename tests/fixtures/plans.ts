@@ -1,5 +1,6 @@
 import {
   BATCH_CONTRACT,
+  TEXT_DOCUMENT_PATH,
   type EditPlan,
   type PlanContext,
   type PlanOperation
@@ -27,34 +28,45 @@ export function planContext(fps = 30): PlanContext {
         locked: false,
         threeD: false,
         owned: false,
-        properties: BATCH_CONTRACT.properties.map((spec) => ({
-          path: [...spec.path],
-          value: spec.dimensions === 1 ? 100 : [100, 100],
-          keys: [],
-          expressionEnabled: false,
-          dimensionsSeparated: false,
-          canVaryOverTime: true,
-          rovingKeys: false
-        }))
+        properties: [
+          ...BATCH_CONTRACT.properties.map((spec) => ({
+            path: [...spec.path],
+            value: spec.dimensions === 1 ? 100 : [100, 100],
+            keys: [],
+            expressionEnabled: false,
+            dimensionsSeparated: false,
+            canVaryOverTime: true,
+            rovingKeys: false
+          })),
+          {
+            path: [...TEXT_DOCUMENT_PATH],
+            value: "Owner text",
+            keys: [],
+            expressionEnabled: false,
+            dimensionsSeparated: false,
+            canVaryOverTime: true,
+            rovingKeys: false
+          }
+        ]
       }
     ]
   };
 }
-export const title: PlanOperation = {
+export const title = {
   op: "createText",
   ref: "title",
   text: "HELLO",
   style: { font: "ArialMT", size: 120, fill: "#FFFFFF" },
   position: [960, 700]
-};
-export const card: PlanOperation = {
+} satisfies PlanOperation;
+export const card = {
   op: "createShape",
   ref: "card",
   shape: "rect",
   size: [300, 200],
   fill: "#0080FF",
   position: [960, 540]
-};
+} satisfies PlanOperation;
 export function editPlan(
   context: PlanContext,
   operations: PlanOperation[] = [structuredClone(title)]
@@ -65,6 +77,45 @@ export function editPlan(
     intent: "Handwritten motion plan",
     assumptions: [],
     operations: structuredClone(operations)
+  };
+}
+// Additional Stage 2 slices stay ordinary plans, compiled by the same core.
+export function editingPlans(context: PlanContext): Record<string, EditPlan> {
+  return {
+    textEdits: editPlan(context, [
+      { ...title, style: { font: context.fonts[0]!, size: 120, fill: "#FFFFFF" } },
+      card,
+      { ...card, ref: "temporary" },
+      { op: "setText", layer: { ref: "title" }, text: "" },
+      { op: "setText", layer: { ref: "title" }, text: "WELCOME ✓ 日本" },
+      { op: "setTextStyle", layer: { ref: "title" }, style: { size: 96, fill: "#FF8000" } },
+      { op: "setTextStyle", layer: { ref: "title" }, style: { font: context.fonts[0]! } },
+      { op: "rename", layer: { ref: "title" }, name: "Welcome title" },
+      { op: "setOrder", layer: { ref: "title" }, index: 1 },
+      { op: "delete", layer: { ref: "temporary" } },
+      { op: "setOrder", layer: { ref: "card" }, index: 2 }
+    ]),
+    customEase: editPlan(context, [
+      card,
+      ...BATCH_CONTRACT.properties.map((spec, index): PlanOperation => ({
+        op: "setKeyframes",
+        layer: { ref: "card" },
+        property: (["anchorPoint", "position", "scale", "rotation", "opacity"] as const)[index]!,
+        keys: [5, 15].map((frame) => ({
+          frame,
+          value: spec.dimensions === 1 ? frame + 45 : [frame + 45, frame * 2 + 40],
+          ease: "custom",
+          incoming: Array.from({ length: spec.temporalDimensions }, (_, i) => ({
+            speed: 12 * (i + 1),
+            influence: 20 + i * 10
+          })),
+          outgoing: Array.from({ length: spec.temporalDimensions }, (_, i) => ({
+            speed: 7 * (i + 1),
+            influence: 80 - i * 10
+          }))
+        }))
+      }))
+    ])
   };
 }
 // The checkpoint fixtures are ordinary plans, not a second compiler/host API.

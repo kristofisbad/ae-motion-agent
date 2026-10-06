@@ -12,7 +12,9 @@ intended to be undone with a single Ctrl+Z.
 including native creation/animation, one-step undo and restart recovery.
 Structured plan validation/compilation is in progress (Stage 2). The first
 bounded set of plans passes automatic and real-AE checks of creation, animation,
-parenting and owned-layer removal. The full Stage 2 checkpoint is still pending.
+parenting and owned-layer removal. Static text/style edits, renaming/reordering
+and custom easing have automatic test coverage; their real-AE verification is
+next. The full Stage 2 checkpoint is still pending.
 This is a developer foundation, not ready for normal use; the AI/MCP server is
 not available yet.
 See [PLAN.md](PLAN.md) for scope and checkpoints.
