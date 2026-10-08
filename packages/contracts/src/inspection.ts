@@ -59,6 +59,39 @@ export interface PlanContext {
   layers: LayerState[];
   fonts: string[];
 }
+// Project-scoped plans only create comps; their fence is the inspectProject
+// revision (native project revision, host session/load and mutation serial).
+export interface ProjectContext {
+  schemaVersion: 1;
+  hostSessionId: string;
+  revision: string;
+  project: { itemCount: number; activeItemId: number | null };
+}
+export function projectContextProblem(value: unknown): AgentError | undefined {
+  if (
+    !isPlainJson(value) ||
+    !object(value) ||
+    Object.keys(value).length !== 4 ||
+    value.schemaVersion !== 1 ||
+    typeof value.hostSessionId !== "string" ||
+    !/^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/.test(value.hostSessionId) ||
+    typeof value.revision !== "string" ||
+    !/^r1-[A-Za-z0-9_-]{1,240}$/.test(value.revision) ||
+    !object(value.project) ||
+    Object.keys(value.project).length !== 2 ||
+    !Number.isSafeInteger(value.project.itemCount) ||
+    (value.project.itemCount as number) < 0 ||
+    !(value.project.activeItemId === null || id(value.project.activeItemId))
+  )
+    return {
+      code: "PROTOCOL_MISMATCH",
+      message: "A complete, current project inspection is required.",
+      retryable: false,
+      partialChanges: false,
+      hint: "Update matching panel/client builds and inspect the project again."
+    };
+  return undefined;
+}
 function object(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }

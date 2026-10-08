@@ -6,12 +6,14 @@ import {
   contextProblem,
   isId,
   isRecord,
+  projectContextProblem,
   validateHostResult,
   type AgentError,
   type HostReply,
   type HostRequest,
   type JsonValue,
   type PlanContext,
+  type ProjectContext,
   type ToolResult
 } from "@ae-motion-agent/contracts";
 import { compilePlan } from "./plan-compiler";
@@ -57,6 +59,7 @@ function record(value: JsonValue, mutates = false): Record<string, JsonValue> {
     fail("PROTOCOL_MISMATCH", "Host returned invalid structured data.", mutates);
   return value as Record<string, JsonValue>;
 }
+function request(method: "inspectProject", params: Record<string, never>): HostRequest;
 function request(method: "inspectComp", params: { compId: number }): HostRequest;
 function request(
   method: "inspectLayers",
@@ -224,6 +227,20 @@ export async function capturePlanContext(host: PlanHost, compId: number): Promis
     fail("PROTOCOL_MISMATCH", "Inspection changed target identity.");
   return context as unknown as PlanContext;
 }
+// Project-scoped plans (createComp only) are fenced by one project inspection.
+export async function captureProjectContext(host: PlanHost): Promise<ProjectContext> {
+  const reply = await read(host, request("inspectProject", {}));
+  const data = record(reply.result.data);
+  const context = {
+    schemaVersion: 1,
+    hostSessionId: reply.hostSessionId,
+    revision: reply.result.revision,
+    project: { itemCount: data.itemCount, activeItemId: data.activeItemId }
+  };
+  const issue = projectContextProblem(context);
+  if (issue) throw new MotionAgentError(issue);
+  return context as ProjectContext;
+}
 export interface ApplyPlanOptions {
   requestId: string;
   dryRun?: boolean;
@@ -231,7 +248,7 @@ export interface ApplyPlanOptions {
 export async function applyPlan(
   host: PlanHost,
   plan: unknown,
-  context: PlanContext,
+  context: PlanContext | ProjectContext,
   options: ApplyPlanOptions
 ): Promise<ToolResult> {
   if (!isId(options.requestId)) fail("VALIDATION_FAILED", "Expected a valid unique request ID.");
@@ -256,16 +273,17 @@ export async function applyPlan(
     // Compile/snapshot synchronously before any async boundary. Caller changes
     // cannot affect the request, assumptions or session pin already validated.
     const compiled = compilePlan(plan, context),
-      inspectedIds = new Set(context.layers.map((layer) => layer.id));
+      compId = compiled.batch.compId,
+      inspectedIds = new Set("layers" in context ? context.layers.map((layer) => layer.id) : []);
     base.hostSessionId = compiled.hostSessionId;
     base.revision = compiled.batch.expectRevision;
     const current = await read(
       host,
-      request("inspectComp", { compId: compiled.batch.compId }),
+      compId === null ? request("inspectProject", {}) : request("inspectComp", { compId }),
       compiled.hostSessionId
     );
     if (current.result.revision !== compiled.batch.expectRevision)
-      fail("STALE_STATE", "The inspected comp changed before execution.");
+      fail("STALE_STATE", "The inspected comp or project changed before execution.");
     if (dryRun)
       return {
         ...base,
@@ -314,7 +332,9 @@ export async function applyPlan(
         !/^r1-[A-Za-z0-9_-]{1,240}$/.test(result.revision)
       )
         fail("PROTOCOL_MISMATCH", "Host success was incomplete.", true);
-      const refs = compiled.batch.operations.filter((op) => "ref" in op).map((op) => op.ref);
+      const refs = compiled.batch.operations
+        .filter((op) => "ref" in op && op.op !== "createComp")
+        .map((op) => (op as { ref: string }).ref);
       const createdRefs = data.createdRefs;
       if (
         Object.keys(createdRefs).length !== refs.length ||
@@ -329,11 +349,45 @@ export async function applyPlan(
         .map((op) => op.ref);
       if (
         !isRecord(data.createdSourceRefs) ||
+        !isRecord(data.createdCompRefs) ||
+        !isRecord(data.movedLayerIds) ||
         !Array.isArray(data.createdItemIds) ||
         !Array.isArray(data.createdFolderIds)
       )
         fail("PROTOCOL_MISMATCH", "Host omitted created project-item identities.", true);
-      const sourceIds = Object.values(data.createdSourceRefs);
+      // New comps (createComp and each precompose) and the moved-layer ID map.
+      const compRefs = compiled.batch.operations
+        .filter((op) => op.op === "createComp" || op.op === "precompose")
+        .map((op) => (op as { ref: string }).ref);
+      const compIds = Object.values(data.createdCompRefs);
+      const movedTargets = compiled.batch.operations.flatMap((op) =>
+        op.op === "precompose" ? op.layers : []
+      );
+      const moved = Object.entries(data.movedLayerIds);
+      if (
+        Object.keys(data.createdCompRefs).length !== compRefs.length ||
+        compRefs.some((ref) => !Object.prototype.hasOwnProperty.call(data.createdCompRefs, ref)) ||
+        new Set(compIds).size !== compIds.length ||
+        moved.length !== movedTargets.length ||
+        movedTargets.some(
+          (target) =>
+            !Object.prototype.hasOwnProperty.call(
+              data.movedLayerIds,
+              String("id" in target ? target.id : createdRefs[target.ref])
+            )
+        ) ||
+        !moved.every(
+          ([, id]) =>
+            typeof id === "number" &&
+            Number.isSafeInteger(id) &&
+            id > 0 &&
+            !inspectedIds.has(id) &&
+            !result.createdLayerIds.includes(id)
+        ) ||
+        new Set(moved.map(([, id]) => id)).size !== moved.length
+      )
+        fail("PROTOCOL_MISMATCH", "Created comps or moved layers did not match the plan.", true);
+      const sourceIds = [...Object.values(data.createdSourceRefs), ...compIds];
       const itemIds = data.createdItemIds;
       const folderIds = data.createdFolderIds;
       if (
@@ -344,18 +398,22 @@ export async function applyPlan(
         ![...sourceIds, ...itemIds, ...folderIds].every(
           (id) => typeof id === "number" && Number.isSafeInteger(id) && id > 0
         ) ||
-        new Set(sourceIds).size !== sourceRefs.length ||
+        new Set(sourceIds).size !== sourceRefs.length + compRefs.length ||
         new Set([...sourceIds, ...folderIds]).size !== sourceIds.length + folderIds.length ||
         folderIds.length > sourceRefs.length ||
+        !compIds.every((id) => typeof id === "number" && Number.isSafeInteger(id) && id > 0) ||
         itemIds.length !== sourceIds.length + folderIds.length ||
         new Set(itemIds).size !== itemIds.length ||
         [...sourceIds, ...folderIds].some((id) => !itemIds.includes(id))
       )
         fail("PROTOCOL_MISMATCH", "Created project items did not match the compiled plan.", true);
       const allowedChanges = new Set(result.createdLayerIds);
-      for (const op of compiled.batch.operations)
+      for (const op of compiled.batch.operations) {
         if ("layer" in op && op.op !== "duplicate" && "id" in op.layer)
           allowedChanges.add(op.layer.id);
+        if (op.op === "precompose")
+          for (const target of op.layers) if ("id" in target) allowedChanges.add(target.id);
+      }
       if (
         result.changedLayerIds.length !== allowedChanges.size ||
         result.changedLayerIds.some((id) => !allowedChanges.has(id))

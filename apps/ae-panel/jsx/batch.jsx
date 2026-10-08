@@ -4,12 +4,17 @@ var revisionNonce =
 var revisionProject = null,
   revisionEpoch = 0,
   mutationSerial = 0;
-function stateRevision(comp) {
-  var p = project(),
-    signature,
-    i,
-    layer,
-    hash = 2166136261;
+function revisionHash(signature) {
+  var hash = 2166136261,
+    i;
+  for (i = 0; i < signature.length; i += 1) {
+    hash ^= signature.charCodeAt(i);
+    hash += (hash << 1) + (hash << 4) + (hash << 7) + (hash << 8) + (hash << 24);
+  }
+  return (hash >>> 0).toString(36);
+}
+function revisionProjectFor() {
+  var p = project();
   // Conservative wrapper comparison: an unfamiliar project always invalidates IDs.
   // Real-AE checkpoint must verify stable repeated app.project access and revision.
   if (p !== revisionProject) {
@@ -17,16 +22,37 @@ function stateRevision(comp) {
     revisionEpoch += 1;
   }
   if (!integer(p.revision, 0)) fail("UNSUPPORTED", "Native project revision is unavailable.");
+  return p;
+}
+// Project-scoped fence for createComp plans; any native project edit changes it.
+function projectRevision() {
+  var p = revisionProjectFor(),
+    active = "none";
+  if (p.activeItem) active = p.activeItem.id;
+  return (
+    "r1-" +
+    revisionNonce +
+    "_" +
+    revisionEpoch +
+    "_" +
+    p.revision +
+    "_" +
+    mutationSerial +
+    "_p_" +
+    revisionHash(p.numItems + ":" + active)
+  );
+}
+function stateRevision(comp) {
+  var p = revisionProjectFor(),
+    signature,
+    i,
+    layer;
   if (comp.numLayers > contract.limits.inspectLayers)
     fail("LIMIT_EXCEEDED", "Comp exceeds the current state-fencing limit.");
   signature = stringify(compSummary(comp));
   for (i = 1; i <= comp.numLayers; i += 1) {
     layer = comp.layer(i);
     signature += "|" + layer.id + ":" + layer.index + ":" + !!layer.selected;
-  }
-  for (i = 0; i < signature.length; i += 1) {
-    hash ^= signature.charCodeAt(i);
-    hash += (hash << 1) + (hash << 4) + (hash << 7) + (hash << 8) + (hash << 24);
   }
   return (
     "r1-" +
@@ -40,7 +66,7 @@ function stateRevision(comp) {
     "_" +
     comp.id +
     "_" +
-    (hash >>> 0).toString(36)
+    revisionHash(signature)
   );
 }
 function batchFail(code, message, index) {
@@ -133,6 +159,24 @@ function batchField(value, type) {
         i += 1;
       }
     return i > 0;
+  }
+  if (type === "compSize")
+    return vectorMatches(value, 2, 4, 30000) && integer(value[0], 4) && integer(value[1], 4);
+  if (type === "frameRate") return boundedNumber(value, 1, 999);
+  if (type === "pixelAspect") return boundedNumber(value, 0.01, 100);
+  if (type === "layers") {
+    if (
+      !(value instanceof Array) ||
+      value.length < 1 ||
+      value.length > contract.limits.inspectLayers
+    )
+      return false;
+    key = {};
+    for (i = 0; i < value.length; i += 1) {
+      if (!batchField(value[i], "layer") || own(key, targetIdentity(value[i]))) return false;
+      key[targetIdentity(value[i])] = true;
+    }
+    return true;
   }
   if (type === "vectorPath" || type === "groupPath") {
     i = 0;
@@ -306,7 +350,7 @@ function validateBatch(batch) {
     batch.schemaVersion !== 1 ||
     !batchRef(batch.taskId) ||
     !boundedText(batch.summary, 200) ||
-    !integer(batch.compId, 1) ||
+    !(batch.compId === null || integer(batch.compId, 1)) ||
     typeof batch.expectRevision !== "string" ||
     !/^r1-[A-Za-z0-9_-]{1,240}$/.test(batch.expectRevision) ||
     !(batch.operations instanceof Array) ||
@@ -331,6 +375,12 @@ function validateBatch(batch) {
       for (key in contract.batch.shapeFields[op.shape])
         if (own(contract.batch.shapeFields[op.shape], key))
           fields[key] = contract.batch.shapeFields[op.shape][key];
+    if ((op.op === "createComp") !== (batch.compId === null))
+      batchFail(
+        "VALIDATION_FAILED",
+        "Project-scoped batches contain only createComp; comp batches cannot create comps.",
+        i
+      );
     names = ["op"];
     for (key in fields) if (own(fields, key)) names[names.length] = key;
     if (!exactFields(op, names))
@@ -341,7 +391,21 @@ function validateBatch(batch) {
           batchFail("PROPERTY_NOT_FOUND", "Unsupported property path.", i);
         batchFail("INVALID_VALUE", "Invalid " + key + " for " + op.op + ".", i);
       }
-    if (own(contract.batch.layerTypes, op.op) || op.op === "duplicate") {
+    if (
+      op.op === "createComp" &&
+      op.durationFrames / op.frameRate > contract.batch.createdCompSeconds
+    )
+      batchFail("LIMIT_EXCEEDED", "Created comps are limited to 120 seconds.", i);
+    if (op.op === "precompose")
+      for (j = 0; j < op.layers.length; j += 1)
+        if (own(op.layers[j], "ref") && !own(refs, "$" + op.layers[j].ref))
+          batchFail("VALIDATION_FAILED", "Layer reference must be created before use.", i);
+    if (
+      own(contract.batch.layerTypes, op.op) ||
+      op.op === "duplicate" ||
+      op.op === "createComp" ||
+      op.op === "precompose"
+    ) {
       if (op.op === "duplicate" && own(op.layer, "ref") && !own(refs, "$" + op.layer.ref))
         batchFail("VALIDATION_FAILED", "Layer reference must be created before use.", i);
       if (own(refs, "$" + op.ref))
@@ -349,7 +413,7 @@ function validateBatch(batch) {
       refs["$" + op.ref] = true;
       created += 1;
       if (created > contract.batch.limits.createdLayers)
-        batchFail("LIMIT_EXCEEDED", "Too many layers created by one batch.", i);
+        batchFail("LIMIT_EXCEEDED", "Too many layers or comps created by one batch.", i);
     } else {
       if (own(op.layer, "ref") && !own(refs, "$" + op.layer.ref))
         batchFail("VALIDATION_FAILED", "Layer reference must be created before use.", i);
@@ -895,6 +959,7 @@ function preflightBatch(batch) {
     propertyIdentity,
     cloneIdentity,
     index,
+    moved,
     key;
   if (stateRevision(comp) !== batch.expectRevision)
     fail("STALE_STATE", "The project or comp changed since inspection. Inspect again.");
@@ -914,7 +979,7 @@ function preflightBatch(batch) {
     var identity = targetIdentity(target),
       layer = null;
     if (own(deleted, identity))
-      fail("LAYER_NOT_FOUND", "A layer was deleted earlier in this batch.");
+      fail("LAYER_NOT_FOUND", "A layer was deleted or precomposed earlier in this batch.");
     if (own(target, "id")) {
       layer = targetLayer(comp, target);
       targets[identity] = layer;
@@ -970,6 +1035,43 @@ function preflightBatch(batch) {
           shift: 0
         };
         if (op.op === "createText") fonts["$" + op.ref] = installedFont(op.style.font);
+        continue;
+      }
+      if (op.op === "precompose") {
+        if (typeof comp.layers.precompose !== "function")
+          fail("UNSUPPORTED", "Native precompose is unavailable.");
+        moved = {};
+        for (j = 0; j < op.layers.length; j += 1) {
+          layer = resolve(op.layers[j]);
+          // Track mattes are not in the normalized inspection; refuse any link.
+          if (layer && (layer.hasTrackMatte || layer.isTrackMatte))
+            fail("UNSUPPORTED", "Precompose refuses layers with track matte links.");
+          moved[targetIdentity(op.layers[j])] = true;
+        }
+        // AE rewrites parent links crossing the moved set; require them to move together.
+        for (key in graph)
+          if (
+            own(graph, key) &&
+            !own(deleted, key) &&
+            graph[key] !== null &&
+            own(moved, key) !== own(moved, graph[key])
+          )
+            fail(
+              "UNSUPPORTED",
+              "Precompose would break a parent link with the remaining comp; detach it first."
+            );
+        for (key in moved) if (own(moved, key)) deleted[key] = true;
+        layerCount += 1 - op.layers.length;
+        targets["$ref:" + op.ref] = null;
+        graph["$ref:" + op.ref] = null;
+        createdTypes["$ref:" + op.ref] = "precompose";
+        vectorModels["$ref:" + op.ref] = null;
+        timingModels["$ref:" + op.ref] = {
+          startTime: 0,
+          inPoint: 0,
+          outPoint: comp.duration,
+          shift: 0
+        };
         continue;
       }
       identity = targetIdentity(op.layer);
@@ -1172,6 +1274,86 @@ function preflightBatch(batch) {
     originalItems: originalItems
   };
 }
+function preflightProject(batch) {
+  if (projectRevision() !== batch.expectRevision)
+    fail("STALE_STATE", "The project changed since inspection. Inspect again.");
+  if (typeof project().items.addComp !== "function")
+    batchFail("UNSUPPORTED", "Native comp creation is unavailable.", 0);
+  return { comp: null, targets: {}, originalLayers: {}, fonts: {}, selections: [] };
+}
+function createBatchComp(op, batch, compRefs, itemIds) {
+  var comp = project().items.addComp(
+    op.name,
+    op.size[0],
+    op.size[1],
+    op.pixelAspect,
+    op.durationFrames / op.frameRate,
+    op.frameRate
+  );
+  if (!(comp instanceof CompItem) || !integer(comp.id, 1))
+    fail("HOST_EXCEPTION", "Native comp creation did not return a comp.");
+  // Record the identity before metadata/configuration writes can fail.
+  compRefs[op.ref] = comp.id;
+  uniqueId(itemIds, comp.id);
+  markCreated(comp, batch.taskId);
+  comp.bgColor = op.background;
+  if (
+    comp.width !== op.size[0] ||
+    comp.height !== op.size[1] ||
+    Math.abs(comp.pixelAspect - op.pixelAspect) > 0.0001 ||
+    Math.abs(comp.frameRate - op.frameRate) > 0.001 ||
+    Math.abs(comp.duration / comp.frameDuration - op.durationFrames) > 0.001
+  )
+    fail("HOST_EXCEPTION", "Native comp settings did not match the requested comp.");
+}
+function precomposeBatchLayers(op, batch, context, result, refs, compRefs, movedIds, itemIds) {
+  var comp = context.comp,
+    layers = [],
+    oldIds = [],
+    indices = [],
+    nested,
+    container = null,
+    layer,
+    i,
+    j;
+  for (i = 0; i < op.layers.length; i += 1) {
+    layer = context.targets[targetIdentity(op.layers[i])];
+    for (j = layers.length; j > 0 && layers[j - 1].index > layer.index; j -= 1)
+      layers[j] = layers[j - 1];
+    layers[j] = layer;
+  }
+  for (i = 0; i < layers.length; i += 1) {
+    oldIds[oldIds.length] = layers[i].id;
+    indices[indices.length] = layers[i].index;
+    uniqueId(result.changedLayerIds, layers[i].id);
+  }
+  nested = comp.layers.precompose(indices, op.name, true);
+  if (!(nested instanceof CompItem) || nested.id === comp.id)
+    fail("HOST_EXCEPTION", "Native precompose did not return a new comp.");
+  compRefs[op.ref] = nested.id;
+  uniqueId(itemIds, nested.id);
+  for (i = 1; i <= comp.numLayers; i += 1)
+    if (comp.layer(i).source && comp.layer(i).source.id === nested.id) {
+      if (container) fail("HOST_EXCEPTION", "Native precompose left an ambiguous comp layer.");
+      container = comp.layer(i);
+    }
+  if (!container || own(context.originalLayers, "$" + container.id))
+    fail("HOST_EXCEPTION", "Native precompose did not create one new comp layer.");
+  uniqueId(result.createdLayerIds, container.id);
+  uniqueId(result.changedLayerIds, container.id);
+  refs[op.ref] = container.id;
+  context.targets["$ref:" + op.ref] = container;
+  // Moved layers keep their stack order inside the new comp, with new IDs.
+  if (nested.numLayers !== layers.length)
+    fail("HOST_EXCEPTION", "Native precompose moved an unexpected layer count.");
+  for (i = 0; i < oldIds.length; i += 1) movedIds[String(oldIds[i])] = nested.layer(i + 1).id;
+  for (i = 0; i < oldIds.length; i += 1)
+    if (project().layerByID(oldIds[i]))
+      fail("HOST_EXCEPTION", "A precomposed layer kept its former native ID.");
+  // AE copies the original comp's comment into the precomposed comp.
+  replaceOwnership(nested, batch.taskId);
+  markCreated(container, batch.taskId);
+}
 function uniqueId(ids, value) {
   var i;
   for (i = 0; i < ids.length; i += 1) if (ids[i] === value) return;
@@ -1182,12 +1364,20 @@ function markCreated(layer, taskId) {
   if (comment.length > 0) comment += "\n";
   layer.comment = comment + "AEMotionAgent:v1 task=" + taskId;
 }
-function duplicateBatchLayer(source, op, batch, context, result, refs) {
-  var layer,
-    comment,
-    lines,
+// Copies (duplicates, precomposed comps) inherit native comments. Keep every
+// other line but replace complete current-version ownership lines with ours.
+function replaceOwnership(target, taskId) {
+  var lines = (target.comment || "").split("\n"),
     kept = [],
     i;
+  for (i = 0; i < lines.length; i += 1)
+    if (!/^AEMotionAgent:v1 task=[A-Za-z0-9_-]+( tpl=[A-Za-z0-9_-]+)?\r?$/.test(lines[i]))
+      kept[kept.length] = lines[i];
+  target.comment = kept.join("\n");
+  markCreated(target, taskId);
+}
+function duplicateBatchLayer(source, op, batch, context, result, refs) {
+  var layer, i;
   if (typeof source.duplicate !== "function")
     fail("UNSUPPORTED", "Native layer duplication is unavailable.");
   layer = source.duplicate();
@@ -1208,13 +1398,7 @@ function duplicateBatchLayer(source, op, batch, context, result, refs) {
   uniqueId(result.changedLayerIds, layer.id);
   refs[op.ref] = layer.id;
   context.targets["$ref:" + op.ref] = layer;
-  comment = layer.comment || "";
-  lines = comment.split("\n");
-  for (i = 0; i < lines.length; i += 1)
-    if (!/^AEMotionAgent:v1 task=[A-Za-z0-9_-]+( tpl=[A-Za-z0-9_-]+)?\r?$/.test(lines[i]))
-      kept[kept.length] = lines[i];
-  layer.comment = kept.join("\n");
-  markCreated(layer, batch.taskId);
+  replaceOwnership(layer, batch.taskId);
   layer.name = op.name;
   return layer;
 }
@@ -1414,9 +1598,11 @@ function nativeEase(descriptors) {
   return result;
 }
 function applyBatch(batch, result) {
-  var context = preflightBatch(batch),
-    comp = context.comp,
+  var context,
+    comp,
     refs = {},
+    compRefs = {},
+    movedIds = {},
     sourceRefs = {},
     itemIds = [],
     folderIds = [],
@@ -1434,6 +1620,9 @@ function applyBatch(batch, result) {
     originalTimes,
     caught = null,
     completed = 0;
+  if (batch.compId === null) context = preflightProject(batch);
+  else context = preflightBatch(batch);
+  comp = context.comp;
   try {
     app.beginUndoGroup("AE Motion Agent: " + batch.summary.substr(0, 80));
     opened = true;
@@ -1441,6 +1630,16 @@ function applyBatch(batch, result) {
       op = batch.operations[i];
       attempted = true;
       /* @HOST_TEST_OPERATION_BOUNDARY@ */
+      if (op.op === "createComp") {
+        createBatchComp(op, batch, compRefs, itemIds);
+        completed += 1;
+        continue;
+      }
+      if (op.op === "precompose") {
+        precomposeBatchLayers(op, batch, context, result, refs, compRefs, movedIds, itemIds);
+        completed += 1;
+        continue;
+      }
       if (own(contract.batch.layerTypes, op.op)) {
         if (op.op === "createText") layer = comp.layers.addText(op.text);
         else if (op.op === "createShape") layer = comp.layers.addShape();
@@ -1562,7 +1761,7 @@ function applyBatch(batch, result) {
       try {
         // Native key/property writes can select an existing target too. Restore
         // after every attempted batch, not just creation/deletion/reordering.
-        if (attempted) restoreBatchSelection(comp, context.selections);
+        if (attempted && comp) restoreBatchSelection(comp, context.selections);
       } catch (selectionError) {
         if (!caught) caught = selectionError;
       } finally {
@@ -1576,15 +1775,18 @@ function applyBatch(batch, result) {
   }
   if (attempted) mutationSerial += 1;
   result.data = {
-    compId: comp.id,
+    compId: comp ? comp.id : null,
     completedOperations: completed,
     createdRefs: refs,
     createdSourceRefs: sourceRefs,
     createdItemIds: itemIds,
-    createdFolderIds: folderIds
+    createdFolderIds: folderIds,
+    createdCompRefs: compRefs,
+    movedLayerIds: movedIds
   };
   try {
-    result.revision = stateRevision(comp);
+    if (comp) result.revision = stateRevision(comp);
+    else result.revision = projectRevision();
   } catch (revisionError) {
     if (!caught) caught = revisionError;
   }

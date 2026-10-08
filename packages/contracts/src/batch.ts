@@ -97,6 +97,9 @@ export const BATCH_CONTRACT = {
   // AE 26.5 enforces a 0 minimum and no maximum; bound it like geometry.
   strokeWidth: 16000,
   timingSeconds: 10800,
+  // Product bound for created comps (PLAN limits); AE 26.5 itself accepts
+  // 4-30000 px, PAR 0.01-100, 1-999 fps and up to 10800 s.
+  createdCompSeconds: 120,
   shapeFields: {
     rect: { size: "size" },
     ellipse: { size: "size" },
@@ -130,7 +133,19 @@ export const BATCH_CONTRACT = {
     setFill: { layer: "layer", vector: "vectorPath", fill: "fillPatch" },
     addFill: { layer: "layer", group: "groupPath", index: "index", fill: "fillStyle" },
     setStroke: { layer: "layer", vector: "vectorPath", stroke: "strokePatch" },
-    addStroke: { layer: "layer", group: "groupPath", index: "index", stroke: "strokeStyle" }
+    addStroke: { layer: "layer", group: "groupPath", index: "index", stroke: "strokeStyle" },
+    // Project-scoped batches (compId null) contain only createComp.
+    createComp: {
+      ref: "ref",
+      name: "name",
+      size: "compSize",
+      frameRate: "frameRate",
+      durationFrames: "index",
+      pixelAspect: "pixelAspect",
+      background: "rgb"
+    },
+    // Moves all attributes; ref names the replacing precomp layer and new comp.
+    precompose: { layers: "layers", ref: "ref", name: "name" }
   }
 } as const;
 export type Pair = [number, number];
@@ -229,12 +244,24 @@ export type BatchOperation =
       group: VectorPath;
       index: number;
       stroke: { color: Rgb; opacity: number; width: number };
-    };
+    }
+  | {
+      op: "createComp";
+      ref: string;
+      name: string;
+      size: Pair;
+      frameRate: number;
+      durationFrames: number;
+      pixelAspect: number;
+      background: Rgb;
+    }
+  | { op: "precompose"; layers: LayerTarget[]; ref: string; name: string };
 export interface HostBatch {
   schemaVersion: 1;
   taskId: string;
   summary: string;
-  compId: number;
+  // null scopes the batch to the project: only createComp, fenced by inspectProject.
+  compId: number | null;
   expectRevision: string;
   operations: BatchOperation[];
 }
@@ -368,6 +395,24 @@ function field(value: unknown, kind: string): boolean {
           (index) => integer(index, 1) && index <= BATCH_CONTRACT.limits.vectorItems
         )
       );
+    case "compSize":
+      return vector(value, 2, 4, 30000) && (value as number[]).every(Number.isInteger);
+    case "frameRate":
+      return number(value, 1, 999);
+    case "pixelAspect":
+      return number(value, 0.01, 100);
+    case "layers":
+      return (
+        Array.isArray(value) &&
+        value.length >= 1 &&
+        value.length <= BATCH_CONTRACT.limits.createdLayers * 10 &&
+        Array.from(value).every((target) => field(target, "layer")) &&
+        new Set(
+          Array.from(value).map((target) =>
+            "id" in target ? "id:" + target.id : "ref:" + target.ref
+          )
+        ).size === value.length
+      );
     case "fillPatch":
     case "strokePatch":
     case "fillStyle":
@@ -492,7 +537,7 @@ export function batchProblem(batch: unknown): AgentError | undefined {
     batch.schemaVersion !== 1 ||
     !ref(batch.taskId) ||
     !text(batch.summary, 200) ||
-    !integer(batch.compId, 1) ||
+    !(batch.compId === null || integer(batch.compId, 1)) ||
     typeof batch.expectRevision !== "string" ||
     !/^r1-[A-Za-z0-9_-]{1,240}$/.test(batch.expectRevision) ||
     !Array.isArray(batch.operations) ||
@@ -519,6 +564,12 @@ export function batchProblem(batch: unknown): AgentError | undefined {
         ...fields,
         ...BATCH_CONTRACT.shapeFields[op.shape as keyof typeof BATCH_CONTRACT.shapeFields]
       };
+    if ((op.op === "createComp") !== (batch.compId === null))
+      return problem(
+        "VALIDATION_FAILED",
+        "Project-scoped batches contain only createComp; comp batches cannot create comps.",
+        index
+      );
     if (!exact(op, ["op", ...Object.keys(fields)]))
       return problem("VALIDATION_FAILED", "Missing or unexpected operation field.", index);
     for (const [key, kind] of Object.entries(fields)) {
@@ -529,7 +580,19 @@ export function batchProblem(batch: unknown): AgentError | undefined {
           index
         );
     }
-    if (own(BATCH_CONTRACT.layerTypes, op.op) || op.op === "duplicate") {
+    if (
+      op.op === "createComp" &&
+      (op.durationFrames as number) / (op.frameRate as number) > BATCH_CONTRACT.createdCompSeconds
+    )
+      return problem("LIMIT_EXCEEDED", "Created comps are limited to 120 seconds.", index);
+    if (op.op === "precompose")
+      for (const target of op.layers as LayerTarget[])
+        if ("ref" in target && !refs.has(target.ref))
+          return problem("VALIDATION_FAILED", "Layer reference must be created before use.", index);
+    if (
+      own(BATCH_CONTRACT.layerTypes, op.op) ||
+      ["duplicate", "createComp", "precompose"].includes(op.op)
+    ) {
       // Resolve a copy's source before defining its new ref: no forward/self refs.
       if (op.op === "duplicate") {
         const source = op.layer as LayerTarget;
@@ -540,7 +603,7 @@ export function batchProblem(batch: unknown): AgentError | undefined {
         return problem("VALIDATION_FAILED", "Duplicate created-layer reference.", index);
       refs.add(op.ref as string);
       if (++created > BATCH_CONTRACT.limits.createdLayers)
-        return problem("LIMIT_EXCEEDED", "Too many layers created by one batch.", index);
+        return problem("LIMIT_EXCEEDED", "Too many layers or comps created by one batch.", index);
     } else {
       const layer = op.layer as LayerTarget;
       if ("ref" in layer && !refs.has(layer.ref))

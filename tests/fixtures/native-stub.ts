@@ -18,7 +18,7 @@ comp.id = 12; comp.name = "Test comp"; comp.width = 3840; comp.height = 2160;
 comp.frameRate = 30; comp.frameDuration = 1 / 30; comp.duration = 2; comp.time = 0; comp.pixelAspect = 1;
 var nativeItems = [comp], nextItemId = 1000, solidFolder = null;
 var rootFolder = new FolderItem(); rootFolder.id = 1; rootFolder.comment = 'Owner root';
-var app = { version: "26.5-stub", project: { revision: 1, numItems: 1, rootFolder: rootFolder, dirty: false, file: null, activeItem: comp, renderQueue: { numItems: 0 }, item: function (i) { return nativeItems[i-1]; }, layerByID: function (id) { for (var i = 0; i < allLayers.length; i++) if (allLayers[i].id === id) return allLayers[i]; return null; } },
+var app = { version: "26.5-stub", project: { revision: 1, numItems: 1, rootFolder: rootFolder, dirty: false, file: null, activeItem: comp, renderQueue: { numItems: 0 }, item: function (i) { return nativeItems[i-1]; }, layerByID: function (id) { var every = allLayers.concat(otherLayers); for (var i = 0; i < every.length; i++) if (every[i].id === id) return every[i]; return null; } },
   fonts: { allFonts: [[{ postScriptName: "ArialMT", isSubstitute: false }]] },
   beginUndoGroup: function () { if (failAt === "begin") throw { description: "Begin failed" }; events.push("begin"); groupDepth++; },
   endUndoGroup: function () { events.push("end"); groupDepth--; if (failAt === "end") throw { description: "End failed" }; }
@@ -130,7 +130,17 @@ function copyVectorNodes(nodes) {
     return copy;
   });
 }
-var allLayers = [];
+var allLayers = [], otherLayers = [];
+function nativeComp(name, width, height, pixelAspect, duration, frameRate) {
+  if (width < 4 || width > 30000 || height < 4 || height > 30000 || pixelAspect < 0.01 || pixelAspect > 100 || !(duration > 0) || duration > 10800 || frameRate < 1 || frameRate > 999) throw {description: "Native addComp range"};
+  var created = new CompItem(), layers = [];
+  created.id = nextItemId++; created.name = name; created.comment = ""; created.width = width; created.height = height;
+  created.pixelAspect = pixelAspect; created.frameRate = frameRate; created.frameDuration = 1 / frameRate; created.duration = duration;
+  created.bgColor = [0, 0, 0]; created.parentFolder = rootFolder; created.nativeLayers = layers;
+  created.layer = function (i) { return layers[i - 1]; };
+  Object.defineProperty(created, "numLayers", {get: function () { return layers.length; }});
+  nativeItems.push(created); app.project.numItems = nativeItems.length; return created;
+}
 function makeLayer(type) {
   var layer = type === "text" ? new TextLayer() : type === "shape" ? new ShapeLayer() : new AVLayer();
   layer.nullLayer = type === 'null';
@@ -182,6 +192,21 @@ comp.layers.addSolid = function(fill, name, width, height, pixelAspect, duration
   allLayers.forEach(function(l) {l.selected=false;}); allLayers.unshift(layer); return layer;
 };
 comp.layer = function (i) {return allLayers[i-1];};
+app.project.items = {addComp: function (name, width, height, pixelAspect, duration, frameRate) { write("addComp"); return nativeComp(name, width, height, pixelAspect, duration, frameRate); }};
+// Moves all attributes: same objects, new native IDs, stack order kept.
+comp.layers.precompose = function (indices, name, moveAll) {
+  write("precompose");
+  if (moveAll !== true) throw {description: "Leave attributes requires a source"};
+  var moved = indices.map(function (i) { return allLayers[i - 1]; }), at = Math.min.apply(null, indices) - 1;
+  var nested = nativeComp(name, comp.width, comp.height, comp.pixelAspect, comp.duration, comp.frameRate);
+  nested.comment = comp.comment || ""; // AE copies the original comp comment (probe-verified).
+  moved.forEach(function (layer) { allLayers.splice(allLayers.indexOf(layer), 1); layer.id = nextLayerId++; layer.containingComp = nested; nested.nativeLayers.push(layer); otherLayers.push(layer); });
+  var container = makeLayer("footage"); container.source = nested; container.name = name; container.comment = "";
+  container.transforms["ADBE Anchor Point"].value = [comp.width / 2, comp.height / 2, 0];
+  container.transforms["ADBE Position"].value = [comp.width / 2, comp.height / 2, 0];
+  allLayers.forEach(function (l) { l.selected = false; }); container.selected = true; allLayers.splice(at, 0, container);
+  return nested;
+};
 Object.defineProperty(comp, "numLayers", {get: function() {return allLayers.length;}});
 Object.defineProperty(comp, "selectedLayers", {get: function() {return allLayers.filter(function(l) {return l.selected;});}});
 var user = makeLayer("text"); user.name="User artwork"; user.comment="Never change this"; user.id = 431; allLayers.push(user);

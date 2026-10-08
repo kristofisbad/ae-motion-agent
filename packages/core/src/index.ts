@@ -6,6 +6,7 @@ export { validatePlan } from "./plan-validator";
 export { compilePlan, type CompiledPlan } from "./plan-compiler";
 export {
   capturePlanContext,
+  captureProjectContext,
   applyPlan,
   type PlanHost,
   type ApplyPlanOptions

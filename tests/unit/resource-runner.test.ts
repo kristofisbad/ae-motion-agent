@@ -14,8 +14,15 @@ const geometryReport = "PASS CompiledGeometry-SelfTest.jsx: 110 passed, 0 failed
 const timingReport = "PASS CompiledTiming-SelfTest.jsx: 125 passed, 0 failed; AE 26.5\n";
 const duplicateReport = "PASS CompiledDuplicate-SelfTest.jsx: 90 passed, 0 failed; AE 26.5\n";
 const vectorReport = "PASS CompiledVectorStyle-SelfTest.jsx: 80 passed, 0 failed; AE 26.5\n";
+const compositionReport = "PASS CompiledComposition-SelfTest.jsx: 90 passed, 0 failed; AE 26.5\n";
 const allReports =
-  planReport + resourceReport + geometryReport + timingReport + duplicateReport + vectorReport;
+  planReport +
+  resourceReport +
+  geometryReport +
+  timingReport +
+  duplicateReport +
+  vectorReport +
+  compositionReport;
 for (const [label, output, complete, failed] of [
   ["all complete", allReports, true, false],
   ["only baseline", planReport, false, true],
@@ -24,48 +31,26 @@ for (const [label, output, complete, failed] of [
   ["only timing", timingReport, false, true],
   ["only duplication", duplicateReport, false, true],
   ["only vector style", vectorReport, false, true],
+  ["only composition", compositionReport, false, true],
+  ["missing composition", allReports.replace(compositionReport, ""), false, true],
   [
-    "missing vector style",
-    planReport + resourceReport + geometryReport + timingReport + duplicateReport,
-    false,
+    "trusted composition FAIL",
+    allReports.replace("PASS CompiledComposition", "FAIL CompiledComposition"),
+    true,
     true
   ],
+  ["missing vector style", allReports.replace(vectorReport, ""), false, true],
   [
     "trusted vector style FAIL",
     allReports.replace("PASS CompiledVectorStyle", "FAIL CompiledVectorStyle"),
     true,
     true
   ],
-  [
-    "missing geometry",
-    planReport + resourceReport + timingReport + duplicateReport + vectorReport,
-    false,
-    true
-  ],
-  [
-    "missing resources",
-    planReport + geometryReport + timingReport + duplicateReport + vectorReport,
-    false,
-    true
-  ],
-  [
-    "missing baseline",
-    resourceReport + geometryReport + timingReport + duplicateReport + vectorReport,
-    false,
-    true
-  ],
-  [
-    "missing timing",
-    planReport + resourceReport + geometryReport + duplicateReport + vectorReport,
-    false,
-    true
-  ],
-  [
-    "missing duplication",
-    planReport + resourceReport + geometryReport + timingReport + vectorReport,
-    false,
-    true
-  ],
+  ["missing geometry", allReports.replace(geometryReport, ""), false, true],
+  ["missing resources", allReports.replace(resourceReport, ""), false, true],
+  ["missing baseline", allReports.replace(planReport, ""), false, true],
+  ["missing timing", allReports.replace(timingReport, ""), false, true],
+  ["missing duplication", allReports.replace(duplicateReport, ""), false, true],
   [
     "trusted duplication FAIL",
     allReports.replace("PASS CompiledDuplicate", "FAIL CompiledDuplicate"),
@@ -169,7 +154,7 @@ for (const [label, output, complete, failed] of [
     assert.equal(released, complete);
     assert.equal(launched, true);
     assert.equal(dispatched.length, 1);
-    assert.equal(dispatched[0]!.filter((arg) => arg.endsWith("-SelfTest.jsx")).length, 6);
+    assert.equal(dispatched[0]!.filter((arg) => arg.endsWith("-SelfTest.jsx")).length, 7);
     assert.deepEqual(JSON.parse(writes.get("/fixture/.local/stage-2/selftest-owner.json")!), owner);
     const review = JSON.parse(writes.get("/fixture/.local/stage-2/native-session.json")!) as {
       knownHostCompletion: boolean;

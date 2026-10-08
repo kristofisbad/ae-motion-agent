@@ -76,6 +76,14 @@ MCP adapter, templates, rendering or automatic Undo.
     shift), refuse each unsafe target without dispatch, and read back natively
     that unrequested alpha/modes/visibility/keys/expressions survive.
 
+11. For comp slices, run project-scoped `createComp` plans through
+    `captureProjectContext` and inspect each new comp; precompose prepared
+    hierarchies and track mattes, and compare `movedLayerIds` with fresh nested-comp
+    inspections. Precomposed comps inherit the scratch comp's comment, so expect
+    that line plus the new ownership marker. Readback cleanup must re-fetch items
+    by ID after each removal: removed items leave invalid wrappers ("Object is
+    invalid"). Scan disposable JSX with the lint's reserved-word list first.
+
 ## Independent readback, cleanup and completion
 
 - Check disposable ES3 helpers with the project's syntax/identifier rules too:

@@ -91,6 +91,8 @@ export interface FakeLayer {
   geometry?: ShapeGeometry & { fill: number[] };
   // Shape contents; "incomplete" models a layer beyond the inspected bound.
   vectors?: FakeVectorNode[] | "incomplete";
+  // Native track matte link (not part of the normalized inspection).
+  trackMatte?: boolean;
 }
 export type FakeProjectItem =
   | { kind: "folder"; id: number; name: string; comment: string; parentId: number }
@@ -107,6 +109,9 @@ export type FakeProjectItem =
     };
 export interface FakeComp {
   id: number;
+  name?: string;
+  comment?: string;
+  background?: number[];
   width: number;
   height: number;
   pixelAspect: number;
@@ -303,7 +308,7 @@ export class FakeAe implements PlanHost {
       layers: []
     });
   }
-  revision(compId: number) {
+  revision(compId: number | "p") {
     return "r1-fake_" + this.generation + "_" + this.revisionNumber + "_" + compId;
   }
   addLayer(type: FakeLayer["type"] = "text", comment = ""): FakeLayer {
@@ -420,6 +425,22 @@ export class FakeAe implements PlanHost {
     }
     for (const [operationIndex, op] of batch.operations.entries()) {
       try {
+        if (op.op === "precompose") {
+          const ids = new Set(op.layers.map(identity));
+          for (const entry of op.layers.map(target))
+            if (entry.layer.trackMatte) reject("UNSUPPORTED", "Track matte link.");
+          for (const [key, entry] of models)
+            if (entry.alive && entry.parent !== null && ids.has(key) !== ids.has(entry.parent))
+              reject("UNSUPPORTED", "Crossing parent link.");
+          for (const key of ids) models.get(key)!.alive = false;
+          layerCount += 1 - ids.size;
+          const container = newLayer(0, "precomp", [comp.width / 2, comp.height / 2]);
+          container.comment = "AEMotionAgent:v1 task=" + batch.taskId;
+          models.set("ref:" + op.ref, { layer: container, parent: null, alive: true });
+          continue;
+        }
+        if (op.op === "createComp")
+          reject("VALIDATION_FAILED", "Comp batches cannot create comps.");
         if ("ref" in op && op.op !== "duplicate") {
           if (
             (op.op === "createNull" || op.op === "createSolid") &&
@@ -601,11 +622,87 @@ export class FakeAe implements PlanHost {
       }
     }
   }
+  // Project-scoped batches only create comps (structurally enforced).
+  private executeProject(request: Extract<HostRequest, { method: "applyBatch" }>): HostReply {
+    const batch = request.params.batch;
+    if (!this.projectOpen) reject("NO_PROJECT", "Open a project.");
+    if (batch.expectRevision !== this.revision("p"))
+      reject("STALE_STATE", "The project changed since inspection.");
+    const compRefs: Record<string, number> = {},
+      itemIds: number[] = [];
+    let completed = 0,
+      error: AgentError | undefined;
+    this.undoGroups++;
+    this.undoDepth++;
+    try {
+      for (const [index, op] of batch.operations.entries()) {
+        if (this.failOperation === index)
+          throw new MotionAgentError(agentError("HOST_EXCEPTION", "Injected native failure."));
+        if (op.op !== "createComp") reject("VALIDATION_FAILED", "Project batches create comps.");
+        const id = this.nextItemId++;
+        this.comps.set(id, {
+          id,
+          name: op.name,
+          comment: "AEMotionAgent:v1 task=" + batch.taskId,
+          background: [...op.background],
+          width: op.size[0],
+          height: op.size[1],
+          pixelAspect: op.pixelAspect,
+          frameRate: op.frameRate,
+          frameDuration: 1 / op.frameRate,
+          durationSeconds: op.durationFrames / op.frameRate,
+          layers: []
+        });
+        compRefs[op.ref] = id;
+        itemIds.push(id);
+        completed++;
+      }
+    } catch (caught) {
+      error = {
+        ...(caught instanceof MotionAgentError
+          ? caught.detail
+          : agentError("HOST_EXCEPTION", "Unknown fake host failure.")),
+        operationIndex: completed,
+        partialChanges: true,
+        hint: "Inspect AE; do not replay. One manual Ctrl+Z can revert the undo group."
+      };
+    } finally {
+      this.undoDepth--;
+      this.revisionNumber++;
+    }
+    return {
+      hostSessionId: this.hostSessionId,
+      result: {
+        schemaVersion: 1,
+        requestId: request.requestId,
+        status: error ? "partial" : "ok",
+        data: {
+          compId: null,
+          completedOperations: completed,
+          createdRefs: {},
+          createdSourceRefs: {},
+          createdItemIds: itemIds,
+          createdFolderIds: [],
+          createdCompRefs: compRefs,
+          movedLayerIds: {}
+        },
+        createdLayerIds: [],
+        changedLayerIds: [],
+        warnings: [],
+        durationMs: 0,
+        revision: this.revision("p"),
+        ...(error ? { error } : {})
+      }
+    };
+  }
   private execute(request: Extract<HostRequest, { method: "applyBatch" }>): HostReply {
-    const batch = request.params.batch,
-      comp = this.comp(batch.compId);
+    const batch = request.params.batch;
+    if (batch.compId === null) return this.executeProject(request);
+    const comp = this.comp(batch.compId);
     this.preflight(batch, comp);
     const refs: Record<string, number> = {},
+      compRefs: Record<string, number> = {},
+      moved: Record<string, number> = {},
       sourceRefs: Record<string, number> = {},
       itemIds: number[] = [],
       folderIds: number[] = [],
@@ -627,7 +724,59 @@ export class FakeAe implements PlanHost {
           throw new MotionAgentError(
             agentError("HOST_EXCEPTION", "Injected native failure.", { operationIndex: index })
           );
-        if (op.op === "duplicate") {
+        if (op.op === "precompose") {
+          const targets = op.layers
+            .map(layer)
+            .sort((a, b) => comp.layers.indexOf(a) - comp.layers.indexOf(b));
+          const at = comp.layers.indexOf(targets[0]!),
+            nestedId = this.nextItemId++,
+            ids = new Map(targets.map((target) => [target.id, this.nextId++]));
+          const inner = targets.map((target) => {
+            const copy = structuredClone(target);
+            copy.id = ids.get(target.id)!;
+            if (copy.parentId !== null) copy.parentId = ids.get(copy.parentId)!;
+            moved[String(target.id)] = copy.id;
+            if (!changed.includes(target.id)) changed.push(target.id);
+            return copy;
+          });
+          this.comps.set(nestedId, {
+            ...structuredClone({ ...comp, layers: [] }),
+            id: nestedId,
+            name: op.name,
+            // AE copies the original comp's comment; ownership lines are replaced.
+            comment: [
+              ...(comp.comment ?? "")
+                .split("\n")
+                .filter(
+                  (line) =>
+                    line !== "" &&
+                    !/^AEMotionAgent:v1 task=[A-Za-z0-9_-]+( tpl=[A-Za-z0-9_-]+)?\r?$/.test(line)
+                ),
+              "AEMotionAgent:v1 task=" + batch.taskId
+            ].join("\n"),
+            layers: inner
+          });
+          const container = newLayer(
+            this.nextId++,
+            "precomp",
+            [comp.width / 2, comp.height / 2],
+            comp.durationSeconds
+          );
+          container.properties.find((p) => p.path[1] === "ADBE Anchor Point")!.value = [
+            comp.width / 2,
+            comp.height / 2
+          ];
+          container.name = op.name;
+          container.comment = "AEMotionAgent:v1 task=" + batch.taskId;
+          container.sourceId = nestedId;
+          comp.layers = comp.layers.filter((entry) => !ids.has(entry.id));
+          comp.layers.splice(at, 0, container);
+          compRefs[op.ref] = nestedId;
+          itemIds.push(nestedId);
+          refs[op.ref] = container.id;
+          created.push(container.id);
+          changed.push(container.id);
+        } else if (op.op === "duplicate") {
           const source = layer(op.layer),
             clone = structuredClone(source);
           clone.id = this.nextId++;
@@ -646,6 +795,8 @@ export class FakeAe implements PlanHost {
           created.push(clone.id);
           changed.push(clone.id);
           comp.layers.splice(comp.layers.indexOf(source), 0, clone);
+        } else if (op.op === "createComp") {
+          reject("VALIDATION_FAILED", "Comp batches cannot create comps.");
         } else if ("ref" in op) {
           const createdLayer = newLayer(
             this.nextId++,
@@ -807,7 +958,9 @@ export class FakeAe implements PlanHost {
           createdRefs: refs,
           createdSourceRefs: sourceRefs,
           createdItemIds: itemIds,
-          createdFolderIds: folderIds
+          createdFolderIds: folderIds,
+          createdCompRefs: compRefs,
+          movedLayerIds: moved
         },
         createdLayerIds: created,
         changedLayerIds: changed,
@@ -856,7 +1009,14 @@ export class FakeAe implements PlanHost {
       let revision: string | undefined;
       if (request.method === "status")
         data = { projectOpen: this.projectOpen, projectItems: this.comps.size + this.items.size };
-      else if (request.method === "listFonts") {
+      else if (request.method === "inspectProject") {
+        if (!this.projectOpen) reject("NO_PROJECT", "Open a project.");
+        data = {
+          itemCount: this.comps.size + this.items.size,
+          activeItemId: this.activeCompId ?? null
+        };
+        revision = this.revision("p");
+      } else if (request.method === "listFonts") {
         const offset = request.params.offset ?? 0,
           limit = request.params.limit ?? 100;
         const fonts = [...this.fonts].sort();

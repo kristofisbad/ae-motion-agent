@@ -5,7 +5,8 @@ import {
   type PropertyAlias,
   type EditPlan,
   type PlanContext,
-  type PlanOperation
+  type PlanOperation,
+  type ProjectContext
 } from "@ae-motion-agent/contracts";
 export function planContext(fps = 30): PlanContext {
   return {
@@ -286,6 +287,121 @@ export function vectorStylePlans(context: PlanContext): Record<string, EditPlan>
       card,
       { op: "setStroke", layer, group: [1], index: 2, stroke: { color: "#FFFFFF", width: 4 } },
       { op: "setFill", layer, vector: [1, 3], fill: { color: "#000000" } }
+    ])
+  };
+}
+export function projectContext(): ProjectContext {
+  return {
+    schemaVersion: 1,
+    hostSessionId: "fixture_session",
+    revision: "r1-fixture_project",
+    project: { itemCount: 0, activeItemId: null }
+  };
+}
+function projectPlan(context: ProjectContext, operations: PlanOperation[]): EditPlan {
+  return {
+    schemaVersion: 1,
+    target: { project: true, expectRevision: context.revision },
+    intent: "Handwritten comp plan",
+    assumptions: [],
+    operations: structuredClone(operations)
+  };
+}
+// Project-targeted plans create empty comps; later plans inspect and fill them.
+export function projectPlans(context: ProjectContext): Record<string, EditPlan> {
+  return {
+    compCreation: projectPlan(context, [
+      { op: "createComp", ref: "intro", size: [1920, 1080], frameRate: 30, durationFrames: 150 },
+      {
+        op: "createComp",
+        ref: "film",
+        name: "Film 23.976 ✓",
+        size: [3840, 2160],
+        frameRate: 24000 / 1001,
+        durationFrames: 240,
+        background: "#102030"
+      },
+      {
+        op: "createComp",
+        ref: "anamorphic",
+        size: [1440, 1080],
+        frameRate: 30000 / 1001,
+        durationFrames: 120,
+        pixelAspect: 4 / 3
+      }
+    ]),
+    compBounds: projectPlan(context, [
+      { op: "createComp", ref: "smallest", size: [4, 4], frameRate: 1, durationFrames: 1 },
+      {
+        op: "createComp",
+        ref: "largest",
+        size: [30000, 30000],
+        frameRate: 999,
+        durationFrames: 119880,
+        pixelAspect: 100
+      },
+      {
+        op: "createComp",
+        ref: "narrow",
+        size: [100, 30000],
+        frameRate: 60,
+        durationFrames: 7200,
+        pixelAspect: 0.01
+      }
+    ]),
+    compPartial: projectPlan(context, [
+      { op: "createComp", ref: "first", size: [640, 360], frameRate: 25, durationFrames: 50 },
+      { op: "createComp", ref: "second", size: [640, 360], frameRate: 25, durationFrames: 50 },
+      { op: "createComp", ref: "third", size: [640, 360], frameRate: 25, durationFrames: 50 }
+    ])
+  };
+}
+// Precompose replaces moved layers' IDs; the returned map is the only link.
+export function compositionPlans(context: PlanContext): Record<string, EditPlan> {
+  return {
+    precomposeMotion: editPlan(context, [
+      card,
+      title,
+      { op: "setParent", layer: { ref: "title" }, parent: { ref: "card" } },
+      {
+        op: "setKeyframes",
+        layer: { ref: "title" },
+        property: "position",
+        keys: [
+          { frame: 0, value: [0, 40], ease: "easeOut" },
+          { frame: 15, value: [0, -40], ease: "easeIn" }
+        ]
+      },
+      {
+        op: "precompose",
+        layers: [{ ref: "card" }, { ref: "title" }],
+        ref: "group",
+        name: "Card group"
+      },
+      {
+        op: "setKeyframes",
+        layer: { ref: "group" },
+        property: "opacity",
+        keys: [
+          { frame: 0, value: 0, ease: "linear" },
+          { frame: 10, value: 100, ease: "easeOut" }
+        ]
+      },
+      { op: "setOrder", layer: { ref: "group" }, index: 1 }
+    ]),
+    precomposeNested: editPlan(context, [
+      { ...card, ref: "a" },
+      { ...card, ref: "b", size: [80, 80] },
+      { op: "createNull", ref: "ctrl", position: [100, 100] },
+      { op: "setParent", layer: { ref: "b" }, parent: { ref: "ctrl" } },
+      { op: "precompose", layers: [{ ref: "b" }, { ref: "ctrl" }], ref: "inner" },
+      { op: "precompose", layers: [{ ref: "inner" }, { ref: "a" }], ref: "outer" },
+      { op: "rename", layer: { ref: "outer" }, name: "Outer group" }
+    ]),
+    precomposePartial: editPlan(context, [
+      card,
+      { op: "precompose", layers: [{ ref: "card" }], ref: "solo" },
+      { op: "setProperty", layer: { ref: "solo" }, property: "rotation", value: 15 }
     ])
   };
 }

@@ -8,18 +8,12 @@ The AI writes a structured plan, and this tool validates it and builds it in
 After Effects as native, editable layers and keyframes. Each applied plan is
 intended to be undone with a single Ctrl+Z.
 
-**Development status:** the AE engine passed its real-After-Effects checkpoint,
-including native creation/animation, one-step undo and restart recovery.
-Structured plan validation/compilation is in progress (Stage 2). The first
-bounded set of plans passes automatic and real-AE checks of creation, animation,
-parenting, owned-layer removal, static text/style edits, renaming/reordering,
-custom easing, native null/solid creation, regular polygons and editable Bézier
-paths, native layer timing, duplication and shape fill/stroke edits. The latest
-native suites pass 766 compiled-plan checks plus 46 batch and 7 read-only
-regressions. The current plans also pass typed-core execution through the matching
-installed CEP build, including selection preservation during key-only, timing,
-clone and paint edits.
-Broader operations remain pending; Stage 2 is not complete.
+**Development status:** the AE engine and the complete structured-plan layer have
+passed their real-After-Effects checkpoints. Plans can create and animate text,
+shapes, nulls and solids, edit existing layers (text/style, order, names,
+parenting, timing, easing, fill/stroke), duplicate and remove owned layers, create
+new comps and precompose layers, each as one validated, undoable step. They are
+verified in real AE through native test suites and the installed panel.
 Native nulls/solids create backing footage in the Project panel. Removing their
 layers does not delete that footage; it may be shared elsewhere. Polygons and
 paths stay native editable shape layers without backing footage. Custom paths
@@ -36,8 +30,13 @@ content items) are refused rather than guessed.
 Duplication creates a native, independently editable layer immediately above its
 source. It preserves the original and shares backing footage or precomps; it does
 not clone children or create duplicate Project-panel assets.
+New comps are created empty in the Project panel's root folder without being
+opened; settings must be given explicitly (size, frame rate, length up to 120
+seconds). Precomposing moves the chosen layers into a new comp and gives them new
+internal IDs; a layer can be precomposed only together with its parent and
+children, and layers using track mattes are refused.
 This is a developer foundation, not ready for normal use; the AI/MCP server is
-not available yet.
+the next stage.
 See [PLAN.md](PLAN.md) for scope and checkpoints.
 
 ## Requirements
@@ -66,6 +65,7 @@ You can check the connection without modifying your project:
 
 ```sh
 npm run ae:query -- status
+npm run ae:query -- inspectProject
 npm run ae:query -- inspectComp
 npm run ae:query -- inspectLayers
 npm run ae:query -- listFonts '{"limit":10}'

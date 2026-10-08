@@ -7,17 +7,14 @@ Code, Codex, Gemini CLI, Cursor, ...) control After Effects through validated,
 undoable plans. The AI plans; this project's typed code validates and executes.
 No AI image/video generation.
 
-**Current stage: Stage 2 — EditPlan, validator, compiler and fake AE, no AI.**
-Checkpoints 0 and 1 passed in real AE 2026. The typed transport/inspection/batch
-engine, 46 native batch checks, production CEP readback, one-step owner Undo,
-panel sizing, bridge recovery and owner-normal AE restart are verified.
-Stage 2's seventeen-operation profile, compiler/executor and independent fake AE
-are implemented; 237 native plan/control, 90 resource, 120 geometry, 138 timing,
-101 duplication and 80 vector-style checks plus the 46/7 batch/read-only regressions
-pass. Matching installed production CEP verification covers the earlier profile
-(230 typed-core / 63 independent native checks), timing (55 / 43), duplication
-(76 / 54) and vector paint (59 / 19). `createComp`/`precompose` are pending;
-Checkpoint 2 is not complete.
+**Current stage: Stage 3 — MCP server (next, not started).**
+Checkpoints 0, 1 and 2 passed in real AE 2026 (Checkpoint 2 on 2026-10-08, tag
+`stage-2`). The typed transport/inspection/batch engine, production CEP readback,
+one-step owner Undo, panel sizing, bridge recovery and owner-normal AE restart are
+verified, and the complete EditPlan v1 vocabulary (nineteen operations, comp- and
+project-targeted plans) passes automatic checks, 862 native compiled-plan checks
+plus 46/7 batch/read-only regressions, and installed production CEP core
+verification for every slice. `PLAN.md` §9 holds the resulting contracts.
 No MCP/AI product yet.
 Stage 1 undo/restart reservations are completed and released, not active leases.
 Never automate AE exit. `PLAN.md` is canonical for scope, architecture,
@@ -84,7 +81,7 @@ Run from the repository root with Node 22+:
 - `npm test` — compile and run Node unit/contract/fake-AE/browser-stub tests, no AE needed.
 - `npm run panel:install` — pair and atomically install only our user-level CEP folder.
   Refuses foreign/duplicate bundles; does not change ACLs or Adobe preferences.
-- `npm run ae:query -- status` — read-only query; also `inspectComp`, `inspectLayers`,
+- `npm run ae:query -- status` — read-only query; also `inspectProject`, `inspectComp`, `inspectLayers`,
   `listFonts` with a JSON params argument. On WSL the launcher uses Windows Node.
   Optional `AEMOTIONAGENT_WINDOWS_NODE` is its WSL executable path.
 - `npm run test:ae:read-only` — WSL + linked skill, exactly one running AE.
@@ -97,22 +94,24 @@ Run from the repository root with Node 22+:
   Uses ignored fixed fault-injected host source for the partial-failure check.
   Timeout/no trusted report retains the shared lease. Manual undo and live CEP
   mutation verification are separate; this suite does not prove those.
-- `npm run test:ae:plans -- --owner-ready` — compile twenty-two fixed handwritten
+- `npm run test:ae:plans -- --owner-ready` — compile twenty-eight fixed handwritten
   plans (seven motion/edit, three resource, three geometry, three timing, three
-  duplication and three vector-style fixtures), insert only trusted batch data into
-  six guarded ES3 harnesses, and verify
+  duplication, three vector-style and six composition fixtures), insert only
+  trusted batch data into seven guarded ES3 harnesses, and verify
   native transforms/easing, text/style preservation/refusals, ordering/rename,
   parenting, owned deletion, key controls, null/solid sources, polygon/Bézier-path
   geometry, native trim/start offsets, distinct clones with independent animation/
   timing/parent state, ordered fill/stroke patches/additions on created and existing
-  artwork and exact scratch/source/folder cleanup. Fixed ignored fault-host copies
-  verify indexed partial resource/geometry/timing/duplication/paint results.
+  artwork, project-scoped comp creation (run first, so an empty project is real
+  evidence), precompose ID maps/refusals and exact scratch/source/folder/comp
+  cleanup. Fixed ignored fault-host copies verify indexed partial resource/
+  geometry/timing/duplication/paint/composition results.
   Timing/clone evidence records actual callbacks/created IDs before cleanup and
   captures comp IDs before removing their native wrappers.
   Reuses the single current-session authorization and exact shared lease rules;
   never targets existing artwork. Binds only batch comp ID/revision to the fresh
   native fixture; it does not prove MCP or end-to-end CEP executor integration.
-  Restores the panel's prior host module; all six harnesses must report trusted
+  Restores the panel's prior host module; all seven harnesses must report trusted
   completion. Timeout/missing any report/uncertainty retains the parent lease.
   Exact reservation/completion/release data live in ignored
   `.local/stage-2/native-session.json`; completed records are historical.
@@ -197,6 +196,17 @@ owner evidence passes. Checkpoint 1's resulting contract is in `PLAN.md` §9.
   modes, visibility and unpatched keys/expressions. Refuse gradients, other kinds,
   keyed or expression-driven targets and non-shape layers before mutation.
   Natively `addProperty` appends, `moveTo` places; reacquire wrappers from the root.
+- Plans target a comp (`compId`) or the project (`{project: true}`, fenced by the
+  read-only `inspectProject` revision). Project plans contain only `createComp`;
+  comp plans never create comps. `createComp` takes explicit integer 4–30000 px
+  sizes, 1–999 fps, integer frames up to 120 s, PAR 0.01–100 and a hex
+  background; it creates an owned empty root-folder comp without activating it.
+- `precompose` moves all attributes of explicit unlocked 2D layers into a new
+  comp and returns `movedLayerIds` (old → new) plus the new comp and precomp
+  layer refs; moved targets cannot be used later in that plan. Refuse parent
+  links crossing the moved set and any track matte link (native-only). AE copies
+  the original comp comment into the new comp: keep other lines, replace complete
+  ownership lines. Batch `compId` is null exactly for project-scoped batches.
 - `setParent` preserves local transforms with `setParentWithJump`, never silently
   compensates or rewrites user keys. Position is in parent space. Simulate the
   full parent graph; refuse cycles. Delete is current-version owned-only with no
@@ -209,7 +219,7 @@ owner evidence passes. Checkpoint 1's resulting contract is in `PLAN.md` §9.
   verify actual click order separately in native checks.
 - Contracts own low-level batch descriptors/properties in
   `packages/contracts/src/batch.ts`; both Node and ES3 validate them. EditPlan,
-  aliases, current/reserved capabilities and the future adapter schema live in
+  aliases, project/comp targets and the future adapter schema live in
   `plan.ts`; normalized inspected state lives in `inspection.ts`. Core compilation
   is deterministic and emits one host operation per plan operation. `PlanHost`
   is the narrow bridge/fake interface; the fake model under `tests/fake-ae` never

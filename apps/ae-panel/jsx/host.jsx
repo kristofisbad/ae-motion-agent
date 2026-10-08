@@ -500,6 +500,10 @@
       hostMethods: methods
     };
   }
+  function inspectProject() {
+    var p = project();
+    return { itemCount: p.numItems, activeItemId: p.activeItem ? p.activeItem.id : null };
+  }
   function inspectComp(params) {
     var comp = getComp(params.compId),
       layers = [],
@@ -597,12 +601,14 @@
       if (record(request) && id(request.requestId)) result.requestId = request.requestId;
       validate(request);
       if (request.method === "status") data = status();
+      else if (request.method === "inspectProject") data = inspectProject();
       else if (request.method === "inspectComp") data = inspectComp(request.params);
       else if (request.method === "inspectLayers") data = inspectLayers(request.params);
       else if (request.method === "listFonts") data = listFonts(request.params);
       else if (request.method === "applyBatch") data = applyBatch(request.params.batch, result);
       else fail("VALIDATION_FAILED", "Unwhitelisted host method.");
       result.data = data;
+      if (request.method === "inspectProject") result.revision = projectRevision();
       if (request.method === "inspectComp") result.revision = stateRevision(getComp(data.comp.id));
       if (request.method === "inspectLayers") result.revision = stateRevision(getComp(data.compId));
     } catch (error) {

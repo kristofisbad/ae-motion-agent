@@ -37,7 +37,6 @@ export const PLAN_LIMITS = {
   intentLength: 200,
   fonts: 10000
 } as const;
-export const RESERVED_PLAN_OPERATIONS = ["createComp", "precompose"] as const;
 export type PlanKey = {
   frame: number;
   value: PropertyValue;
@@ -102,10 +101,27 @@ export type PlanOperation =
       group: VectorPath;
       index: number;
       stroke: PlanStrokePatch & { color: string; width: number };
-    };
+    }
+  // Project plans only. Settings are explicit; PAR defaults to 1, background to black.
+  | {
+      op: "createComp";
+      ref: string;
+      name?: string;
+      size: Pair;
+      frameRate: number;
+      durationFrames: number;
+      pixelAspect?: number;
+      background?: string;
+    }
+  // Moves all attributes of the listed layers into a new comp. Their native IDs
+  // are replaced; ref names the new comp and the precomp layer replacing them.
+  | { op: "precompose"; layers: LayerTarget[]; ref: string; name?: string };
+export type PlanTarget =
+  { compId: number; expectRevision: string } | { project: true; expectRevision: string };
 export interface EditPlan {
   schemaVersion: 1;
-  target: { compId: number; expectRevision: string };
+  // A comp target edits layers in that comp; a project target only creates comps.
+  target: PlanTarget;
   intent: string;
   assumptions: string[];
   operations: PlanOperation[];
@@ -213,7 +229,15 @@ export function planOperations(plan: EditPlan): BatchOperation[] {
       };
     if (op.op === "createShape" || op.op === "createSolid")
       return { ...op, name: op.name ?? op.ref, fill: colorRgb(op.fill) };
-    if (op.op === "createNull" || op.op === "duplicate") return { ...op, name: op.name ?? op.ref };
+    if (op.op === "createNull" || op.op === "duplicate" || op.op === "precompose")
+      return { ...op, name: op.name ?? op.ref };
+    if (op.op === "createComp")
+      return {
+        ...op,
+        name: op.name ?? op.ref,
+        pixelAspect: op.pixelAspect ?? 1,
+        background: colorRgb(op.background ?? "#000000")
+      };
     if (op.op === "setTextStyle")
       return {
         ...op,
@@ -278,7 +302,10 @@ export function planProblem(value: unknown): AgentError | undefined {
     !exact(value, ["schemaVersion", "target", "intent", "assumptions", "operations"]) ||
     value.schemaVersion !== 1 ||
     !record(value.target) ||
-    !exact(value.target, ["compId", "expectRevision"]) ||
+    !(
+      exact(value.target, ["compId", "expectRevision"]) ||
+      (exact(value.target, ["project", "expectRevision"]) && value.target.project === true)
+    ) ||
     !text(value.intent, PLAN_LIMITS.intentLength) ||
     !Array.isArray(value.assumptions) ||
     value.assumptions.length > PLAN_LIMITS.assumptions ||
@@ -289,13 +316,9 @@ export function planProblem(value: unknown): AgentError | undefined {
   for (const [index, op] of value.operations.entries()) {
     if (!record(op) || typeof op.op !== "string")
       return issue("VALIDATION_FAILED", "Invalid plan operation.", index);
-    if ((RESERVED_PLAN_OPERATIONS as readonly string[]).includes(op.op))
-      return issue(
-        "UNSUPPORTED",
-        op.op + " is not implemented in the current plan profile.",
-        index
-      );
-    const creation = own(BATCH_CONTRACT.layerTypes, op.op) || op.op === "duplicate";
+    const creation =
+      own(BATCH_CONTRACT.layerTypes, op.op) ||
+      ["duplicate", "createComp", "precompose"].includes(op.op);
     const fields: Record<string, string[]> = {
       createText: ["ref", "text", "style", "position"],
       createShape: ["ref", "shape", "fill", "position"],
@@ -312,6 +335,8 @@ export function planProblem(value: unknown): AgentError | undefined {
       setOrder: ["layer", "index"],
       setTiming: ["layer", "timing"],
       duplicate: ["layer", "ref"],
+      createComp: ["ref", "size", "frameRate", "durationFrames"],
+      precompose: ["layers", "ref"],
       setFill: own(op, "group") ? ["layer", "group", "index", "fill"] : ["layer", "vector", "fill"],
       setStroke: own(op, "group")
         ? ["layer", "group", "index", "stroke"]
@@ -326,7 +351,8 @@ export function planProblem(value: unknown): AgentError | undefined {
         )
       );
     }
-    if (!own(fields, op.op) || !exact(op, ["op", ...fields[op.op]!], creation ? ["name"] : []))
+    const optional = op.op === "createComp" ? ["name", "pixelAspect", "background"] : ["name"];
+    if (!own(fields, op.op) || !exact(op, ["op", ...fields[op.op]!], creation ? optional : []))
       return issue("VALIDATION_FAILED", "Missing, unknown or executable plan fields.", index);
     if (creation && own(op, "name") && !text(op.name, 256))
       return issue("INVALID_VALUE", "Invalid layer name.", index);
@@ -342,6 +368,12 @@ export function planProblem(value: unknown): AgentError | undefined {
       (typeof color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(color))
     )
       return issue("INVALID_VALUE", "Colors must be #RRGGBB.", index);
+    if (
+      op.op === "createComp" &&
+      own(op, "background") &&
+      (typeof op.background !== "string" || !/^#[0-9a-fA-F]{6}$/.test(op.background))
+    )
+      return issue("INVALID_VALUE", "Comp backgrounds must be #RRGGBB.", index);
     if (op.op === "createText" && (!record(op.style) || !exact(op.style, ["font", "size", "fill"])))
       return issue("INVALID_VALUE", "Invalid text style.", index);
     if (op.op === "setTextStyle") {
@@ -403,7 +435,7 @@ export function planProblem(value: unknown): AgentError | undefined {
     schemaVersion: 1,
     taskId: "validate",
     summary: plan.intent,
-    compId: plan.target.compId,
+    compId: "compId" in plan.target ? plan.target.compId : null,
     expectRevision: plan.target.expectRevision,
     operations: planOperations(plan)
   };
@@ -704,14 +736,48 @@ const operationSchemas = [
     ["name"]
   ),
   ...paintSchemas("setFill"),
-  ...paintSchemas("setStroke")
+  ...paintSchemas("setStroke"),
+  objectSchema(
+    {
+      op: { const: "createComp" },
+      ref: refSchema,
+      name: nameSchema,
+      size: {
+        ...vectorSchema(2, 4, 30000),
+        items: { type: "integer", minimum: 4, maximum: 30000 }
+      },
+      frameRate: { type: "number", minimum: 1, maximum: 999 },
+      // Runtime also requires durationFrames / frameRate <= 120 seconds.
+      durationFrames: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+      pixelAspect: { type: "number", minimum: 0.01, maximum: 100 },
+      background: colorSchema
+    },
+    ["name", "pixelAspect", "background"]
+  ),
+  objectSchema(
+    {
+      op: { const: "precompose" },
+      layers: { type: "array", minItems: 1, maxItems: 1000, items: targetSchema },
+      ref: refSchema,
+      name: nameSchema
+    },
+    ["name"]
+  )
 ];
 export const EDIT_PLAN_SCHEMA = objectSchema({
   schemaVersion: { const: 1 },
-  target: objectSchema({
-    compId: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
-    expectRevision: { type: "string", pattern: "^r1-[A-Za-z0-9_-]{1,240}$" }
-  }),
+  target: {
+    oneOf: [
+      objectSchema({
+        compId: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+        expectRevision: { type: "string", pattern: "^r1-[A-Za-z0-9_-]{1,240}$" }
+      }),
+      objectSchema({
+        project: { const: true },
+        expectRevision: { type: "string", pattern: "^r1-[A-Za-z0-9_-]{1,240}$" }
+      })
+    ]
+  },
   intent: stringSchema(PLAN_LIMITS.intentLength),
   assumptions: {
     type: "array",

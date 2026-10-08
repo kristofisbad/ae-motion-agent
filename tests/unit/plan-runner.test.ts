@@ -54,6 +54,10 @@ test("fixture preparation uses the real compiler and writes only ignored trusted
       "tests/host/VectorStyle-SelfTest.jsx",
       resolve(directory, "tests/host/VectorStyle-SelfTest.jsx")
     );
+    await cp(
+      "tests/host/Composition-SelfTest.jsx",
+      resolve(directory, "tests/host/Composition-SelfTest.jsx")
+    );
     await mkdir(resolve(directory, "dist/ae-panel/jsx"), { recursive: true });
     await writeFile(resolve(directory, "dist/ae-panel/jsx/host.jsx"), hostSource());
     await build({
@@ -156,6 +160,27 @@ test("fixture preparation uses the real compiler and writes only ignored trusted
       "utf8"
     );
     assert.equal(vectorFault.split("Fixed vector style fixture failure").length, 2);
+    const composition = await readFile(
+      resolve(directory, ".local/stage-2/CompiledComposition-SelfTest.jsx"),
+      "utf8"
+    );
+    assert.ok(!composition.includes("/* @COMPOSITION_PLANS@ */ []"));
+    for (const name of [
+      "compCreation",
+      "compBounds",
+      "compPartial",
+      "precomposeMotion",
+      "precomposeNested",
+      "precomposePartial"
+    ])
+      assert.ok(composition.includes('"name":"' + name + '"'));
+    assert.match(composition, /"compId":null/);
+    assert.match(composition, /"op":"precompose"/);
+    const compositionFault = await readFile(
+      resolve(directory, ".local/stage-2/CompositionFaultHost.jsx"),
+      "utf8"
+    );
+    assert.equal(compositionFault.split("Fixed composition fixture failure").length, 2);
     assert.match(vectorFault, /if \(i === 2\) throw/);
   } finally {
     await rm(directory, { recursive: true, force: true });

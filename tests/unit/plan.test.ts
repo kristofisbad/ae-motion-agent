@@ -116,11 +116,17 @@ const invalid: {
     }
   },
   {
-    label: "reserved operation",
-    code: "UNSUPPORTED",
+    label: "comp creation inside a comp-targeted plan",
+    code: "VALIDATION_FAILED",
     index: 0,
     plan: (p) => {
-      p.operations[0] = { op: "createComp" };
+      p.operations[0] = {
+        op: "createComp",
+        ref: "intro",
+        size: [1920, 1080],
+        frameRate: 30,
+        durationFrames: 60
+      };
     }
   },
   {

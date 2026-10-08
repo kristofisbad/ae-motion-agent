@@ -10,7 +10,10 @@ import {
   planContext,
   resourcePlans,
   timingPlans,
-  vectorStylePlans
+  vectorStylePlans,
+  compositionPlans,
+  projectContext,
+  projectPlans
 } from "../tests/fixtures/plans";
 const context = planContext();
 context.layers = [];
@@ -95,6 +98,26 @@ writeFileSync(
   vectorSource.replace(vectorMarker, () => JSON.stringify(vectorStyles)),
   "utf8"
 );
+// Project-scoped comp creation first, then comp-scoped precompose fixtures.
+const compositions = [
+  ...Object.entries(projectPlans(projectContext())).map(([name, plan]) => ({
+    name,
+    batch: compilePlan(plan, projectContext()).batch
+  })),
+  ...Object.entries(compositionPlans(context)).map(([name, plan]) => ({
+    name,
+    batch: compilePlan(plan, context).batch
+  }))
+];
+const compositionSource = readFileSync("tests/host/Composition-SelfTest.jsx", "utf8"),
+  compositionMarker = "/* @COMPOSITION_PLANS@ */ []";
+if (compositionSource.split(compositionMarker).length !== 2)
+  throw new Error("Expected one composition fixture marker.");
+writeFileSync(
+  ".local/stage-2/CompiledComposition-SelfTest.jsx",
+  compositionSource.replace(compositionMarker, () => JSON.stringify(compositions)),
+  "utf8"
+);
 const host = readFileSync("dist/ae-panel/jsx/host.jsx", "utf8"),
   faultMarker = "/* @HOST_TEST_OPERATION_BOUNDARY@ */";
 if (host.split(faultMarker).length !== 2) throw new Error("Expected one native fault boundary.");
@@ -138,6 +161,14 @@ writeFileSync(
   ),
   "utf8"
 );
+writeFileSync(
+  ".local/stage-2/CompositionFaultHost.jsx",
+  host.replace(
+    faultMarker,
+    faultMarker + '\nif (i === 2) throw {description: "Fixed composition fixture failure"};'
+  ),
+  "utf8"
+);
 process.stdout.write(
-  "Prepared seven baseline, three resource, three geometry, three timing, three duplication and three vector style compiler fixtures. No AE requests sent.\n"
+  "Prepared seven baseline, three resource, three geometry, three timing, three duplication, three vector style and six composition compiler fixtures. No AE requests sent.\n"
 );

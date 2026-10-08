@@ -4,7 +4,8 @@ import {
   type EditPlan,
   type HostBatch,
   type JsonValue,
-  type PlanContext
+  type PlanContext,
+  type ProjectContext
 } from "@ae-motion-agent/contracts";
 import { validatePlan } from "./plan-validator";
 import { MotionAgentError } from "./errors";
@@ -26,7 +27,7 @@ function canonical(value: JsonValue): JsonValue {
 }
 // Stable key ordering, with no clocks/randomness. Native frame conversion stays
 // in AE so neither the compiler nor a caller can substitute assumed frame rates.
-export function compilePlan(plan: unknown, context: PlanContext): CompiledPlan {
+export function compilePlan(plan: unknown, context: PlanContext | ProjectContext): CompiledPlan {
   const issue = validatePlan(plan, context);
   if (issue) throw new MotionAgentError(issue);
   const typed = plan as EditPlan;
@@ -39,7 +40,7 @@ export function compilePlan(plan: unknown, context: PlanContext): CompiledPlan {
     schemaVersion: 1,
     taskId: "p_" + createHash("sha256").update(identity).digest("hex").slice(0, 32),
     summary: typed.intent,
-    compId: typed.target.compId,
+    compId: "compId" in typed.target ? typed.target.compId : null,
     expectRevision: typed.target.expectRevision,
     operations: planOperations(typed)
   };

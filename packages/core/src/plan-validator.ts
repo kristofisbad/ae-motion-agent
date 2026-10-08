@@ -6,12 +6,14 @@ import {
   agentError,
   contextProblem,
   planProblem,
+  projectContextProblem,
   type AgentError,
   type EditPlan,
   type LayerState,
   type LayerTarget,
   type PlanContext,
   type PlanKey,
+  type ProjectContext,
   type PropertyState,
   type VectorState
 } from "@ae-motion-agent/contracts";
@@ -86,11 +88,31 @@ export function defaultProperties(
 }
 // Semantic preflight against an inspected snapshot, never an AE mutation. The
 // independent native preflight repeats authority checks at dispatch time.
-export function validatePlan(plan: unknown, context: PlanContext): AgentError | undefined {
-  const structural = planProblem(plan) ?? contextProblem(context);
-  if (structural) return structural;
+export function validatePlan(
+  plan: unknown,
+  inspection: PlanContext | ProjectContext
+): AgentError | undefined {
+  const issue = planProblem(plan);
+  if (issue) return issue;
   const typed = plan as EditPlan;
-  if (typed.target.compId !== context.comp.id)
+  if ("project" in typed.target !== "project" in inspection)
+    return agentError(
+      "VALIDATION_FAILED",
+      "Project plans need a project inspection; comp plans need a comp inspection."
+    );
+  if ("project" in inspection) {
+    // Project plans contain only structurally bounded createComp operations.
+    return (
+      projectContextProblem(inspection) ??
+      (typed.target.expectRevision === inspection.revision
+        ? undefined
+        : agentError("STALE_STATE", "The plan revision does not match its inspection."))
+    );
+  }
+  const context: PlanContext = inspection;
+  const structural = contextProblem(context);
+  if (structural) return structural;
+  if (!("compId" in typed.target) || typed.target.compId !== context.comp.id)
     return agentError("COMP_NOT_FOUND", "The plan targets a different comp than the inspection.");
   if (typed.target.expectRevision !== context.revision)
     return agentError("STALE_STATE", "The plan revision does not match its inspection.");
@@ -149,6 +171,44 @@ export function validatePlan(plan: unknown, context: PlanContext): AgentError | 
   }
   for (const [operationIndex, op] of typed.operations.entries()) {
     try {
+      if (op.op === "precompose") {
+        const moved = new Set(op.layers.map(layerIdentity));
+        const targets = op.layers.map(resolve);
+        // AE silently rewrites links crossing the moved set (probe-verified jump
+        // and re-parenting), so require the hierarchy to move together.
+        for (const [identity, model] of models)
+          if (
+            model.alive &&
+            model.parent !== null &&
+            moved.has(identity) !== moved.has(model.parent)
+          )
+            reject(
+              "UNSUPPORTED",
+              "Precompose would break a parent link with the remaining comp; detach it first."
+            );
+        for (const target of targets) target.alive = false;
+        layerCount += 1 - targets.length;
+        const center: [number, number] = [context.comp.width / 2, context.comp.height / 2];
+        models.set("ref:" + op.ref, {
+          alive: true,
+          parent: null,
+          vectors: null,
+          state: {
+            id: 0,
+            parentId: null,
+            type: "precomp",
+            locked: false,
+            threeD: false,
+            owned: true,
+            timing: { startSeconds: 0, inSeconds: 0, outSeconds: context.comp.durationSeconds },
+            properties: defaultProperties(center, center),
+            vectors: null
+          }
+        });
+        continue;
+      }
+      if (op.op === "createComp")
+        reject("VALIDATION_FAILED", "Comps are created only by project-targeted plans.");
       if ("ref" in op && op.op !== "duplicate") {
         if (
           (op.op === "createNull" || op.op === "createSolid") &&

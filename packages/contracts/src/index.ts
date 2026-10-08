@@ -64,6 +64,7 @@ export const HOST_CONTRACT = {
   batch: BATCH_CONTRACT,
   methods: {
     status: { mutates: false, params: {} },
+    inspectProject: { mutates: false, params: {} },
     inspectComp: { mutates: false, params: { compId: { type: "id" } } },
     inspectLayers: {
       mutates: false,
@@ -79,6 +80,7 @@ export const HOST_CONTRACT = {
 export type HostMethod = keyof typeof HOST_CONTRACT.methods;
 export interface HostParams {
   status: Record<string, never>;
+  inspectProject: Record<string, never>;
   inspectComp: { compId?: number };
   inspectLayers: { compId?: number; layerIds?: number[] };
   listFonts: { offset?: number; limit?: number };
