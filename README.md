@@ -91,6 +91,25 @@ If pairing fails, close older AE Motion Agent panels and reinstall; do not
 remove another tool's extension.
 Keep `.ae-motion-agent-token` private. Builds contain no pairing secrets.
 
+## Use it from Claude Code (demo)
+
+After the panel setup above, with After Effects open and the panel showing
+**● Connected**, register the server once:
+
+```sh
+claude mcp add ae-motion-agent -- node ~/projects/ae-motion-agent/scripts/mcp-server.mjs
+```
+
+Start a new Claude Code session and ask for motion in plain language, for
+example "create a 1080p 30 fps comp called Intro", "add HELLO in the center and
+slide it up over 15 frames", "give the card a white 6 px outline" or "stagger the
+selected layers by 3 frames". Claude inspects the comp first and applies each
+request as one step: **one Ctrl+Z in After Effects undoes it**. Try it on test
+comps first. The demo has four tools (status, inspect comp, list fonts, apply
+plan); comp settings, fonts and colors must be explicit, so Claude may ask or
+state the defaults it used. Rebuild (`npm run build`) after updating the
+repository.
+
 ## Planned features
 
 - Inspect and explain compositions
@@ -100,5 +119,5 @@ Keep `.ae-motion-agent-token` private. Builds contain no pairing secrets.
 - A curated template library for good-looking motion
 - Full scenes from a prompt, then approximate recreation from a style frame
 
-AI client setup comes in Stage 3. No AI image or video generation is planned.
+Setup for other MCP clients comes in Stage 3. No AI image or video generation is planned.
 Development verification commands are in [AGENTS.md](AGENTS.md).

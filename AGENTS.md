@@ -15,7 +15,8 @@ verified, and the complete EditPlan v1 vocabulary (nineteen operations, comp- an
 project-targeted plans) passes automatic checks, 862 native compiled-plan checks
 plus 46/7 batch/read-only regressions, and installed production CEP core
 verification for every slice. `PLAN.md` §9 holds the resulting contracts.
-No MCP/AI product yet.
+A demo MCP server (`npm run mcp`: status, inspect comp, fonts, apply plan) is
+usable from Claude Code; the full Stage 3 tool set, guides and audit log remain.
 Stage 1 undo/restart reservations are completed and released, not active leases.
 Never automate AE exit. `PLAN.md` is canonical for scope, architecture,
 contracts, stages, checkpoints and tests. Read it fully before any work.
@@ -77,10 +78,15 @@ Run from the repository root with Node 22+:
 - `npm run check` — typecheck, ES3 lint, formatting, production build and Node tests.
 - `npm run typecheck`, `npm run lint`, `npm run format:check` — focused checks.
 - `npm run format` — format maintained sources/docs; shared skill links are excluded.
-- `npm run build` — `dist/ae-panel` and `dist/query-client.cjs`; no token generation.
+- `npm run build` — `dist/ae-panel`, `dist/query-client.cjs` and `dist/mcp-server.cjs`;
+  no token generation.
 - `npm test` — compile and run Node unit/contract/fake-AE/browser-stub tests, no AE needed.
 - `npm run panel:install` — pair and atomically install only our user-level CEP folder.
   Refuses foreign/duplicate bundles; does not change ACLs or Adobe preferences.
+- `npm run mcp` — stdio MCP server for MCP clients (Claude Code: `claude mcp add
+ae-motion-agent -- node <repo>/scripts/mcp-server.mjs`). On WSL it runs the
+  bundled `dist/mcp-server.cjs` with Windows Node; stdout is protocol only.
+  `apps/mcp-server` stays a thin adapter: no validation/compilation logic there.
 - `npm run ae:query -- status` — read-only query; also `inspectProject`, `inspectComp`, `inspectLayers`,
   `listFonts` with a JSON params argument. On WSL the launcher uses Windows Node.
   Optional `AEMOTIONAGENT_WINDOWS_NODE` is its WSL executable path.

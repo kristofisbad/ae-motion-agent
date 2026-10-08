@@ -38,6 +38,15 @@ await Promise.all([
     legalComments: "linked"
   }),
   build({
+    entryPoints: [resolve(root, "apps/mcp-server/src/main.ts")],
+    bundle: true,
+    platform: "node",
+    target: "node22",
+    format: "cjs",
+    outfile: resolve(root, "dist/mcp-server.cjs"),
+    legalComments: "linked"
+  }),
+  build({
     entryPoints: [resolve(root, "scripts/query-client.ts")],
     bundle: true,
     platform: "node",
@@ -66,5 +75,5 @@ await writeFile(
   "utf8"
 );
 process.stdout.write(
-  "Built panel (node16/chrome99), ES3 host and Windows Node query client. No tokens in build output.\n"
+  "Built panel (node16/chrome99), ES3 host, Windows Node query client and MCP server. No tokens in build output.\n"
 );

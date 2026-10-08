@@ -813,13 +813,27 @@ evening), M (a few sessions), L (a week+ of spare time).
 Goal: the owner says "stagger these cards by 3 frames" in Claude Code and real,
 editable keyframes appear in AE, as early as possible.
 
-- [ ] Minimal `apps/mcp-server` (stdio) exposing only `ae_status`,
-      `ae_inspect_comp` and `ae_apply_plan` over the **already verified**
-      operation profile. Schemas from `packages/contracts`; same validation,
-      undo group and refusals as the core. No new host operations.
-- [ ] First owner action (§4.9) from staggerit: stagger selected layers by N
-      frames. Fake and real-AE coverage like any operation.
+- [x] Minimal `apps/mcp-server` (stdio, `@modelcontextprotocol/sdk` 1.32.1)
+      exposing `ae_status` (includes the project revision for comp creation),
+      `ae_inspect_comp`, `ae_list_fonts` (exact PostScript names, needed for any
+      text request) and `ae_apply_plan` (with `dryRun`) over the verified v1 core.
+      The plan schema is `EDIT_PLAN_SCHEMA` from contracts; tool calls are
+      serialized; refusals/uncertain outcomes come straight from the core, never
+      replayed. Short usage rules are the server `instructions`. `npm run mcp`
+      launches it from WSL with Windows Node (D1); Claude Code registers that
+      command. No new host operations.
+- [x] Verified: 7 MCP contract tests (tool list, contracts schema, MCP result
+      equal to a direct core call, dry run/stale/raw/invalid without mutation,
+      project comp creation, uncertain mutation not replayed, protocol errors)
+      and 12/12 checks through the real stdio launcher, Windows Node, installed
+      panel and AE 26.5x89 (comp creation, inspect, dry run, plan with outline/
+      keys/offset, stale replay refusal, precompose). Exact cleanup restored an
+      identical project snapshot.
 - [ ] Owner tries 3–5 real requests on scratch comps and notes what felt wrong.
+- Deferred (2026-10-08, owner-approved): the StaggerIt owner action (§4.9).
+  Staggering already works as one plan of `setTiming` operations in one undo
+  step; an owner action would need its own full native verification without new
+  capability. Revisit in Stage 4 with the `stagger` operation.
 
 Not counted as Checkpoint 3: Stage 3 later completes the full tool set, guides,
 audit log and the S3 prompt suite. The demo must not weaken any invariant.
