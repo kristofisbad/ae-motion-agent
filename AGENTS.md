@@ -26,7 +26,8 @@ contracts, stages, checkpoints and tests. Read it fully before any work.
 
 - Work on the **current stage** named at the top of `PLAN.md` only. Do not
   build future stages speculatively, and do not start a stage before the
-  previous checkpoint has passed with real-AE evidence.
+  previous checkpoint has passed with real-AE evidence. The only exception is
+  the `PLAN.md` "Demo slice", when the owner asks for it.
 - Keep `PLAN.md` current: tick finished tasks, record decisions D1–D6 in its
   decisions table, and when a stage ships replace its checklist with the
   resulting contract. Do not add parallel status, handoff, or phase files.

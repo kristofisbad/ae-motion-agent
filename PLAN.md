@@ -59,6 +59,8 @@ concrete reason recorded in this file.
 | Video recreation     | Research experiment at the end, not a promised feature                                                                                                                         |
 | Platform             | Windows + AE 2026 only until v1.0                                                                                                                                              |
 | Desktop test consent | One owner “ready” authorizes the current AE session. No repeated prompt or empty/clean/unsaved-project gate; tests isolate marked scratch comps and preserve existing artwork. |
+| Owner scripts        | The owner's own AE scripts may become **owner actions** (§4.9): reviewed code bundled at build, called with typed parameters only                                              |
+| Early demo           | A thin end-to-end demo (§9 "Demo slice") may run before Checkpoint 2 so the owner can use the tool early; no checkpoint skipped                                                |
 
 ### 1.2 How we differ from existing tools
 
@@ -181,7 +183,7 @@ The MCP server must reach the bridge on Windows `127.0.0.1`. Options to test:
 3. Server connects through the Windows host IP from WSL (requires the bridge to
    bind beyond loopback — **rejected** for security unless nothing else works).
 
-Pick one in Stage 0 and record it in §3.5.
+Pick one in Stage 0 and record it in §3.6.
 
 ### 3.4 Reuse from `figma-to-ae` (verify first, then copy deliberately)
 
@@ -205,7 +207,22 @@ everything new names (`AEMotionAgent`), a new port, and new ownership tags so
 both tools can be installed side by side. Record the source commit of copied
 code in the commit message.
 
-### 3.5 Architecture decisions log
+### 3.5 Motion layers (the "Motion API")
+
+The AI should think in motion-design moves, not single keyframes. Three levels,
+each built only from the level below, all executed through `ae_apply_plan`:
+
+| Level              | Examples                                                       | Source                                     |
+| ------------------ | -------------------------------------------------------------- | ------------------------------------------ |
+| 1. Primitives      | create, set transform, keys, easing, parent, duplicate, timing | EditPlan operations (§4.3), Stage 2        |
+| 2. Motion moves    | stagger, split text, entrance/exit, overshoot, layout          | Owner actions (§4.9) and recipes (Stage 6) |
+| 3. Design concepts | card sequence, logo ending, SaaS transition, typography intro  | Recipes and scenes (Stages 6–7)            |
+
+Prefer a few composable, predictable moves over many one-off tools. The owner's
+taste lives in levels 2–3: recipes are **captured from the owner's own finished
+projects** (measured keys, easing, distances, stagger), not invented.
+
+### 3.6 Architecture decisions log
 
 Confirmed foundation decisions from Checkpoints 0–1. Reopen only for a concrete
 reason recorded in §1.1; evidence defines their verification boundaries.
@@ -576,6 +593,25 @@ MCP tools.
   fixed test-source copy, not a production operation or runtime switch.
   No project reset/save/close/Undo.
 
+### 4.9 Owner actions (owner's own scripts)
+
+```text
+OwnerAction
+- id ("staggerit.stagger"), version, source repo + commit
+- description (written for the AI: when to use, when not to)
+- params[] { name, type, default, min, max, description }  (from contracts)
+- targets: layer IDs from the current inspection
+- result: created/changed layer IDs, like any operation
+```
+
+Rules: only the owner's own repos; each action is the script's core function
+separated from its ScriptUI panel, hand-checked ES3, bundled into the host at
+build (never sent at runtime, never `eval`). The AI calls it as an EditPlan
+operation with parameters only, inside the plan's single undo group, with the
+same validation, stale-state and partial-failure rules. Each action needs fake
+and real-AE coverage before it is listed in `ae_capabilities`. The standalone
+scripts keep working on their own.
+
 ## 5. MCP tools
 
 Names use `ae_` prefix. Descriptions are written for the AI and state when to
@@ -705,12 +741,28 @@ Quality labels for visual results (owner rating):
 ## 9. Stages
 
 Order is strict. **Do not start a stage until the previous checkpoint passes.**
-Sizes are relative effort: S (an evening), M (a few sessions), L (a week+ of
-spare time).
+The one exception is the Demo slice below. Sizes are relative effort: S (an
+evening), M (a few sessions), L (a week+ of spare time).
+
+### Demo slice — first end-to-end use (S–M, allowed before Checkpoint 2)
+
+Goal: the owner says "stagger these cards by 3 frames" in Claude Code and real,
+editable keyframes appear in AE, as early as possible.
+
+- [ ] Minimal `apps/mcp-server` (stdio) exposing only `ae_status`,
+      `ae_inspect_comp` and `ae_apply_plan` over the **already verified**
+      operation profile. Schemas from `packages/contracts`; same validation,
+      undo group and refusals as the core. No new host operations.
+- [ ] First owner action (§4.9) from staggerit: stagger selected layers by N
+      frames. Fake and real-AE coverage like any operation.
+- [ ] Owner tries 3–5 real requests on scratch comps and notes what felt wrong.
+
+Not counted as Checkpoint 3: Stage 3 later completes the full tool set, guides,
+audit log and the S3 prompt suite. The demo must not weaken any invariant.
 
 ### Stage 0 — Verified foundation contract
 
-**Checkpoint 0 passed — 2026-10-04, AE 26.5x89.** D1–D6 in §3.5 are the
+**Checkpoint 0 passed — 2026-10-04, AE 26.5x89.** D1–D6 in §3.6 are the
 resulting architecture contract, not pending choices.
 
 Verified evidence:
@@ -1232,9 +1284,13 @@ Tasks:
 - [ ] Template format (§4.5), expansion engine, parameter validation.
 - [ ] `ae_list_templates`, `ae_apply_template`, `ae_save_template` (draft
       until approved).
-- [ ] First 8 templates: slide+fade in, pop with overshoot, stagger entrance,
-      typewriter, scale-in with blur-free ease, continuous spin loop, logo
-      reveal, lower third. Each with exit variant where it makes sense.
+- [ ] Recipe capture: `ae_save_template` measures selected animated layers in
+      the owner's own finished projects (keys, easing, distance, duration,
+      stagger) into a draft template. Read-only on the source project.
+- [ ] First 8 templates, captured from the owner's projects where possible:
+      slide+fade in, pop with overshoot, stagger entrance, typewriter, scale-in
+      with blur-free ease, continuous spin loop, logo reveal, lower third. Each
+      with exit variant where it makes sense.
 - [ ] Preview render (short PNG strip or GIF) per template, stored with it.
 - [ ] Guide resource "motion basics": when to use which template, timing
       conventions (e.g. 8–15 frames for UI entrances at 30 fps), stagger rules.
@@ -1343,7 +1399,9 @@ stage plan), park, or drop.
 - Reference adaptation: reuse a reference's structure with the owner's text,
   logo, and colors.
 - Restricted expressions (wiggle, loopOut, time-based rotation).
-- More rigs, more templates, template learning from the owner's projects.
+- More rigs, more templates.
+- Specialized agents (Director, Designer, Reviewer) on the same core. Only one
+  agent ever writes to AE; the others produce plans or structured feedback.
 - Product/service research (licensing, hosting) if ever wanted.
 
 ---
@@ -1372,6 +1430,8 @@ stage plan), park, or drop.
    user folder? (Stage 6)
 4. Which fonts are the defaults for style presets? (Stage 7)
 5. Is a panel chat UI wanted after v1.0? (Later)
+6. Which owner scripts become owner actions, in what order? (Demo slice, Stage 4)
+7. Which 10–20 SaaS moves should be captured as the first recipes? (Stage 6)
 
 ## 12. Next action
 
@@ -1381,9 +1441,11 @@ to each slice. The fifteen-operation profile passes 692/46/7 harness checks;
 installed production CEP covers the earlier profile (230 core / 63 native),
 native timing (55 / 43) and duplication (76 / 54). Next is explicit vector
 fill/stroke, then project-fenced `createComp`/`precompose`. These four operations remain pending;
-Checkpoint 2 stays open.
-Do not redo completed interactive reviews or advance to MCP. Current Stage 1/2
+Checkpoint 2 stays open. The owner may run the Demo slice between Stage 2
+slices; it is the only MCP work allowed before Checkpoint 2.
+Do not redo completed interactive reviews or advance to Stage 3. Current Stage 1/2
 reservations are completed/released; one “ready” covers the current AE process.
 Keep tests scratch-only with fresh exact shared leases and delegate the same
 immutable owner to the shared child; never reuse historical metadata. No MCP
-adapter, templates or production rendering before their stages.
+adapter beyond the Demo slice, templates or production rendering before their
+stages.
