@@ -19,6 +19,10 @@ MCP adapter, templates, rendering or automatic Undo.
   recheck that current ID before reopening. Never reuse a historical numeric
   command. Verify a new host session and preserved native status after reopening.
   Follow `panel-windows.md`; never kill AE or close a CEF/PlugPlug child.
+- If our panel is already closed (no `127.0.0.1:38422` listener), there is no
+  renderer to stop: install, byte-compare, then open through the freshly resolved
+  menu ID and require exactly one listener plus a correlated `status` from a new
+  host session. Refuse this path if any listener exists; use the managed close.
 
 ## Exercise the actual core
 
@@ -65,6 +69,12 @@ MCP adapter, templates, rendering or automatic Undo.
    preserves **click order**. Compare the entire selected-ID set in core checks;
    compare actual native click order separately against preparation. Do not infer
    a changed selection by joining arrays from these different orderings.
+
+10. For paint slices, prepare existing artwork with nested groups, a hidden fill,
+    a gradient, a keyed color and an expression-driven width. Compare inspected
+    pre-order paths/flags before and after ordered additions (later indices
+    shift), refuse each unsafe target without dispatch, and read back natively
+    that unrequested alpha/modes/visibility/keys/expressions survive.
 
 ## Independent readback, cleanup and completion
 

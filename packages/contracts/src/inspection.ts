@@ -1,5 +1,6 @@
 import { LIMITS, type AgentError, type JsonValue } from "./index";
 import { PLAN_LIMITS, isPlainJson } from "./plan";
+import { BATCH_CONTRACT } from "./batch";
 
 export interface PropertyState {
   path: string[];
@@ -10,6 +11,26 @@ export interface PropertyState {
   canVaryOverTime: boolean;
   rovingKeys: boolean;
 }
+export interface VectorPaintState {
+  value: JsonValue;
+  keyed: boolean;
+  expressionEnabled: boolean;
+}
+// One inspected shape-contents item. Paths are one-based native indices (see
+// VectorPath); names/enabled flags are display hints the context omits.
+export interface VectorItemState {
+  path: number[];
+  matchName: string;
+  color?: VectorPaintState;
+  opacity?: VectorPaintState;
+  width?: VectorPaintState;
+}
+// Pre-order, bounded inspection. Incomplete layers report no items and refuse
+// vector paint edits rather than guessing beyond the inspected bound.
+export interface VectorState {
+  complete: boolean;
+  items: VectorItemState[];
+}
 export interface LayerState {
   id: number;
   parentId: number | null;
@@ -19,6 +40,8 @@ export interface LayerState {
   owned: boolean;
   timing: { startSeconds: number; inSeconds: number; outSeconds: number };
   properties: PropertyState[];
+  // Shape layers only; null for every other type. Older builds omit it and fail.
+  vectors: VectorState | null;
 }
 export interface PlanContext {
   schemaVersion: 1;
@@ -44,6 +67,65 @@ function positive(value: unknown): value is number {
 }
 function id(value: unknown): value is number {
   return positive(value) && Number.isSafeInteger(value);
+}
+function paintState(value: unknown, color: boolean): boolean {
+  return (
+    object(value) &&
+    Object.keys(value).length === 3 &&
+    typeof value.keyed === "boolean" &&
+    typeof value.expressionEnabled === "boolean" &&
+    (color
+      ? Array.isArray(value.value) &&
+        value.value.length === 3 &&
+        value.value.every((part) => typeof part === "number" && Number.isFinite(part))
+      : typeof value.value === "number" && Number.isFinite(value.value))
+  );
+}
+export function vectorsProblem(type: unknown, value: unknown): boolean {
+  if (type !== "shape") return value !== null;
+  const { shapes, limits } = BATCH_CONTRACT;
+  if (
+    !object(value) ||
+    Object.keys(value).length !== 2 ||
+    typeof value.complete !== "boolean" ||
+    !Array.isArray(value.items) ||
+    value.items.length > limits.vectorItems ||
+    (!value.complete && value.items.length > 0)
+  )
+    return true;
+  // Pre-order: each item is the next child of an already listed group.
+  const children = new Map<string, number>([["", 0]]);
+  for (const item of value.items) {
+    if (
+      !object(item) ||
+      !Array.isArray(item.path) ||
+      item.path.length < 1 ||
+      item.path.length > limits.vectorDepth ||
+      !item.path.every((index) => id(index)) ||
+      typeof item.matchName !== "string" ||
+      item.matchName.length < 1 ||
+      item.matchName.length > 256
+    )
+      return true;
+    const path = item.path as number[],
+      index = path[path.length - 1]!,
+      parent = path.slice(0, -1).join("/");
+    if (children.get(parent) !== index - 1) return true;
+    children.set(parent, index);
+    if (item.matchName === shapes.group) children.set(item.path.join("/"), 0);
+    const fields =
+      item.matchName === shapes.fill
+        ? ["color", "opacity"]
+        : item.matchName === shapes.stroke
+          ? ["color", "opacity", "width"]
+          : [];
+    if (
+      !Object.keys(item).every((key) => ["path", "matchName", ...fields].includes(key)) ||
+      !fields.every((field) => paintState(item[field], field === "color"))
+    )
+      return true;
+  }
+  return false;
 }
 // Normalized context is intentionally independent of names, indices and localized
 // display data. The executor obtains it from the authenticated read-only host.
@@ -99,7 +181,8 @@ export function contextProblem(value: unknown): AgentError | undefined {
       ![layer.timing.startSeconds, layer.timing.inSeconds, layer.timing.outSeconds].every(
         (time) => typeof time === "number" && Number.isFinite(time)
       ) ||
-      !Array.isArray(layer.properties)
+      !Array.isArray(layer.properties) ||
+      vectorsProblem(layer.type, layer.vectors)
     )
       return invalid();
     seen.add(layer.id);

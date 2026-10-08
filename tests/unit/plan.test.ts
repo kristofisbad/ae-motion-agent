@@ -679,7 +679,8 @@ test("schema exposes only current operations and shares alias/ease/budget data",
   assert.equal(operations.maxItems, BATCH_CONTRACT.limits.operations);
   assert.deepEqual(
     [...new Set(operations.items.oneOf.map((entry) => entry.properties.op.const))],
-    Object.keys(BATCH_CONTRACT.operations)
+    // Paint additions are batch forms compiled from setFill/setStroke group targets.
+    Object.keys(BATCH_CONTRACT.operations).filter((op) => op !== "addFill" && op !== "addStroke")
   );
   assert.equal(validateEditPlan(editPlan(planContext())), true);
 });

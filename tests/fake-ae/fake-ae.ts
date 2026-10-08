@@ -41,6 +41,40 @@ export interface FakeProperty {
   canVaryOverTime: boolean;
   rovingKeys: boolean;
 }
+export interface FakePaint {
+  value: number | number[];
+  keyed: boolean;
+  expressionEnabled: boolean;
+}
+export interface FakeVectorNode {
+  matchName: string;
+  name: string;
+  enabled: boolean;
+  children?: FakeVectorNode[];
+  color?: FakePaint;
+  opacity?: FakePaint;
+  width?: FakePaint;
+}
+const VECTORS = BATCH_CONTRACT.shapes;
+export function fakePaint(
+  kind: "fill" | "stroke",
+  color: number[],
+  options: { opacity?: number; width?: number; name?: string } = {}
+): FakeVectorNode {
+  const paint = (value: number | number[]): FakePaint => ({
+    value,
+    keyed: false,
+    expressionEnabled: false
+  });
+  return {
+    matchName: VECTORS[kind],
+    name: options.name ?? (kind === "fill" ? "Fill 1" : "Stroke 1"),
+    enabled: true,
+    color: paint([...color]),
+    opacity: paint(options.opacity ?? 100),
+    ...(kind === "stroke" ? { width: paint(options.width ?? 2) } : {})
+  };
+}
 export interface FakeLayer {
   id: number;
   name: string;
@@ -55,6 +89,8 @@ export interface FakeLayer {
   properties: FakeProperty[];
   text?: { text: string; font: string; size: number; fill: number[] };
   geometry?: ShapeGeometry & { fill: number[] };
+  // Shape contents; "incomplete" models a layer beyond the inspected bound.
+  vectors?: FakeVectorNode[] | "incomplete";
 }
 export type FakeProjectItem =
   | { kind: "folder"; id: number; name: string; comment: string; parentId: number }
@@ -140,8 +176,77 @@ function newLayer(
           ]
         : [])
     ],
-    ...(type === "text" ? { text: { text: "", font: "ArialMT", size: 12, fill: [1, 1, 1] } } : {})
+    ...(type === "text" ? { text: { text: "", font: "ArialMT", size: 12, fill: [1, 1, 1] } } : {}),
+    ...(type === "shape" ? { vectors: [] } : {})
   };
+}
+function flatten(nodes: FakeVectorNode[], prefix: number[] = []): JsonValue[] {
+  return nodes.flatMap((node, index) => {
+    const path = [...prefix, index + 1];
+    const { children, ...item } = node;
+    return [
+      { path, ...structuredClone(item) } as unknown as JsonValue,
+      ...(children ? flatten(children, path) : [])
+    ];
+  });
+}
+function vectorGroup(layer: FakeLayer, path: number[]): FakeVectorNode[] {
+  if (layer.type !== "shape" || !layer.vectors) reject("UNSUPPORTED", "Not a shape layer.");
+  if (layer.vectors === "incomplete") reject("LIMIT_EXCEEDED", "Vector bound exceeded.");
+  let nodes = layer.vectors;
+  for (const index of path) {
+    const children = nodes[index - 1]?.children;
+    if (!children) reject("PROPERTY_NOT_FOUND", "Missing vector group.");
+    nodes = children;
+  }
+  return nodes;
+}
+type PaintOperation = Extract<
+  HostBatch["operations"][number],
+  { op: "setFill" | "addFill" | "setStroke" | "addStroke" }
+>;
+// Preflight runs this against cloned shadow layers, so ordered writes are safe.
+function paintLayer(layer: FakeLayer, op: PaintOperation) {
+  const stroke = op.op === "setStroke" || op.op === "addStroke";
+  const style = ("fill" in op ? op.fill : op.stroke) as Record<string, unknown>;
+  let node: FakeVectorNode | undefined;
+  if (op.op === "addFill" || op.op === "addStroke") {
+    const group = vectorGroup(layer, op.group);
+    if (op.index < 1 || op.index > group.length + 1)
+      reject("INVALID_VALUE", "Addition index outside the group.");
+    node = fakePaint(stroke ? "stroke" : "fill", [1, 1, 1]);
+    group.splice(op.index - 1, 0, node);
+  } else {
+    node = vectorGroup(layer, op.vector.slice(0, -1))[op.vector.at(-1)! - 1];
+    if (!node) reject("PROPERTY_NOT_FOUND", "Missing vector item.");
+    if (node.matchName === (stroke ? VECTORS.gradientStroke : VECTORS.gradientFill))
+      reject("UNSUPPORTED", "Gradient paint.");
+    if (node.matchName !== (stroke ? VECTORS.stroke : VECTORS.fill))
+      reject("INVALID_VALUE", "Wrong paint kind.");
+  }
+  for (const [field, value] of Object.entries(style)) {
+    const paint = node[field as "color" | "opacity" | "width"];
+    if (!paint) reject("PROPERTY_NOT_FOUND", "Missing paint property.");
+    if (paint.expressionEnabled) reject("UNSUPPORTED", "Expression-driven paint.");
+    if (paint.keyed) reject("INVALID_VALUE", "Keyed paint.");
+    paint.value = structuredClone(value) as number | number[];
+  }
+}
+function createdVectors(shape: ShapeGeometry["shape"], fill: number[]): FakeVectorNode[] {
+  const geometry = {
+    rect: VECTORS.rect,
+    ellipse: VECTORS.ellipse,
+    polygon: VECTORS.polygon,
+    path: VECTORS.pathGroup
+  }[shape];
+  return [
+    {
+      matchName: VECTORS.group,
+      name: "Group 1",
+      enabled: true,
+      children: [{ matchName: geometry, name: "Path 1", enabled: true }, fakePaint("fill", fill)]
+    }
+  ];
 }
 function reject(code: AgentError["code"], message: string, operationIndex?: number): never {
   throw new MotionAgentError(
@@ -274,7 +379,13 @@ export class FakeAe implements PlanHost {
                 value: key.value
               }))
             })),
-            ...(layer.text ? { text: layer.text } : {})
+            ...(layer.text ? { text: layer.text } : {}),
+            vectors:
+              layer.type !== "shape"
+                ? null
+                : layer.vectors === "incomplete"
+                  ? { complete: false, items: [] }
+                  : { complete: true, items: flatten(layer.vectors ?? []) }
           }
         : {})
     };
@@ -343,10 +454,20 @@ export class FakeAe implements PlanHost {
               op.size[1] / 2
             ];
           layer.comment = "AEMotionAgent:v1 task=" + batch.taskId;
+          if (op.op === "createShape") layer.vectors = createdVectors(op.shape, op.fill);
           models.set("ref:" + op.ref, { layer, parent: null, alive: true });
           continue;
         }
         const model = target(op.layer);
+        if (
+          op.op === "setFill" ||
+          op.op === "addFill" ||
+          op.op === "setStroke" ||
+          op.op === "addStroke"
+        ) {
+          paintLayer(model.layer, op);
+          continue;
+        }
         if (op.op === "duplicate") {
           if (++layerCount > LIMITS.inspectLayers)
             reject("LIMIT_EXCEEDED", "Comp layer limit exceeded.");
@@ -563,6 +684,7 @@ export class FakeAe implements PlanHost {
               };
             else
               createdLayer.geometry = { shape: op.shape, size: [...op.size], fill: [...op.fill] };
+            createdLayer.vectors = createdVectors(op.shape, op.fill);
           } else {
             if (this.solidsFolderId === undefined) {
               const folderId = this.nextItemId++;
@@ -611,6 +733,13 @@ export class FakeAe implements PlanHost {
           else if (op.op === "delete") comp.layers.splice(comp.layers.indexOf(target), 1);
           else if (op.op === "setTiming") retime(target, op.timing, comp.frameDuration);
           else if (op.op === "rename") target.name = op.name;
+          else if (
+            op.op === "setFill" ||
+            op.op === "addFill" ||
+            op.op === "setStroke" ||
+            op.op === "addStroke"
+          )
+            paintLayer(target, op);
           else if (op.op === "setOrder") {
             comp.layers.splice(comp.layers.indexOf(target), 1);
             comp.layers.splice(op.index - 1, 0, target);

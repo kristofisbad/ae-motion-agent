@@ -78,7 +78,10 @@ for (const operation of [textEdit, styleEdit])
       const source = layer.properties.find(
         (p) => p.path.join("/") === TEXT_DOCUMENT_PATH.join("/")
       )!;
-      if (mode === "notText") layer.type = "shape";
+      if (mode === "notText") {
+        layer.type = "shape";
+        layer.vectors = { complete: true, items: [] };
+      }
       if (mode === "missingSource") layer.properties.pop();
       if (mode === "expression") source.expressionEnabled = true;
       if (mode === "keyedSource") source.keys.push({ timeSeconds: 0, value: "Animated text" });

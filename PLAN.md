@@ -5,14 +5,15 @@ Current stage: **Stage 2 — Plan format, validator, compiler and fake AE, no AI
 CEP mutations/readback, owner-confirmed one-step undo, native panel sizing,
 bridge recovery and owner-performed AE restart are verified. Checkpoint 1
 passed on 2026-10-05; its resulting contract is in §9. Stage 2 implementation
-is in progress: fifteen plan operations, including native null/solid creation,
+is in progress: seventeen plan operations, including native null/solid creation,
 static text/style edits, rename/order, custom easing, rect/ellipse/polygon/path
-geometry, native timing and duplication, pass automatic and native fixture checks
-(237 plan/control, 90 resource, 122 geometry, 140 timing and 103 duplication checks,
-plus 46/7 batch/read-only regressions). Installed production CEP verification
-covers the earlier profile (230 typed-core / 63 independent native checks), timing
-(55 / 43) and duplication (76 / 54).
-The remaining v1 vocabulary is still pending; Checkpoint 2 is not complete. No usable AI/MCP product yet.
+geometry, native timing, duplication and explicit vector fill/stroke edits, pass
+automatic and native fixture checks (237 plan/control, 90 resource, 120 geometry,
+138 timing, 101 duplication and 80 vector-style checks, plus 46/7 batch/read-only
+regressions). Installed production CEP verification covers the earlier profile
+(230 typed-core / 63 independent native checks), timing (55 / 43), duplication
+(76 / 54) and vector paint (59 / 19).
+`createComp`/`precompose` are still pending; Checkpoint 2 is not complete. No usable AI/MCP product yet.
 Target: Windows 11 + **Adobe After Effects 2026**, developed from WSL.
 Quality target: editable, good-looking, approximately correct motion graphics,
 not pixel-perfect reconstruction.
@@ -323,15 +324,15 @@ The unit the AI submits for create/edit work.
 - Ease classes: `linear`, `hold`, `ease`, `easeIn`, `easeOut`, plus
   `custom` (speed/influence) for templates.
 
-Current Stage 2 profile (fifteen operations with automatic and native fixture
+Current Stage 2 profile (seventeen operations with automatic and native fixture
 coverage and installed-CEP core verification; remaining vocabulary is pending):
 
 - Implemented: text, rect/ellipse/polygon/path shapes, native `createNull`/
   `createSolid`, the five transform aliases in §4.1, static assignment, merge/
   update/removal of exact keys, `setParent`, owned `delete`, `setText`,
-  `setTextStyle`, `rename`, `setOrder`, `setTiming` and `duplicate`. Colors are
-  exactly `#RRGGBB`; optional creation/clone names default to ref. `setFill`,
-  `setStroke`, `createComp` and `precompose` remain reserved and return `UNSUPPORTED`.
+  `setTextStyle`, `rename`, `setOrder`, `setTiming`, `duplicate`, `setFill` and
+  `setStroke`. Colors are exactly `#RRGGBB`; optional creation/clone names default
+  to ref. `createComp` and `precompose` remain reserved and return `UNSUPPORTED`.
 - `createShape` retains the original rect/ellipse `size` format. A `polygon`
   requires integer `points` (3–128) and `radius` (1–16000 px); it is a native
   editable polystar in polygon mode, centered with zero geometry rotation and
@@ -417,6 +418,37 @@ coverage and installed-CEP core verification; remaining vocabulary is pending):
   API/metadata failures report indexed partial changes without replay. Directly-
   above insertion necessarily shifts stack indices; copied expressions retain
   native behavior, not rebased name/index/layer references.
+- Detailed inspection of every shape layer reports `vectors: {complete, items}`
+  (null for other layer types; older builds without it fail closed). Items are a
+  bounded pre-order list of the layer's shape contents: one-based native `path`
+  (root index, then indices inside each nested group's Contents), `matchName`,
+  display-only `name`/`enabled` hints, and for solid fills/strokes their 3-component
+  `color`, `opacity` (and stroke `width`), each with `keyed`/`expressionEnabled`.
+  More than 256 items or deeper than 16 levels inspects as `complete: false` with
+  no items; paint edits on such a layer refuse `LIMIT_EXCEEDED`, other edits work.
+  The plan context keeps only path/matchName/paint data, never names.
+- `setFill`/`setStroke` address one inspected item, never "the first fill":
+  `{layer, vector: [..], fill|stroke: patch}` patches a nonempty subset of
+  `color`/`opacity` (and stroke `width`); `{layer, group: [..], index, fill|stroke}`
+  adds a new solid item to that group (`[]` is the root contents) at its final
+  one-based `index` (at most count + 1). Additions require `color` (and stroke
+  `width`); `opacity` defaults to AE's native 100. They compile to batch
+  `setFill`/`setStroke`/`addFill`/`addStroke`, one per plan operation. Opacity is
+  0–100 and width 0–16000 px (AE itself has no maximum and stores unclamped
+  colors, so both validators bound them). Paint applies to paths above it in the
+  same group, so the index is an explicit design choice, not inferred.
+- Paint writes only requested fields: native alpha, blend/composite/fill-rule,
+  cap/join/miter, dashes/taper, names and visibility are preserved; hidden items
+  remain writable. Gradient fills/strokes refuse `UNSUPPORTED`, another kind or a
+  group `INVALID_VALUE`, keyed properties `INVALID_VALUE` (AE throws on static
+  writes), expression-driven properties `UNSUPPORTED`, missing paths
+  `PROPERTY_NOT_FOUND` and non-shape layers `UNSUPPORTED`; only the patched
+  properties' keys/expressions matter. Core and the native preflight simulate
+  additions in operation order (later sibling indices shift by one), created
+  shapes (`[1]` group holding geometry `[1, 1]` and fill `[1, 2]`) and copies,
+  whose contents are independent of their source after duplication. Natively,
+  `addProperty` appends and `moveTo(index)` places the item; indexed wrappers are
+  reacquired from the layer root after every addition/move (AE 26.5 probes).
 - Named easing uses zero-speed Bezier endpoints with 1/3 influence on eased
   sides; non-eased sides remain genuinely linear. Spatial properties use one
   KeyframeEase per side; native Scale requires three even on 2D layers (verified
@@ -538,6 +570,9 @@ mismatched build. Errors name the operation index that failed.
 | Existing items inventoried before null/solid creation | 10000                |
 | Vertices per created Bézier path                      | 256                  |
 | Points per created regular polygon                    | 128                  |
+| Inspected shape-content items per layer               | 256                  |
+| Inspected shape-content nesting depth                 | 16                   |
+| Stroke width written by a plan                        | 0–16000 px           |
 
 ---
 
@@ -997,8 +1032,10 @@ Tasks:
       preserved, exact clone metadata, shared backing source, ordered independent
       refs/key/timing/parent state, 103 native checks and matching installed CEP
       verification (76 core / 54 independent native).
-- [ ] Native `setFill`/`setStroke`: inspected explicit vector-group addressing,
-      static style patch/addition, keyed/expression/ambiguous-state refusals.
+- [x] Native `setFill`/`setStroke`: bounded vector inspection, explicit item/group
+      addressing with ordered index simulation, static patches and indexed
+      additions, gradient/keyed/expression/kind refusals, 80 native checks and
+      matching installed CEP verification (59 core / 19 independent native).
 - [ ] Native `createComp`/`precompose`: empty-project creation, project/session
       fencing, native comp settings, replaced moved-layer IDs and graph safety.
 - [ ] Complete the broader v1 vocabulary and extend installed-CEP core verification
@@ -1010,12 +1047,49 @@ Tests:
   byte-identical batch), invalid plans are rejected with the right code and
   operation index.
 - 🤖 Fake AE: every operation, every error path.
-- 🎬 Nineteen hand-written plans: seven motion/edit, three native-resource,
-  three geometry, three timing and three duplication fixtures, including fixed indexed partial
-  failures. All pass native readback, preservation/refusal and exact scratch
+- 🎬 Twenty-two hand-written plans: seven motion/edit, three native-resource,
+  three geometry, three timing, three duplication and three vector-style fixtures,
+  including fixed indexed partial failures. All pass native readback, preservation/refusal and exact scratch
   cleanup checks.
 
-Current evidence — automatic/native checks 2026-10-06, AE 26.5x89:
+Current evidence — automatic/native checks 2026-10-06 and 2026-10-08, AE 26.5x89:
+
+- Vector paint (2026-10-08): two guarded scratch probes established native
+  semantics before coding: 4-component colors accept 3-component writes keeping
+  alpha and store out-of-range values unclamped; opacity is natively 0–100; stroke
+  width has a 0 minimum and no maximum; `addProperty` appends; `moveTo` works both
+  ways and refuses beyond the count; static writes on keyed paint throw; gradient
+  matchNames are `ADBE Vector Graphic - G-Fill/G-Stroke`; paint edits change the
+  native revision. The first probe stopped on a probe-wrapper bug after recording
+  these findings and removing its scratch comp; the second (9/9) confirmed no
+  leftover item and the original inventory/queue.
+- **80/80 native vector-style checks** across three compiler fixtures and an
+  existing-ID scenario verify ordered additions/moves at root and nested levels,
+  patched-only fields with native alpha/modes/visibility/cap/fill rule preserved,
+  independent copy contents, inspection paths/values/keyed/expression flags,
+  null text and empty-shape vectors, fourteen pre-mutation refusals (gradient,
+  keyed, expression, kind, group, missing, index, non-group, text and structural
+  bounds), oversized-content `complete: false` with `LIMIT_EXCEEDED`, a fixed
+  index-2 partial failure, scratch selection and exact cleanup. The same host build
+  passes 237/90/120/138/101 plan/resource/geometry/timing/duplication and 46/7
+  batch/read-only checks (766 compiled-harness checks). Geometry, timing and
+  duplication totals include one metadata check per existing project item, so
+  they vary with the open project's inventory (two fewer items than 2026-10-06).
+- **Vector paint through production CEP:** the matching build was installed while
+  the panel was closed, byte-compared and opened through the freshly verified
+  extension menu (new host session). Windows Node 22 runs the real
+  `capturePlanContext`/`compilePlan`/`applyPlan`: **59/59** typed-core checks on
+  the three fixtures and an existing-ID artwork edit cover inspected pre-order
+  contents and flags, shifted paths, dry run/semantic/stale refusals without
+  dispatch, only-target change reporting and full selected-ID sets. **19/19**
+  independent native readback/cleanup checks confirm values, preserved modes,
+  keys/expressions and metadata, then remove exact scratch comps and verify the
+  original inventory/selection/queue. Preparation reports **1/1**; all callbacks
+  completed and every lease released.
+- Automatic (2026-10-08): `npm run check` passes **901 tests** (899 pass, 2
+  Windows-only skips in WSL), including 71 new contract/semantic/ES3-stub/
+  Node-ES3 parity and 16 independent fake paint tests. Temporarily disabling the
+  keyed refusal, the ordered index shift or the width bound fails those tests.
 
 - Duplication API probe: **39/39** checks in a fresh guarded scratch fixture
   establish distinct native IDs, directly-above order, independent keys/text,
@@ -1025,12 +1099,12 @@ Current evidence — automatic/native checks 2026-10-06, AE 26.5x89:
   comments/folders/selection/active item/queue survive exact scratch/source/folder
   cleanup; completion is trusted and the exact lease released. This preliminary
   probe establishes API semantics; production duplication coverage is below.
-- Automatic `npm run check`: **811 tests** (809 pass, 2 Windows-only skips
+- Automatic (2026-10-06) `npm run check`: **811 tests** (809 pass, 2 Windows-only skips
   in WSL). Focused plan/core/fake/native-API-stub, geometry/resource/timing/clone-
   coordination, ES3 lint and lease/window refusal checks: **720/720** on Windows Node
   22.23.3, without real-AE dispatch. Fixture compilation runs with the platform's
   native esbuild installation, not Windows Node against WSL's Linux binary.
-  The independent fake covers all fifteen operations, state/session changes,
+  The independent fake now covers all seventeen operations, state/session changes,
   ordered keys/hierarchy, dry run, ownership, partial failure, timeout fencing
   and malformed callbacks. Custom-speed simulation covers same-operation and
   existing neighbors, later operations, prior removal and explicit zeroing.
@@ -1437,10 +1511,10 @@ stage plan), park, or drop.
 
 Continue **Stage 2**: complete the remaining v1 vocabulary in bounded slices
 with independent fake/native coverage and extend installed-CEP core verification
-to each slice. The fifteen-operation profile passes 692/46/7 harness checks;
+to each slice. The seventeen-operation profile passes 766/46/7 harness checks;
 installed production CEP covers the earlier profile (230 core / 63 native),
-native timing (55 / 43) and duplication (76 / 54). Next is explicit vector
-fill/stroke, then project-fenced `createComp`/`precompose`. These four operations remain pending;
+native timing (55 / 43), duplication (76 / 54) and vector paint (59 / 19). Next is
+project-fenced `createComp`/`precompose`; these two operations remain pending and
 Checkpoint 2 stays open. The owner may run the Demo slice between Stage 2
 slices; it is the only MCP work allowed before Checkpoint 2.
 Do not redo completed interactive reviews or advance to Stage 3. Current Stage 1/2

@@ -71,32 +71,64 @@ function nativeProperty(initial, label) {
   };
   Object.defineProperty(p, "numKeys", { get: function () { return p.keys.length; } }); return p;
 }
-function shapeRoot(layer) {
-  var groups = [], generation = 0;
-  function contents(group) {
-    var captured = group.generation;
-    return { addProperty: function (name) {
-      if (captured !== group.generation) throw {description: "Stale indexed-group wrapper"};
-      if (!["ADBE Vector Shape - Rect", "ADBE Vector Shape - Ellipse", "ADBE Vector Graphic - Fill", "ADBE Vector Shape - Star", "ADBE Vector Shape - Group"].includes(name)) throw {description: "Unverified matchName"};
-      write("shape:" + name); group.generation++;
-      var child = {name: name, properties: {}};
-      if (name === "ADBE Vector Graphic - Fill") child.properties["ADBE Vector Fill Color"] = nativeProperty([1,1,1], "fill");
-      else if (name === "ADBE Vector Shape - Group") child.properties["ADBE Vector Shape"] = nativeProperty(new Shape(), "path");
-      else if (name === "ADBE Vector Shape - Star") {
-        child.properties["ADBE Vector Star Type"] = nativeProperty(1, "polygon:type");
-        child.properties["ADBE Vector Star Points"] = nativeProperty(5, "polygon:points");
-        child.properties["ADBE Vector Star Outer Radius"] = nativeProperty(100, "polygon:radius");
-        child.properties["ADBE Vector Star Position"] = nativeProperty([0,0], "polygon:position");
-        child.properties["ADBE Vector Star Rotation"] = nativeProperty(0, "polygon:rotation");
-        child.properties["ADBE Vector Star Outer Roundess"] = nativeProperty(0, "polygon:roundness");
-      } else child.properties[name === "ADBE Vector Shape - Rect" ? "ADBE Vector Rect Size" : "ADBE Vector Ellipse Size"] = nativeProperty([100,100], "size");
-      group.children.push(child);
-      return {property: function (key) {return child.properties[key];}};
-    }};
-  }
-  return {groups: groups, addProperty: function (name) { if (name !== "ADBE Vector Group") throw {description: "Wrong vector group"}; write("shape:group"); groups.push({generation: 0, children: []}); return {propertyIndex: groups.length}; },
-    property: function (index) { var group = groups[index-1]; return {property: function (name) { if (name !== "ADBE Vectors Group") throw {description: "Wrong contents"}; return contents(group); }}; }
+var verifiedVectors = ["ADBE Vector Group", "ADBE Vector Shape - Rect", "ADBE Vector Shape - Ellipse", "ADBE Vector Graphic - Fill", "ADBE Vector Graphic - Stroke", "ADBE Vector Shape - Star", "ADBE Vector Shape - Group"];
+function vectorNode(name) {
+  var node = {name: name, label: name.replace("ADBE Vector ", ""), enabled: true, generation: 0, properties: {}, children: null};
+  if (name === "ADBE Vector Group") node.children = [];
+  else if (name === "ADBE Vector Graphic - Fill") {
+    node.properties["ADBE Vector Fill Color"] = nativeProperty([1,1,1,1], "fill");
+    node.properties["ADBE Vector Fill Opacity"] = nativeProperty(100, "fill:opacity");
+  } else if (name === "ADBE Vector Graphic - Stroke") {
+    node.properties["ADBE Vector Stroke Color"] = nativeProperty([1,1,1,1], "stroke");
+    node.properties["ADBE Vector Stroke Opacity"] = nativeProperty(100, "stroke:opacity");
+    node.properties["ADBE Vector Stroke Width"] = nativeProperty(2, "stroke:width");
+  } else if (name === "ADBE Vector Graphic - G-Fill") node.properties["ADBE Vector Fill Opacity"] = nativeProperty(100, "gradient:opacity");
+  else if (name === "ADBE Vector Shape - Group") node.properties["ADBE Vector Shape"] = nativeProperty(new Shape(), "path");
+  else if (name === "ADBE Vector Shape - Star") {
+    node.properties["ADBE Vector Star Type"] = nativeProperty(1, "polygon:type");
+    node.properties["ADBE Vector Star Points"] = nativeProperty(5, "polygon:points");
+    node.properties["ADBE Vector Star Outer Radius"] = nativeProperty(100, "polygon:radius");
+    node.properties["ADBE Vector Star Position"] = nativeProperty([0,0], "polygon:position");
+    node.properties["ADBE Vector Star Rotation"] = nativeProperty(0, "polygon:rotation");
+    node.properties["ADBE Vector Star Outer Roundess"] = nativeProperty(0, "polygon:roundness");
+  } else node.properties[name === "ADBE Vector Shape - Rect" ? "ADBE Vector Rect Size" : "ADBE Vector Ellipse Size"] = nativeProperty([100,100], "size");
+  return node;
+}
+// Item wrappers and Contents wrappers go stale when their list changes, like AE.
+// The root wrapper stays usable after its own addition (verified native usage).
+function vectorItem(owner, list, node) {
+  var captured = owner.generation;
+  function live() { if (captured !== owner.generation) throw {description: "Stale indexed-group wrapper"}; }
+  return {matchName: node.name, name: node.label, enabled: node.enabled, propertyIndex: list.indexOf(node) + 1,
+    property: function (key) { live(); if (node.children && key === "ADBE Vectors Group") return vectorList(node, node.children, true); return node.properties[key] || null; },
+    moveTo: function (index) { live(); if (index < 1 || index > list.length) throw {description: "Move outside group"}; write("shape:move"); owner.generation++; list.splice(list.indexOf(node), 1); list.splice(index - 1, 0, node); }
   };
+}
+function vectorList(owner, list, staleable) {
+  var captured = owner.generation, wrapper;
+  function live() { if (staleable && captured !== owner.generation) throw {description: "Stale indexed-group wrapper"}; }
+  wrapper = {groups: list,
+    property: function (index) { live(); return list[index - 1] ? vectorItem(owner, list, list[index - 1]) : null; },
+    canAddProperty: function (name) { return verifiedVectors.indexOf(name) >= 0; },
+    addProperty: function (name) {
+      live();
+      if (verifiedVectors.indexOf(name) < 0) throw {description: "Unverified matchName"};
+      write(name === "ADBE Vector Group" ? "shape:group" : "shape:" + name); owner.generation++;
+      var node = vectorNode(name); list.push(node); return vectorItem(owner, list, node);
+    }};
+  Object.defineProperty(wrapper, "numProperties", {get: function () { live(); return list.length; }});
+  return wrapper;
+}
+function shapeRoot(layer) { return vectorList({generation: 0}, [], false); }
+function eachVectorProperty(nodes, run) {
+  nodes.forEach(function (node) { Object.values(node.properties).forEach(run); if (node.children) eachVectorProperty(node.children, run); });
+}
+function copyVectorNodes(nodes) {
+  return nodes.map(function (node) {
+    var copy = {name: node.name, label: node.label, enabled: node.enabled, generation: 0, properties: {}, children: node.children ? copyVectorNodes(node.children) : null};
+    Object.keys(node.properties).forEach(function (key) { copy.properties[key] = node.properties[key].fixtureClone(); });
+    return copy;
+  });
 }
 var allLayers = [];
 function makeLayer(type) {
@@ -108,7 +140,7 @@ function makeLayer(type) {
   Object.defineProperty(layer, 'startTime', {get: function() {return startTime;}, set: function(value) {
     write('timing:start'); var delta = value - startTime; startTime = value; inPoint += delta; outPoint += delta;
     Object.values(layer.transforms).concat([layer.sourceText]).forEach(function(p) {p.keys.forEach(function(k) {k.time += delta;});});
-    layer.root.groups.forEach(function(g) {g.children.forEach(function(c) {Object.values(c.properties).forEach(function(p) {p.keys.forEach(function(k) {k.time += delta;});});});});
+    eachVectorProperty(layer.root.groups, function(p) {p.keys.forEach(function(k) {k.time += delta;});});
   }});
   Object.defineProperty(layer, 'inPoint', {get: function() {return inPoint;}, set: function(value) {write('timing:in'); inPoint=value; if(outPoint<inPoint)outPoint=inPoint;}});
   Object.defineProperty(layer, 'outPoint', {get: function() {return outPoint;}, set: function(value) {write('timing:out'); if(value<inPoint){outPoint=inPoint;inPoint=value;}else outPoint=value;}});
@@ -129,7 +161,7 @@ function makeLayer(type) {
     copy.fixtureTiming(layer.startTime,layer.inPoint,layer.outPoint);
     Object.keys(layer.transforms).forEach(function(key){copy.transforms[key]=layer.transforms[key].fixtureClone();});
     copy.sourceText=layer.sourceText.fixtureClone();
-    layer.root.groups.forEach(function(group){copy.root.groups.push({generation:group.generation,children:group.children.map(function(child){var result={name:child.name,properties:{}};Object.keys(child.properties).forEach(function(key){result.properties[key]=child.properties[key].fixtureClone();});return result;})});});
+    copyVectorNodes(layer.root.groups).forEach(function(node){copy.root.groups.push(node);});
     Object.defineProperty(copy,'name',{get:function(){return name;},set:function(value){write('duplicate:name');name=value;}});
     Object.defineProperty(copy,'comment',{get:function(){return comment;},set:function(value){write('duplicate:comment');comment=value;}});
     allLayers.forEach(function(other){other.selected=false;});copy.selected=true;

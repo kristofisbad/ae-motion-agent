@@ -11,12 +11,13 @@ No AI image/video generation.
 Checkpoints 0 and 1 passed in real AE 2026. The typed transport/inspection/batch
 engine, 46 native batch checks, production CEP readback, one-step owner Undo,
 panel sizing, bridge recovery and owner-normal AE restart are verified.
-Stage 2's fifteen-operation profile, compiler/executor and independent fake AE
-are implemented; 237 native plan/control, 90 resource, 122 geometry, 140 timing and
-103 duplication checks plus the 46/7 batch/read-only regressions pass. Matching
-installed production CEP verification covers the earlier profile (230 typed-core /
-63 independent native checks), timing (55 / 43) and duplication (76 / 54).
-Remaining v1 operations are pending; Checkpoint 2 is not complete.
+Stage 2's seventeen-operation profile, compiler/executor and independent fake AE
+are implemented; 237 native plan/control, 90 resource, 120 geometry, 138 timing,
+101 duplication and 80 vector-style checks plus the 46/7 batch/read-only regressions
+pass. Matching installed production CEP verification covers the earlier profile
+(230 typed-core / 63 independent native checks), timing (55 / 43), duplication
+(76 / 54) and vector paint (59 / 19). `createComp`/`precompose` are pending;
+Checkpoint 2 is not complete.
 No MCP/AI product yet.
 Stage 1 undo/restart reservations are completed and released, not active leases.
 Never automate AE exit. `PLAN.md` is canonical for scope, architecture,
@@ -96,21 +97,22 @@ Run from the repository root with Node 22+:
   Uses ignored fixed fault-injected host source for the partial-failure check.
   Timeout/no trusted report retains the shared lease. Manual undo and live CEP
   mutation verification are separate; this suite does not prove those.
-- `npm run test:ae:plans -- --owner-ready` — compile nineteen fixed handwritten
-  plans (seven motion/edit, three resource, three geometry, three timing and three
-  duplication fixtures), insert only trusted batch data into five guarded ES3
-  harnesses, and verify
+- `npm run test:ae:plans -- --owner-ready` — compile twenty-two fixed handwritten
+  plans (seven motion/edit, three resource, three geometry, three timing, three
+  duplication and three vector-style fixtures), insert only trusted batch data into
+  six guarded ES3 harnesses, and verify
   native transforms/easing, text/style preservation/refusals, ordering/rename,
   parenting, owned deletion, key controls, null/solid sources, polygon/Bézier-path
   geometry, native trim/start offsets, distinct clones with independent animation/
-  timing/parent state and exact scratch/source/folder cleanup. Fixed ignored fault-
-  host copies verify indexed partial resource/geometry/timing/duplication results.
+  timing/parent state, ordered fill/stroke patches/additions on created and existing
+  artwork and exact scratch/source/folder cleanup. Fixed ignored fault-host copies
+  verify indexed partial resource/geometry/timing/duplication/paint results.
   Timing/clone evidence records actual callbacks/created IDs before cleanup and
   captures comp IDs before removing their native wrappers.
   Reuses the single current-session authorization and exact shared lease rules;
   never targets existing artwork. Binds only batch comp ID/revision to the fresh
   native fixture; it does not prove MCP or end-to-end CEP executor integration.
-  Restores the panel's prior host module; all five harnesses must report trusted
+  Restores the panel's prior host module; all six harnesses must report trusted
   completion. Timeout/missing any report/uncertainty retains the parent lease.
   Exact reservation/completion/release data live in ignored
   `.local/stage-2/native-session.json`; completed records are historical.
@@ -184,6 +186,17 @@ owner evidence passes. Checkpoint 1's resulting contract is in `PLAN.md` §9.
   not JS-double equality. Preserve open-path endpoint tangents. Source-free
   geometry never creates/inventories footage, and indexed group wrappers must be
   reacquired after additions. Do not use geometry creation to rewrite user paths.
+- Shape layers inspect `vectors` (others null): bounded pre-order items with
+  one-based native index paths, matchNames and solid-paint values/keyed/expression
+  flags; names/enabled are hints the plan context drops. Over 256 items or 16
+  levels is `complete: false`, which refuses paint edits only. `setFill`/`setStroke`
+  either patch one inspected item (`vector`) or add one at an explicit final
+  `index` in an inspected `group` (`[]` = root); never pick "the first fill".
+  Simulate additions in order (later siblings shift), created shapes (`[1, 2]` is
+  their fill) and copies. Write only requested color/opacity/width; preserve alpha,
+  modes, visibility and unpatched keys/expressions. Refuse gradients, other kinds,
+  keyed or expression-driven targets and non-shape layers before mutation.
+  Natively `addProperty` appends, `moveTo` places; reacquire wrappers from the root.
 - `setParent` preserves local transforms with `setParentWithJump`, never silently
   compensates or rewrites user keys. Position is in parent space. Simulate the
   full parent graph; refuse cycles. Delete is current-version owned-only with no

@@ -50,6 +50,10 @@ test("fixture preparation uses the real compiler and writes only ignored trusted
       "tests/host/Duplicate-SelfTest.jsx",
       resolve(directory, "tests/host/Duplicate-SelfTest.jsx")
     );
+    await cp(
+      "tests/host/VectorStyle-SelfTest.jsx",
+      resolve(directory, "tests/host/VectorStyle-SelfTest.jsx")
+    );
     await mkdir(resolve(directory, "dist/ae-panel/jsx"), { recursive: true });
     await writeFile(resolve(directory, "dist/ae-panel/jsx/host.jsx"), hostSource());
     await build({
@@ -138,6 +142,21 @@ test("fixture preparation uses the real compiler and writes only ignored trusted
     );
     assert.equal(duplicateFault.split("Fixed duplicate fixture failure").length, 2);
     assert.match(duplicateFault, /if \(i === 2\) throw/);
+    const vectorStyle = await readFile(
+      resolve(directory, ".local/stage-2/CompiledVectorStyle-SelfTest.jsx"),
+      "utf8"
+    );
+    assert.ok(!vectorStyle.includes("/* @VECTOR_STYLE_PLANS@ */ []"));
+    for (const name of ["paintEdits", "paintCopies", "paintPartial"])
+      assert.ok(vectorStyle.includes('"name":"' + name + '"'));
+    for (const op of ["setFill", "addFill", "setStroke", "addStroke"])
+      assert.ok(vectorStyle.includes('"op":"' + op + '"'));
+    const vectorFault = await readFile(
+      resolve(directory, ".local/stage-2/VectorStyleFaultHost.jsx"),
+      "utf8"
+    );
+    assert.equal(vectorFault.split("Fixed vector style fixture failure").length, 2);
+    assert.match(vectorFault, /if \(i === 2\) throw/);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

@@ -134,6 +134,26 @@ function batchField(value, type) {
       }
     return i > 0;
   }
+  if (type === "vectorPath" || type === "groupPath") {
+    i = 0;
+    if (type === "groupPath") i = 1;
+    if (
+      !(value instanceof Array) ||
+      value.length < 1 - i ||
+      value.length > contract.batch.limits.vectorDepth - i
+    )
+      return false;
+    for (i = 0; i < value.length; i += 1)
+      if (!integer(value[i], 1, contract.batch.limits.vectorItems)) return false;
+    return true;
+  }
+  if (
+    type === "fillPatch" ||
+    type === "strokePatch" ||
+    type === "fillStyle" ||
+    type === "strokeStyle"
+  )
+    return validPaint(value, type);
   if (type === "stylePatch")
     return (
       record(value) &&
@@ -196,6 +216,30 @@ function validShapeGeometry(value) {
       if (!vectorMatches(arrays[i][j], 2, -bound, bound)) return false;
   }
   return true;
+}
+function validPaint(value, type) {
+  var names = ["color", "opacity"],
+    key,
+    i,
+    count = 0,
+    found;
+  if (type === "strokePatch" || type === "strokeStyle") names[names.length] = "width";
+  if (!record(value)) return false;
+  for (key in value)
+    if (own(value, key)) {
+      found = false;
+      for (i = 0; i < names.length; i += 1) if (key === names[i]) found = true;
+      if (!found) return false;
+      count += 1;
+    }
+  if (type === "fillStyle" || type === "strokeStyle") {
+    if (count !== names.length) return false;
+  } else if (count === 0) return false;
+  return (
+    (!own(value, "color") || vectorMatches(value.color, 3, 0, 1)) &&
+    (!own(value, "opacity") || boundedNumber(value.opacity, 0, 100)) &&
+    (!own(value, "width") || boundedNumber(value.width, 0, contract.batch.strokeWidth))
+  );
 }
 function exactStylePatch(value) {
   var key;
@@ -320,7 +364,11 @@ function validateBatch(batch) {
         op.op === "setTextStyle" ||
         op.op === "rename" ||
         op.op === "setOrder" ||
-        op.op === "setTiming"
+        op.op === "setTiming" ||
+        op.op === "setFill" ||
+        op.op === "addFill" ||
+        op.op === "setStroke" ||
+        op.op === "addStroke"
       )
         continue;
       spec = writeSpec(op.path);
@@ -686,6 +734,135 @@ function copyBatchKeyStates(states) {
   }
   return copied;
 }
+function paintVectorNode(matchName) {
+  var flags = { keyed: false, expressionEnabled: false },
+    node = { matchName: matchName, children: null, paint: { color: flags, opacity: flags } };
+  if (matchName === contract.batch.shapes.stroke) node.paint.width = flags;
+  return node;
+}
+function createdVectorNodes(op) {
+  var shapes = contract.batch.shapes,
+    geometry = shapes.rect;
+  if (op.op !== "createShape") return null;
+  if (op.shape === "ellipse") geometry = shapes.ellipse;
+  if (op.shape === "polygon") geometry = shapes.polygon;
+  if (op.shape === "path") geometry = shapes.pathGroup;
+  return [
+    {
+      matchName: shapes.group,
+      children: [
+        { matchName: geometry, children: null, paint: null },
+        paintVectorNode(shapes.fill)
+      ],
+      paint: null
+    }
+  ];
+}
+function copyVectorNodes(nodes) {
+  var copied = [],
+    i;
+  if (nodes === null) return null;
+  for (i = 0; i < nodes.length; i += 1)
+    copied[copied.length] = {
+      matchName: nodes[i].matchName,
+      children: copyVectorNodes(nodes[i].children),
+      paint: nodes[i].paint
+    };
+  return copied;
+}
+// Bounded native model of a layer's current shape contents for ordered preflight.
+function nativeVectorNodes(layer) {
+  var shapes = contract.batch.shapes,
+    limits = contract.batch.limits,
+    count = 0;
+  function flags(item, name) {
+    var property = item.property(name);
+    if (!property) return null;
+    return { keyed: property.numKeys > 0, expressionEnabled: !!property.expressionEnabled };
+  }
+  function read(group, depth) {
+    var nodes = [],
+      i,
+      item,
+      node,
+      contents;
+    for (i = 1; i <= group.numProperties; i += 1) {
+      count += 1;
+      if (count > limits.vectorItems)
+        fail("LIMIT_EXCEEDED", "The shape contents exceed the inspected vector bound.");
+      item = group.property(i);
+      node = { matchName: item.matchName, children: null, paint: null };
+      if (item.matchName === shapes.fill)
+        node.paint = {
+          color: flags(item, shapes.fillColor),
+          opacity: flags(item, shapes.fillOpacity)
+        };
+      if (item.matchName === shapes.stroke)
+        node.paint = {
+          color: flags(item, shapes.strokeColor),
+          opacity: flags(item, shapes.strokeOpacity),
+          width: flags(item, shapes.strokeWidth)
+        };
+      if (item.matchName === shapes.group) {
+        contents = item.property(shapes.contents);
+        if (!contents) fail("PROPERTY_NOT_FOUND", "A vector group has no contents.");
+        if (depth >= limits.vectorDepth && contents.numProperties > 0)
+          fail("LIMIT_EXCEEDED", "The shape contents exceed the inspected vector depth.");
+        node.children = read(contents, depth + 1);
+      }
+      nodes[nodes.length] = node;
+    }
+    return nodes;
+  }
+  if (!(layer instanceof ShapeLayer))
+    fail("UNSUPPORTED", "Fill and stroke edits require a shape layer.");
+  return read(layer.property(shapes.root), 1);
+}
+function vectorGroupNodes(nodes, path) {
+  var i, node;
+  for (i = 0; i < path.length; i += 1) {
+    node = nodes[path[i] - 1];
+    if (!node || node.children === null)
+      fail("PROPERTY_NOT_FOUND", "The vector group path does not exist.");
+    nodes = node.children;
+  }
+  return nodes;
+}
+function preflightPaint(nodes, op) {
+  var shapes = contract.batch.shapes,
+    kind = "fill",
+    gradient = shapes.gradientFill,
+    style = op.fill,
+    group,
+    node,
+    key;
+  if (op.op === "setStroke" || op.op === "addStroke") {
+    kind = "stroke";
+    gradient = shapes.gradientStroke;
+    style = op.stroke;
+  }
+  if (op.op === "addFill" || op.op === "addStroke") {
+    group = vectorGroupNodes(nodes, op.group);
+    if (op.index > group.length + 1)
+      fail("INVALID_VALUE", "The added item's index exceeds the group's item count.");
+    group.splice(op.index - 1, 0, paintVectorNode(shapes[kind]));
+    return;
+  }
+  group = vectorGroupNodes(nodes, op.vector.slice(0, op.vector.length - 1));
+  node = group[op.vector[op.vector.length - 1] - 1];
+  if (!node) fail("PROPERTY_NOT_FOUND", "The vector item does not exist.");
+  if (node.matchName === gradient) fail("UNSUPPORTED", "Gradient paint is not writable.");
+  if (node.matchName !== shapes[kind])
+    fail("INVALID_VALUE", "The addressed vector item is not a solid " + kind + ".");
+  for (key in style)
+    if (own(style, key)) {
+      if (!node.paint[key]) fail("PROPERTY_NOT_FOUND", "The paint property is unavailable.");
+      if (node.paint[key].expressionEnabled)
+        fail("UNSUPPORTED", "Expression-driven paint properties are not writable.");
+      if (node.paint[key].keyed)
+        fail("INVALID_VALUE", "Static paint edits refuse keyed paint properties.");
+    }
+}
 function preflightBatch(batch) {
   var comp = getComp(batch.compId),
     targets = {},
@@ -696,6 +873,7 @@ function preflightBatch(batch) {
     models = {},
     keyStates = {},
     timingModels = {},
+    vectorModels = {},
     graph = {},
     deleted = {},
     selections = [],
@@ -784,6 +962,7 @@ function preflightBatch(batch) {
         targets["$ref:" + op.ref] = null;
         graph["$ref:" + op.ref] = null;
         createdTypes["$ref:" + op.ref] = op.op;
+        vectorModels["$ref:" + op.ref] = createdVectorNodes(op);
         timingModels["$ref:" + op.ref] = {
           startTime: 0,
           inPoint: 0,
@@ -807,6 +986,9 @@ function preflightBatch(batch) {
         graph[cloneIdentity] = graph[identity];
         createdTypes[cloneIdentity] = createdTypes[identity];
         if (layer instanceof TextLayer) createdTypes[cloneIdentity] = "createText";
+        // Without an ordered model, the clone reads its unchanged native origin.
+        if (own(vectorModels, identity))
+          vectorModels[cloneIdentity] = copyVectorNodes(vectorModels[identity]);
         timing = timingModels[identity];
         if (!timing)
           timing = {
@@ -884,6 +1066,21 @@ function preflightBatch(batch) {
         continue;
       }
       if (op.op === "rename") continue;
+      if (
+        op.op === "setFill" ||
+        op.op === "addFill" ||
+        op.op === "setStroke" ||
+        op.op === "addStroke"
+      ) {
+        if (!own(vectorModels, identity)) {
+          if (!layer) fail("UNSUPPORTED", "Fill and stroke edits require a shape layer.");
+          vectorModels[identity] = nativeVectorNodes(layer);
+        }
+        if (vectorModels[identity] === null)
+          fail("UNSUPPORTED", "Fill and stroke edits require a shape layer.");
+        preflightPaint(vectorModels[identity], op);
+        continue;
+      }
       if (op.op === "setOrder") {
         if (op.index > layerCount)
           fail("INVALID_VALUE", "Order index exceeds the live layer count at this operation.");
@@ -1123,6 +1320,67 @@ function editBatchText(layer, op, font) {
   // not grant rename permission; preserve the visible name in the same group.
   if (layer.name !== name) layer.name = name;
 }
+function vectorContents(layer, path) {
+  var shapes = contract.batch.shapes,
+    group = layer.property(shapes.root),
+    item,
+    i;
+  for (i = 0; i < path.length; i += 1) {
+    if (!group || path[i] > group.numProperties)
+      fail("PROPERTY_NOT_FOUND", "A vector group changed after preflight.");
+    item = group.property(path[i]);
+    if (item.matchName !== shapes.group)
+      fail("PROPERTY_NOT_FOUND", "A vector group changed after preflight.");
+    group = item.property(shapes.contents);
+  }
+  if (!group) fail("PROPERTY_NOT_FOUND", "A vector group changed after preflight.");
+  return group;
+}
+function vectorItem(layer, path, matchName) {
+  var group = vectorContents(layer, path.slice(0, path.length - 1)),
+    index = path[path.length - 1],
+    item;
+  if (index > group.numProperties)
+    fail("PROPERTY_NOT_FOUND", "A vector item changed after preflight.");
+  item = group.property(index);
+  if (item.matchName !== matchName) fail("INVALID_VALUE", "A vector item changed after preflight.");
+  return item;
+}
+function editBatchPaint(layer, op) {
+  var shapes = contract.batch.shapes,
+    name = shapes.fill,
+    style = op.fill,
+    color = shapes.fillColor,
+    opacity = shapes.fillOpacity,
+    path = op.vector,
+    group,
+    count;
+  if (op.op === "setStroke" || op.op === "addStroke") {
+    name = shapes.stroke;
+    style = op.stroke;
+    color = shapes.strokeColor;
+    opacity = shapes.strokeOpacity;
+  }
+  if (op.op === "addFill" || op.op === "addStroke") {
+    group = vectorContents(layer, op.group);
+    if (typeof group.canAddProperty !== "function" || !group.canAddProperty(name))
+      fail("UNSUPPORTED", "The target vector group cannot hold this paint item.");
+    count = group.numProperties;
+    group.addProperty(name);
+    // Additions/moves invalidate held indexed wrappers: reacquire every time.
+    group = vectorContents(layer, op.group);
+    if (group.numProperties !== count + 1 || group.property(count + 1).matchName !== name)
+      fail("HOST_EXCEPTION", "Native paint addition did not append exactly one item.");
+    if (op.index !== count + 1) group.property(count + 1).moveTo(op.index);
+    path = op.group.concat([op.index]);
+  }
+  // Static writes: only requested fields; AE keeps the unrequested alpha/modes.
+  if (own(style, "color")) vectorItem(layer, path, name).property(color).setValue(style.color);
+  if (own(style, "opacity"))
+    vectorItem(layer, path, name).property(opacity).setValue(style.opacity);
+  if (own(style, "width"))
+    vectorItem(layer, path, name).property(shapes.strokeWidth).setValue(style.width);
+}
 function restoreBatchSelection(comp, ids) {
   var i,
     layer,
@@ -1221,6 +1479,13 @@ function applyBatch(batch, result) {
           layer.remove();
         } else if (op.op === "setTiming") editBatchTiming(layer, op.timing, comp);
         else if (op.op === "rename") layer.name = op.name;
+        else if (
+          op.op === "setFill" ||
+          op.op === "addFill" ||
+          op.op === "setStroke" ||
+          op.op === "addStroke"
+        )
+          editBatchPaint(layer, op);
         else if (op.op === "setOrder") {
           if (layer.index > op.index) layer.moveBefore(comp.layer(op.index));
           else if (layer.index < op.index) layer.moveAfter(comp.layer(op.index));

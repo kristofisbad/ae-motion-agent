@@ -11,8 +11,10 @@ import {
   type LayerTarget,
   type ShapeGeometry,
   type Pair,
+  type Rgb,
   type PropertyValue,
-  type PropertyPath
+  type PropertyPath,
+  type VectorPath
 } from "./batch";
 import { LIMITS, type AgentError } from "./index";
 
@@ -35,18 +37,20 @@ export const PLAN_LIMITS = {
   intentLength: 200,
   fonts: 10000
 } as const;
-export const RESERVED_PLAN_OPERATIONS = [
-  "setFill",
-  "setStroke",
-  "createComp",
-  "precompose"
-] as const;
+export const RESERVED_PLAN_OPERATIONS = ["createComp", "precompose"] as const;
 export type PlanKey = {
   frame: number;
   value: PropertyValue;
 } & (
   { ease: NamedEaseClass } | { ease: "custom"; incoming: TemporalEase[]; outgoing: TemporalEase[] }
 );
+export interface PlanFillPatch {
+  color?: string;
+  opacity?: number;
+}
+export interface PlanStrokePatch extends PlanFillPatch {
+  width?: number;
+}
 export interface PlanTextStylePatch {
   font?: string;
   size?: number;
@@ -80,7 +84,25 @@ export type PlanOperation =
   | { op: "rename"; layer: LayerTarget; name: string }
   | { op: "setOrder"; layer: LayerTarget; index: number }
   | { op: "setTiming"; layer: LayerTarget; timing: TimingPatch }
-  | { op: "duplicate"; layer: LayerTarget; ref: string; name?: string };
+  | { op: "duplicate"; layer: LayerTarget; ref: string; name?: string }
+  // Patch one inspected solid paint item, or add one at an explicit final index
+  // in an inspected group (empty group path: the layer's root contents).
+  | { op: "setFill"; layer: LayerTarget; vector: VectorPath; fill: PlanFillPatch }
+  | {
+      op: "setFill";
+      layer: LayerTarget;
+      group: VectorPath;
+      index: number;
+      fill: PlanFillPatch & { color: string };
+    }
+  | { op: "setStroke"; layer: LayerTarget; vector: VectorPath; stroke: PlanStrokePatch }
+  | {
+      op: "setStroke";
+      layer: LayerTarget;
+      group: VectorPath;
+      index: number;
+      stroke: PlanStrokePatch & { color: string; width: number };
+    };
 export interface EditPlan {
   schemaVersion: 1;
   target: { compId: number; expectRevision: string };
@@ -201,6 +223,36 @@ export function planOperations(plan: EditPlan): BatchOperation[] {
           ...(op.style.fill === undefined ? {} : { fill: colorRgb(op.style.fill) })
         }
       };
+    if (op.op === "setFill" || op.op === "setStroke") {
+      const style = op.op === "setFill" ? op.fill : op.stroke;
+      // An added item writes every supported field; opacity defaults to AE's 100.
+      const converted = {
+        ...(style.color === undefined ? {} : { color: colorRgb(style.color) }),
+        ...(style.opacity !== undefined || "group" in op ? { opacity: style.opacity ?? 100 } : {}),
+        ...(op.op === "setStroke" && op.stroke.width !== undefined
+          ? { width: op.stroke.width }
+          : {})
+      };
+      if ("vector" in op)
+        return op.op === "setFill"
+          ? { op: "setFill", layer: op.layer, vector: op.vector, fill: converted }
+          : { op: "setStroke", layer: op.layer, vector: op.vector, stroke: converted };
+      return op.op === "setFill"
+        ? {
+            op: "addFill",
+            layer: op.layer,
+            group: op.group,
+            index: op.index,
+            fill: converted as { color: Rgb; opacity: number }
+          }
+        : {
+            op: "addStroke",
+            layer: op.layer,
+            group: op.group,
+            index: op.index,
+            stroke: converted as { color: Rgb; opacity: number; width: number }
+          };
+    }
     if (
       op.op === "delete" ||
       op.op === "setParent" ||
@@ -259,7 +311,11 @@ export function planProblem(value: unknown): AgentError | undefined {
       rename: ["layer", "name"],
       setOrder: ["layer", "index"],
       setTiming: ["layer", "timing"],
-      duplicate: ["layer", "ref"]
+      duplicate: ["layer", "ref"],
+      setFill: own(op, "group") ? ["layer", "group", "index", "fill"] : ["layer", "vector", "fill"],
+      setStroke: own(op, "group")
+        ? ["layer", "group", "index", "stroke"]
+        : ["layer", "vector", "stroke"]
     };
     if (op.op === "createShape") {
       if (typeof op.shape !== "string" || !own(BATCH_CONTRACT.shapeFields, op.shape))
@@ -297,6 +353,29 @@ export function planProblem(value: unknown): AgentError | undefined {
           (typeof op.style.fill !== "string" || !/^#[0-9a-fA-F]{6}$/.test(op.style.fill)))
       )
         return issue("INVALID_VALUE", "Expected a nonempty font/size/fill style patch.", index);
+    }
+    if (op.op === "setFill" || op.op === "setStroke") {
+      const style = op.op === "setFill" ? op.fill : op.stroke;
+      const names = op.op === "setFill" ? ["color", "opacity"] : ["color", "opacity", "width"];
+      const required = !own(op, "group")
+        ? []
+        : op.op === "setFill"
+          ? ["color"]
+          : ["color", "width"];
+      if (
+        !record(style) ||
+        Object.keys(style).length === 0 ||
+        !exact(style, required, names) ||
+        (own(style, "color") &&
+          (typeof style.color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(style.color)))
+      )
+        return issue(
+          "INVALID_VALUE",
+          own(op, "group")
+            ? "An added fill needs color; an added stroke needs color and width."
+            : "Expected a nonempty " + names.join("/") + " paint patch with #RRGGBB colors.",
+          index
+        );
     }
     if (op.op === "setKeyframes") {
       if (!Array.isArray(op.keys) || op.keys.length === 0)
@@ -368,6 +447,46 @@ function vectorSchema(size: number, minimum: number, maximum: number) {
   };
 }
 const colorSchema = { type: "string", pattern: "^#[0-9a-fA-F]{6}$" };
+const vectorIndexSchema = {
+  type: "integer",
+  minimum: 1,
+  maximum: BATCH_CONTRACT.limits.vectorItems
+};
+const vectorPathSchema = {
+  type: "array",
+  minItems: 1,
+  maxItems: BATCH_CONTRACT.limits.vectorDepth,
+  items: vectorIndexSchema
+};
+const groupPathSchema = {
+  type: "array",
+  minItems: 0,
+  maxItems: BATCH_CONTRACT.limits.vectorDepth - 1,
+  items: vectorIndexSchema
+};
+const opacitySchema = { type: "number", minimum: 0, maximum: 100 };
+const strokeWidthSchema = { type: "number", minimum: 0, maximum: BATCH_CONTRACT.strokeWidth };
+function paintSchemas(op: "setFill" | "setStroke") {
+  const key = op === "setFill" ? "fill" : "stroke";
+  const fields: Record<string, unknown> = { color: colorSchema, opacity: opacitySchema };
+  if (op === "setStroke") fields.width = strokeWidthSchema;
+  const optional = Object.keys(fields);
+  return [
+    objectSchema({
+      op: { const: op },
+      layer: targetSchema,
+      vector: vectorPathSchema,
+      [key]: { ...objectSchema(fields, optional), minProperties: 1 }
+    }),
+    objectSchema({
+      op: { const: op },
+      layer: targetSchema,
+      group: groupPathSchema,
+      index: vectorIndexSchema,
+      [key]: objectSchema(fields, ["opacity"])
+    })
+  ];
+}
 const valueSchema = {
   oneOf: [
     { type: "number", minimum: -1000000, maximum: 1000000 },
@@ -583,7 +702,9 @@ const operationSchemas = [
   objectSchema(
     { op: { const: "duplicate" }, layer: targetSchema, ref: refSchema, name: nameSchema },
     ["name"]
-  )
+  ),
+  ...paintSchemas("setFill"),
+  ...paintSchemas("setStroke")
 ];
 export const EDIT_PLAN_SCHEMA = objectSchema({
   schemaVersion: { const: 1 },

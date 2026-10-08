@@ -9,7 +9,8 @@ import {
   handwrittenPlans,
   planContext,
   resourcePlans,
-  timingPlans
+  timingPlans,
+  vectorStylePlans
 } from "../tests/fixtures/plans";
 const context = planContext();
 context.layers = [];
@@ -81,6 +82,19 @@ writeFileSync(
   duplicateSource.replace(duplicateMarker, () => JSON.stringify(duplicates)),
   "utf8"
 );
+const vectorStyles = Object.entries(vectorStylePlans(context)).map(([name, plan]) => ({
+  name,
+  batch: compilePlan(plan, context).batch
+}));
+const vectorSource = readFileSync("tests/host/VectorStyle-SelfTest.jsx", "utf8"),
+  vectorMarker = "/* @VECTOR_STYLE_PLANS@ */ []";
+if (vectorSource.split(vectorMarker).length !== 2)
+  throw new Error("Expected one vector style fixture marker.");
+writeFileSync(
+  ".local/stage-2/CompiledVectorStyle-SelfTest.jsx",
+  vectorSource.replace(vectorMarker, () => JSON.stringify(vectorStyles)),
+  "utf8"
+);
 const host = readFileSync("dist/ae-panel/jsx/host.jsx", "utf8"),
   faultMarker = "/* @HOST_TEST_OPERATION_BOUNDARY@ */";
 if (host.split(faultMarker).length !== 2) throw new Error("Expected one native fault boundary.");
@@ -116,6 +130,14 @@ writeFileSync(
   ),
   "utf8"
 );
+writeFileSync(
+  ".local/stage-2/VectorStyleFaultHost.jsx",
+  host.replace(
+    faultMarker,
+    faultMarker + '\nif (i === 2) throw {description: "Fixed vector style fixture failure"};'
+  ),
+  "utf8"
+);
 process.stdout.write(
-  "Prepared seven baseline, three resource, three geometry, three timing and three duplication compiler fixtures. No AE requests sent.\n"
+  "Prepared seven baseline, three resource, three geometry, three timing, three duplication and three vector style compiler fixtures. No AE requests sent.\n"
 );

@@ -162,6 +162,24 @@ export async function capturePlanContext(host: PlanHost, compId: number): Promis
         inSeconds: entry.inPoint,
         outSeconds: entry.outPoint
       },
+      // Keep only identity/paint data; names and enabled flags are display hints.
+      vectors: !isRecord(entry.vectors)
+        ? entry.vectors === undefined
+          ? fail("PROTOCOL_MISMATCH", "Missing vector inspection.")
+          : entry.vectors
+        : {
+            complete: entry.vectors.complete,
+            items: Array.isArray(entry.vectors.items)
+              ? entry.vectors.items.map((value) => {
+                  const item = record(value);
+                  return Object.fromEntries(
+                    ["path", "matchName", "color", "opacity", "width"]
+                      .filter((key) => Object.prototype.hasOwnProperty.call(item, key))
+                      .map((key) => [key, item[key]])
+                  );
+                })
+              : entry.vectors.items
+          },
       properties: entry.properties.map((item) => {
         const property = record(item);
         if (!Array.isArray(property.keys)) fail("PROTOCOL_MISMATCH", "Missing key inspection.");
@@ -204,7 +222,7 @@ export async function capturePlanContext(host: PlanHost, compId: number): Promis
     new Set(layers.map((layer) => layer.id)).size !== ids.length
   )
     fail("PROTOCOL_MISMATCH", "Inspection changed target identity.");
-  return context as PlanContext;
+  return context as unknown as PlanContext;
 }
 export interface ApplyPlanOptions {
   requestId: string;

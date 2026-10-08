@@ -366,6 +366,78 @@
       dimensionsSeparated: !!(property.isSeparationLeader && property.dimensionsSeparated)
     };
   }
+  function paintSnapshot(item, name, dimensions) {
+    var property = item.property(name),
+      value;
+    if (!property) return null;
+    value = propertyValue(property.value, dimensions);
+    if (dimensions === 3 && !(value instanceof Array && value.length === 3)) return null;
+    if (dimensions === 0 && (typeof value !== "number" || !isFinite(value))) return null;
+    return {
+      value: value,
+      keyed: property.numKeys > 0,
+      expressionEnabled: !!property.expressionEnabled
+    };
+  }
+  // Bounded pre-order shape contents. Native indices address items; names and
+  // enabled flags are hints only. Unreadable/oversized contents report incomplete.
+  function vectorSnapshot(layer) {
+    var shapes = contract.batch.shapes,
+      limits = contract.batch.limits,
+      items = [],
+      complete = true;
+    function visit(group, path) {
+      var i, item, itemPath, entry, color, opacity, width, contents;
+      for (i = 1; i <= group.numProperties && complete; i += 1) {
+        if (items.length >= limits.vectorItems) {
+          complete = false;
+          return;
+        }
+        item = group.property(i);
+        itemPath = path.concat([i]);
+        entry = {
+          path: itemPath,
+          matchName: item.matchName,
+          name: item.name,
+          enabled: !!item.enabled
+        };
+        if (item.matchName === shapes.fill || item.matchName === shapes.stroke) {
+          if (item.matchName === shapes.fill) {
+            color = paintSnapshot(item, shapes.fillColor, 3);
+            opacity = paintSnapshot(item, shapes.fillOpacity, 0);
+            width = true;
+          } else {
+            color = paintSnapshot(item, shapes.strokeColor, 3);
+            opacity = paintSnapshot(item, shapes.strokeOpacity, 0);
+            width = paintSnapshot(item, shapes.strokeWidth, 0);
+            entry.width = width;
+          }
+          if (!color || !opacity || !width) {
+            complete = false;
+            return;
+          }
+          entry.color = color;
+          entry.opacity = opacity;
+        }
+        items[items.length] = entry;
+        if (item.matchName === shapes.group) {
+          contents = item.property(shapes.contents);
+          if (!contents || (itemPath.length >= limits.vectorDepth && contents.numProperties > 0)) {
+            complete = false;
+            return;
+          }
+          visit(contents, itemPath);
+        }
+      }
+    }
+    try {
+      visit(layer.property(shapes.root), []);
+    } catch (vectorError) {
+      complete = false;
+    }
+    if (!complete) items = [];
+    return { complete: complete, items: items };
+  }
   function layerDetail(layer, comp) {
     var result = layerSummary(layer),
       properties = [],
@@ -394,6 +466,8 @@
       );
     }
     result.properties = properties;
+    result.vectors = null;
+    if (layer instanceof ShapeLayer) result.vectors = vectorSnapshot(layer);
     if (layer instanceof TextLayer || layer instanceof ShapeLayer) {
       try {
         bounds = layer.sourceRectAtTime(comp.time, false);

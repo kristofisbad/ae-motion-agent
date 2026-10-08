@@ -10,7 +10,11 @@ export const BATCH_CONTRACT = {
     textLength: 10000,
     sourceInventory: 10000,
     pathVertices: 256,
-    polygonPoints: 128
+    polygonPoints: 128,
+    // Inspected shape contents per layer (pre-order items) and nesting depth.
+    // Larger layers inspect as incomplete; their vector paint edits refuse.
+    vectorItems: 256,
+    vectorDepth: 16
   },
   layerTypes: {
     createText: "text",
@@ -76,11 +80,22 @@ export const BATCH_CONTRACT = {
     polygonRadius: "ADBE Vector Star Outer Radius",
     polygonPosition: "ADBE Vector Star Position",
     polygonRotation: "ADBE Vector Star Rotation",
-    polygonRoundness: "ADBE Vector Star Outer Roundess"
+    polygonRoundness: "ADBE Vector Star Outer Roundess",
+    // Paint matchNames verified by guarded AE 26.5 scratch probes. Gradients are
+    // recognized only to refuse them; they are never added.
+    fillOpacity: "ADBE Vector Fill Opacity",
+    stroke: "ADBE Vector Graphic - Stroke",
+    strokeColor: "ADBE Vector Stroke Color",
+    strokeOpacity: "ADBE Vector Stroke Opacity",
+    strokeWidth: "ADBE Vector Stroke Width",
+    gradientFill: "ADBE Vector Graphic - G-Fill",
+    gradientStroke: "ADBE Vector Graphic - G-Stroke"
   },
   // Native paths have bounded storage; vertex + relative handle stays within
   // +/-32000. AE 26.5 silently overflows coordinates such as +/-100000.
   geometryCoordinate: 16000,
+  // AE 26.5 enforces a 0 minimum and no maximum; bound it like geometry.
+  strokeWidth: 16000,
   timingSeconds: 10800,
   shapeFields: {
     rect: { size: "size" },
@@ -109,7 +124,13 @@ export const BATCH_CONTRACT = {
     rename: { layer: "layer", name: "name" },
     setOrder: { layer: "layer", index: "index" },
     setTiming: { layer: "layer", timing: "timingPatch" },
-    duplicate: { layer: "layer", ref: "ref", name: "name" }
+    duplicate: { layer: "layer", ref: "ref", name: "name" },
+    // Static paint patches address one inspected item; additions name the
+    // containing group and the item's final one-based index in it.
+    setFill: { layer: "layer", vector: "vectorPath", fill: "fillPatch" },
+    addFill: { layer: "layer", group: "groupPath", index: "index", fill: "fillStyle" },
+    setStroke: { layer: "layer", vector: "vectorPath", stroke: "strokePatch" },
+    addStroke: { layer: "layer", group: "groupPath", index: "index", stroke: "strokeStyle" }
   }
 } as const;
 export type Pair = [number, number];
@@ -127,6 +148,16 @@ export type ShapeGeometry =
   | { shape: "rect" | "ellipse"; size: Pair }
   | { shape: "polygon"; points: number; radius: number }
   | { shape: "path"; geometry: BezierGeometry };
+// One-based native indices from the root vector group, descending through the
+// Contents of each intermediate vector group. Paths are fenced by the revision.
+export type VectorPath = number[];
+export interface FillPatch {
+  color?: Rgb;
+  opacity?: number;
+}
+export interface StrokePatch extends FillPatch {
+  width?: number;
+}
 export interface TextStylePatch {
   font?: string;
   size?: number;
@@ -182,7 +213,23 @@ export type BatchOperation =
   | { op: "setOrder"; layer: LayerTarget; index: number }
   | { op: "setTiming"; layer: LayerTarget; timing: TimingPatch }
   // One native layer, immediately above its source. Backing items/children are not copied.
-  | { op: "duplicate"; layer: LayerTarget; ref: string; name: string };
+  | { op: "duplicate"; layer: LayerTarget; ref: string; name: string }
+  | { op: "setFill"; layer: LayerTarget; vector: VectorPath; fill: FillPatch }
+  | {
+      op: "addFill";
+      layer: LayerTarget;
+      group: VectorPath;
+      index: number;
+      fill: { color: Rgb; opacity: number };
+    }
+  | { op: "setStroke"; layer: LayerTarget; vector: VectorPath; stroke: StrokePatch }
+  | {
+      op: "addStroke";
+      layer: LayerTarget;
+      group: VectorPath;
+      index: number;
+      stroke: { color: Rgb; opacity: number; width: number };
+    };
 export interface HostBatch {
   schemaVersion: 1;
   taskId: string;
@@ -311,6 +358,21 @@ function field(value: unknown, kind: string): boolean {
             integer(value[key], -Number.MAX_SAFE_INTEGER)
         )
       );
+    case "vectorPath":
+    case "groupPath":
+      return (
+        Array.isArray(value) &&
+        value.length >= (kind === "vectorPath" ? 1 : 0) &&
+        value.length <= BATCH_CONTRACT.limits.vectorDepth - (kind === "vectorPath" ? 0 : 1) &&
+        Array.from(value).every(
+          (index) => integer(index, 1) && index <= BATCH_CONTRACT.limits.vectorItems
+        )
+      );
+    case "fillPatch":
+    case "strokePatch":
+    case "fillStyle":
+    case "strokeStyle":
+      return paint(value, kind);
     case "stylePatch":
       return (
         record(value) &&
@@ -378,6 +440,18 @@ function field(value: unknown, kind: string): boolean {
     default:
       return false;
   }
+}
+function paint(value: unknown, kind: string): boolean {
+  const stroke = kind === "strokePatch" || kind === "strokeStyle";
+  const names = stroke ? ["color", "opacity", "width"] : ["color", "opacity"];
+  if (!record(value)) return false;
+  if (kind.endsWith("Style") ? !exact(value, names) : Object.keys(value).length === 0) return false;
+  return (
+    Object.keys(value).every((key) => names.includes(key)) &&
+    (!own(value, "color") || vector(value.color, 3, 0, 1)) &&
+    (!own(value, "opacity") || number(value.opacity, 0, 100)) &&
+    (!own(value, "width") || number(value.width, 0, BATCH_CONTRACT.strokeWidth))
+  );
 }
 export function temporalArray(value: unknown): value is TemporalEase[] {
   return (
@@ -481,7 +555,20 @@ export function batchProblem(batch: unknown): AgentError | undefined {
           );
         continue;
       }
-      if (["delete", "setText", "setTextStyle", "rename", "setOrder", "setTiming"].includes(op.op))
+      if (
+        [
+          "delete",
+          "setText",
+          "setTextStyle",
+          "rename",
+          "setOrder",
+          "setTiming",
+          "setFill",
+          "addFill",
+          "setStroke",
+          "addStroke"
+        ].includes(op.op)
+      )
         continue;
       const spec = propertySpec(op.path)!;
       if (op.op === "setProperty" && !valueMatches(op.value, spec))

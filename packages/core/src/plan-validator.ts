@@ -12,7 +12,8 @@ import {
   type LayerTarget,
   type PlanContext,
   type PlanKey,
-  type PropertyState
+  type PropertyState,
+  type VectorState
 } from "@ae-motion-agent/contracts";
 import { MotionAgentError } from "./errors";
 
@@ -23,6 +24,49 @@ interface Model {
   state: LayerState;
   parent: string | null;
   alive: boolean;
+  // Root shape contents in native order; "incomplete" refuses paint edits.
+  vectors: VectorNode[] | "incomplete" | null;
+}
+type PaintField = "color" | "opacity" | "width";
+interface VectorNode {
+  matchName: string;
+  children?: VectorNode[];
+  paint?: Partial<Record<PaintField, { keyed: boolean; expressionEnabled: boolean }>>;
+}
+const SHAPES = BATCH_CONTRACT.shapes;
+// Rebuild the inspected pre-order list as a tree so additions shift siblings.
+export function vectorTree(state: VectorState | null): Model["vectors"] {
+  if (state === null) return null;
+  if (!state.complete) return "incomplete";
+  const root: VectorNode[] = [];
+  const groups = new Map<string, VectorNode[]>([["", root]]);
+  for (const item of state.items) {
+    const node: VectorNode = { matchName: item.matchName };
+    for (const field of ["color", "opacity", "width"] as const) {
+      const paint = item[field];
+      if (paint)
+        node.paint = {
+          ...node.paint,
+          [field]: { keyed: paint.keyed, expressionEnabled: paint.expressionEnabled }
+        };
+    }
+    if (item.matchName === SHAPES.group) {
+      node.children = [];
+      groups.set(item.path.join("/"), node.children);
+    }
+    groups.get(item.path.slice(0, -1).join("/"))!.push(node);
+  }
+  return root;
+}
+function paintNode(kind: "fill" | "stroke"): VectorNode {
+  const paint = { keyed: false, expressionEnabled: false };
+  return {
+    matchName: SHAPES[kind],
+    paint:
+      kind === "fill"
+        ? { color: paint, opacity: paint }
+        : { color: paint, opacity: paint, width: paint }
+  };
 }
 export function defaultProperties(
   position: [number, number],
@@ -56,7 +100,8 @@ export function validatePlan(plan: unknown, context: PlanContext): AgentError | 
       {
         state: structuredClone(state),
         parent: state.parentId === null ? null : "id:" + state.parentId,
-        alive: true
+        alive: true,
+        vectors: vectorTree(state.vectors)
       }
     ])
   );
@@ -82,6 +127,20 @@ export function validatePlan(plan: unknown, context: PlanContext): AgentError | 
       reject("UNSUPPORTED", "Only 2D layers are writable.");
     return model;
   }
+  function contents(model: Model, path: number[]): VectorNode[] {
+    if (model.state.type !== "shape" || model.vectors === null)
+      reject("UNSUPPORTED", "Fill and stroke edits require a shape layer.");
+    if (model.vectors === "incomplete")
+      reject("LIMIT_EXCEEDED", "The shape contents exceed the inspected vector bound.");
+    let group = model.vectors;
+    for (const index of path) {
+      const node = group[index - 1];
+      if (!node?.children)
+        reject("PROPERTY_NOT_FOUND", "The inspected vector group path does not exist.");
+      group = node.children;
+    }
+    return group;
+  }
   function time(frame: number): number {
     const seconds = frame * context.comp.frameDuration;
     if (!Number.isFinite(seconds) || seconds >= context.comp.durationSeconds - 0.0000001)
@@ -103,6 +162,26 @@ export function validatePlan(plan: unknown, context: PlanContext): AgentError | 
         models.set("ref:" + op.ref, {
           alive: true,
           parent: null,
+          // Created shapes: one root group holding geometry, then its solid fill.
+          vectors:
+            op.op === "createShape"
+              ? [
+                  {
+                    matchName: SHAPES.group,
+                    children: [
+                      {
+                        matchName: {
+                          rect: SHAPES.rect,
+                          ellipse: SHAPES.ellipse,
+                          polygon: SHAPES.polygon,
+                          path: SHAPES.pathGroup
+                        }[op.shape]
+                      },
+                      paintNode("fill")
+                    ]
+                  }
+                ]
+              : null,
           state: {
             id: 0,
             parentId: null,
@@ -130,7 +209,8 @@ export function validatePlan(plan: unknown, context: PlanContext): AgentError | 
                     }
                   ]
                 : [])
-            ]
+            ],
+            vectors: null
           }
         });
         continue;
@@ -147,7 +227,38 @@ export function validatePlan(plan: unknown, context: PlanContext): AgentError | 
           const states = customEasing.get(property);
           if (states) customEasing.set(clone.properties[index]!, structuredClone(states));
         }
-        models.set("ref:" + op.ref, { state: clone, parent: model.parent, alive: true });
+        models.set("ref:" + op.ref, {
+          state: clone,
+          parent: model.parent,
+          alive: true,
+          vectors: structuredClone(model.vectors)
+        });
+        continue;
+      }
+      if (op.op === "setFill" || op.op === "setStroke") {
+        const kind = op.op === "setFill" ? "fill" : "stroke";
+        if ("group" in op) {
+          const group = contents(model, op.group);
+          if (op.index > group.length + 1)
+            reject("INVALID_VALUE", "The added item's index exceeds the group's item count.");
+          group.splice(op.index - 1, 0, paintNode(kind));
+          continue;
+        }
+        const node = contents(model, op.vector.slice(0, -1))[op.vector[op.vector.length - 1]! - 1];
+        if (!node) reject("PROPERTY_NOT_FOUND", "The inspected vector item does not exist.");
+        if (node.matchName === SHAPES[kind === "fill" ? "gradientFill" : "gradientStroke"])
+          reject("UNSUPPORTED", "Gradient paint is not writable.");
+        if (node.matchName !== SHAPES[kind])
+          reject("INVALID_VALUE", "The addressed vector item is not a solid " + kind + ".");
+        const patch = op.op === "setFill" ? op.fill : op.stroke;
+        for (const field of Object.keys(patch) as PaintField[]) {
+          const paint = node.paint?.[field];
+          if (!paint) reject("PROPERTY_NOT_FOUND", "The inspected paint property is unavailable.");
+          if (paint.expressionEnabled)
+            reject("UNSUPPORTED", "Expression-driven paint properties are not writable.");
+          if (paint.keyed)
+            reject("INVALID_VALUE", "Static paint edits refuse keyed paint properties.");
+        }
         continue;
       }
       if (op.op === "setParent") {

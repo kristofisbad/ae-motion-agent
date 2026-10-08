@@ -14,11 +14,11 @@ Structured plan validation/compilation is in progress (Stage 2). The first
 bounded set of plans passes automatic and real-AE checks of creation, animation,
 parenting, owned-layer removal, static text/style edits, renaming/reordering,
 custom easing, native null/solid creation, regular polygons and editable Bézier
-paths, native layer timing and duplication. The latest native suites pass 692
-compiled-plan/resource/geometry/timing/duplication checks plus 46 batch and 7
-read-only regressions. The
-current plans also pass typed-core execution through the matching installed CEP
-build, including selection preservation during key-only, timing and clone edits.
+paths, native layer timing, duplication and shape fill/stroke edits. The latest
+native suites pass 766 compiled-plan checks plus 46 batch and 7 read-only
+regressions. The current plans also pass typed-core execution through the matching
+installed CEP build, including selection preservation during key-only, timing,
+clone and paint edits.
 Broader operations remain pending; Stage 2 is not complete.
 Native nulls/solids create backing footage in the Project panel. Removing their
 layers does not delete that footage; it may be shared elsewhere. Polygons and
@@ -28,6 +28,11 @@ local coordinates and tangent offsets are limited to ±16000 pixels.
 Retiming moves the layer and its animation together; trimming preserves keys
 outside the visible interval. Reverse-time layers can be moved, but trimming
 those layers is currently refused rather than approximated.
+Fill and stroke edits target one specific item in a shape layer's contents: they
+recolor or restyle it (color, opacity, stroke width), or add a new solid fill or
+stroke at a chosen position. Only the requested settings change. Gradients,
+animated or expression-driven paint, and very large shape layers (more than 256
+content items) are refused rather than guessed.
 Duplication creates a native, independently editable layer immediately above its
 source. It preserves the original and shares backing footage or precomps; it does
 not clone children or create duplicate Project-panel assets.

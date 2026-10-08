@@ -50,7 +50,8 @@ export function planContext(fps = 30): PlanContext {
             canVaryOverTime: true,
             rovingKeys: false
           }
-        ]
+        ],
+        vectors: null
       }
     ]
   };
@@ -219,6 +220,72 @@ export function duplicatePlans(context: PlanContext): Record<string, EditPlan> {
       { op: "duplicate", layer: { ref: "title" }, ref: "copy" },
       { op: "duplicate", layer: { ref: "copy" }, ref: "second" },
       { op: "setText", layer: { ref: "copy" }, text: "Changed copy" }
+    ])
+  };
+}
+// Paint fixtures address created shapes' known contents: group [1] holds the
+// geometry at [1, 1] and its solid fill at [1, 2]; additions shift later items.
+export function vectorStylePlans(context: PlanContext): Record<string, EditPlan> {
+  const layer = { ref: "card" };
+  return {
+    paintEdits: editPlan(context, [
+      card,
+      { op: "setFill", layer, vector: [1, 2], fill: { color: "#FF5A36", opacity: 60 } },
+      { op: "setStroke", layer, group: [1], index: 2, stroke: { color: "#FFFFFF", width: 6 } },
+      { op: "setStroke", layer, vector: [1, 2], stroke: { opacity: 50, width: 12.5 } },
+      { op: "setFill", layer, vector: [1, 3], fill: { color: "#112233" } },
+      {
+        op: "createShape",
+        ref: "ring",
+        shape: "ellipse",
+        size: [120, 120],
+        fill: "#336699",
+        position: [400, 300]
+      },
+      {
+        op: "setFill",
+        layer: { ref: "ring" },
+        group: [],
+        index: 2,
+        fill: { color: "#00FF00", opacity: 25 }
+      },
+      {
+        op: "setStroke",
+        layer: { ref: "ring" },
+        group: [1],
+        index: 3,
+        stroke: { color: "#000000", width: 0, opacity: 0 }
+      }
+    ]),
+    paintCopies: editPlan(context, [
+      polygon,
+      {
+        op: "setStroke",
+        layer: { ref: "polygon" },
+        group: [1],
+        index: 2,
+        stroke: { color: "#FFFF00", width: 3, opacity: 80 }
+      },
+      { op: "duplicate", layer: { ref: "polygon" }, ref: "badgeCopy" },
+      {
+        op: "setStroke",
+        layer: { ref: "badgeCopy" },
+        vector: [1, 2],
+        stroke: { color: "#FF0000" }
+      },
+      { op: "setFill", layer: { ref: "polygon" }, vector: [1, 3], fill: { color: "#00FFFF" } },
+      {
+        op: "setFill",
+        layer: { ref: "badgeCopy" },
+        group: [1],
+        index: 1,
+        fill: { color: "#0000FF" }
+      }
+    ]),
+    paintPartial: editPlan(context, [
+      card,
+      { op: "setStroke", layer, group: [1], index: 2, stroke: { color: "#FFFFFF", width: 4 } },
+      { op: "setFill", layer, vector: [1, 3], fill: { color: "#000000" } }
     ])
   };
 }
