@@ -97,7 +97,7 @@ After the panel setup above, with After Effects open and the panel showing
 **● Connected**, register the server once:
 
 ```sh
-claude mcp add ae-motion-agent -- node ~/projects/ae-motion-agent/scripts/mcp-server.mjs
+claude mcp add ae-motion-agent -- node ~/after-effects/ae-motion-agent/scripts/mcp-server.mjs
 ```
 
 Start a new Claude Code session and ask for motion in plain language, for
