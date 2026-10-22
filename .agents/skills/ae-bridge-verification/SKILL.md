@@ -1,13 +1,15 @@
 ---
 name: ae-bridge-verification
-description: Verify AE Motion Agent's real Windows CEP bridge from WSL, including installed-panel core plans, native panel sizing, owned recovery, session-pin refusal and interactive desktop reservations. Use for live transport checkpoints, not general JSX development or fake-AE tests.
+description: Verify AE Motion Agent's real Windows CEP bridge from WSL, including installed-panel core plans, native panel sizing, owned recovery, session-pin refusal and interactive desktop reservations, and the native test suites (test:ae:batch, test:ae:plans) with their session-lease rules. Use for live transport checkpoints and real-AE suite runs, not general JSX development or fake-AE tests.
 ---
 
 # AE bridge verification
 
 Use alongside the shared `ae-extendscript-wsl` skill. This workflow is specific
 to this repository's pairing, core client, session lease and installed panel.
-Read `PLAN.md` first; do not run future-stage checks.
+Read the current stage in `PLAN.md` first; do not run future-stage checks.
+Before a native suite run, read
+[references/native-suites.md](references/native-suites.md).
 
 ## Establish an owned session
 
