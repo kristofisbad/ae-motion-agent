@@ -6,11 +6,12 @@ A local MCP server plus After Effects CEP panel that lets any AI agent control
 After Effects through validated, undoable plans. The AI plans; this project's
 typed code validates and executes. No AI image/video generation.
 
-**Current stage: Stage 4 — Editing existing projects (implemented; S4 10/10 in real AE; owner real-project check pending).**
-Checkpoints 0–3 passed in real AE 2026 (tag `stage-3`, 2026-10-25): the
-EditPlan v1 vocabulary (nineteen operations) and the MCP server (`npm run mcp`,
-seven tools, usage guide, audit log) are verified, the S3 prompt suite passed
-from Claude Code with owner-confirmed one-step undo. Never automate AE exit.
+**Current stage: Stage 5 — The AI sees its own work (not started).**
+Checkpoints 0–4 passed in real AE 2026 (tag `stage-4`, 2026-10-25): the
+EditPlan vocabulary (nineteen operations plus `offsetKeys`, `scaleKeyTiming`
+and the `stagger` macro), the MCP server (eight tools including
+`ae_explain_comp`, usage guide, audit log), S3 and S4 suites and the owner's
+real-project check. Never automate AE exit.
 
 `PLAN.md` (86 KB) is canonical for scope, architecture, contracts, stages,
 checkpoints and tests. Do not read it whole. Read the header, §1.1 confirmed

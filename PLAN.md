@@ -1,17 +1,14 @@
 # AE Motion Agent — Plan
 
-Current stage: **Stage 4 — Editing existing projects (implemented; owner real-project check pending).**
-**Checkpoints 0–3 passed** in real AE 2026. The typed engine, production
-CEP mutations/readback, owner-confirmed one-step undo, native panel sizing,
-bridge recovery and owner-performed AE restart are verified (Checkpoint 1,
-2026-10-05). Checkpoint 2 (2026-10-08): the complete EditPlan v1 vocabulary
-(nineteen operations, comp- and project-targeted plans) runs safely in real AE
-without any AI. Checkpoint 3 (2026-10-25): the MCP server (seven tools, usage
-guide, audit log) passed the S3 prompt suite from Claude Code in real AE with
-owner-confirmed one-step undo — the first usable version. Resulting contracts
-are in §4.3 and §9. Stage 4's operations, explain/paging and the S4 suite
-(10/10 in real AE) are done; Checkpoint 4 waits on the owner's real-project
-check.
+Current stage: **Stage 5 — The AI sees its own work (not started).**
+**Checkpoints 0–4 passed** in real AE 2026. Checkpoint 1 (2026-10-05): typed
+engine, production CEP mutations/readback, one-step undo, panel sizing, bridge
+recovery and AE restart. Checkpoint 2 (2026-10-08): the complete EditPlan v1
+vocabulary runs safely without any AI. Checkpoint 3 (2026-10-25): the MCP
+server passed the S3 prompt suite from Claude Code — the first usable version.
+Checkpoint 4 (2026-10-25): editing existing work (stagger, key retiming,
+explain, paging) passed S4 10/10 and the owner's real-project check. Resulting
+contracts are in §4.3 and §9.
 Target: Windows 11 + **Adobe After Effects 2026**, developed from WSL.
 Quality target: editable, good-looking, approximately correct motion graphics,
 not pixel-perfect reconstruction.
@@ -543,7 +540,7 @@ Key retiming (Stage 4; real-AE verified 2026-10-25):
   contents, Source Text, Time Remapping. Layer markers do not move. Offsets keep
   sub-frame times; scaling maps `anchor + (frame − anchor) × factor`, rounds to
   whole comp frames and divides Bézier ease speeds by the factor.
-- Host algorithm and preserved attributes follow the 4a probe (§9 Stage 4):
+- Host algorithm and preserved attributes follow the native rules in §9 Stage 4:
   values, interpolation, eases, continuity and auto-Bézier flags, spatial
   tangents, roving, labels, key selection and expressions survive; AE derives
   auto-Bézier/roving eases and linear/hold side speeds itself.
@@ -1179,115 +1176,80 @@ Open items (not Checkpoint 3 criteria):
 - No comp is made active by `createComp`; "the active comp" prompts on a fresh
   comp target it by id.
 
-### Stage 4 — Editing existing projects (M)
+### Stage 4 — Verified editing contract
 
-Goal: useful on real work.
+**Checkpoint 4 passed — 2026-10-25, AE 26.5x89.** Plans edit existing work:
+`stagger`, `offsetKeys`, `scaleKeyTiming` (§4.3) on top of the verified v1
+vocabulary, plus `ae_explain_comp` and paged `ae_inspect_comp`.
 
-Already covered by the verified v1 vocabulary (§4.3) and reused unchanged:
-`setTiming`, `setParent`, `rename`, `setFill`/`setStroke` on existing shapes
-and `setText`/`setTextStyle` (font, size, fill) on existing text.
+#### Runtime and interfaces
 
-Working defaults (owner may override before 4b ships):
+- Operations and refusals: §4.3 "Key retiming" and "Macro operations".
+- Native key-retiming rules (from the guarded 4a probe, 15 property kinds):
+  snapshot, clear roving, move keys in place in a collision-free order (keys
+  moving earlier ascending, then keys moving later descending; set the new
+  time, then remove the old key), then per key write ease **before**
+  interpolation types, then continuity, auto-Bézier, spatial data, label and
+  selection, and re-enable roving last; never remove a property's last key
+  (Time Remapping stays enabled). AE derives auto-Bézier and roving eases,
+  roving times and linear/hold side speeds. Bézier sides reading influence
+  below 0.1 are unwritable and refuse. Spatial key APIs apply only to
+  `TwoD_SPATIAL`/`ThreeD_SPATIAL` values (Shape and color report `isSpatial`
+  but refuse them). Adding a sibling property invalidates earlier property
+  objects. Rewritten key values are exact to AE's storage precision: a real
+  project's Position keys moved by ~1e-7 px.
+- `explainLayers {compId, offset, limit ≤ 50}` (read-only host method) and core
+  `explainComp` behind `ae_explain_comp`: per-layer flags, track matte, source,
+  effects, mask/marker counts, every keyed property (display path +
+  matchName, ≤ 100) and expressions (≤ 50, text ≤ 160 chars) with truncation
+  flags; full hierarchy, totals, paging and what plans cannot edit.
+  `ae_inspect_comp` pages details (`offset`, `limit`, default 200) and adds a
+  type summary above 200 layers.
+- `npm run fixture:s4 -- --owner-ready` builds the 20-layer S4 fixture from
+  `tests/fixtures/s4-fixture.mjs` through the production MCP server plus
+  `tests/host/S4Fixture-SelfTest.jsx` (effects, expression, adjustment flag,
+  card selection; marked layers only).
 
-- Key operations act on **every keyed property of the targeted layers** that
-  the host can read and rewrite exactly (value, temporal interpolation and
-  ease, spatial tangents, roving/continuous/auto-Bézier flags), not only the
-  five transform properties. A layer with any key the host cannot preserve is
-  refused before mutation, never partially moved. Precomp contents are not
-  recursed into.
-- Frames stay integers: a timing change that would round two keys of one
-  property onto the same frame is refused.
+#### Verification contract
 
-Milestones:
+- **Automatic:** `npm run check` passes 1053 tests on Ubuntu and Windows CI,
+  including Node/ES3 parity for both retime operations, the exclusivity rule,
+  host refusals before any write, the fake, explain and paging.
+- **Native:** `npm run test:ae:plans` runs eight harnesses; the new
+  `CompiledRetime` checks 1298 attributes across offset ±, ×1.5 scaling and
+  three refusals. Read-only 7/7 and batch 46/46 still pass. The installed panel
+  was updated by guarded close, byte-compared install and verified reopen.
+- **S4 suite (10/10)** on the fixture through the production stdio MCP server,
+  each mutating prompt one plan with a full before/after diff showing only the
+  intended change:
+  1. "Explain how this comp is built."
+  2. "Stagger the selected layers by 2 frames."
+  3. "Make all title layers 20% bigger."
+  4. "Shift every keyframe of the icon layers 10 frames later."
+  5. "Make the whole animation 25% faster."
+  6. "Recolor every blue shape to #FF5A36."
+  7. "Parent the three icons to a new null called ICONS_CTRL." — first attempt
+     moved the icons because the guide omitted that parenting keeps local
+     Position; the guide now says so and a fresh-fixture rerun passed.
+  8. "Rename the layers so they describe what they are."
+  9. "Which layers have expressions or effects?"
+  10. "Make the subtitle start 5 frames after the title finishes."
+      Diff notes: a new layer shifts other indices, and AE seeds `wiggle()` by
+      layer index, so a wiggle layer's evaluated value changes with the stack.
+- **Owner real-project check (approved):** on a copy (`Repsbase-test.aep`,
+  comp "Text At Start", four keyed Geist text layers) the explain plus four
+  edits — 25% faster via `scaleKeyTiming`, `stagger` 3 frames, 110% scale,
+  descriptive renames — each one plan with only the intended diff.
 
-- **4a — Native key probes (done 2026-10-25, AE 26.5x89).** A guarded scratch
-  probe (ignored `.local/stage-4/KeyProbe-SelfTest.jsx`, cleaned up exactly)
-  moved four seeded keys in place by +7, −5 frames and scaled them ×1.5 around
-  frame 2 on 15 property kinds: 2D/3D/separated position, scale, rotation,
-  opacity (also with an expression), shape rect size, shape path, fill color,
-  mask path, Gaussian Blur and Drop Shadow color, Source Text and Time
-  Remapping. 1397 attribute checks matched. The resulting rules for 4b:
-  - Preserved exactly: values (numbers, arrays, color, Shape, TextDocument),
-    in/out interpolation including hold, custom temporal ease per dimension
-    (speed ÷ factor under scaling), temporal continuous/auto-Bézier flags,
-    spatial tangents and continuous/auto-Bézier flags, roving flag, key labels,
-    key selection, expressions; keys may sit before frame 0.
-  - Algorithm: snapshot, clear roving, move keys in place in a collision-free
-    order (keys moving earlier ascending, then keys moving later descending;
-    `setValueAtTime` at the new time, then remove the old key), then per key
-    write ease **before** interpolation types, then continuity, auto-Bézier,
-    spatial data, label and selection, and re-enable roving last. Never remove
-    every key of a property (Time Remapping stays enabled this way).
-  - Derived by AE, not written: eases of temporal auto-Bézier keys and of roving
-    keys (roving times too); AE recomputes them from the moved neighbors.
-  - Unwritable, so refused: a Bézier side whose influence reads below 0.1 (AE
-    reports 0 for a never-eased linear side converted to Bézier; scripts can
-    write only 0.1–100). Hold and linear sides reading 0 need no write.
-  - Spatial key APIs only for `TwoD_SPATIAL`/`ThreeD_SPATIAL` values: Shape and
-    color properties report `isSpatial` but refuse them.
-  - Adding a sibling property invalidates earlier property objects; resolve
-    properties fresh by path.
-- **4b — `offsetKeys` and `scaleKeyTiming` (done, §4.3 key retiming).**
-  Contracts, Node/ES3 validation, compiler, host, fake and the native
-  `CompiledRetime` harness (part of `npm run test:ae:plans`): 1298/1298 native
-  checks on 14 keyed property kinds across offset ±, ×1.5 scaling and three
-  refusals, with all seven earlier harnesses still passing.
-- **4c — `stagger` (done, §4.3 macro contract).** 23 unit/fake tests; real AE
-  26.5 through the production stdio MCP server: 17/17 checks (native timing of
-  trimmed/offset layers, keys moving with their layer, dry run, refusal without
-  change, idempotent re-run) in a fresh scratch comp.
-- **4d — `ae_explain_comp` and paging (done).** Read-only host method
-  `explainLayers {compId, offset, limit ≤ 50}` reports per layer: summary,
-  frames, flags (adjustment, guide, shy, solo, stretch, time remap, collapse,
-  motion blur), track matte, source (comp/solid/footage), effects, mask and
-  marker counts, every keyed property (display path + matchName, ≤ 100) and
-  expressions (≤ 50, text ≤ 160 chars) with truncation flags. Core
-  `explainComp` adds the full hierarchy, totals, paging and a per-layer list of
-  what plans cannot edit; `ae_explain_comp` reads both under one session pin
-  and revision. `ae_inspect_comp` pages details (`offset`, `limit`, default 200) and adds a type summary and paging warning above 200 layers.
-- **4e — Fixture (done).** `npm run fixture:s4 -- --owner-ready` builds the
-  20-layer launch-slide comp from `tests/fixtures/s4-fixture.mjs` through the
-  production MCP server, then `tests/host/S4Fixture-SelfTest.jsx` adds a
-  Gaussian Blur, a Drop Shadow, a wiggle expression, an adjustment flag and
-  selects the three cards, touching only marked layers (no committed `.aep`).
+Open items:
 
-Prompt suite S4 (on the fixture) — **run 2026-10-25 in AE 26.5 through the
-production stdio MCP server; 10/10 correct**, each mutating prompt one plan
-with a full before/after diff (all layer detail plus explain data) showing only
-the intended changes:
-
-1. "Explain how this comp is built." — `ae_explain_comp`: hierarchy, all 17
-   keyed properties, effects, expression, adjustment layer and selection.
-2. "Stagger the selected layers by 2 frames." — `stagger` topToBottom; only
-   the two later cards moved (+2, +4 frames, keys included).
-3. "Make all title layers 20% bigger." — static scale 120% on the two headings.
-4. "Shift every keyframe of the icon layers 10 frames later." — `offsetKeys`.
-5. "Make the whole animation 25% faster." — `scaleKeyTiming` ×0.8 at frame 0
-   on all 16 keyed layers; only key times changed.
-6. "Recolor every blue shape to #FF5A36." — `setFill` on the six fills found
-   by inspected color.
-7. "Parent the three icons to a new null called ICONS_CTRL." — first attempt
-   left the icons at their local values (they moved on screen) because the
-   guide did not say parenting keeps local Position; the guide now does, and a
-   rerun on a fresh fixture passed as one plan (null + parenting + parent-space
-   positions).
-8. "Rename the layers so they describe what they are." — 20 renames only.
-9. "Which layers have expressions or effects?" — `ae_explain_comp`.
-10. "Make the subtitle start 5 frames after the title finishes." —
-    `offsetKeys` +9 plus a trim-only `setTiming` in one plan.
-
-Diff notes: creating a layer shifts other layers' indices, and AE seeds
-`wiggle()` by layer index, so the wiggle layer's evaluated Position changes
-when the stack changes; neither is an edit by the tool.
-
-Tests:
-
-- 🎬 S4 on the fixture: correct result, and a before/after inspect diff shows
-  nothing else changed.
-- 👀 Owner runs 3–5 real edits on a **copy** of one of their own projects.
-
-✅ **Checkpoint 4:** 10/10 S4 correct with no side effects; owner approves the
-real-project check. Tag `stage-4`.
+- No tool lists a project's comps; work starts from the active comp or a known
+  comp id.
+- Changing a keyed property's values while keeping the owner's easing needs
+  ease data in inspection (inspection reports key times and values only).
+- Selection click order is not inspected (`stagger` offers stack orders and
+  `given`).
+- An S3/S4 run from a second MCP client is still open from Stage 3.
 
 ### Stage 5 — The AI sees its own work (M)
 
@@ -1476,7 +1438,6 @@ stage plan), park, or drop.
 
 ## 12. Next action
 
-Stage 4 is implemented and S4 passed 10/10 in real AE. Checkpoint 4 needs the
-owner's 3–5 real edits on a **copy** of one of their own projects (open the
-copy in AE, then ask for edits through any MCP client); tag `stage-4` after the
-owner approves. Still open from Stage 3: an S3 run from a second MCP client.
+Checkpoint 4 has passed (tag `stage-4`). Next: plan Stage 5 (`ae_render_frame`
+and the self-check loop) in detail before implementing. Still open: an S3/S4
+run from a second MCP client, and a comp-listing tool.
