@@ -494,11 +494,13 @@ export class FakeAe implements PlanHost {
       ...(layer.text ? { emptyText: layer.text.text.trim() === "" } : {})
     };
   }
-  // Premultiplied RGBA like saveFrameToPng: transparent, one white square per layer.
+  // Matted RGBA like saveFrameToPng: background RGB at alpha 0, one white mark per layer.
   renderPng(comp: FakeComp, frame: number): Uint8Array {
     const width = Math.min(comp.width, 64),
       height = Math.min(comp.height, 36),
       pixels = new Uint8Array(width * height * 4);
+    const background = (comp.background ?? [0, 0, 0]).map((value) => Math.round(value * 255));
+    for (let index = 0; index < pixels.length; index += 4) pixels.set([...background, 0], index);
     comp.layers.forEach((_layer, index) => {
       const x = (index * 7 + frame) % width;
       for (let y = 0; y < Math.min(4, height); y++)

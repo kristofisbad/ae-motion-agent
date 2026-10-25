@@ -7,22 +7,12 @@ export interface PreparedFrame {
   sourceHeight: number;
   png: Uint8Array;
 }
-// AE's saveFrameToPng writes premultiplied RGBA. Composite over the comp
-// background (0-1 RGB) so the AI sees what the comp viewer shows.
-export function compositeOnBackground(image: PngImage, background: number[]): PngImage {
-  const pixels = new Uint8Array(image.pixels.length);
-  const bg = [0, 1, 2].map((channel) =>
-    Math.round(Math.min(1, Math.max(0, background[channel] ?? 0)) * 255)
-  );
-  for (let index = 0; index < pixels.length; index += 4) {
-    const alpha = (image.pixels[index + 3] ?? 0) / 255;
-    for (let channel = 0; channel < 3; channel++)
-      pixels[index + channel] = Math.min(
-        255,
-        Math.round((image.pixels[index + channel] ?? 0) + bg[channel]! * (1 - alpha))
-      );
-    pixels[index + 3] = 255;
-  }
+// AE's saveFrameToPng mattes color with the comp background (transparent
+// pixels carry the background RGB at alpha 0; verified on AE 26.5 16-bit
+// output), so the RGB already shows what the comp viewer shows: keep it opaque.
+export function flattenMatted(image: PngImage): PngImage {
+  const pixels = new Uint8Array(image.pixels);
+  for (let index = 3; index < pixels.length; index += 4) pixels[index] = 255;
   return { width: image.width, height: image.height, pixels };
 }
 // Area-average downscale so the longest side is at most maxSize (never upscales).
@@ -53,13 +43,9 @@ export function downscale(image: PngImage, maxSize: number): PngImage {
   }
   return { width, height, pixels };
 }
-export function prepareFrame(
-  png: Uint8Array,
-  background: number[],
-  maxSize: number
-): PreparedFrame {
+export function prepareFrame(png: Uint8Array, maxSize: number): PreparedFrame {
   const decoded = decodePng(png);
-  const image = downscale(compositeOnBackground(decoded, background), maxSize);
+  const image = downscale(flattenMatted(decoded), maxSize);
   return {
     width: image.width,
     height: image.height,

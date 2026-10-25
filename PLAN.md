@@ -1283,7 +1283,8 @@ Milestones:
       ID plus index), never the AI, and returns the paths and the comp
       background. The server accepts only those paths, polls until each file is
       complete and decodes it with CRC checks (120 s render timeout),
-      composites onto the comp background, box-downscales to `maxSize`, returns
+      keeps AE's background-matted RGB opaque (AE writes transparent pixels with
+      the comp background color, 16-bit), box-downscales to `maxSize`, returns
       MCP image content plus a text summary, and deletes the files in `finally`
       (stale renders older than an hour are swept too). `fromLastPlan` renders
       the distinct key frames of the session's last applied plan in that comp

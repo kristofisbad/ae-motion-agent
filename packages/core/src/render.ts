@@ -69,7 +69,7 @@ export async function collectRenders(
           if (typeof file.path !== "string" || !existsSync(file.path) || !samePath(file.path, path))
             fail("The host named a render file outside the render folder.");
           try {
-            prepared = prepareFrame(readFileSync(path), background, maxSize);
+            prepared = prepareFrame(readFileSync(path), maxSize);
             break;
           } catch {
             // Still being written: AE returns before the PNG is complete (D4).

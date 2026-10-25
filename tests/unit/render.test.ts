@@ -41,6 +41,7 @@ const leftovers = (id: string) =>
 test("ae_render_frame returns decoded, composited images and deletes its files", async () => {
   const ae = new FakeAe();
   ae.addLayer("shape");
+  ae.comps.get(12)!.background = [0.2, 0.4, 0.6];
   const call = await connect(ae);
   const result = await call("ae_render_frame", { compId: 12, frames: [0, 10], maxSize: 256 });
   assert.notEqual(result.isError, true);
@@ -53,8 +54,10 @@ test("ae_render_frame returns decoded, composited images and deletes its files",
   const images = result.content.filter((item) => item.type === "image");
   assert.equal(images.length, 2);
   const image = decodePng(Buffer.from((images[0] as { data: string }).data, "base64"));
-  // Opaque after compositing over the comp background.
+  // Opaque, and empty areas keep AE's background-matted color (no double compositing).
   assert.ok([...image.pixels].every((value, index) => index % 4 !== 3 || value === 255));
+  const last = image.pixels.length - 4;
+  assert.deepEqual([...image.pixels.slice(last, last + 3)], [51, 102, 153]);
   const request = ae.requests.at(-1)!;
   assert.equal(request.method, "renderFrame");
   assert.deepEqual(leftovers(request.requestId), []);
