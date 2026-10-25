@@ -52,6 +52,7 @@ import {
 } from "@ae-motion-agent/core";
 import usageGuide from "../../../guides/using-ae-motion-agent.md";
 import selfCheckGuide from "../../../guides/self-check.md";
+import sceneGuide from "../../../guides/scene-building.md";
 
 export const SERVER_INSTRUCTIONS = `AE Motion Agent controls the user's open After Effects project through validated plans. You never send scripts.
 Workflow: find the comp with ae_list_comps when the user names one, call ae_inspect_comp (or ae_status for new comps) and ae_inspect_layers for the layers you edit, then write ONE EditPlan and call ae_apply_plan. Use dryRun to check a plan without changing AE. Read the guide resource ${"`"}ae-motion-agent://guides/using-ae-motion-agent${"`"} for plan examples. After visual changes follow ${"`"}ae-motion-agent://guides/self-check${"`"}: read Check warnings, ae_render_frame, fix at most twice, then stop.
@@ -65,6 +66,7 @@ Workflow: find the comp with ae_list_comps when the user names one, call ae_insp
 
 export const GUIDE_URI = "ae-motion-agent://guides/using-ae-motion-agent";
 export const SELF_CHECK_URI = "ae-motion-agent://guides/self-check";
+export const SCENE_GUIDE_URI = "ae-motion-agent://guides/scene-building";
 const emptySchema = { type: "object", properties: {}, additionalProperties: false };
 const idSchema = { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER };
 export const TOOLS = [
@@ -633,6 +635,15 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
         "After a visual change: read Check warnings, render, fix at most twice, then stop and report.",
       mimeType: "text/markdown",
       text: selfCheckGuide
+    },
+    {
+      uri: SCENE_GUIDE_URI,
+      name: "scene-building",
+      title: "Scene building",
+      description:
+        "SceneSpec for ae_build_scene: styles, palette roles, layout, rigs, images, animation defaults.",
+      mimeType: "text/markdown",
+      text: sceneGuide
     }
   ];
   server.setRequestHandler(ListResourcesRequestSchema, () => ({

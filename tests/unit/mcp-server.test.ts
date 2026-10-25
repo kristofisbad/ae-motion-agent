@@ -7,6 +7,7 @@ import { applyPlan, capturePlanContext, type AuditEntry } from "@ae-motion-agent
 import {
   createAeMcpServer,
   GUIDE_URI,
+  SCENE_GUIDE_URI,
   SELF_CHECK_URI,
   TOOLS
 } from "../../apps/mcp-server/src/server";
@@ -288,7 +289,7 @@ test("the usage and self-check guides are served as resources and prompts", asyn
   const resources = (await client.listResources()).resources;
   assert.deepEqual(
     resources.map((resource) => resource.uri),
-    [GUIDE_URI, SELF_CHECK_URI]
+    [GUIDE_URI, SELF_CHECK_URI, SCENE_GUIDE_URI]
   );
   const read = await client.readResource({ uri: GUIDE_URI });
   const guide = (read.contents[0] as { text: string }).text;
@@ -297,7 +298,7 @@ test("the usage and self-check guides are served as resources and prompts", asyn
   const prompts = (await client.listPrompts()).prompts;
   assert.deepEqual(
     prompts.map((prompt) => prompt.name),
-    ["using-ae-motion-agent", "self-check"]
+    ["using-ae-motion-agent", "self-check", "scene-building"]
   );
   const prompt = await client.getPrompt({ name: "using-ae-motion-agent" });
   assert.equal((prompt.messages[0]!.content as { text: string }).text, guide);
@@ -306,6 +307,11 @@ test("the usage and self-check guides are served as resources and prompts", asyn
   ).text;
   assert.match(selfCheck, /^# Self-check workflow/);
   assert.match(selfCheck, /Stop after 2 correction passes/);
+  const scene = (
+    (await client.readResource({ uri: SCENE_GUIDE_URI })).contents[0] as { text: string }
+  ).text;
+  assert.match(scene, /^# Scene building/);
+  assert.match(scene, /ae_build_scene/);
   const checkPrompt = await client.getPrompt({ name: "self-check" });
   assert.equal((checkPrompt.messages[0]!.content as { text: string }).text, selfCheck);
   await assert.rejects(client.readResource({ uri: "file:///etc/passwd" }));

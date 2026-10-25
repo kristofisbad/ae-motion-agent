@@ -1392,7 +1392,7 @@ Milestones:
       executor source accounting, the fake, and the scene `image` element.
       Automatic tests and all native regression suites pass; the real import
       check in AE is pending.
-- [ ] **7e — Guide and checkpoint.** Guide "scene building" (resource and
+- [ ] **7e — Guide and checkpoint.** Guide "scene building" (done: resource and
       prompt); S7 prompts in real AE with self-check; owner ratings.
 
 Prompt suite S7:
