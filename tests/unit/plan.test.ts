@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   BATCH_CONTRACT,
+  MACRO_OPERATIONS,
   EDIT_PLAN_SCHEMA,
   NAMED_EASE_CLASSES,
   PROPERTY_ALIASES,
@@ -685,8 +686,14 @@ test("schema exposes only current operations and shares alias/ease/budget data",
   assert.equal(operations.maxItems, BATCH_CONTRACT.limits.operations);
   assert.deepEqual(
     [...new Set(operations.items.oneOf.map((entry) => entry.properties.op.const))],
-    // Paint additions are batch forms compiled from setFill/setStroke group targets.
-    Object.keys(BATCH_CONTRACT.operations).filter((op) => op !== "addFill" && op !== "addStroke")
+    // Paint additions are batch forms compiled from setFill/setStroke group targets;
+    // macros exist only in plans and expand into ordinary batch operations.
+    [
+      ...Object.keys(BATCH_CONTRACT.operations).filter(
+        (op) => op !== "addFill" && op !== "addStroke"
+      ),
+      ...MACRO_OPERATIONS
+    ]
   );
   assert.equal(validateEditPlan(editPlan(planContext())), true);
 });

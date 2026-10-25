@@ -8,6 +8,7 @@ import {
   type ProjectContext
 } from "@ae-motion-agent/contracts";
 import { validatePlan } from "./plan-validator";
+import { expandPlan } from "./plan-expander";
 import { MotionAgentError } from "./errors";
 export interface CompiledPlan {
   schemaVersion: 1;
@@ -30,7 +31,12 @@ function canonical(value: JsonValue): JsonValue {
 export function compilePlan(plan: unknown, context: PlanContext | ProjectContext): CompiledPlan {
   const issue = validatePlan(plan, context);
   if (issue) throw new MotionAgentError(issue);
-  const typed = plan as EditPlan;
+  // Macros expand from the inspection; the batch and its identity use the
+  // expanded plan so result indices match the operations AE ran.
+  const { plan: typed, notes } =
+    "layers" in context
+      ? expandPlan(plan as EditPlan, context)
+      : { plan: plan as EditPlan, notes: [] as string[] };
   const identity = JSON.stringify(
     canonical(
       JSON.parse(JSON.stringify({ plan: typed, hostSessionId: context.hostSessionId })) as JsonValue
@@ -50,7 +56,7 @@ export function compilePlan(plan: unknown, context: PlanContext | ProjectContext
         schemaVersion: 1,
         hostSessionId: context.hostSessionId,
         batch,
-        assumptions: typed.assumptions
+        assumptions: [...typed.assumptions, ...notes]
       })
     ) as JsonValue
   ) as unknown as CompiledPlan;

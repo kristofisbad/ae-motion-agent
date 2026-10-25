@@ -4,6 +4,7 @@ export { MotionAgentError } from "./errors";
 export { callHost, hostScript, type CepHost } from "./host-call";
 export { validatePlan } from "./plan-validator";
 export { compilePlan, type CompiledPlan } from "./plan-compiler";
+export { expandPlan, type PlanExpansion } from "./plan-expander";
 export {
   capturePlanContext,
   captureProjectContext,

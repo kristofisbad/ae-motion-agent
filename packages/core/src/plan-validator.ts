@@ -18,6 +18,7 @@ import {
   type VectorState
 } from "@ae-motion-agent/contracts";
 import { MotionAgentError } from "./errors";
+import { expandPlan } from "./plan-expander";
 
 export function layerIdentity(target: LayerTarget): string {
   return "id" in target ? "id:" + target.id : "ref:" + target.ref;
@@ -116,6 +117,16 @@ export function validatePlan(
     return agentError("COMP_NOT_FOUND", "The plan targets a different comp than the inspection.");
   if (typed.target.expectRevision !== context.revision)
     return agentError("STALE_STATE", "The plan revision does not match its inspection.");
+  if (typed.operations.some((op) => op.op === "stagger")) {
+    let expanded: EditPlan;
+    try {
+      expanded = expandPlan(typed, context).plan;
+    } catch (error) {
+      if (!(error instanceof MotionAgentError)) throw error;
+      return error.detail;
+    }
+    return validatePlan(expanded, context);
+  }
   const models = new Map<string, Model>(
     context.layers.map((state) => [
       "id:" + state.id,
@@ -171,6 +182,8 @@ export function validatePlan(
   }
   for (const [operationIndex, op] of typed.operations.entries()) {
     try {
+      // Unreachable: macros were expanded above.
+      if (op.op === "stagger") reject("VALIDATION_FAILED", "Unexpanded macro operation.");
       if (op.op === "precompose") {
         const moved = new Set(op.layers.map(layerIdentity));
         const targets = op.layers.map(resolve);

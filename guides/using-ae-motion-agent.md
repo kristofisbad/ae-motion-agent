@@ -74,7 +74,13 @@ limit. `ae_list_fonts` returns exact PostScript font names.
   static `setProperty`.
 - Move without animation: `setProperty` with the new value per layer (read
   current values with `ae_inspect_layers`).
-- Stagger: one plan with a `setTiming` per layer.
+- Stagger: `{"op": "stagger", "layers": [{"id": 12}, {"id": 14}], "stepFrames": 2,
+"order": "topToBottom"}`. The first layer in order keeps its in-point; each
+  next one moves whole (keys included) to begin `stepFrames` later. Use
+  `bottomToTop`, or `given` with your own order (for example sorted by inspected
+  position). Selection click order is not inspected. Put `stagger` before other
+  timing or order edits of the same layers; result indices refer to the
+  expanded `setTiming` operations listed in the warnings.
 - Recolor a shape: `setFill`/`setStroke` with the `vector` path from the
   layer's inspected `vectors`.
 - Background: `createSolid` at comp size centered in the comp, then

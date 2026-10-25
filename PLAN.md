@@ -319,8 +319,9 @@ The unit the AI submits for create/edit work.
   `setText`, `setTextStyle`, `setFill`, `setStroke`, `setParent`, `setOrder`,
   `setTiming` (in/out/start), `rename`, `duplicate`, `delete` (owned layers
   only unless the user explicitly asked), `createComp`, `precompose`.
+- Stage 4 macro: `stagger` (contract below).
 - Later additions: `applyTemplate`, `setExpression` (restricted list),
-  `offsetKeys`, `scaleKeyTiming`, `stagger`.
+  `offsetKeys`, `scaleKeyTiming`.
 - Ease classes: `linear`, `hold`, `ease`, `easeIn`, `easeOut`, plus
   `custom` (speed/influence) for templates.
 
@@ -531,6 +532,30 @@ background?}`. Integer 4–30000 px sizes, 1–999 fps (fractional rates allowed
   native preflight passed. Applied results preserve indexed errors/actual IDs;
   dispatched uncertainty or inconsistent success/unchanged callbacks reports
   partial/unknown changes without replay. No MCP adapter is implemented.
+
+Macro operations (Stage 4; real-AE verified 2026-10-25):
+
+- Macros exist only in submitted plans. `expandPlan` in core rewrites them from
+  the same pinned inspection into ordinary operations; validation, compilation,
+  the batch identity and every result index refer to the **expanded** plan, and
+  each expansion adds a warning naming the macro's index and the expanded
+  index range. The host and the batch contract never see a macro.
+- `stagger {layers: [{id}...] (2–1000 unique inspected IDs, no refs),
+stepFrames: integer, order: given | topToBottom | bottomToTop}`. The first
+  layer in order keeps its visible in-point (the earlier of in/out, so
+  reversed layers line up by where the bar begins); each next layer moves whole
+  (start, in, out and keys together, one `setTiming {startFrame}` each) so its
+  visible in-point is `stepFrames` after the previous one. Zero aligns,
+  negative runs backward, and re-running the same stagger changes nothing.
+  `topToBottom` follows the inspected stack order; selection click order is
+  not inspected, so the AI passes `given` for any other order.
+- Refusals before mutation: unknown layer (`LAYER_NOT_FOUND`), an earlier
+  `setTiming`, `setOrder`, `delete`, `precompose` or `stagger` of the same
+  layers in the plan, and start or visible in-point off whole comp frames
+  (`UNSUPPORTED`); locked/3D layers and native timing bounds through the
+  ordinary `setTiming` validation.
+  A refusal of the macro itself carries its submitted index; every other
+  index refers to the expanded plan.
 
 ### 4.4 SceneSpec (Stage 7)
 
@@ -1159,13 +1184,14 @@ Milestones:
       preservable set before coding.
 - [ ] **4b — `offsetKeys` and `scaleKeyTiming`.** `offsetKeys {layer, frames}`
       shifts every key by an integer delta. `scaleKeyTiming {layer, factor,
-    anchorFrame}` scales key times around an anchor and divides temporal ease
+anchorFrame}` scales key times around an anchor and divides temporal ease
       speeds by the factor so curves keep their shape. Contracts, Node/ES3
       validation, compiler, host, fake and a native suite, like every Stage 2
       operation.
-- [ ] **4c — `stagger`.** `stagger {layers, stepFrames, order}` with order
-      `given`, `selection`, `left-to-right` or `top-to-bottom`, expanded by the
-      core into ordinary `setTiming` operations (no new host code).
+- **4c — `stagger` (done, §4.3 macro contract).** 23 unit/fake tests; real AE
+  26.5 through the production stdio MCP server: 17/17 checks (native timing of
+  trimmed/offset layers, keys moving with their layer, dry run, refusal without
+  change, idempotent re-run) in a fresh scratch comp.
 - [ ] **4d — `ae_explain_comp` and paging.** A read-only host extension
       reports hierarchy, keyed properties (all groups), expressions, effects,
       masks, precomp sources and unsupported items. `ae_inspect_comp` pages its

@@ -30,6 +30,11 @@ export const NAMED_EASE_CLASSES = ["linear", "hold", "ease", "easeIn", "easeOut"
 export const EASE_CLASSES = [...NAMED_EASE_CLASSES, "custom"] as const;
 export type EaseClass = (typeof EASE_CLASSES)[number];
 export type NamedEaseClass = (typeof NAMED_EASE_CLASSES)[number];
+export const STAGGER_ORDERS = ["given", "topToBottom", "bottomToTop"] as const;
+export type StaggerOrder = (typeof STAGGER_ORDERS)[number];
+// Macro operations exist only in submitted plans. The core expands them from
+// the inspection into ordinary operations before validation and compilation.
+export const MACRO_OPERATIONS = ["stagger"] as const;
 export const PLAN_LIMITS = {
   ...BATCH_CONTRACT.limits,
   assumptions: 32,
@@ -115,7 +120,10 @@ export type PlanOperation =
     }
   // Moves all attributes of the listed layers into a new comp. Their native IDs
   // are replaced; ref names the new comp and the precomp layer replacing them.
-  | { op: "precompose"; layers: LayerTarget[]; ref: string; name?: string };
+  | { op: "precompose"; layers: LayerTarget[]; ref: string; name?: string }
+  // Macro: the first layer in order keeps its visible in-point; each next one
+  // moves whole (keys included) to start stepFrames after the previous one.
+  | { op: "stagger"; layers: { id: number }[]; stepFrames: number; order: StaggerOrder };
 export type PlanTarget =
   { compId: number; expectRevision: string } | { project: true; expectRevision: string };
 export interface EditPlan {
@@ -221,6 +229,7 @@ export function temporalKey(key: PlanKey, path: PropertyPath): BatchKey {
 // Call only after planProblem succeeds; no native data or side effects here.
 export function planOperations(plan: EditPlan): BatchOperation[] {
   return plan.operations.map((op): BatchOperation => {
+    if (op.op === "stagger") throw new Error("Expand macro operations before compiling.");
     if (op.op === "createText")
       return {
         ...op,
@@ -337,6 +346,7 @@ export function planProblem(value: unknown): AgentError | undefined {
       duplicate: ["layer", "ref"],
       createComp: ["ref", "size", "frameRate", "durationFrames"],
       precompose: ["layers", "ref"],
+      stagger: ["layers", "stepFrames", "order"],
       setFill: own(op, "group") ? ["layer", "group", "index", "fill"] : ["layer", "vector", "fill"],
       setStroke: own(op, "group")
         ? ["layer", "group", "index", "stroke"]
@@ -409,6 +419,30 @@ export function planProblem(value: unknown): AgentError | undefined {
           index
         );
     }
+    if (op.op === "stagger") {
+      if (
+        !Array.isArray(op.layers) ||
+        op.layers.length < 2 ||
+        op.layers.length > LIMITS.inspectLayers ||
+        !op.layers.every(
+          (layer) =>
+            record(layer) &&
+            exact(layer, ["id"]) &&
+            Number.isSafeInteger(layer.id) &&
+            (layer.id as number) >= 1
+        ) ||
+        new Set(op.layers.map((layer) => (layer as { id: number }).id)).size !== op.layers.length
+      )
+        return issue(
+          "INVALID_VALUE",
+          "Stagger needs two or more unique inspected layer IDs.",
+          index
+        );
+      if (!Number.isSafeInteger(op.stepFrames))
+        return issue("INVALID_VALUE", "Stagger stepFrames must be an integer.", index);
+      if (typeof op.order !== "string" || !(STAGGER_ORDERS as readonly string[]).includes(op.order))
+        return issue("INVALID_VALUE", "Unknown stagger order.", index);
+    }
     if (op.op === "setKeyframes") {
       if (!Array.isArray(op.keys) || op.keys.length === 0)
         return issue("INVALID_VALUE", "Expected nonempty keys.", index);
@@ -431,15 +465,25 @@ export function planProblem(value: unknown): AgentError | undefined {
     }
   }
   const plan = value as unknown as EditPlan;
+  // Macros are checked above; the batch check covers the ordinary operations
+  // and reports their original plan indices.
+  const indices = plan.operations.flatMap((op, index) => (op.op === "stagger" ? [] : [index]));
+  const ordinary = indices.map((index) => plan.operations[index]!);
+  if (plan.operations.length > PLAN_LIMITS.operations)
+    return issue("LIMIT_EXCEEDED", "Too many plan operations.");
+  if (ordinary.length === 0 && plan.operations.length > 0) return undefined;
   const batch: HostBatch = {
     schemaVersion: 1,
     taskId: "validate",
     summary: plan.intent,
     compId: "compId" in plan.target ? plan.target.compId : null,
     expectRevision: plan.target.expectRevision,
-    operations: planOperations(plan)
+    operations: planOperations({ ...plan, operations: ordinary })
   };
-  return batchProblem(batch);
+  const problem = batchProblem(batch);
+  return problem?.operationIndex === undefined
+    ? problem
+    : { ...problem, operationIndex: indices[problem.operationIndex]! };
 }
 export function validateEditPlan(value: unknown): value is EditPlan {
   return planProblem(value) === undefined;
@@ -762,7 +806,22 @@ const operationSchemas = [
       name: nameSchema
     },
     ["name"]
-  )
+  ),
+  objectSchema({
+    op: { const: "stagger" },
+    layers: {
+      type: "array",
+      minItems: 2,
+      maxItems: 1000, // LIMITS.inspectLayers (not yet initialized here)
+      items: targetSchema.oneOf[0]
+    },
+    stepFrames: {
+      type: "integer",
+      minimum: -Number.MAX_SAFE_INTEGER,
+      maximum: Number.MAX_SAFE_INTEGER
+    },
+    order: { type: "string", enum: [...STAGGER_ORDERS] }
+  })
 ];
 export const EDIT_PLAN_SCHEMA = objectSchema({
   schemaVersion: { const: 1 },

@@ -12,7 +12,8 @@ intended to be undone with a single Ctrl+Z.
 passed their real-After-Effects checkpoints. Plans can create and animate text,
 shapes, nulls and solids, edit existing layers (text/style, order, names,
 parenting, timing, easing, fill/stroke), duplicate and remove owned layers, create
-new comps and precompose layers, each as one validated, undoable step. They are
+new comps, precompose layers and stagger layers in time, each as one validated,
+undoable step. They are
 verified in real AE through native test suites and the installed panel.
 Native nulls/solids create backing footage in the Project panel. Removing their
 layers does not delete that footage; it may be shared elsewhere. Polygons and
