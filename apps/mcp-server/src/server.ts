@@ -20,6 +20,7 @@ import {
   LIMITS,
   PLAN_LIMITS,
   PROPERTY_ALIASES,
+  SCENE_SPEC_SCHEMA,
   agentError,
   isRecord,
   planProblem,
@@ -29,14 +30,20 @@ import {
   type HostParams,
   type HostReply,
   type HostRequest,
-  type JsonValue
+  type JsonValue,
+  type SceneSpec
 } from "@ae-motion-agent/contracts";
 import {
   MotionAgentError,
   applyPlan,
   capturePlanContext,
   captureProjectContext,
+  buildScene,
   collectRenders,
+  compileScene,
+  installedFonts,
+  sampleFrames,
+  sceneSummary,
   explainComp,
   planFrames,
   type AuditEntry,
@@ -168,6 +175,17 @@ export const TOOLS = [
       type: "object",
       properties: { plan: EDIT_PLAN_SCHEMA, dryRun: { type: "boolean" } },
       required: ["plan"],
+      additionalProperties: false
+    }
+  },
+  {
+    name: "ae_build_scene",
+    description:
+      "Build a whole new comp from a SceneSpec: text, shapes, solids, nulls and groups with palette roles (style presets midnight, daylight, bold, pastel, mono), safe-area alignment and keyframe tracks. Creates the comp, the layers and animation, then measures text and fits it. Read the scene-building guide first. dryRun compiles without changing AE.",
+    inputSchema: {
+      type: "object",
+      properties: { scene: SCENE_SPEC_SCHEMA, dryRun: { type: "boolean" } },
+      required: ["scene"],
       additionalProperties: false
     }
   },
@@ -471,6 +489,8 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
     fromLastPlan: boolean,
     maxSize: number
   ): Promise<CallToolResult> {
+    // fromLastPlan without a comp renders the comp that plan changed.
+    if (compId === undefined && fromLastPlan && lastPlan?.compId != null) compId = lastPlan.compId;
     const summary = await read(
       "inspectComp",
       compId === undefined ? {} : { compId: compId as number }
@@ -528,6 +548,26 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
         }))
       ]
     };
+  }
+  async function scene(spec: unknown, dryRun: boolean): Promise<CallToolResult> {
+    if (dryRun) {
+      const compiled = compileScene(spec, await installedFonts(host));
+      return text({ dryRun: true, ...compiled });
+    }
+    const build = await buildScene(host, spec, randomUUID());
+    if (build.plansApplied > 0 && build.compId !== null)
+      lastPlan = {
+        intent: "Build scene: " + (spec as SceneSpec).comp.name,
+        status: build.status,
+        appliedAt: new Date().toISOString(),
+        compId: build.compId,
+        frames: sampleFrames(
+          (spec as SceneSpec).animations
+            .flatMap((animation) => animation.keys.map((key) => key.frame))
+            .filter((frame) => frame < (spec as SceneSpec).comp.durationFrames)
+        )
+      };
+    return text(sceneSummary(build), build.status !== "ok");
   }
   async function fonts(query: unknown, limit: unknown): Promise<CallToolResult> {
     const names: string[] = [];
@@ -745,6 +785,18 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
           input.fromLastPlan === true,
           (input.maxSize as number | undefined) ?? 1024
         );
+      }
+      if (name === "ae_build_scene") {
+        const input = args(raw, ["scene", "dryRun"]);
+        if (
+          !("scene" in input) ||
+          (input.dryRun !== undefined && typeof input.dryRun !== "boolean")
+        )
+          throw new McpError(
+            ErrorCode.InvalidParams,
+            "Expected scene and optional boolean dryRun."
+          );
+        return await scene(input.scene, input.dryRun === true);
       }
       if (name === "ae_list_fonts") {
         const input = args(raw, ["query", "limit"]);

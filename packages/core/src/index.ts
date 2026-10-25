@@ -6,6 +6,7 @@ export { validatePlan } from "./plan-validator";
 export { compilePlan, type CompiledPlan } from "./plan-compiler";
 export { expandPlan, type PlanExpansion } from "./plan-expander";
 export { explainComp } from "./explain";
+export { buildScene, fitText, installedFonts, sceneSummary, type SceneBuild } from "./build-scene";
 export {
   compileScene,
   estimateTextBox,

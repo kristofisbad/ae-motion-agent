@@ -1362,8 +1362,14 @@ Milestones:
       daylight, bold, pastel, mono); compiled plans pass the plan validator;
       children of groups are created in parent space; text uses size estimates
       until the 7b fit pass measures it.
-- [ ] **7b — `ae_build_scene`.** Tool, comp + layer plans, fit pass from
-      measured bounds, result mapping, dry run; fake and real-AE tests.
+- [x] **7b — `ae_build_scene`.** Tool, comp + layer plans, fit pass from
+      measured bounds, result mapping, dry run; fake and real-AE tests. Done:
+      core `buildScene` (fonts read first; comp, layer and fit plans; a failing
+      operation is named by its element; fitted texts are re-checked at their
+      settled frame and the fit plan's frame-0 checks are dropped) and the
+      `ae_build_scene` tool; `fromLastPlan` renders default to the built comp.
+      Real AE: a midnight intro built in three plans, both texts fitted and
+      re-centered, no warnings, clean render.
 - [ ] **7c — Rigs.** `bicycle` (wheels rotate, pedals and legs cycle, the rig
       travels) and `loader` (looping dots), expanded into ordinary elements and
       keys; rendered and checked in real AE.

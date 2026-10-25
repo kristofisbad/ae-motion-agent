@@ -286,3 +286,135 @@ export function sceneProblem(value: unknown): AgentError | undefined {
   }
   return undefined;
 }
+
+// JSON Schema for MCP clients; sceneProblem and the compiled plans enforce the rest.
+const colorSchema = {
+  type: "string",
+  pattern: "^(#[0-9a-fA-F]{6}|background|text|muted|accent|accent2)$"
+};
+const pairSchema = {
+  type: "array",
+  minItems: 2,
+  maxItems: 2,
+  items: { type: "number", minimum: -100000, maximum: 100000 }
+};
+const idSchema = { type: "string", pattern: "^[A-Za-z][A-Za-z0-9_-]{0,63}$" };
+const layoutSchema = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    position: pairSchema,
+    align: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        h: { enum: ["left", "center", "right"] },
+        v: { enum: ["top", "center", "bottom"] }
+      },
+      required: ["h", "v"]
+    },
+    offset: pairSchema
+  }
+};
+const base = {
+  id: idSchema,
+  name: { type: "string", minLength: 1, maxLength: 256 },
+  parent: idSchema,
+  layout: layoutSchema
+};
+function element(type: unknown, properties: Record<string, unknown>, required: string[]) {
+  return {
+    type: "object",
+    additionalProperties: false,
+    properties: { ...base, type, ...properties },
+    required: ["id", "type", ...required]
+  };
+}
+export const SCENE_SPEC_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    schemaVersion: { const: 1 },
+    comp: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        name: { type: "string", minLength: 1, maxLength: 256 },
+        size: {
+          type: "array",
+          minItems: 2,
+          maxItems: 2,
+          items: { type: "integer", minimum: 4, maximum: 30000 }
+        },
+        frameRate: { type: "number", minimum: 1, maximum: 999 },
+        durationFrames: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+        background: colorSchema
+      },
+      required: ["name", "size", "frameRate", "durationFrames"]
+    },
+    style: { enum: [...STYLE_PRESETS] },
+    safeMargin: { type: "number", minimum: 0, maximum: SCENE_LIMITS.safeMargin },
+    elements: {
+      type: "array",
+      minItems: 1,
+      maxItems: SCENE_LIMITS.elements,
+      items: {
+        oneOf: [
+          element(
+            { const: "text" },
+            {
+              text: { type: "string", minLength: 1, maxLength: 10000 },
+              size: { type: "number", minimum: 1, maximum: 1296 },
+              role: { enum: ["display", "body"] },
+              font: { type: "string", minLength: 1, maxLength: 256 },
+              fill: colorSchema,
+              maxWidth: { type: "number", minimum: 1, maximum: 30000 }
+            },
+            ["text", "size"]
+          ),
+          element(
+            { const: "shape" },
+            {
+              shape: { enum: ["rect", "ellipse", "polygon", "path"] },
+              size: pairSchema,
+              points: { type: "integer", minimum: 3, maximum: 128 },
+              radius: { type: "number", minimum: 1, maximum: 16000 },
+              geometry: { type: "object" },
+              fill: colorSchema
+            },
+            ["shape"]
+          ),
+          element(
+            { const: "solid" },
+            {
+              size: {
+                type: "array",
+                minItems: 2,
+                maxItems: 2,
+                items: { type: "integer", minimum: 4, maximum: 30000 }
+              },
+              fill: colorSchema
+            },
+            []
+          ),
+          element({ enum: ["null", "group"] }, {}, [])
+        ]
+      }
+    },
+    animations: {
+      type: "array",
+      maxItems: SCENE_LIMITS.animations,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          target: idSchema,
+          property: { enum: Object.keys(PROPERTY_ALIASES) },
+          keys: { type: "array", minItems: 1, maxItems: 60, items: { type: "object" } }
+        },
+        required: ["target", "property", "keys"]
+      }
+    }
+  },
+  required: ["schemaVersion", "comp", "elements", "animations"]
+} as const;

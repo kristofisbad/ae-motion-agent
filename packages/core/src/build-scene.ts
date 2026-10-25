@@ -1,0 +1,258 @@
+import { randomUUID } from "node:crypto";
+import {
+  LIMITS,
+  type EditPlan,
+  type HostRequest,
+  type JsonValue,
+  type Pair,
+  type PlanOperation,
+  type SceneSpec,
+  type ToolResult
+} from "@ae-motion-agent/contracts";
+import { MotionAgentError } from "./errors";
+import {
+  applyPlan,
+  capturePlanContext,
+  captureProjectContext,
+  type PlanHost
+} from "./plan-executor";
+import { compileScene, type CompiledScene, type SceneTextFit } from "./scene";
+import { structuralWarnings } from "./checks";
+
+export interface SceneBuild {
+  status: "ok" | "partial" | "error";
+  compId: number | null;
+  layers: Record<string, number>;
+  style: string;
+  fonts: Record<string, string>;
+  plansApplied: number;
+  fitted: { id: string; size?: number; moved?: boolean }[];
+  warnings: string[];
+  error?: ToolResult["error"];
+}
+async function hostRead(host: PlanHost, method: string, params: unknown, pin?: string) {
+  const reply = await host.request(
+    { schemaVersion: 1, requestId: randomUUID(), method, params } as HostRequest,
+    pin
+  );
+  if (reply.result.status !== "ok") throw new MotionAgentError(reply.result.error!);
+  return reply;
+}
+export async function installedFonts(host: PlanHost): Promise<string[]> {
+  const fonts: string[] = [];
+  for (let offset = 0; offset < 20000;) {
+    const page = (await hostRead(host, "listFonts", { offset, limit: LIMITS.fontPage })).result
+      .data as { fonts: { postScriptName: string }[]; nextOffset: number | null };
+    fonts.push(...page.fonts.map((font) => font.postScriptName));
+    if (page.nextOffset === null) break;
+    offset = page.nextOffset;
+  }
+  return fonts;
+}
+function plan(target: EditPlan["target"], intent: string, operations: PlanOperation[]): EditPlan {
+  return { schemaVersion: 1, target, intent: intent.slice(0, 200), assumptions: [], operations };
+}
+// Frame where a text has settled: its last key, else frame 0.
+function settledFrame(spec: SceneSpec, id: string): number {
+  const frames = spec.animations
+    .filter((animation) => animation.target === id)
+    .flatMap((animation) => animation.keys.map((key) => key.frame));
+  return frames.length ? Math.min(Math.max(...frames), spec.comp.durationFrames - 1) : 0;
+}
+// Measured box -> size and (static, unparented) position corrections.
+export function fitText(
+  text: SceneTextFit,
+  bounds: number[],
+  position: Pair,
+  safe: CompiledScene["safe"],
+  compSize: Pair
+): { size?: number; position?: Pair } {
+  const [left, top, right, bottom] = bounds as [number, number, number, number];
+  const width = right - left;
+  const fix: { size?: number; position?: Pair } = {};
+  let k = 1;
+  if (width > text.maxWidth + 0.5) {
+    const size = Math.max(1, Math.floor(text.size * (text.maxWidth / width) * 0.98 * 10) / 10);
+    k = size / text.size;
+    fix.size = size;
+  }
+  if (text.parent !== null || text.positionKeyed) return fix;
+  // Text scales around its origin (the baseline point at `position`).
+  const box = [
+    position[0] + (left - position[0]) * k,
+    position[1] + (top - position[1]) * k,
+    position[0] + (right - position[0]) * k,
+    position[1] + (bottom - position[1]) * k
+  ] as [number, number, number, number];
+  const w = box[2] - box[0],
+    h = box[3] - box[1];
+  const align = text.align;
+  const cx = !align
+    ? text.center[0]
+    : align.h === "left"
+      ? safe.left + w / 2 + text.offset[0]
+      : align.h === "right"
+        ? safe.right - w / 2 + text.offset[0]
+        : compSize[0] / 2 + text.offset[0];
+  const cy = !align
+    ? text.center[1]
+    : align.v === "top"
+      ? safe.top + h / 2 + text.offset[1]
+      : align.v === "bottom"
+        ? safe.bottom - h / 2 + text.offset[1]
+        : compSize[1] / 2 + text.offset[1];
+  const dx = cx - (box[0] + box[2]) / 2,
+    dy = cy - (box[1] + box[3]) / 2;
+  if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5)
+    fix.position = [
+      Math.round((position[0] + dx) * 100) / 100,
+      Math.round((position[1] + dy) * 100) / 100
+    ];
+  return fix;
+}
+export async function buildScene(
+  host: PlanHost,
+  spec: unknown,
+  requestId: string
+): Promise<SceneBuild> {
+  const compiled = compileScene(spec, await installedFonts(host));
+  const scene = spec as SceneSpec;
+  const result: SceneBuild = {
+    status: "ok",
+    compId: null,
+    layers: {},
+    style: compiled.style,
+    fonts: compiled.fonts,
+    plansApplied: 0,
+    fitted: [],
+    warnings: []
+  };
+  // The fit plan has no keys, so its checks would judge frame 0 (mid-entrance);
+  // the layer plan already checked every layer at the scene's key frames.
+  const finish = (applied: ToolResult, checks = true) => {
+    result.warnings.push(
+      ...applied.warnings.filter(
+        (warning) => !/^One Ctrl\+Z/.test(warning) && (checks || !warning.startsWith("Check:"))
+      )
+    );
+    if (applied.status !== "ok") {
+      result.status =
+        result.plansApplied > 0 || applied.error?.partialChanges ? "partial" : "error";
+      if (applied.error) result.error = applied.error;
+      return false;
+    }
+    result.plansApplied++;
+    return true;
+  };
+  const project = await captureProjectContext(host);
+  const comp = await applyPlan(
+    host,
+    plan({ project: true, expectRevision: project.revision }, "Scene comp: " + scene.comp.name, [
+      compiled.comp
+    ]),
+    project,
+    { requestId: requestId + "-comp" }
+  );
+  if (!finish(comp)) return result;
+  result.compId = (comp.data as { createdCompRefs: Record<string, number> }).createdCompRefs.scene!;
+  let context = await capturePlanContext(host, result.compId);
+  const layers = await applyPlan(
+    host,
+    plan(
+      { compId: result.compId, expectRevision: context.revision },
+      "Build scene: " + scene.comp.name,
+      compiled.operations
+    ),
+    context,
+    { requestId: requestId + "-layers" }
+  );
+  if (!finish(layers)) {
+    if (layers.error?.operationIndex !== undefined) {
+      const owner = compiled.owners[layers.error.operationIndex];
+      if (owner) result.warnings.push("The failing operation belongs to element " + owner + ".");
+    }
+    return result;
+  }
+  result.layers = (layers.data as { createdRefs: Record<string, number> }).createdRefs;
+  // Fit pass: measure every text at its settled frame and correct it once.
+  const fixes: PlanOperation[] = [];
+  for (const text of compiled.texts) {
+    const id = result.layers[text.id];
+    if (id === undefined) continue;
+    try {
+      const frame = settledFrame(scene, text.id);
+      const check = await hostRead(host, "checkLayers", {
+        compId: result.compId,
+        layerIds: [id],
+        frames: [frame]
+      });
+      const layer = (check.result.data as { layers: { frames?: { bounds: number[] | null }[] }[] })
+        .layers[0];
+      const bounds = layer?.frames?.[0]?.bounds;
+      if (!bounds) continue;
+      const created = compiled.operations.find(
+        (op) => op.op === "createText" && op.ref === text.id
+      ) as { position: Pair } | undefined;
+      const fix = fitText(text, bounds, created!.position, compiled.safe, scene.comp.size);
+      if (fix.size !== undefined)
+        fixes.push({ op: "setTextStyle", layer: { id }, style: { size: fix.size } });
+      if (fix.position)
+        fixes.push({ op: "setProperty", layer: { id }, property: "position", value: fix.position });
+      if (fix.size !== undefined || fix.position)
+        result.fitted.push({
+          id: text.id,
+          ...(fix.size !== undefined ? { size: fix.size } : {}),
+          ...(fix.position ? { moved: true } : {})
+        });
+    } catch {
+      result.warnings.push("Could not measure text " + text.id + "; check it in a render.");
+    }
+  }
+  if (fixes.length > 0) {
+    context = await capturePlanContext(host, result.compId);
+    const fit = await applyPlan(
+      host,
+      plan(
+        { compId: result.compId, expectRevision: context.revision },
+        "Fit scene text: " + scene.comp.name,
+        fixes
+      ),
+      context,
+      { requestId: requestId + "-fit" }
+    );
+    if (finish(fit, false)) {
+      // Earlier warnings about fitted texts describe the pre-fit size: replace
+      // them with a fresh check at each text's settled frame.
+      const fittedIds = result.fitted.map((entry) => result.layers[entry.id]!);
+      result.warnings = result.warnings.filter(
+        (warning) => !fittedIds.some((id) => warning.includes("(" + id + ")"))
+      );
+      for (const entry of result.fitted)
+        try {
+          const check = await hostRead(host, "checkLayers", {
+            compId: result.compId,
+            layerIds: [result.layers[entry.id]],
+            frames: [settledFrame(scene, entry.id)]
+          });
+          result.warnings.push(...structuralWarnings(check.result.data));
+        } catch {
+          result.warnings.push("Could not re-check text " + entry.id + "; check it in a render.");
+        }
+    }
+  }
+  return result;
+}
+export function sceneSummary(build: SceneBuild): JsonValue {
+  return {
+    ...build,
+    undo:
+      build.plansApplied === 0
+        ? "Nothing was changed."
+        : build.plansApplied +
+          " Ctrl+Z in After Effects revert" +
+          (build.plansApplied === 1 ? "s" : "") +
+          " the scene (" +
+          ["comp", "layers and animation", "text fit"].slice(0, build.plansApplied).join(", ") +
+          ")."
+  } as unknown as JsonValue;
+}

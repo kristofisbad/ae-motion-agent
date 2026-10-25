@@ -1,0 +1,187 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import type { SceneSpec } from "@ae-motion-agent/contracts";
+import { buildScene, fitText, safeArea } from "@ae-motion-agent/core";
+import { createAeMcpServer } from "../../apps/mcp-server/src/server";
+import { FakeAe } from "../fake-ae/fake-ae";
+
+function fake() {
+  const ae = new FakeAe();
+  ae.fonts = ["ArialMT", "Arial-BoldMT"];
+  return ae;
+}
+const scene = (
+  elements: SceneSpec["elements"],
+  animations: SceneSpec["animations"] = []
+): SceneSpec => ({
+  schemaVersion: 1,
+  comp: { name: "Scene test", size: [1920, 1080], frameRate: 30, durationFrames: 90 },
+  elements,
+  animations
+});
+async function connect(ae: FakeAe) {
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  await createAeMcpServer(ae).connect(serverSide);
+  const client = new Client({ name: "scene-test", version: "0.0.0" });
+  await client.connect(clientSide);
+  return async (name: string, args: Record<string, unknown>) => {
+    const result = (await client.callTool({ name, arguments: args })) as {
+      content: { type: string; text?: string }[];
+      isError?: boolean;
+    };
+    return { isError: result.isError === true, data: JSON.parse(result.content[0]!.text!) };
+  };
+}
+
+test("ae_build_scene creates the comp, layers and animation and maps element ids", async () => {
+  const ae = fake();
+  const call = await connect(ae);
+  const spec = scene(
+    [
+      { id: "bg", type: "solid" },
+      {
+        id: "card",
+        type: "shape",
+        shape: "rect",
+        size: [400, 200],
+        layout: { align: { h: "center", v: "center" } }
+      },
+      {
+        id: "title",
+        type: "text",
+        text: "HI",
+        size: 100,
+        role: "display",
+        layout: { position: [960, 300] }
+      }
+    ],
+    [
+      {
+        target: "card",
+        property: "opacity",
+        keys: [
+          { frame: 0, value: 0, ease: "linear" },
+          { frame: 20, value: 100, ease: "easeOut" }
+        ]
+      }
+    ]
+  );
+  const { isError, data } = await call("ae_build_scene", { scene: spec });
+  assert.equal(isError, false, JSON.stringify(data));
+  assert.equal(data.status, "ok");
+  assert.deepEqual(Object.keys(data.layers).sort(), ["bg", "card", "title"]);
+  const comp = ae.comps.get(data.compId)!;
+  assert.equal(comp.layers.length, 3);
+  assert.equal(comp.layers.at(-1)!.id, data.layers.bg); // first element at the bottom
+  assert.deepEqual(data.fonts, { title: "Arial-BoldMT" });
+  assert.match(data.undo, /Ctrl\+Z/);
+  const render = await call("ae_render_frame", { fromLastPlan: true, maxSize: 256 });
+  assert.equal(render.data.source, "lastPlan");
+  assert.deepEqual(
+    render.data.frames.map((frame: { frame: number }) => frame.frame),
+    [0, 20]
+  );
+});
+
+test("the fit pass shrinks overflowing text and re-aligns it from the measured box", async () => {
+  const ae = fake();
+  const build = await buildScene(
+    ae,
+    scene([
+      {
+        id: "long",
+        type: "text",
+        text: "A VERY LONG HEADLINE THAT CANNOT FIT",
+        size: 200,
+        maxWidth: 1000,
+        layout: { align: { h: "left", v: "top" } }
+      }
+    ]),
+    "fit-test"
+  );
+  assert.equal(build.status, "ok", JSON.stringify(build.error));
+  assert.equal(build.plansApplied, 3);
+  assert.equal(build.fitted.length, 1);
+  assert.ok(
+    !build.warnings.some((warning) => warning.startsWith("Check:")),
+    build.warnings.join("\n")
+  );
+  assert.ok(build.fitted[0]!.size! < 200 && build.fitted[0]!.moved);
+  const layer = [...ae.comps.values()].at(-1)!.layers[0]!;
+  assert.equal(layer.text!.size, build.fitted[0]!.size);
+  // Fake text width = chars * size * 0.6: now within maxWidth and left in the safe area.
+  const width = layer.text!.text.length * layer.text!.size * 0.6;
+  assert.ok(width <= 1000, String(width));
+  const position = layer.properties.find((property) => property.path[1] === "ADBE Position")!
+    .value as number[];
+  assert.ok(Math.abs(position[0]! - width / 2 - 96) < 1, String(position[0]));
+});
+
+test("dry run compiles without changing AE; a failing layer plan names its element", async () => {
+  const ae = fake();
+  const call = await connect(ae);
+  const before = ae.comps.size;
+  const dry = await call("ae_build_scene", {
+    scene: scene([{ id: "t", type: "text", text: "x", size: 40 }]),
+    dryRun: true
+  });
+  assert.equal(dry.data.dryRun, true);
+  assert.equal(dry.data.operations[0].op, "createText");
+  assert.equal(ae.comps.size, before);
+  const bad = await call("ae_build_scene", {
+    scene: scene(
+      [{ id: "box", type: "shape", shape: "rect", size: [10, 10] }],
+      [{ target: "box", property: "opacity", keys: [{ frame: 500, value: 0, ease: "linear" }] }]
+    )
+  });
+  assert.equal(bad.isError, true);
+  assert.equal(bad.data.status, "partial");
+  assert.equal(bad.data.plansApplied, 1);
+  assert.ok(
+    bad.data.warnings.some((warning: string) => /element box/.test(warning)),
+    JSON.stringify(bad.data)
+  );
+  assert.match(bad.data.undo, /1 Ctrl\+Z in After Effects reverts the scene \(comp\)/);
+  const invalid = await call("ae_build_scene", { scene: { schemaVersion: 1 } });
+  assert.equal(invalid.isError, true);
+  assert.equal(invalid.data.error.code, "VALIDATION_FAILED");
+});
+
+test("fitText keeps keyed or parented text in place and only shrinks it", () => {
+  const safe = safeArea([1920, 1080], 0.05);
+  const base = {
+    id: "t",
+    maxWidth: 500,
+    align: { h: "center" as const, v: "center" as const },
+    center: [960, 540] as [number, number],
+    offset: [0, 0] as [number, number],
+    size: 100,
+    parent: null,
+    positionKeyed: false
+  };
+  const fix = fitText(base, [400, 480, 1400, 560], [960, 560], safe, [1920, 1080]);
+  assert.equal(fix.size, 49);
+  assert.ok(fix.position);
+  assert.deepEqual(
+    fitText(
+      { ...base, positionKeyed: true },
+      [460, 480, 1460, 560],
+      [960, 560],
+      safe,
+      [1920, 1080]
+    ),
+    { size: 49 }
+  );
+  assert.deepEqual(
+    fitText(
+      { ...base, parent: "g", maxWidth: 2000 },
+      [460, 480, 1460, 560],
+      [960, 560],
+      safe,
+      [1920, 1080]
+    ),
+    {}
+  );
+});
