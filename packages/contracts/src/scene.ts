@@ -1,6 +1,6 @@
 // SceneSpec v1 (§4.4, Stage 7): a whole new comp, compiled by core into
 // ordinary EditPlans. Structural checks only; plans carry the deep validation.
-import { type BezierGeometry, type Pair } from "./batch";
+import { BATCH_CONTRACT, imageFile, type BezierGeometry, type Pair } from "./batch";
 import { PROPERTY_ALIASES, type PlanKey, type PropertyAlias } from "./plan";
 import { type AgentError } from "./index";
 
@@ -50,6 +50,8 @@ export type SceneElement =
   | (ElementBase & ShapePaint & { type: "shape"; shape: "path"; geometry: BezierGeometry })
   | (ElementBase & { type: "solid"; size?: Pair; fill?: SceneColor })
   | (ElementBase & { type: "null" | "group" })
+  // A PNG/JPEG the user named by absolute local path; size is a fit box.
+  | (ElementBase & { type: "image"; file: string; size?: Pair })
   // Expanded by core into ordinary elements and keys (see the scene guide).
   | (ElementBase & {
       type: "rig";
@@ -223,6 +225,13 @@ export function sceneProblem(value: unknown): AgentError | undefined {
     } else if (element.type === "null" || element.type === "group") {
       allowed = base;
       required = [];
+    } else if (element.type === "image") {
+      allowed = [...base, "file", "size"];
+      required = ["file"];
+      if (!imageFile(element.file))
+        return problem("file is an absolute local PNG/JPEG path (C:\\...\\name.png)", path);
+      if (element.size !== undefined && !pair(element.size, 1, 32000))
+        return problem("size is a fit box of two numbers 1-32000", path);
     } else if (element.type === "rig") {
       allowed = [...base, "rig", "scale", "color", "accent", "travel", "dots", "loopFrames"];
       required = ["rig"];
@@ -245,7 +254,7 @@ export function sceneProblem(value: unknown): AgentError | undefined {
         !(Number.isInteger(element.loopFrames) && number(element.loopFrames, 12, 600))
       )
         return problem("loopFrames is 12-600", path);
-    } else return problem("type is text, shape, solid, null, group or rig", path);
+    } else return problem("type is text, shape, solid, image, null, group or rig", path);
     if (!only(element, allowed, required))
       return problem("unexpected or missing fields for " + element.type, path);
     if (
@@ -450,6 +459,23 @@ export const SCENE_SPEC_SCHEMA = {
             []
           ),
           element({ enum: ["null", "group"] }, {}, []),
+          element(
+            { const: "image" },
+            {
+              file: {
+                type: "string",
+                maxLength: BATCH_CONTRACT.imageFile.maxLength,
+                pattern: BATCH_CONTRACT.imageFile.pattern
+              },
+              size: {
+                type: "array",
+                minItems: 2,
+                maxItems: 2,
+                items: { type: "number", minimum: 1, maximum: 32000 }
+              }
+            },
+            ["file"]
+          ),
           element(
             { const: "rig" },
             {

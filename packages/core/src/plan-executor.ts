@@ -346,7 +346,9 @@ export async function applyPlan(
       )
         fail("PROTOCOL_MISMATCH", "Created references did not match the compiled plan.", true);
       const sourceRefs = compiled.batch.operations
-        .filter((op) => op.op === "createNull" || op.op === "createSolid")
+        .filter(
+          (op) => op.op === "createNull" || op.op === "createSolid" || op.op === "createImage"
+        )
         .map((op) => op.ref);
       if (
         !isRecord(data.createdSourceRefs) ||

@@ -152,6 +152,7 @@ function extent(element: SceneElement, compSize: Pair): Pair {
     return element.size;
   }
   if (element.type === "solid") return element.size ?? compSize;
+  if (element.type === "image") return element.size ?? [0, 0];
   return [0, 0];
 }
 // Comp-space center from the layout: explicit position, or alignment inside
@@ -302,6 +303,15 @@ export function compileScene(spec: unknown, fonts: string[]): CompiledScene {
         size: element.size ?? size,
         fill: color(element.fill, "background", palette),
         position
+      });
+    else if (element.type === "image")
+      add(element.id, {
+        op: "createImage",
+        ref: element.id,
+        name,
+        file: element.file,
+        position,
+        ...(element.size ? { size: element.size } : {})
       });
     else add(element.id, { op: "createNull", ref: element.id, name, position });
   }

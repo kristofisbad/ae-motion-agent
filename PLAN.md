@@ -1384,6 +1384,14 @@ Milestones:
       `position` and optional `size`: an absolute local Windows path the user
       gave, PNG/JPEG only, no network paths, size-limited, imported into an
       owned assets folder; Node/ES3 validation, fake and native tests.
+      Implemented: `createImage` (plan `size` becomes batch `fit`, `[0, 0]` =
+      natural size), the shared path rule (drive path, no UNC/device paths or
+      `.`/`..`, PNG/JPEG, ≤ 260 chars) in Node and ES3, native preflight (file
+      exists, not a folder, ≤ 50 MB, importable as footage), import into one
+      owned "AE Motion Agent Assets" folder reused across plans, fit scaling,
+      executor source accounting, the fake, and the scene `image` element.
+      Automatic tests and all native regression suites pass; the real import
+      check in AE is pending.
 - [ ] **7e — Guide and checkpoint.** Guide "scene building" (resource and
       prompt); S7 prompts in real AE with self-check; owner ratings.
 

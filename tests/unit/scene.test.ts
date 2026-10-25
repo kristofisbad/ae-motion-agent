@@ -321,3 +321,44 @@ test("shape outlines compile to stroke and fill-opacity operations", () => {
     }
   ]);
 });
+
+test("image elements compile to createImage with an optional fit box", () => {
+  const compiled = compileScene(
+    {
+      schemaVersion: 1,
+      comp: { name: "Logo", size: [1920, 1080], frameRate: 30, durationFrames: 60 },
+      elements: [
+        {
+          id: "logo",
+          type: "image",
+          file: "C:\\Users\\K\\Desktop\\logo.png",
+          size: [400, 300],
+          layout: { align: { h: "center", v: "top" } }
+        }
+      ],
+      animations: []
+    },
+    fonts
+  );
+  assert.deepEqual(compiled.operations[0], {
+    op: "createImage",
+    ref: "logo",
+    name: "logo",
+    file: "C:\\Users\\K\\Desktop\\logo.png",
+    position: [960, 204],
+    size: [400, 300]
+  });
+  assert.throws(
+    () =>
+      compileScene(
+        {
+          schemaVersion: 1,
+          comp: { name: "Logo", size: [1920, 1080], frameRate: 30, durationFrames: 60 },
+          elements: [{ id: "logo", type: "image", file: "\\\\server\\logo.png" }],
+          animations: []
+        },
+        fonts
+      ),
+    /absolute local PNG\/JPEG path/
+  );
+});

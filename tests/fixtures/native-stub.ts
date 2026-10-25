@@ -9,10 +9,14 @@ function AVLayer() {}
 function FootageItem() {}
 function FolderItem() {}
 var renders = [];
-function Folder(path) { this.fsName = path; this.exists = true; this.create = function () { return true; }; }
-Folder.temp = new Folder("/stub/temp");
 // Keep a File the test context already provides (read-only suite fixtures).
-var File = typeof File === "function" ? File : function (path) { this.fsName = path; this.exists = false; this.remove = function () { return true; }; };
+// stubFiles[path] = {length, width, height, importable} models files on disk.
+var stubFiles = {}, stubFolders = {};
+var File = typeof File === "function" ? File : function (path) { var known = stubFiles[path]; this.fsName = path; this.exists = !!known; this.length = known ? known.length : -1; this.remove = function () { return true; }; };
+function Folder(path) { this.fsName = path; this.exists = !!stubFolders[path]; this.create = function () { return true; }; }
+Folder.temp = new Folder("/stub/temp");
+var ImportAsType = { FOOTAGE: "footage" };
+function ImportOptions(file) { this.file = file; this.canImportAs = function () { var known = stubFiles[file.fsName]; return !!known && known.importable !== false; }; }
 function SolidSource() {}
 function CameraLayer() {}
 function LightLayer() {}
@@ -213,7 +217,14 @@ comp.layers.addSolid = function(fill, name, width, height, pixelAspect, duration
   allLayers.forEach(function(l) {l.selected=false;}); allLayers.unshift(layer); return layer;
 };
 comp.layer = function (i) {return allLayers[i-1];};
-app.project.items = {addComp: function (name, width, height, pixelAspect, duration, frameRate) { write("addComp"); return nativeComp(name, width, height, pixelAspect, duration, frameRate); }};
+app.project.items = {addComp: function (name, width, height, pixelAspect, duration, frameRate) { write("addComp"); return nativeComp(name, width, height, pixelAspect, duration, frameRate); },
+  addFolder: function (name) { write("addFolder"); var folder = new FolderItem(); folder.id = nextItemId++; folder.name = name; folder.comment = ""; folder.parentFolder = rootFolder; nativeItems.push(folder); app.project.numItems = nativeItems.length; return folder; }};
+app.project.importFile = function (options) {
+  write("import"); var known = stubFiles[options.file.fsName]; var item = new FootageItem();
+  item.id = nextItemId++; item.name = options.file.fsName.split("\\\\").pop(); item.width = known.width; item.height = known.height;
+  item.comment = ""; item.parentFolder = rootFolder; item.mainSource = {}; nativeItems.push(item); app.project.numItems = nativeItems.length; return item;
+};
+comp.layers.add = function (item) { write("create:footage"); var layer = makeLayer("footage"); layer.source = item; layer.transforms["ADBE Anchor Point"].value = [item.width / 2, item.height / 2, 0]; allLayers.forEach(function(l) {l.selected=false;}); allLayers.unshift(layer); return layer; };
 // Moves all attributes: same objects, new native IDs, stack order kept.
 comp.layers.precompose = function (indices, name, moveAll) {
   write("precompose");

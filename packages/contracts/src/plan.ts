@@ -78,6 +78,8 @@ export type PlanOperation =
     } & ShapeGeometry)
   | { op: "createNull"; ref: string; name?: string; position: Pair }
   | { op: "createSolid"; ref: string; name?: string; size: Pair; fill: string; position: Pair }
+  // A PNG/JPEG the user named by absolute local path; size fits it into a box.
+  | { op: "createImage"; ref: string; name?: string; file: string; position: Pair; size?: Pair }
   | { op: "setProperty"; layer: LayerTarget; property: PropertyAlias; value: PropertyValue }
   | { op: "setKeyframes"; layer: LayerTarget; property: PropertyAlias; keys: PlanKey[] }
   | { op: "removeKeyframes"; layer: LayerTarget; property: PropertyAlias; frames: number[] }
@@ -243,6 +245,15 @@ export function planOperations(plan: EditPlan): BatchOperation[] {
       return { ...op, name: op.name ?? op.ref, fill: colorRgb(op.fill) };
     if (op.op === "createNull" || op.op === "duplicate" || op.op === "precompose")
       return { ...op, name: op.name ?? op.ref };
+    if (op.op === "createImage")
+      return {
+        op: op.op,
+        ref: op.ref,
+        name: op.name ?? op.ref,
+        file: op.file,
+        position: op.position,
+        fit: op.size ?? [0, 0]
+      };
     if (op.op === "createComp")
       return {
         ...op,
@@ -338,6 +349,7 @@ export function planProblem(value: unknown): AgentError | undefined {
       createShape: ["ref", "shape", "fill", "position"],
       createNull: ["ref", "position"],
       createSolid: ["ref", "size", "fill", "position"],
+      createImage: ["ref", "file", "position"],
       setProperty: ["layer", "property", "value"],
       setKeyframes: ["layer", "property", "keys"],
       removeKeyframes: ["layer", "property", "frames"],
@@ -368,7 +380,12 @@ export function planProblem(value: unknown): AgentError | undefined {
         )
       );
     }
-    const optional = op.op === "createComp" ? ["name", "pixelAspect", "background"] : ["name"];
+    const optional =
+      op.op === "createComp"
+        ? ["name", "pixelAspect", "background"]
+        : op.op === "createImage"
+          ? ["name", "size"]
+          : ["name"];
     if (!own(fields, op.op) || !exact(op, ["op", ...fields[op.op]!], creation ? optional : []))
       return issue("VALIDATION_FAILED", "Missing, unknown or executable plan fields.", index);
     if (creation && own(op, "name") && !text(op.name, 256))
@@ -382,6 +399,7 @@ export function planProblem(value: unknown): AgentError | undefined {
     if (
       own(BATCH_CONTRACT.layerTypes, op.op) &&
       op.op !== "createNull" &&
+      op.op !== "createImage" &&
       (typeof color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(color))
     )
       return issue("INVALID_VALUE", "Colors must be #RRGGBB.", index);
@@ -686,6 +704,21 @@ const operationSchemas = [
       position: vectorSchema(2, -100000, 100000)
     },
     ["name"]
+  ),
+  objectSchema(
+    {
+      op: { const: "createImage" },
+      ref: refSchema,
+      name: nameSchema,
+      file: {
+        type: "string",
+        maxLength: BATCH_CONTRACT.imageFile.maxLength,
+        pattern: BATCH_CONTRACT.imageFile.pattern
+      },
+      position: vectorSchema(2, -100000, 100000),
+      size: vectorSchema(2, 1, 32000)
+    },
+    ["name", "size"]
   ),
   objectSchema({
     op: { const: "setProperty" },

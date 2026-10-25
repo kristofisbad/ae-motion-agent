@@ -20,7 +20,16 @@ export const BATCH_CONTRACT = {
     createText: "text",
     createShape: "shape",
     createNull: "null",
-    createSolid: "footage"
+    createSolid: "footage",
+    createImage: "footage"
+  },
+  // createImage: an absolute local drive path the user gave (no UNC or device
+  // paths, no "..", PNG/JPEG only); the host also checks existence and size.
+  imageFile: {
+    pattern:
+      '^[A-Za-z]:\\\\(?:[^<>:"/\\\\|?*\\u0000-\\u001f]+\\\\)*[^<>:"/\\\\|?*\\u0000-\\u001f]+\\.(?:png|jpe?g)$',
+    maxLength: 260,
+    maxBytes: 50 * 1024 * 1024
   },
   properties: [
     {
@@ -117,6 +126,8 @@ export const BATCH_CONTRACT = {
     },
     createNull: { ref: "ref", name: "name", position: "pair" },
     createSolid: { ref: "ref", name: "name", size: "solidSize", fill: "rgb", position: "pair" },
+    // fit [0, 0] keeps the natural size; otherwise scale uniformly into the box.
+    createImage: { ref: "ref", name: "name", file: "imageFile", position: "pair", fit: "fitSize" },
     setProperty: { layer: "layer", path: "path", value: "value" },
     setKeyframes: { layer: "layer", path: "path", keys: "keys" },
     removeKeyframes: { layer: "layer", path: "path", frames: "frames" },
@@ -231,6 +242,7 @@ export type BatchOperation =
     }
   | ({ op: "createShape"; ref: string; name: string; fill: Rgb; position: Pair } & ShapeGeometry)
   | { op: "createNull"; ref: string; name: string; position: Pair }
+  | { op: "createImage"; ref: string; name: string; file: string; position: Pair; fit: Pair }
   | { op: "createSolid"; ref: string; name: string; size: Pair; fill: Rgb; position: Pair }
   | { op: "setProperty"; layer: LayerTarget; path: PropertyPath; value: PropertyValue }
   | { op: "setKeyframes"; layer: LayerTarget; path: PropertyPath; keys: BatchKey[] }
@@ -334,6 +346,14 @@ function valueMatches(value: unknown, spec: (typeof BATCH_CONTRACT.properties)[n
   return spec.dimensions === 1
     ? number(value, spec.min, spec.max)
     : vector(value, spec.dimensions, spec.min, spec.max);
+}
+export function imageFile(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length <= BATCH_CONTRACT.imageFile.maxLength &&
+    new RegExp(BATCH_CONTRACT.imageFile.pattern, "i").test(value) &&
+    !value.split("\\").some((part) => part === ".." || part === ".")
+  );
 }
 function field(value: unknown, kind: string): boolean {
   switch (kind) {
@@ -492,6 +512,13 @@ function field(value: unknown, kind: string): boolean {
                 temporalArray(key.outgoing))) &&
             (i === 0 || key.frame > value[i - 1].frame)
         )
+      );
+    case "imageFile":
+      return imageFile(value);
+    case "fitSize":
+      return (
+        vector(value, 2, 0, 32000) &&
+        ((value as number[])[0] === 0) === ((value as number[])[1] === 0)
       );
     case "frameOffset":
       return integer(value, -Number.MAX_SAFE_INTEGER) && value !== 0;

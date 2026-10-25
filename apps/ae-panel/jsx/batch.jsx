@@ -149,6 +149,9 @@ function batchField(value, type) {
       boundedNumber(value.size, 1, 1296) &&
       vectorMatches(value.fill, 3, 0, 1)
     );
+  if (type === "imageFile") return validImageFile(value);
+  if (type === "fitSize")
+    return vectorMatches(value, 2, 0, 32000) && (value[0] === 0) === (value[1] === 0);
   if (type === "frameOffset") return integer(value, -9007199254740991) && value !== 0;
   if (type === "signedFrame") return integer(value, -9007199254740991);
   if (type === "timeFactor")
@@ -244,6 +247,70 @@ function batchField(value, type) {
     return true;
   }
   return false;
+}
+// Absolute local drive path to a PNG/JPEG (the contract pattern), no "." or "..".
+function validImageFile(value) {
+  var parts, i;
+  if (
+    typeof value !== "string" ||
+    value.length > contract.batch.imageFile.maxLength ||
+    !new RegExp(contract.batch.imageFile.pattern, "i").test(value)
+  )
+    return false;
+  parts = value.split("\\");
+  for (i = 0; i < parts.length; i += 1) if (parts[i] === ".." || parts[i] === ".") return false;
+  return true;
+}
+// Native preflight: an existing, bounded file AE can import as footage.
+function preflightImage(op) {
+  var file = new File(op.file);
+  if (typeof ImportOptions !== "function" || typeof project().importFile !== "function")
+    fail("UNSUPPORTED", "Native image import is unavailable.");
+  if (!file.exists || new Folder(op.file).exists)
+    fail("INVALID_VALUE", "The image file does not exist.");
+  if (!(file.length > 0) || file.length > contract.batch.imageFile.maxBytes)
+    fail("LIMIT_EXCEEDED", "The image file is empty or larger than the import limit.");
+  if (!new ImportOptions(file).canImportAs(ImportAsType.FOOTAGE))
+    fail("UNSUPPORTED", "After Effects cannot import this file as footage.");
+}
+function ownedItem(item) {
+  return /(^|\r?\n)AEMotionAgent:v1 task=[A-Za-z0-9_-]+/.test(item.comment || "");
+}
+// Imports into one owned assets folder (reused, created when missing).
+function importBatchImage(comp, op, taskId, context, sourceRefs, itemIds, folderIds) {
+  var p = project(),
+    item,
+    folder = null,
+    i,
+    candidate,
+    layer;
+  for (i = 1; i <= p.numItems; i += 1) {
+    candidate = p.item(i);
+    if (
+      candidate instanceof FolderItem &&
+      candidate.name === "AE Motion Agent Assets" &&
+      candidate.parentFolder === p.rootFolder &&
+      ownedItem(candidate)
+    ) {
+      folder = candidate;
+      break;
+    }
+  }
+  item = p.importFile(new ImportOptions(new File(op.file)));
+  if (!(item instanceof FootageItem) || own(context.originalItems, "$" + item.id))
+    fail("HOST_EXCEPTION", "Native import did not return new footage.");
+  sourceRefs[op.ref] = item.id;
+  uniqueId(itemIds, item.id);
+  if (!folder) {
+    folder = p.items.addFolder("AE Motion Agent Assets");
+    uniqueId(itemIds, folder.id);
+    uniqueId(folderIds, folder.id);
+    markCreated(folder, taskId);
+  }
+  item.parentFolder = folder;
+  markCreated(item, taskId);
+  layer = comp.layers.add(item);
+  return layer;
 }
 function validShapeGeometry(value) {
   var arrays,
@@ -1260,7 +1327,8 @@ function preflightBatch(batch) {
             (op.shape === "path" && typeof Shape !== "function"))
         )
           fail("UNSUPPORTED", "Native shape creation is unavailable.");
-        if (op.op === "createNull" || op.op === "createSolid") {
+        if (op.op === "createImage") preflightImage(op);
+        if (op.op === "createNull" || op.op === "createSolid" || op.op === "createImage") {
           if (
             !boundedNumber(comp.pixelAspect, 0.01, 100) ||
             !boundedNumber(comp.duration, 0.000001, 10800)
@@ -1742,7 +1810,15 @@ function configureBatchLayer(layer, op, font) {
     contents = root.property(groupIndex).property(shapes.contents);
     contents.addProperty(shapes.fill).property(shapes.fillColor).setValue(op.fill);
   }
-  if (op.op === "createNull" || op.op === "createSolid") {
+  if (op.op === "createImage" && op.fit[0] > 0)
+    layer
+      .property("ADBE Transform Group")
+      .property("ADBE Scale")
+      .setValue([
+        Math.min(op.fit[0] / layer.source.width, op.fit[1] / layer.source.height) * 100,
+        Math.min(op.fit[0] / layer.source.width, op.fit[1] / layer.source.height) * 100
+      ]);
+  if (op.op === "createNull" || op.op === "createSolid" || op.op === "createImage") {
     layer.startTime = 0;
     layer.inPoint = 0;
     layer.outPoint = layer.containingComp.duration;
@@ -1907,6 +1983,8 @@ function applyBatch(batch, result) {
         if (op.op === "createText") layer = comp.layers.addText(op.text);
         else if (op.op === "createShape") layer = comp.layers.addShape();
         else if (op.op === "createNull") layer = comp.layers.addNull(comp.duration);
+        else if (op.op === "createImage")
+          layer = importBatchImage(comp, op, batch.taskId, context, sourceRefs, itemIds, folderIds);
         else
           layer = comp.layers.addSolid(
             op.fill,

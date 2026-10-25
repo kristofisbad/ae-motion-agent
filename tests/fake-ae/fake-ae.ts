@@ -372,6 +372,7 @@ export class FakeAe implements PlanHost {
   readonly comps = new Map<number, FakeComp>();
   readonly items = new Map<number, FakeProjectItem>();
   solidsFolderId: number | undefined;
+  assetsFolderId: number | undefined;
   readonly requests: HostRequest[] = [];
   readonly usedIds = new Set<string>();
   fonts = ["ArialMT"];
@@ -655,6 +656,9 @@ export class FakeAe implements PlanHost {
             reject("LIMIT_EXCEEDED", "Project source inventory exceeds the creation limit.");
           if (++layerCount > LIMITS.inspectLayers)
             reject("LIMIT_EXCEEDED", "Comp layer limit exceeded.");
+          // Fake files exist unless named missing.png (native checks File.exists).
+          if (op.op === "createImage" && /missing\.png$/i.test(op.file))
+            reject("INVALID_VALUE", "The image file does not exist.");
           if (op.op === "createText" && !this.fonts.includes(op.style.font))
             reject("FONT_MISSING", "Exact font missing.");
           const layer = newLayer(
@@ -1036,6 +1040,43 @@ export class FakeAe implements PlanHost {
             else
               createdLayer.geometry = { shape: op.shape, size: [...op.size], fill: [...op.fill] };
             createdLayer.vectors = createdVectors(op.shape, op.fill);
+          } else if (op.op === "createImage") {
+            if (this.assetsFolderId === undefined) {
+              const folderId = this.nextItemId++;
+              this.items.set(folderId, {
+                kind: "folder",
+                id: folderId,
+                name: "AE Motion Agent Assets",
+                parentId: 1,
+                comment: "AEMotionAgent:v1 task=" + batch.taskId
+              });
+              this.assetsFolderId = folderId;
+              itemIds.push(folderId);
+              folderIds.push(folderId);
+            }
+            const sourceId = this.nextItemId++;
+            this.items.set(sourceId, {
+              kind: "footage",
+              id: sourceId,
+              name: op.file.split("\\").at(-1)!,
+              parentId: this.assetsFolderId,
+              comment: "AEMotionAgent:v1 task=" + batch.taskId,
+              size: [400, 300],
+              fill: null,
+              pixelAspect: 1,
+              durationSeconds: 0
+            });
+            sourceRefs[op.ref] = sourceId;
+            itemIds.push(sourceId);
+            createdLayer.sourceId = sourceId;
+            createdLayer.properties.find(
+              (property) => property.path[1] === "ADBE Anchor Point"
+            )!.value = [200, 150];
+            if (op.fit[0] > 0) {
+              const scale = Math.min(op.fit[0] / 400, op.fit[1] / 300) * 100;
+              createdLayer.properties.find((property) => property.path[1] === "ADBE Scale")!.value =
+                [scale, scale];
+            }
           } else {
             if (this.solidsFolderId === undefined) {
               const folderId = this.nextItemId++;
