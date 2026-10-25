@@ -31,7 +31,8 @@ for (const test of tests) {
     outfile,
     sourcemap: "inline",
     legalComments: "none",
-    external: ["esbuild"]
+    external: ["esbuild"],
+    loader: { ".md": "text" }
   });
   compiled.push(outfile);
 }

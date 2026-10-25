@@ -44,6 +44,7 @@ await Promise.all([
     target: "node22",
     format: "cjs",
     outfile: resolve(root, "dist/mcp-server.cjs"),
+    loader: { ".md": "text" },
     legalComments: "linked"
   }),
   build({

@@ -3,14 +3,16 @@ import { test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { EDIT_PLAN_SCHEMA, type EditPlan, type ToolResult } from "@ae-motion-agent/contracts";
-import { applyPlan, capturePlanContext } from "@ae-motion-agent/core";
-import { createAeMcpServer, TOOLS } from "../../apps/mcp-server/src/server";
+import { applyPlan, capturePlanContext, type AuditEntry } from "@ae-motion-agent/core";
+import { createAeMcpServer, GUIDE_URI, TOOLS } from "../../apps/mcp-server/src/server";
 import { FakeAe } from "../fake-ae/fake-ae";
 import { card, title } from "../fixtures/plans";
 
-async function connect(ae: FakeAe) {
+async function connect(ae: FakeAe, audit?: AuditEntry[]) {
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-  await createAeMcpServer(ae).connect(serverSide);
+  await createAeMcpServer(ae, audit ? { audit: (entry) => void audit.push(entry) } : {}).connect(
+    serverSide
+  );
   const client = new Client({ name: "test", version: "0.0.0" });
   await client.connect(clientSide);
   const call = async (name: string, args: Record<string, unknown> = {}) => {
@@ -33,19 +35,25 @@ function plan(inspection: { compId: number; revision: string }, operations: unkn
 }
 const mutations = (ae: FakeAe) => ae.requests.filter((r) => r.method === "applyBatch").length;
 
-test("lists exactly the demo tools with the contracts' EditPlan schema and instructions", async () => {
+test("lists exactly the Stage 3 tools with the contracts' EditPlan schema and instructions", async () => {
   const { client } = await connect(new FakeAe());
   const tools = (await client.listTools()).tools;
   assert.deepEqual(
     tools.map((tool) => tool.name),
-    ["ae_status", "ae_inspect_comp", "ae_list_fonts", "ae_apply_plan"]
+    [
+      "ae_status",
+      "ae_capabilities",
+      "ae_inspect_comp",
+      "ae_inspect_layers",
+      "ae_list_fonts",
+      "ae_apply_plan",
+      "ae_undo_last"
+    ]
   );
   const apply = tools.find((tool) => tool.name === "ae_apply_plan")!;
   assert.deepEqual((apply.inputSchema.properties as { plan: unknown }).plan, EDIT_PLAN_SCHEMA);
-  assert.deepEqual(
-    TOOLS.map((tool) => tool.inputSchema.type),
-    ["object", "object", "object", "object"]
-  );
+  assert.ok(TOOLS.every((tool) => tool.inputSchema.type === "object"));
+  assert.ok(!tools.some((tool) => /raw/.test(tool.name)));
   assert.match(client.getInstructions()!, /never send scripts/);
 });
 test("status, inspection and fonts are read-only and carry the fences a plan needs", async () => {
@@ -61,6 +69,12 @@ test("status, inspection and fonts are read-only and carry the fences a plan nee
   assert.equal(inspection.data.revision, ae.revision(12));
   assert.equal(inspection.data.layers[0].name, "Headline");
   assert.equal(inspection.data.layers[0].id, user.id);
+  assert.deepEqual(inspection.data.layers[0].keyed, {});
+  assert.equal(inspection.data.layers[0].properties, undefined);
+  const detail = await call("ae_inspect_layers", { layerIds: [user.id] });
+  assert.equal(detail.data.revision, ae.revision(12));
+  assert.equal(detail.data.source, "layerIds");
+  assert.ok(Array.isArray(detail.data.layers[0].properties));
   const fonts = await call("ae_list_fonts", { query: "arial" });
   assert.deepEqual(fonts.data.fonts, ["ArialMT"]);
   assert.equal(mutations(ae), 0);
@@ -177,9 +191,129 @@ test("unknown tools and malformed arguments are protocol errors", async () => {
     ["ae_raw_script", {}],
     ["ae_status", { verbose: true }],
     ["ae_inspect_comp", { compId: "12" }],
+    ["ae_inspect_layers", { layerIds: [] }],
+    ["ae_inspect_layers", { layerIds: [3, 3] }],
+    ["ae_capabilities", { all: true }],
+    ["ae_undo_last", { force: true }],
     ["ae_list_fonts", { limit: 0 }],
     ["ae_apply_plan", {}],
     ["ae_apply_plan", { plan: {}, dryRun: "yes" }]
   ] as const)
     await assert.rejects(client.callTool({ name, arguments: args }));
+});
+
+test("capabilities come from the contracts and need no AE call", async () => {
+  const ae = new FakeAe();
+  const { call } = await connect(ae);
+  const capabilities = await call("ae_capabilities");
+  assert.equal(capabilities.isError, false);
+  assert.equal(capabilities.data.operations.length, 19);
+  assert.ok(capabilities.data.operations.includes("precompose"));
+  assert.deepEqual(capabilities.data.properties, [
+    "anchorPoint",
+    "position",
+    "scale",
+    "rotation",
+    "opacity"
+  ]);
+  assert.ok(capabilities.data.easeClasses.includes("custom"));
+  assert.equal(capabilities.data.limits.operations, 300);
+  assert.equal(ae.requests.length, 0);
+});
+test("inspect_comp summarizes keys while inspect_layers details the selection", async () => {
+  const ae = new FakeAe();
+  const { call } = await connect(ae);
+  const inspection = await call("ae_inspect_comp");
+  const applied = await call("ae_apply_plan", {
+    plan: plan(inspection.data, [
+      title,
+      {
+        op: "setKeyframes",
+        layer: { ref: "title" },
+        property: "opacity",
+        keys: [
+          { frame: 0, value: 0, ease: "linear" },
+          { frame: 8, value: 100, ease: "linear" }
+        ]
+      }
+    ])
+  });
+  assert.equal(applied.isError, false, JSON.stringify(applied.data));
+  const id = applied.data.data.createdRefs.title as number;
+  const compact = await call("ae_inspect_comp");
+  const line = compact.data.layers.find((layer: { id: number }) => layer.id === id);
+  assert.deepEqual(line.keyed, { opacity: 2 });
+  assert.equal(line.owned, true);
+  const none = await call("ae_inspect_layers");
+  assert.equal(none.data.source, "selection");
+  assert.deepEqual(none.data.layers, []);
+  assert.match(none.data.warnings[0], /No layers are selected/);
+  ae.comps.get(12)!.layers.find((layer) => layer.id === id)!.selected = true;
+  const selected = await call("ae_inspect_layers");
+  assert.deepEqual(
+    selected.data.layers.map((layer: { id: number }) => layer.id),
+    [id]
+  );
+  const missing = await call("ae_inspect_layers", { layerIds: [999999] });
+  assert.equal(missing.data.error.code, "LAYER_NOT_FOUND");
+});
+test("undo_last only explains the manual Ctrl+Z and never calls AE", async () => {
+  const ae = new FakeAe();
+  const { call } = await connect(ae);
+  const before = await call("ae_undo_last");
+  assert.equal(before.data.executed, false);
+  assert.equal(before.data.lastPlan, null);
+  const inspection = await call("ae_inspect_comp");
+  await call("ae_apply_plan", { plan: plan(inspection.data, [card]), dryRun: true });
+  assert.equal((await call("ae_undo_last")).data.lastPlan, null);
+  await call("ae_apply_plan", { plan: plan(inspection.data, [card]) });
+  const requests = ae.requests.length;
+  const after = await call("ae_undo_last");
+  assert.equal(after.data.executed, false);
+  assert.equal(after.data.lastPlan.intent, "MCP test plan");
+  assert.match(after.data.instructions, /Ctrl\+Z once .*AE Motion Agent: MCP test plan/);
+  assert.equal(ae.requests.length, requests);
+});
+test("the usage guide is served as a resource and a prompt", async () => {
+  const { client } = await connect(new FakeAe());
+  const resources = (await client.listResources()).resources;
+  assert.deepEqual(
+    resources.map((resource) => resource.uri),
+    [GUIDE_URI]
+  );
+  const read = await client.readResource({ uri: GUIDE_URI });
+  const guide = (read.contents[0] as { text: string }).text;
+  assert.match(guide, /^# Using AE Motion Agent/);
+  assert.match(guide, /ae_inspect_layers/);
+  const prompts = (await client.listPrompts()).prompts;
+  assert.deepEqual(
+    prompts.map((prompt) => prompt.name),
+    ["using-ae-motion-agent"]
+  );
+  const prompt = await client.getPrompt({ name: "using-ae-motion-agent" });
+  assert.equal((prompt.messages[0]!.content as { text: string }).text, guide);
+  await assert.rejects(client.readResource({ uri: "file:///etc/passwd" }));
+  await assert.rejects(client.getPrompt({ name: "other" }));
+});
+test("every tool call is audited; plan results are recorded, read results are not", async () => {
+  const audit: AuditEntry[] = [];
+  const { client, call } = await connect(new FakeAe(), audit);
+  const inspection = await call("ae_inspect_comp");
+  await call("ae_apply_plan", { plan: plan(inspection.data, [card]) });
+  const stale = await call("ae_apply_plan", { plan: plan(inspection.data, [card]) });
+  assert.equal(stale.isError, true);
+  await assert.rejects(client.callTool({ name: "ae_status", arguments: { verbose: true } }));
+  assert.deepEqual(
+    audit.map((entry) => [entry.tool, entry.status, entry.errorCode ?? null]),
+    [
+      ["ae_inspect_comp", "ok", null],
+      ["ae_apply_plan", "ok", null],
+      ["ae_apply_plan", "error", "STALE_STATE"],
+      ["ae_status", "protocolError", "INVALID_PARAMS"]
+    ]
+  );
+  assert.equal(audit[0]!.result, undefined);
+  assert.equal((audit[1]!.result as { status: string }).status, "ok");
+  assert.equal((audit[1]!.arguments as unknown as { plan: EditPlan }).plan.intent, "MCP test plan");
+  assert.ok(audit.every((entry) => entry.durationMs >= 0));
 });

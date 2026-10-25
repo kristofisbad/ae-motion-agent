@@ -1,0 +1,105 @@
+# Using AE Motion Agent
+
+You control the user's open After Effects project through validated EditPlans.
+You never send scripts or expressions; the server validates every plan, applies
+it as one undo step, and refuses anything stale, unsupported or unsafe.
+
+## Workflow
+
+1. `ae_status` — connection, active comp, and the `projectRevision` that
+   project-targeted plans (createComp) need.
+2. `ae_inspect_comp` — comp settings, `revision`, and a compact layer list:
+   ids, names, types, parents, selection, timing, keyed property counts and
+   text strings.
+3. `ae_inspect_layers` — full detail (values, keyframes, text style, shape
+   `vectors` paths, source rect) for given layer ids, or the selected layers
+   when `layerIds` is omitted. Use it before editing existing layers' values,
+   keys, text style, fills or strokes.
+4. Write ONE EditPlan for the request and call `ae_apply_plan`. Add
+   `"dryRun": true` to check a plan without changing AE.
+5. Tell the user one Ctrl+Z in After Effects reverts the plan.
+   `ae_undo_last` repeats those instructions; it never undoes anything itself.
+
+`ae_capabilities` lists every supported operation, property, ease class and
+limit. `ae_list_fonts` returns exact PostScript font names.
+
+## Plan shape
+
+```json
+{
+  "schemaVersion": 1,
+  "target": { "compId": 12, "expectRevision": "r1-..." },
+  "intent": "Slide HELLO up 200 px",
+  "assumptions": ["HELLO is the text layer id 431"],
+  "operations": [
+    {
+      "op": "setKeyframes",
+      "layer": { "id": 431 },
+      "property": "position",
+      "keys": [
+        { "frame": 0, "value": [960, 640], "ease": "easeOut" },
+        { "frame": 15, "value": [960, 440], "ease": "easeIn" }
+      ]
+    }
+  ]
+}
+```
+
+- `target.compId` and `expectRevision` come from the latest inspection. Any
+  change in AE after that inspection makes the plan stale: inspect again.
+- New comps: target `{"project": true, "expectRevision": projectRevision}`
+  with only `createComp` operations, then inspect the new comp and build in
+  it with a second plan.
+- Existing layers: `{"id": 431}` from the inspection. Layers created earlier in
+  the same plan: `{"ref": "title"}`. Never guess ids or use names as identity.
+
+## Units and values
+
+- Time is integer frames at the comp's real frame rate (`frameRate` from the
+  inspection): 2 seconds at 30 fps is 60 frames.
+- Positions are comp pixels with the origin top-left; the center is
+  `[width / 2, height / 2]`. Scale is percent `[100, 100]`; rotation is
+  degrees; opacity is 0–100.
+- Colors are `"#RRGGBB"`.
+- Properties: `anchorPoint`, `position`, `scale`, `rotation`, `opacity`.
+- Ease: `linear`, `hold`, `ease`, `easeIn`, `easeOut`, or `custom` with explicit
+  `incoming`/`outgoing` speed and influence.
+
+## Recipes
+
+- Create centered text: `createText` with `position` at the comp center and
+  a font from `ae_list_fonts`.
+- Slide or fade in: `setKeyframes` on `position` or `opacity`. A property
+  that already has keys must have them removed (`removeKeyframes`) before a
+  static `setProperty`.
+- Move without animation: `setProperty` with the new value per layer (read
+  current values with `ae_inspect_layers`).
+- Stagger: one plan with a `setTiming` per layer.
+- Recolor a shape: `setFill`/`setStroke` with the `vector` path from the
+  layer's inspected `vectors`.
+- Background: `createSolid` at comp size centered in the comp, then
+  `setOrder` with `index` equal to the comp's layer count after the creation
+  (one-based, bottom of the stack). The comp background color itself is not
+  editable by this tool; say which one you changed.
+- Group layers: `precompose`; the result maps old ids to new ids
+  (`movedLayerIds`).
+
+## Results and failures
+
+- `status: "ok"` — applied as one undo step. `data.createdRefs` maps each
+  plan ref to its new layer id; `revision` is the comp's new revision.
+- `status: "error"` with `partialChanges: false` — nothing changed. Fix the
+  plan (inspect again for `STALE_STATE` or `LAYER_NOT_FOUND`) and retry.
+- `status: "partial"` or `partialChanges: true` — AE may have changed. Do not
+  repeat the plan. Inspect again and tell the user; one Ctrl+Z reverts the
+  partial undo group.
+- `AE_BUSY` — a previous request is still running in AE. Wait, then inspect.
+
+## Rules
+
+- Only delete or change layers the user asked about. Layers this tool created
+  are marked `owned: true`.
+- Never claim the project was saved; this tool never saves, closes or replaces
+  the user's project.
+- If a request needs something not in `ae_capabilities` (expressions, effects,
+  masks, 3D), say so instead of approximating it.

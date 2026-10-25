@@ -1,15 +1,19 @@
 // Windows Node entry (D1): stdio MCP server -> paired loopback bridge. The token
-// comes from a private file path, never a command-line value or log line.
+// comes from a private file path, never a command-line value or log line. The
+// session audit log goes to the ignored logs/audit folder beside the token.
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { AeBridgeClient } from "@ae-motion-agent/core";
+import { AeBridgeClient, createAuditLog } from "@ae-motion-agent/core";
 import { createAeMcpServer } from "./server";
 
 async function main(): Promise<void> {
   const tokenFile = process.argv[2];
   if (tokenFile === undefined) throw new Error("Usage: mcp-server <pairing-token-file>");
   const client = new AeBridgeClient({ token: readFileSync(tokenFile, "utf8").trim() });
-  const server = createAeMcpServer(client);
+  const audit = createAuditLog(join(dirname(tokenFile), "logs", "audit"), randomUUID());
+  const server = createAeMcpServer(client, { audit: audit.write });
   server.onclose = () => void client.close();
   await server.connect(new StdioServerTransport());
 }

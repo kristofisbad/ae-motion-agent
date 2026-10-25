@@ -35,8 +35,8 @@ opened; settings must be given explicitly (size, frame rate, length up to 120
 seconds). Precomposing moves the chosen layers into a new comp and gives them new
 internal IDs; a layer can be precomposed only together with its parent and
 children, and layers using track mattes are refused.
-This is a developer foundation, not ready for normal use; the AI/MCP server is
-the next stage.
+The MCP server is usable from Claude Code; Stage 3 (the first usable version)
+is finishing its real-After-Effects prompt checks.
 See [PLAN.md](PLAN.md) for scope and checkpoints.
 
 ## Requirements
@@ -91,24 +91,55 @@ If pairing fails, close older AE Motion Agent panels and reinstall; do not
 remove another tool's extension.
 Keep `.ae-motion-agent-token` private. Builds contain no pairing secrets.
 
-## Use it from Claude Code (demo)
+## Use it from an MCP client
 
 After the panel setup above, with After Effects open and the panel showing
-**● Connected**, register the server once:
+**● Connected**, register the server once in your client. The command is the
+same everywhere: `node <repo>/scripts/mcp-server.mjs` (run `npm run build`
+first and again after updating the repository).
+
+Claude Code:
 
 ```sh
 claude mcp add ae-motion-agent -- node ~/after-effects/ae-motion-agent/scripts/mcp-server.mjs
 ```
 
-Start a new Claude Code session and ask for motion in plain language, for
-example "create a 1080p 30 fps comp called Intro", "add HELLO in the center and
-slide it up over 15 frames", "give the card a white 6 px outline" or "stagger the
-selected layers by 3 frames". Claude inspects the comp first and applies each
-request as one step: **one Ctrl+Z in After Effects undoes it**. Try it on test
-comps first. The demo has four tools (status, inspect comp, list fonts, apply
-plan); comp settings, fonts and colors must be explicit, so Claude may ask or
-state the defaults it used. Rebuild (`npm run build`) after updating the
-repository.
+Codex (`~/.codex/config.toml`):
+
+```toml
+[mcp_servers.ae-motion-agent]
+command = "node"
+args = ["~/after-effects/ae-motion-agent/scripts/mcp-server.mjs"]
+```
+
+Gemini CLI (`~/.gemini/settings.json`):
+
+```json
+{
+  "mcpServers": {
+    "ae-motion-agent": {
+      "command": "node",
+      "args": ["~/after-effects/ae-motion-agent/scripts/mcp-server.mjs"]
+    }
+  }
+}
+```
+
+Start a new session and ask for motion in plain language, for example "create
+a 1080p 30 fps comp called Intro", "add HELLO in the center and slide it up over
+15 frames", "give the card a white 6 px outline" or "stagger the selected layers
+by 3 frames". The AI inspects the comp first and applies each request as one
+step: **one Ctrl+Z in After Effects undoes it**. Try it on test comps first.
+Comp settings, fonts and colors must be explicit, so the AI may ask or state the
+defaults it used.
+
+Tools: `ae_status`, `ae_capabilities`, `ae_inspect_comp`, `ae_inspect_layers`,
+`ae_list_fonts`, `ae_apply_plan` (with `dryRun`) and `ae_undo_last` (explains
+the manual Ctrl+Z; it never runs Undo). The server also offers the guide
+[guides/using-ae-motion-agent.md](guides/using-ae-motion-agent.md) as an MCP
+resource and prompt. Each session writes a JSONL audit log of tool calls and
+plan results to the ignored `logs/audit/` folder; it never contains the
+pairing token.
 
 ## Planned features
 
@@ -119,5 +150,5 @@ repository.
 - A curated template library for good-looking motion
 - Full scenes from a prompt, then approximate recreation from a style frame
 
-Setup for other MCP clients comes in Stage 3. No AI image or video generation is planned.
+No AI image or video generation is planned.
 Development verification commands are in [AGENTS.md](AGENTS.md).

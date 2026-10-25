@@ -5,14 +5,21 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import {
   CallToolRequestSchema,
   ErrorCode,
+  GetPromptRequestSchema,
+  ListPromptsRequestSchema,
+  ListResourcesRequestSchema,
   ListToolsRequestSchema,
   McpError,
+  ReadResourceRequestSchema,
   type CallToolResult
 } from "@modelcontextprotocol/sdk/types.js";
 import {
+  BATCH_CONTRACT,
+  EASE_CLASSES,
   EDIT_PLAN_SCHEMA,
   LIMITS,
   PLAN_LIMITS,
+  PROPERTY_ALIASES,
   agentError,
   isRecord,
   planProblem,
@@ -29,20 +36,25 @@ import {
   applyPlan,
   capturePlanContext,
   captureProjectContext,
+  type AuditEntry,
+  type AuditSink,
   type PlanHost
 } from "@ae-motion-agent/core";
+import usageGuide from "../../../guides/using-ae-motion-agent.md";
 
 export const SERVER_INSTRUCTIONS = `AE Motion Agent controls the user's open After Effects project through validated plans. You never send scripts.
-Workflow: call ae_inspect_comp (or ae_status for new comps), then write ONE EditPlan and call ae_apply_plan. Use dryRun to check a plan without changing AE.
+Workflow: call ae_inspect_comp (or ae_status for new comps) and ae_inspect_layers for the layers you edit, then write ONE EditPlan and call ae_apply_plan. Use dryRun to check a plan without changing AE. Read the guide resource ${"`"}ae-motion-agent://guides/using-ae-motion-agent${"`"} for plan examples.
 - Address existing layers by their numeric id from the inspection ({"id": 431}); layers created in the same plan by {"ref": "name"}. Never guess ids or use names as identity.
 - target: {"compId", "expectRevision"} from ae_inspect_comp. To create comps, use target {"project": true, "expectRevision": projectRevision from ae_status}; such plans may contain only createComp. Then inspect the new comp and build in it with a second plan.
 - Frames are integers at the comp's real frame rate; colors are "#RRGGBB"; text fonts must be exact PostScript names from ae_list_fonts.
 - Properties: anchorPoint, position, scale, rotation, opacity. Remove keys before setting a static value. Ease: linear, hold, ease, easeIn, easeOut, custom.
-- Fill/stroke address shape contents by the inspected vectors paths; precompose returns movedLayerIds (old -> new ids).
+- Fill/stroke address shape contents by the vectors paths from ae_inspect_layers; precompose returns movedLayerIds (old -> new ids).
 - Every applied plan is one undo step: tell the user one Ctrl+Z in After Effects reverts it. If a result says partialChanges or the outcome is unknown, inspect again and never repeat the same plan blindly.
 - Stagger = one plan with setTiming per layer. Only delete layers this tool created unless the user explicitly asked.`;
 
+export const GUIDE_URI = "ae-motion-agent://guides/using-ae-motion-agent";
 const emptySchema = { type: "object", properties: {}, additionalProperties: false };
+const idSchema = { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER };
 export const TOOLS = [
   {
     name: "ae_status",
@@ -51,12 +63,31 @@ export const TOOLS = [
     inputSchema: emptySchema
   },
   {
+    name: "ae_capabilities",
+    description:
+      "List what plans can do: EditPlan operations, animatable properties, ease classes, limits and template count. Read-only; no After Effects call.",
+    inputSchema: emptySchema
+  },
+  {
     name: "ae_inspect_comp",
     description:
-      "Inspect a comp (the active comp when compId is omitted): settings, revision and every layer with id, name, type, parent, selection, timing, transform values/keys, text style and shape vector contents. Read-only. Call before writing a plan.",
+      "Inspect a comp (the active comp when compId is omitted): settings, revision and a compact layer list with id, name, type, parent, selection, timing, keyed property counts and text. Read-only. Call before writing a plan.",
     inputSchema: {
       type: "object",
-      properties: { compId: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER } },
+      properties: { compId: idSchema },
+      additionalProperties: false
+    }
+  },
+  {
+    name: "ae_inspect_layers",
+    description:
+      "Detailed state of layers in a comp (the active comp when compId is omitted): transform values and keyframes, text style, shape vector paths and fills/strokes, source rect. Pass layerIds from ae_inspect_comp, or omit them for the selected layers. Read-only.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        compId: idSchema,
+        layerIds: { type: "array", minItems: 1, maxItems: LIMITS.inspectLayers, items: idSchema }
+      },
       additionalProperties: false
     }
   },
@@ -83,14 +114,86 @@ export const TOOLS = [
       required: ["plan"],
       additionalProperties: false
     }
+  },
+  {
+    name: "ae_undo_last",
+    description:
+      "Explain how the user reverts the last applied plan: one manual Ctrl+Z in After Effects. Changes nothing and never runs Undo itself.",
+    inputSchema: emptySchema
   }
 ] as const;
+
+// Capabilities come from the contracts so they never drift from validation.
+function capabilities(): JsonValue {
+  const items = (EDIT_PLAN_SCHEMA.properties.operations as { items: { oneOf: unknown[] } }).items
+    .oneOf;
+  const operations = [
+    ...new Set(
+      items.map((item) => (item as { properties: { op: { const: string } } }).properties.op.const)
+    )
+  ];
+  return {
+    schemaVersion: 1,
+    operations,
+    properties: Object.keys(PROPERTY_ALIASES),
+    easeClasses: [...EASE_CLASSES],
+    shapes: ["rect", "ellipse", "polygon", "path"],
+    createdLayerTypes: BATCH_CONTRACT.layerTypes,
+    limits: {
+      ...PLAN_LIMITS,
+      inspectLayers: LIMITS.inspectLayers,
+      inspectKeys: LIMITS.inspectKeys
+    },
+    templates: 0,
+    unsupported: [
+      "expressions",
+      "effects",
+      "masks",
+      "3D layers",
+      "cameras and lights",
+      "saving the project"
+    ]
+  };
+}
+const aliasByPath = new Map<string, string>(
+  Object.entries(PROPERTY_ALIASES).map(([alias, path]) => [path.join("/"), alias])
+);
+// Compact layer line for ae_inspect_comp; details stay in ae_inspect_layers.
+function compactLayer(layer: Record<string, JsonValue>): JsonValue {
+  const { properties, vectors, text, sourceRect: _rect, ...summary } = layer;
+  const keyed: Record<string, number> = {},
+    expressions: string[] = [];
+  for (const property of (properties ?? []) as {
+    path: string[];
+    keys: unknown[];
+    expressionEnabled: boolean;
+  }[]) {
+    const alias = aliasByPath.get(property.path.join("/"));
+    if (alias === undefined) continue;
+    if (property.keys.length > 0) keyed[alias] = property.keys.length;
+    if (property.expressionEnabled) expressions.push(alias);
+  }
+  return {
+    ...summary,
+    keyed,
+    ...(expressions.length > 0 ? { expressions } : {}),
+    ...(isRecord(text) && typeof text.text === "string" ? { text: text.text } : {}),
+    ...(isRecord(vectors) && Array.isArray(vectors.items)
+      ? { vectorItems: vectors.items.length }
+      : {})
+  };
+}
 
 function text(value: unknown, isError = false): CallToolResult {
   return { content: [{ type: "text", text: JSON.stringify(value, null, 2) }], isError };
 }
 function refusal(error: AgentError): CallToolResult {
   return text({ status: "error", error }, true);
+}
+function auditStatus(result: CallToolResult): AuditEntry["status"] {
+  if (result.isError !== true) return "ok";
+  const body = JSON.parse((result.content[0] as { text: string }).text) as { status?: string };
+  return body.status === "partial" ? "partial" : "error";
 }
 function args(value: unknown, allowed: string[]): Record<string, unknown> {
   const input = value === undefined ? {} : value;
@@ -100,11 +203,18 @@ function args(value: unknown, allowed: string[]): Record<string, unknown> {
 }
 
 // One AE host call is in flight at a time; queue tool calls instead of AE_BUSY.
-export function createAeMcpServer(host: PlanHost): Server {
+export interface ServerOptions {
+  audit?: AuditSink;
+}
+export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): Server {
   const server = new Server(
-    { name: "ae-motion-agent", version: "0.1.0" },
-    { capabilities: { tools: {} }, instructions: SERVER_INSTRUCTIONS }
+    { name: "ae-motion-agent", version: "0.3.0" },
+    {
+      capabilities: { tools: {}, resources: {}, prompts: {} },
+      instructions: SERVER_INSTRUCTIONS
+    }
   );
+  let lastPlan: { intent: string; status: string; appliedAt: string } | null = null;
   let queue: Promise<unknown> = Promise.resolve();
   const serial = <T>(run: () => Promise<T>): Promise<T> => {
     const next = queue.then(run, run);
@@ -139,15 +249,22 @@ export function createAeMcpServer(host: PlanHost): Server {
       projectRevision
     });
   }
-  async function inspect(compId: unknown): Promise<CallToolResult> {
+  // Summary then detail under one session pin and revision; selection is
+  // resolved by the host when layerIds is omitted.
+  async function inspect(
+    compId: unknown,
+    layerIds: number[] | "all" | undefined
+  ): Promise<{ summary: HostReply; comp: JsonValue; layers: Record<string, JsonValue>[] }> {
     const summary = await read(
       "inspectComp",
       compId === undefined ? {} : { compId: compId as number }
     );
     const data = summary.result.data as { comp: { id: number }; layers: { id: number }[] };
+    const ids = layerIds === "all" ? data.layers.map((layer) => layer.id) : layerIds;
+    if (ids !== undefined && ids.length === 0) return { summary, comp: data.comp, layers: [] };
     const detail = await read(
       "inspectLayers",
-      { compId: data.comp.id, layerIds: data.layers.map((layer) => layer.id) },
+      ids === undefined ? { compId: data.comp.id } : { compId: data.comp.id, layerIds: ids },
       summary.hostSessionId
     );
     if (detail.result.revision !== summary.result.revision)
@@ -155,12 +272,39 @@ export function createAeMcpServer(host: PlanHost): Server {
         agentError("STALE_STATE", "The comp changed during inspection; inspect again.")
       );
     const layers = (detail.result.data as { layers: Record<string, JsonValue>[] }).layers;
+    return { summary, comp: data.comp, layers };
+  }
+  async function inspectComp(compId: unknown): Promise<CallToolResult> {
+    const { summary, comp, layers } = await inspect(compId, "all");
     return text({
-      compId: data.comp.id,
+      compId: (comp as { id: number }).id,
       revision: summary.result.revision,
       hostSessionId: summary.hostSessionId,
-      comp: data.comp,
-      layers
+      comp,
+      layers: layers.map(compactLayer)
+    });
+  }
+  async function inspectLayers(compId: unknown, layerIds: unknown): Promise<CallToolResult> {
+    const { summary, comp, layers } = await inspect(compId, layerIds as number[] | undefined);
+    return text({
+      compId: (comp as { id: number }).id,
+      revision: summary.result.revision,
+      hostSessionId: summary.hostSessionId,
+      source: layerIds === undefined ? "selection" : "layerIds",
+      layers,
+      ...(layers.length === 0 ? { warnings: ["No layers are selected in this comp."] } : {})
+    });
+  }
+  function undoLast(): CallToolResult {
+    return text({
+      executed: false,
+      lastPlan,
+      instructions:
+        lastPlan === null
+          ? "No plan was applied in this session. Earlier plans can still be reverted in After Effects with Edit > Undo (Ctrl+Z) while they are the latest undo step."
+          : 'In After Effects press Ctrl+Z once (Edit > Undo "AE Motion Agent: ' +
+            lastPlan.intent.slice(0, 80) +
+            '"). Only do this if no other change was made in AE since; this tool never runs Undo itself.'
     });
   }
   async function fonts(query: unknown, limit: unknown): Promise<CallToolResult> {
@@ -197,62 +341,144 @@ export function createAeMcpServer(host: PlanHost): Server {
       requestId: randomUUID(),
       ...(dryRun === undefined ? {} : { dryRun: dryRun as boolean })
     });
+    if (dryRun !== true && (result.status === "ok" || result.error?.partialChanges === true))
+      lastPlan = {
+        intent: (plan as EditPlan).intent,
+        status: result.status,
+        appliedAt: new Date().toISOString()
+      };
     if (result.status === "ok" && dryRun !== true)
       result.warnings = [...result.warnings, "One Ctrl+Z in After Effects reverts this plan."];
     return text(result, result.status !== "ok");
   }
   server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: [...TOOLS] }));
+  const guide = {
+    uri: GUIDE_URI,
+    name: "using-ae-motion-agent",
+    title: "How to use AE Motion Agent",
+    description: "Workflow, EditPlan format, units, recipes and failure handling.",
+    mimeType: "text/markdown"
+  };
+  server.setRequestHandler(ListResourcesRequestSchema, () => ({ resources: [guide] }));
+  server.setRequestHandler(ReadResourceRequestSchema, (request) => {
+    if (request.params.uri !== GUIDE_URI)
+      throw new McpError(ErrorCode.InvalidParams, "Unknown resource: " + request.params.uri);
+    return { contents: [{ uri: GUIDE_URI, mimeType: "text/markdown", text: usageGuide }] };
+  });
+  server.setRequestHandler(ListPromptsRequestSchema, () => ({
+    prompts: [{ name: guide.name, title: guide.title, description: guide.description }]
+  }));
+  server.setRequestHandler(GetPromptRequestSchema, (request) => {
+    if (request.params.name !== guide.name)
+      throw new McpError(ErrorCode.InvalidParams, "Unknown prompt: " + request.params.name);
+    return {
+      description: guide.description,
+      messages: [{ role: "user", content: { type: "text", text: usageGuide } }]
+    };
+  });
   server.setRequestHandler(CallToolRequestSchema, (request) =>
     serial(async () => {
       const { name, arguments: raw } = request.params;
+      const started = Date.now();
+      // A failed log write must never hide a result whose changes already happened.
+      const audit = (entry: Omit<AuditEntry, "tool" | "arguments" | "durationMs">) => {
+        try {
+          options.audit?.({
+            tool: name,
+            arguments: (raw ?? {}) as JsonValue,
+            durationMs: Date.now() - started,
+            ...entry
+          });
+        } catch {
+          process.stderr.write("Audit log write failed.\n");
+        }
+      };
       try {
-        if (name === "ae_status") {
-          args(raw, []);
-          return await status();
-        }
-        if (name === "ae_inspect_comp") {
-          const input = args(raw, ["compId"]);
-          if (
-            input.compId !== undefined &&
-            (!Number.isSafeInteger(input.compId) || (input.compId as number) < 1)
-          )
-            throw new McpError(ErrorCode.InvalidParams, "compId must be a positive integer.");
-          return await inspect(input.compId);
-        }
-        if (name === "ae_list_fonts") {
-          const input = args(raw, ["query", "limit"]);
-          if (
-            (input.query !== undefined &&
-              (typeof input.query !== "string" || input.query.length === 0)) ||
-            (input.limit !== undefined &&
-              (!Number.isSafeInteger(input.limit) ||
-                (input.limit as number) < 1 ||
-                (input.limit as number) > 200))
-          )
-            throw new McpError(ErrorCode.InvalidParams, "Invalid font query or limit.");
-          return await fonts(input.query, input.limit);
-        }
-        if (name === "ae_apply_plan") {
-          const input = args(raw, ["plan", "dryRun"]);
-          if (
-            !("plan" in input) ||
-            (input.dryRun !== undefined && typeof input.dryRun !== "boolean")
-          )
-            throw new McpError(
-              ErrorCode.InvalidParams,
-              "Expected plan and optional boolean dryRun."
-            );
-          return await apply(input.plan, input.dryRun);
-        }
-        throw new McpError(ErrorCode.InvalidParams, "Unknown tool: " + name);
+        const result = await call(name, raw);
+        const status = auditStatus(result);
+        const body = JSON.parse((result.content[0] as { text: string }).text) as {
+          error?: { code: string };
+        };
+        audit({
+          status,
+          ...(body.error ? { errorCode: body.error.code } : {}),
+          // Plan results are the audit record; read results stay out of the log.
+          ...(name === "ae_apply_plan" ? { result: body as JsonValue } : {})
+        });
+        return result;
       } catch (error) {
-        if (error instanceof McpError) throw error;
-        if (error instanceof MotionAgentError) return refusal(error.detail);
-        return refusal(
-          agentError("HOST_EXCEPTION", "Unexpected server failure; inspect AE before retrying.")
-        );
+        audit({ status: "protocolError", errorCode: "INVALID_PARAMS" });
+        throw error;
       }
     })
   );
+  async function call(name: string, raw: unknown): Promise<CallToolResult> {
+    try {
+      if (name === "ae_status") {
+        args(raw, []);
+        return await status();
+      }
+      if (name === "ae_capabilities") {
+        args(raw, []);
+        return text(capabilities());
+      }
+      if (name === "ae_undo_last") {
+        args(raw, []);
+        return undoLast();
+      }
+      if (name === "ae_inspect_comp") {
+        const input = args(raw, ["compId"]);
+        if (input.compId !== undefined && !isPositiveId(input.compId))
+          throw new McpError(ErrorCode.InvalidParams, "compId must be a positive integer.");
+        return await inspectComp(input.compId);
+      }
+      if (name === "ae_inspect_layers") {
+        const input = args(raw, ["compId", "layerIds"]);
+        if (
+          (input.compId !== undefined && !isPositiveId(input.compId)) ||
+          (input.layerIds !== undefined &&
+            (!Array.isArray(input.layerIds) ||
+              input.layerIds.length === 0 ||
+              input.layerIds.length > LIMITS.inspectLayers ||
+              !input.layerIds.every(isPositiveId) ||
+              new Set(input.layerIds).size !== input.layerIds.length))
+        )
+          throw new McpError(
+            ErrorCode.InvalidParams,
+            "compId must be a positive integer; layerIds a nonempty list of unique layer ids."
+          );
+        return await inspectLayers(input.compId, input.layerIds);
+      }
+      if (name === "ae_list_fonts") {
+        const input = args(raw, ["query", "limit"]);
+        if (
+          (input.query !== undefined &&
+            (typeof input.query !== "string" || input.query.length === 0)) ||
+          (input.limit !== undefined &&
+            (!Number.isSafeInteger(input.limit) ||
+              (input.limit as number) < 1 ||
+              (input.limit as number) > 200))
+        )
+          throw new McpError(ErrorCode.InvalidParams, "Invalid font query or limit.");
+        return await fonts(input.query, input.limit);
+      }
+      if (name === "ae_apply_plan") {
+        const input = args(raw, ["plan", "dryRun"]);
+        if (!("plan" in input) || (input.dryRun !== undefined && typeof input.dryRun !== "boolean"))
+          throw new McpError(ErrorCode.InvalidParams, "Expected plan and optional boolean dryRun.");
+        return await apply(input.plan, input.dryRun);
+      }
+      throw new McpError(ErrorCode.InvalidParams, "Unknown tool: " + name);
+    } catch (error) {
+      if (error instanceof McpError) throw error;
+      if (error instanceof MotionAgentError) return refusal(error.detail);
+      return refusal(
+        agentError("HOST_EXCEPTION", "Unexpected server failure; inspect AE before retrying.")
+      );
+    }
+  }
   return server;
+}
+function isPositiveId(value: unknown): boolean {
+  return Number.isSafeInteger(value) && (value as number) >= 1;
 }

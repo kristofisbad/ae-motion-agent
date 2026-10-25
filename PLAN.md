@@ -1,6 +1,6 @@
 # AE Motion Agent — Plan
 
-Current stage: **Stage 3 — MCP server (next, not started).**
+Current stage: **Stage 3 — MCP server (implemented; real-AE S3 run pending).**
 **Checkpoints 0, 1 and 2 passed** in real AE 2026. The typed engine, production
 CEP mutations/readback, owner-confirmed one-step undo, native panel sizing,
 bridge recovery and owner-performed AE restart are verified (Checkpoint 1,
@@ -8,7 +8,8 @@ bridge recovery and owner-performed AE restart are verified (Checkpoint 1,
 vocabulary (nineteen operations, comp- and project-targeted plans) validates,
 compiles and runs safely in real AE without any AI, through both guarded native
 harnesses and the matching installed production CEP. Resulting contracts are in
-§4.3 and §9. No usable AI/MCP product yet; Stage 3 adds it.
+§4.3 and §9. The Stage 3 MCP server (seven tools, usage guide, audit log)
+passes its automatic checks; Checkpoint 3 waits on the real-AE S3 prompt run.
 Target: Windows 11 + **Adobe After Effects 2026**, developed from WSL.
 Quality target: editable, good-looking, approximately correct motion graphics,
 not pixel-perfect reconstruction.
@@ -1069,14 +1070,27 @@ Goal: Claude Code / Codex / Gemini CLI control AE through validated plans.
 
 Tasks:
 
-- [ ] `apps/mcp-server` with stdio transport; tools `ae_status`,
+- [x] `apps/mcp-server` with stdio transport; tools `ae_status`,
       `ae_capabilities`, `ae_inspect_comp`, `ae_inspect_layers`,
       `ae_list_fonts`, `ae_apply_plan` (with `dryRun`), `ae_undo_last`.
-- [ ] Tool schemas generated from `packages/contracts`.
-- [ ] Guide resource "how to use this server" (inspect first, plan format,
-      examples, common mistakes).
-- [ ] Audit log (JSONL per session, ignored folder).
-- [ ] Setup docs for Claude Code, Codex, and Gemini CLI MCP config.
+      `ae_inspect_comp` returns a compact layer list (summary fields, keyed
+      property counts, expression flags, text string, vector item count) from
+      one pinned summary+detail read; `ae_inspect_layers` returns full detail
+      for unique `layerIds` or, when omitted, the host's selection, fenced by
+      the same revision. `ae_capabilities` is derived from contracts without
+      an AE call. `ae_undo_last` reports the last applied (or partial) plan of
+      the session and the manual Ctrl+Z; it never contacts AE (D5).
+- [x] Tool schemas generated from `packages/contracts`.
+- [x] Guide `guides/using-ae-motion-agent.md` bundled as text and served as
+      MCP resource `ae-motion-agent://guides/using-ae-motion-agent` and prompt
+      `using-ae-motion-agent`.
+- [x] Audit log: `createAuditLog` in core writes one JSONL file per session to
+      ignored `logs/audit/` beside the token file. Every tool call records tool,
+      arguments, status, error code and duration; `ae_apply_plan` also records
+      its result; read results are not logged. Write failures never hide a
+      result.
+- [ ] Setup docs for Claude Code, Codex, and Gemini CLI MCP config (written in
+      README; Codex and Gemini CLI configs not yet tried against real AE).
 
 Prompt suite S3 (each run from a fresh comp):
 
@@ -1324,9 +1338,8 @@ stage plan), park, or drop.
 
 ## 12. Next action
 
-Checkpoint 2 has passed (tag `stage-2`). Next is **Stage 3**: the MCP server
-(`ae_status`, `ae_capabilities`, `ae_inspect_comp`, `ae_inspect_layers`,
-`ae_list_fonts`, `ae_apply_plan` with `dryRun`, `ae_undo_last`) over the verified
-core, schemas from `packages/contracts`, the usage guide, audit log and the S3
-prompt suite. The owner may start with the Demo slice. Keep every Stage 2
+Checkpoint 2 has passed (tag `stage-2`). The Stage 3 MCP server (seven tools,
+usage guide, audit log) passes its automatic MCP contract tests. Next: with the
+owner's "ready", run the S3 prompt suite from Claude Code and one other client
+against real AE, then tag `stage-3`. Keep every Stage 2
 invariant; desktop tests stay scratch-only with fresh exact shared leases.

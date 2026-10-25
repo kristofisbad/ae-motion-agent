@@ -6,11 +6,11 @@ A local MCP server plus After Effects CEP panel that lets any AI agent control
 After Effects through validated, undoable plans. The AI plans; this project's
 typed code validates and executes. No AI image/video generation.
 
-**Current stage: Stage 3 — MCP server (next, not started).** Checkpoints 0–2
-passed in real AE 2026 (tag `stage-2`); the complete EditPlan v1 vocabulary
-(nineteen operations) is verified. A demo MCP server (`npm run mcp`) works from
-Claude Code; the full Stage 3 tool set, guides and audit log remain. Never
-automate AE exit.
+**Current stage: Stage 3 — MCP server (implemented; real-AE S3 run pending).**
+Checkpoints 0–2 passed in real AE 2026 (tag `stage-2`); the complete EditPlan
+v1 vocabulary (nineteen operations) is verified. The MCP server (`npm run mcp`)
+has all seven Stage 3 tools, the usage guide and the audit log; Checkpoint 3
+needs the S3 prompt suite in real AE. Never automate AE exit.
 
 `PLAN.md` (86 KB) is canonical for scope, architecture, contracts, stages,
 checkpoints and tests. Do not read it whole. Read the header, §1.1 confirmed
@@ -59,7 +59,7 @@ contracts (§4.3 EditPlan operations) before changing an operation, §6 safety,
 | `packages/templates` | Template expansion engine                                                         |
 | `packages/visual`    | Frame render handling and comparison                                              |
 | `templates/`         | Template JSON + owner-approved previews                                           |
-| `guides/`            | Runtime guides exposed as MCP prompts/resources                                   |
+| `guides/`            | Runtime guides bundled as text and served as MCP resources/prompts                |
 | `tests/`             | unit, contract, fake-ae, host (real AE), prompts, fixtures                        |
 | `scripts/`           | build, install panel, real-AE test runner, clean                                  |
 
