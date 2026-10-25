@@ -1177,11 +1177,33 @@ Working defaults (owner may override before 4b ships):
 
 Milestones:
 
-- [ ] **4a — Native key probes.** Guarded scratch probes establish AE 26.5
-      behavior for reading and re-creating keys of transform, effect, mask and
-      shape properties (ease arrays per dimension, spatial tangents, roving,
-      hold, separated dimensions, keys outside the layer's in/out). Record the
-      preservable set before coding.
+- **4a — Native key probes (done 2026-10-25, AE 26.5x89).** A guarded scratch
+  probe (ignored `.local/stage-4/KeyProbe-SelfTest.jsx`, cleaned up exactly)
+  moved four seeded keys in place by +7, −5 frames and scaled them ×1.5 around
+  frame 2 on 15 property kinds: 2D/3D/separated position, scale, rotation,
+  opacity (also with an expression), shape rect size, shape path, fill color,
+  mask path, Gaussian Blur and Drop Shadow color, Source Text and Time
+  Remapping. 1397 attribute checks matched. The resulting rules for 4b:
+  - Preserved exactly: values (numbers, arrays, color, Shape, TextDocument),
+    in/out interpolation including hold, custom temporal ease per dimension
+    (speed ÷ factor under scaling), temporal continuous/auto-Bézier flags,
+    spatial tangents and continuous/auto-Bézier flags, roving flag, key labels,
+    key selection, expressions; keys may sit before frame 0.
+  - Algorithm: snapshot, clear roving, move keys in place in a collision-free
+    order (keys moving earlier ascending, then keys moving later descending;
+    `setValueAtTime` at the new time, then remove the old key), then per key
+    write ease **before** interpolation types, then continuity, auto-Bézier,
+    spatial data, label and selection, and re-enable roving last. Never remove
+    every key of a property (Time Remapping stays enabled this way).
+  - Derived by AE, not written: eases of temporal auto-Bézier keys and of roving
+    keys (roving times too); AE recomputes them from the moved neighbors.
+  - Unwritable, so refused: a Bézier side whose influence reads below 0.1 (AE
+    reports 0 for a never-eased linear side converted to Bézier; scripts can
+    write only 0.1–100). Hold and linear sides reading 0 need no write.
+  - Spatial key APIs only for `TwoD_SPATIAL`/`ThreeD_SPATIAL` values: Shape and
+    color properties report `isSpatial` but refuse them.
+  - Adding a sibling property invalidates earlier property objects; resolve
+    properties fresh by path.
 - [ ] **4b — `offsetKeys` and `scaleKeyTiming`.** `offsetKeys {layer, frames}`
       shifts every key by an integer delta. `scaleKeyTiming {layer, factor,
 anchorFrame}` scales key times around an anchor and divides temporal ease
