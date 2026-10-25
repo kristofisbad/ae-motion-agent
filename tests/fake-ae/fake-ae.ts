@@ -94,6 +94,10 @@ export interface FakeLayer {
   vectors?: FakeVectorNode[] | "incomplete";
   // Native track matte link (not part of the normalized inspection).
   trackMatte?: boolean;
+  // Read-only structure only explainLayers reports (effects, masks, expressions).
+  effects?: { matchName: string; name: string; enabled: boolean }[];
+  masks?: number;
+  expressions?: Record<string, string>;
 }
 export type FakeProjectItem =
   | { kind: "folder"; id: number; name: string; comment: string; parentId: number }
@@ -394,6 +398,49 @@ export class FakeAe implements PlanHost {
       durationFrames: Math.round(comp.durationSeconds / comp.frameDuration),
       timeSeconds: 0,
       layerCount: comp.layers.length
+    };
+  }
+  private explainData(layer: FakeLayer, comp: FakeComp): JsonValue {
+    const summary = this.layerData(layer, comp) as Record<string, JsonValue>;
+    const expressions = Object.entries(layer.expressions ?? {});
+    return {
+      ...summary,
+      inFrame: layer.timing.inPoint / comp.frameDuration,
+      outFrame: layer.timing.outPoint / comp.frameDuration,
+      startFrame: layer.timing.startTime / comp.frameDuration,
+      flags: {
+        adjustment: false,
+        guide: false,
+        shy: false,
+        solo: false,
+        stretch: 100,
+        timeRemap: false,
+        collapse: false,
+        motionBlur: false
+      },
+      trackMatte: layer.trackMatte ? { type: 1, layerId: null } : null,
+      source:
+        layer.sourceId === undefined
+          ? null
+          : { id: layer.sourceId, name: "Source " + layer.sourceId, kind: "solid" },
+      effects: structuredClone(layer.effects ?? []),
+      masks: layer.masks ?? 0,
+      markers: 0,
+      keyed: layer.properties
+        .filter((property) => property.keys.length > 0)
+        .map((property) => ({
+          path: [...property.path],
+          matchName: property.path.at(-1)!,
+          keys: property.keys.length
+        })),
+      expressions: expressions.map(([matchName, expression]) => ({
+        path: [matchName],
+        matchName,
+        expression,
+        expressionTruncated: false
+      })),
+      truncated: false,
+      incomplete: false
     };
   }
   private layerData(layer: FakeLayer, comp: FakeComp, detail = false): JsonValue {
@@ -1082,7 +1129,18 @@ export class FakeAe implements PlanHost {
             comp: this.summary(comp),
             layers: comp.layers.map((layer) => this.layerData(layer, comp))
           };
-        else {
+        else if (request.method === "explainLayers") {
+          const offset = request.params.offset ?? 0,
+            limit = request.params.limit ?? LIMITS.explainPage;
+          data = {
+            compId: comp.id,
+            layerCount: comp.layers.length,
+            offset,
+            layers: comp.layers
+              .slice(offset, offset + limit)
+              .map((layer) => this.explainData(layer, comp))
+          };
+        } else {
           const ids =
             request.params.layerIds ??
             comp.layers.filter((layer) => layer.selected).map((layer) => layer.id);

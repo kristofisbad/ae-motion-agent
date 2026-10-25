@@ -46,7 +46,7 @@ function write(label) {
 }
 function nativeProperty(initial, label) {
   var p = { value: initial, keys: [], canVaryOverTime: true, expressionEnabled: false, isSpatial: false,
-    propertyType: PropertyType.PROPERTY, matchName: "Stub " + label,
+    propertyType: PropertyType.PROPERTY, matchName: "Stub " + label, name: label, canSetExpression: true, expression: "",
     propertyValueType: label === "text" ? PropertyValueType.TEXT_DOCUMENT : label === "path" ? PropertyValueType.SHAPE : /^(fill|stroke)$/.test(label) ? PropertyValueType.COLOR : Array.isArray(initial) ? PropertyValueType.ThreeD : PropertyValueType.OneD,
     keySelected: function(i) { return !!p.keys[i-1].selected; }, setSelectedAtKey: function(i, value) { write(label + ":selected"); p.keys[i-1].selected = value; },
     keyLabel: function(i) { return p.keys[i-1].label || 0; }, setLabelAtKey: function(i, value) { write(label + ":label"); p.keys[i-1].label = value; },
@@ -168,9 +168,9 @@ function makeLayer(type) {
   layer.sourceText = nativeProperty(doc, "text"); layer.root = shapeRoot(layer);
   // Generic enumeration for key retiming: Marker, Transform, Text. Shape
   // contents enumerate as an empty group here; native suites cover them.
-  function group(type, members) { var g = {propertyType: type, numProperties: members.length, property: function(i) { return members[i-1]; }}; return g; }
+  function group(type, members, name) { var g = {propertyType: type, name: name, numProperties: members.length, property: function(i) { return members[i-1]; }}; return g; }
   var marker = nativeProperty(0, "marker"); marker.matchName = "ADBE Marker";
-  function topLevel() { var list = [marker, group(PropertyType.NAMED_GROUP, Object.values(layer.transforms))]; if (layer instanceof TextLayer) list.push(group(PropertyType.NAMED_GROUP, [layer.sourceText])); list.push(group(PropertyType.INDEXED_GROUP, [])); return list; }
+  function topLevel() { var list = [marker, group(PropertyType.NAMED_GROUP, Object.values(layer.transforms), "Transform")]; if (layer instanceof TextLayer) list.push(group(PropertyType.NAMED_GROUP, [layer.sourceText], "Text")); list.push(group(PropertyType.INDEXED_GROUP, [], "Contents")); return list; }
   Object.defineProperty(layer, "numProperties", {get: function() { return topLevel().length; }});
   layer.marker = marker;
   layer.property = function(name) { if (typeof name === "number") return topLevel()[name-1] || null; if (name === "ADBE Transform Group") return {property: function(key) {return layer.transforms[key] || null;}}; if (name === "ADBE Text Properties") return {property: function(key) {return key === "ADBE Text Document" ? layer.sourceText : null;}}; if (name === "ADBE Root Vectors Group") return layer.root; return null; };

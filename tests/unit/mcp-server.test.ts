@@ -35,7 +35,7 @@ function plan(inspection: { compId: number; revision: string }, operations: unkn
 }
 const mutations = (ae: FakeAe) => ae.requests.filter((r) => r.method === "applyBatch").length;
 
-test("lists exactly the Stage 3 tools with the contracts' EditPlan schema and instructions", async () => {
+test("lists exactly the Stage 3-4 tools with the contracts' EditPlan schema and instructions", async () => {
   const { client } = await connect(new FakeAe());
   const tools = (await client.listTools()).tools;
   assert.deepEqual(
@@ -44,6 +44,7 @@ test("lists exactly the Stage 3 tools with the contracts' EditPlan schema and in
       "ae_status",
       "ae_capabilities",
       "ae_inspect_comp",
+      "ae_explain_comp",
       "ae_inspect_layers",
       "ae_list_fonts",
       "ae_apply_plan",

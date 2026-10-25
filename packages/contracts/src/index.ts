@@ -18,7 +18,12 @@ export const LIMITS = {
   connections: 8,
   inspectLayers: 1000,
   inspectKeys: 2000,
-  fontPage: 500
+  fontPage: 500,
+  // ae_explain_comp: layers per page, and per-layer entry/text bounds.
+  explainPage: 50,
+  explainKeyed: 100,
+  explainExpressions: 50,
+  explainExpressionText: 160
 } as const;
 
 export const ERROR_CODES = [
@@ -74,6 +79,14 @@ export const HOST_CONTRACT = {
       mutates: false,
       params: { offset: { type: "offset" }, limit: { type: "limit", max: LIMITS.fontPage } }
     },
+    explainLayers: {
+      mutates: false,
+      params: {
+        compId: { type: "id" },
+        offset: { type: "offset" },
+        limit: { type: "limit", max: LIMITS.explainPage }
+      }
+    },
     applyBatch: { mutates: true, params: { batch: { type: "batch", required: true } } }
   }
 } as const;
@@ -84,6 +97,7 @@ export interface HostParams {
   inspectComp: { compId?: number };
   inspectLayers: { compId?: number; layerIds?: number[] };
   listFonts: { offset?: number; limit?: number };
+  explainLayers: { compId?: number; offset?: number; limit?: number };
   applyBatch: { batch: HostBatch };
 }
 export type HostRequest = {

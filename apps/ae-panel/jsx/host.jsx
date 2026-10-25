@@ -537,6 +537,115 @@
     }
     return { compId: comp.id, layers: layers };
   }
+  // Read-only structure for ae_explain_comp: everything a plan cannot see in
+  // inspectLayers, bounded per layer. Display names are hints; matchNames identify.
+  function explainProperties(group, path, out) {
+    var limits = contract.limits,
+      i,
+      property,
+      name,
+      text;
+    for (i = 1; i <= group.numProperties; i += 1) {
+      try {
+        property = group.property(i);
+      } catch (readError) {
+        out.incomplete = true;
+        continue;
+      }
+      if (!property) continue;
+      name = path.concat([property.name]);
+      if (property.propertyType === PropertyType.PROPERTY) {
+        if (property.matchName === "ADBE Marker") continue;
+        if (property.numKeys > 0) {
+          if (out.keyed.length < limits.explainKeyed)
+            out.keyed[out.keyed.length] = {
+              path: name,
+              matchName: property.matchName,
+              keys: property.numKeys
+            };
+          else out.truncated = true;
+        }
+        if (property.canSetExpression && property.expressionEnabled) {
+          text = String(property.expression);
+          if (out.expressions.length < limits.explainExpressions)
+            out.expressions[out.expressions.length] = {
+              path: name,
+              matchName: property.matchName,
+              expression: text.substr(0, limits.explainExpressionText),
+              expressionTruncated: text.length > limits.explainExpressionText
+            };
+          else out.truncated = true;
+        }
+      } else if (property.numProperties > 0) explainProperties(property, name, out);
+    }
+  }
+  function explainLayer(layer, comp) {
+    var result = layerSummary(layer),
+      walk = { keyed: [], expressions: [], truncated: false, incomplete: false },
+      effects = [],
+      group,
+      source,
+      i;
+    result.inFrame = layer.inPoint / comp.frameDuration;
+    result.outFrame = layer.outPoint / comp.frameDuration;
+    result.startFrame = layer.startTime / comp.frameDuration;
+    result.flags = {
+      adjustment: !!layer.adjustmentLayer,
+      guide: !!layer.guideLayer,
+      shy: !!layer.shy,
+      solo: !!layer.solo,
+      stretch: typeof layer.stretch === "number" ? layer.stretch : 100,
+      timeRemap: !!layer.timeRemapEnabled,
+      collapse: !!layer.collapseTransformation,
+      motionBlur: !!layer.motionBlur
+    };
+    result.trackMatte = null;
+    if (layer.hasTrackMatte)
+      result.trackMatte = {
+        type: layer.trackMatteType,
+        layerId: layer.trackMatteLayer ? layer.trackMatteLayer.id : null
+      };
+    result.source = null;
+    source = layer.source;
+    if (source) {
+      result.source = { id: source.id, name: source.name, kind: "footage" };
+      if (source instanceof CompItem) {
+        result.source.kind = "comp";
+        result.source.layerCount = source.numLayers;
+      } else if (source.mainSource instanceof SolidSource) result.source.kind = "solid";
+    }
+    group = layer.property("ADBE Effect Parade");
+    if (group)
+      for (i = 1; i <= group.numProperties; i += 1)
+        effects[effects.length] = {
+          matchName: group.property(i).matchName,
+          name: group.property(i).name,
+          enabled: !!group.property(i).enabled
+        };
+    result.effects = effects;
+    group = layer.property("ADBE Mask Parade");
+    result.masks = group ? group.numProperties : 0;
+    group = layer.property("ADBE Marker");
+    result.markers = group ? group.numKeys : 0;
+    explainProperties(layer, [], walk);
+    result.keyed = walk.keyed;
+    result.expressions = walk.expressions;
+    result.truncated = walk.truncated;
+    result.incomplete = walk.incomplete;
+    return result;
+  }
+  function explainLayers(params) {
+    var comp = getComp(params.compId),
+      offset = params.offset || 0,
+      limit = params.limit || contract.limits.explainPage,
+      layers = [],
+      i;
+    if (comp.numLayers > contract.limits.inspectLayers)
+      fail("LIMIT_EXCEEDED", "Comp exceeds the current inspection limit.");
+    for (i = offset + 1; i <= comp.numLayers && layers.length < limit; i += 1)
+      layers[layers.length] = explainLayer(comp.layer(i), comp);
+    return { compId: comp.id, layerCount: comp.numLayers, offset: offset, layers: layers };
+  }
   function listFonts(params) {
     var groups,
       fonts = [],
@@ -605,12 +714,14 @@
       else if (request.method === "inspectComp") data = inspectComp(request.params);
       else if (request.method === "inspectLayers") data = inspectLayers(request.params);
       else if (request.method === "listFonts") data = listFonts(request.params);
+      else if (request.method === "explainLayers") data = explainLayers(request.params);
       else if (request.method === "applyBatch") data = applyBatch(request.params.batch, result);
       else fail("VALIDATION_FAILED", "Unwhitelisted host method.");
       result.data = data;
       if (request.method === "inspectProject") result.revision = projectRevision();
       if (request.method === "inspectComp") result.revision = stateRevision(getComp(data.comp.id));
-      if (request.method === "inspectLayers") result.revision = stateRevision(getComp(data.compId));
+      if (request.method === "inspectLayers" || request.method === "explainLayers")
+        result.revision = stateRevision(getComp(data.compId));
     } catch (error) {
       detail =
         error && typeof error.description === "string"

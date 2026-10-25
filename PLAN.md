@@ -1,6 +1,6 @@
 # AE Motion Agent — Plan
 
-Current stage: **Stage 4 — Editing existing projects.**
+Current stage: **Stage 4 — Editing existing projects (implemented; owner real-project check pending).**
 **Checkpoints 0–3 passed** in real AE 2026. The typed engine, production
 CEP mutations/readback, owner-confirmed one-step undo, native panel sizing,
 bridge recovery and owner-performed AE restart are verified (Checkpoint 1,
@@ -9,7 +9,9 @@ bridge recovery and owner-performed AE restart are verified (Checkpoint 1,
 without any AI. Checkpoint 3 (2026-10-25): the MCP server (seven tools, usage
 guide, audit log) passed the S3 prompt suite from Claude Code in real AE with
 owner-confirmed one-step undo — the first usable version. Resulting contracts
-are in §4.3 and §9.
+are in §4.3 and §9. Stage 4's operations, explain/paging and the S4 suite
+(10/10 in real AE) are done; Checkpoint 4 waits on the owner's real-project
+check.
 Target: Windows 11 + **Adobe After Effects 2026**, developed from WSL.
 Quality target: editable, good-looking, approximately correct motion graphics,
 not pixel-perfect reconstruction.
@@ -1234,28 +1236,49 @@ Milestones:
   26.5 through the production stdio MCP server: 17/17 checks (native timing of
   trimmed/offset layers, keys moving with their layer, dry run, refusal without
   change, idempotent re-run) in a fresh scratch comp.
-- [ ] **4d — `ae_explain_comp` and paging.** A read-only host extension
-      reports hierarchy, keyed properties (all groups), expressions, effects,
-      masks, precomp sources and unsupported items. `ae_inspect_comp` pages its
-      layer list (`offset`, `limit`) and returns a summary above 200 layers.
-- [ ] **4e — Fixture and checkpoint.** A generator builds the 20-layer fixture
-      comp in scratch from a committed plan plus a test-only native harness for
-      the effects and expressions plans cannot create (no committed `.aep`).
-      Run S4 with before/after inspect diffs, then the owner's real-project
-      check.
+- **4d — `ae_explain_comp` and paging (done).** Read-only host method
+  `explainLayers {compId, offset, limit ≤ 50}` reports per layer: summary,
+  frames, flags (adjustment, guide, shy, solo, stretch, time remap, collapse,
+  motion blur), track matte, source (comp/solid/footage), effects, mask and
+  marker counts, every keyed property (display path + matchName, ≤ 100) and
+  expressions (≤ 50, text ≤ 160 chars) with truncation flags. Core
+  `explainComp` adds the full hierarchy, totals, paging and a per-layer list of
+  what plans cannot edit; `ae_explain_comp` reads both under one session pin
+  and revision. `ae_inspect_comp` pages details (`offset`, `limit`, default 200) and adds a type summary and paging warning above 200 layers.
+- **4e — Fixture (done).** `npm run fixture:s4 -- --owner-ready` builds the
+  20-layer launch-slide comp from `tests/fixtures/s4-fixture.mjs` through the
+  production MCP server, then `tests/host/S4Fixture-SelfTest.jsx` adds a
+  Gaussian Blur, a Drop Shadow, a wiggle expression, an adjustment flag and
+  selects the three cards, touching only marked layers (no committed `.aep`).
 
-Prompt suite S4 (on the fixture):
+Prompt suite S4 (on the fixture) — **run 2026-10-25 in AE 26.5 through the
+production stdio MCP server; 10/10 correct**, each mutating prompt one plan
+with a full before/after diff (all layer detail plus explain data) showing only
+the intended changes:
 
-1. "Explain how this comp is built."
-2. "Stagger the selected layers by 2 frames."
-3. "Make all title layers 20% bigger."
-4. "Shift every keyframe of the icon layers 10 frames later."
-5. "Make the whole animation 25% faster."
-6. "Recolor every blue shape to #FF5A36."
-7. "Parent the three icons to a new null called ICONS_CTRL."
-8. "Rename the layers so they describe what they are."
-9. "Which layers have expressions or effects?"
-10. "Make the subtitle start 5 frames after the title finishes."
+1. "Explain how this comp is built." — `ae_explain_comp`: hierarchy, all 17
+   keyed properties, effects, expression, adjustment layer and selection.
+2. "Stagger the selected layers by 2 frames." — `stagger` topToBottom; only
+   the two later cards moved (+2, +4 frames, keys included).
+3. "Make all title layers 20% bigger." — static scale 120% on the two headings.
+4. "Shift every keyframe of the icon layers 10 frames later." — `offsetKeys`.
+5. "Make the whole animation 25% faster." — `scaleKeyTiming` ×0.8 at frame 0
+   on all 16 keyed layers; only key times changed.
+6. "Recolor every blue shape to #FF5A36." — `setFill` on the six fills found
+   by inspected color.
+7. "Parent the three icons to a new null called ICONS_CTRL." — first attempt
+   left the icons at their local values (they moved on screen) because the
+   guide did not say parenting keeps local Position; the guide now does, and a
+   rerun on a fresh fixture passed as one plan (null + parenting + parent-space
+   positions).
+8. "Rename the layers so they describe what they are." — 20 renames only.
+9. "Which layers have expressions or effects?" — `ae_explain_comp`.
+10. "Make the subtitle start 5 frames after the title finishes." —
+    `offsetKeys` +9 plus a trim-only `setTiming` in one plan.
+
+Diff notes: creating a layer shifts other layers' indices, and AE seeds
+`wiggle()` by layer index, so the wiggle layer's evaluated Position changes
+when the stack changes; neither is an edit by the tool.
 
 Tests:
 
@@ -1453,9 +1476,7 @@ stage plan), park, or drop.
 
 ## 12. Next action
 
-Checkpoint 3 has passed (tag `stage-3`). Stage 4: plan the remaining
-editing operations (`offsetKeys`, `scaleKeyTiming`, `stagger`) in §4.3,
-`ae_explain_comp`, large-comp paging and the generated 20-layer fixture, then
-implement them against the fake before any native verification. Keep every
-Stage 2 and 3 invariant; desktop tests stay scratch-only with fresh exact shared
-leases.
+Stage 4 is implemented and S4 passed 10/10 in real AE. Checkpoint 4 needs the
+owner's 3–5 real edits on a **copy** of one of their own projects (open the
+copy in AE, then ask for edits through any MCP client); tag `stage-4` after the
+owner approves. Still open from Stage 3: an S3 run from a second MCP client.

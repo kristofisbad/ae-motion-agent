@@ -36,6 +36,7 @@ import {
   applyPlan,
   capturePlanContext,
   captureProjectContext,
+  explainComp,
   type AuditEntry,
   type AuditSink,
   type PlanHost
@@ -71,10 +72,28 @@ export const TOOLS = [
   {
     name: "ae_inspect_comp",
     description:
-      "Inspect a comp (the active comp when compId is omitted): settings, revision and a compact layer list with id, name, type, parent, selection, timing, keyed property counts and text. Read-only. Call before writing a plan.",
+      "Inspect a comp (the active comp when compId is omitted): settings, revision and a compact layer list with id, name, type, parent, selection, timing, keyed property counts and text. Pages large comps (offset, limit; default 200 layers). Read-only. Call before writing a plan.",
     inputSchema: {
       type: "object",
-      properties: { compId: idSchema },
+      properties: {
+        compId: idSchema,
+        offset: { type: "integer", minimum: 0, maximum: LIMITS.inspectLayers },
+        limit: { type: "integer", minimum: 1, maximum: LIMITS.inspectLayers }
+      },
+      additionalProperties: false
+    }
+  },
+  {
+    name: "ae_explain_comp",
+    description:
+      "Explain how a comp is built (the active comp when compId is omitted): parenting hierarchy, every keyed property, expressions, effects, masks, track mattes, precomp sources and what plans cannot edit on each layer. Pages layers (offset, limit; up to 50). Read-only.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        compId: idSchema,
+        offset: { type: "integer", minimum: 0, maximum: LIMITS.inspectLayers },
+        limit: { type: "integer", minimum: 1, maximum: LIMITS.explainPage }
+      },
       additionalProperties: false
     }
   },
@@ -155,6 +174,8 @@ function capabilities(): JsonValue {
     ]
   };
 }
+// Default ae_inspect_comp page; larger comps also get a type summary.
+const INSPECT_PAGE = 200;
 const aliasByPath = new Map<string, string>(
   Object.entries(PROPERTY_ALIASES).map(([alias, path]) => [path.join("/"), alias])
 );
@@ -253,12 +274,12 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
   // resolved by the host when layerIds is omitted.
   async function inspect(
     compId: unknown,
-    layerIds: number[] | "all" | undefined
+    layerIds: number[] | "all" | undefined,
+    known?: HostReply
   ): Promise<{ summary: HostReply; comp: JsonValue; layers: Record<string, JsonValue>[] }> {
-    const summary = await read(
-      "inspectComp",
-      compId === undefined ? {} : { compId: compId as number }
-    );
+    const summary =
+      known ??
+      (await read("inspectComp", compId === undefined ? {} : { compId: compId as number }));
     const data = summary.result.data as { comp: { id: number }; layers: { id: number }[] };
     const ids = layerIds === "all" ? data.layers.map((layer) => layer.id) : layerIds;
     if (ids !== undefined && ids.length === 0) return { summary, comp: data.comp, layers: [] };
@@ -274,15 +295,72 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
     const layers = (detail.result.data as { layers: Record<string, JsonValue>[] }).layers;
     return { summary, comp: data.comp, layers };
   }
-  async function inspectComp(compId: unknown): Promise<CallToolResult> {
-    const { summary, comp, layers } = await inspect(compId, "all");
+  // Large comps page their details; the summary still covers every layer.
+  async function inspectComp(
+    compId: unknown,
+    offset: number,
+    limit: number | undefined
+  ): Promise<CallToolResult> {
+    const summaryReply = await read(
+      "inspectComp",
+      compId === undefined ? {} : { compId: compId as number }
+    );
+    const all = (summaryReply.result.data as { layers: { id: number; type: string }[] }).layers;
+    const size = limit ?? INSPECT_PAGE;
+    const page = all.slice(offset, offset + size).map((layer) => layer.id);
+    const { summary, comp, layers } = await inspect(compId, page, summaryReply);
+    const next = offset + page.length < all.length ? offset + page.length : null;
+    const types: Record<string, number> = {};
+    for (const layer of all) types[layer.type] = (types[layer.type] ?? 0) + 1;
     return text({
       compId: (comp as { id: number }).id,
       revision: summary.result.revision,
       hostSessionId: summary.hostSessionId,
       comp,
+      paging: { layerCount: all.length, offset, returned: page.length, nextOffset: next },
+      ...(all.length > INSPECT_PAGE && limit === undefined
+        ? {
+            summary: { types },
+            warnings: [
+              "Large comp: showing layers " +
+                (offset + 1) +
+                "-" +
+                (offset + page.length) +
+                " of " +
+                all.length +
+                ". Pass offset to page."
+            ]
+          }
+        : {}),
       layers: layers.map(compactLayer)
     });
+  }
+  async function explain(compId: unknown, offset: number, limit: number | undefined) {
+    const summary = await read(
+      "inspectComp",
+      compId === undefined ? {} : { compId: compId as number }
+    );
+    const data = summary.result.data as unknown as {
+      comp: { id: number };
+      layers: Parameters<typeof explainComp>[1];
+    };
+    const page = await read(
+      "explainLayers",
+      { compId: data.comp.id, offset, ...(limit === undefined ? {} : { limit }) },
+      summary.hostSessionId
+    );
+    if (page.result.revision !== summary.result.revision)
+      throw new MotionAgentError(
+        agentError("STALE_STATE", "The comp changed during inspection; inspect again.")
+      );
+    return text(
+      explainComp(
+        data.comp,
+        data.layers,
+        page.result.data as unknown as Parameters<typeof explainComp>[2],
+        summary.result.revision!
+      )
+    );
   }
   async function inspectLayers(compId: unknown, layerIds: unknown): Promise<CallToolResult> {
     const { summary, comp, layers } = await inspect(compId, layerIds as number[] | undefined);
@@ -426,11 +504,27 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
         args(raw, []);
         return undoLast();
       }
-      if (name === "ae_inspect_comp") {
-        const input = args(raw, ["compId"]);
-        if (input.compId !== undefined && !isPositiveId(input.compId))
-          throw new McpError(ErrorCode.InvalidParams, "compId must be a positive integer.");
-        return await inspectComp(input.compId);
+      if (name === "ae_inspect_comp" || name === "ae_explain_comp") {
+        const input = args(raw, ["compId", "offset", "limit"]);
+        const maximum = name === "ae_inspect_comp" ? LIMITS.inspectLayers : LIMITS.explainPage;
+        if (
+          (input.compId !== undefined && !isPositiveId(input.compId)) ||
+          (input.offset !== undefined &&
+            (!Number.isSafeInteger(input.offset) ||
+              (input.offset as number) < 0 ||
+              (input.offset as number) > LIMITS.inspectLayers)) ||
+          (input.limit !== undefined &&
+            (!isPositiveId(input.limit) || (input.limit as number) > maximum))
+        )
+          throw new McpError(
+            ErrorCode.InvalidParams,
+            "compId must be a positive integer; offset 0-1000; limit 1-" + maximum + "."
+          );
+        const offset = (input.offset as number | undefined) ?? 0;
+        const limit = input.limit as number | undefined;
+        return name === "ae_inspect_comp"
+          ? await inspectComp(input.compId, offset, limit)
+          : await explain(input.compId, offset, limit);
       }
       if (name === "ae_inspect_layers") {
         const input = args(raw, ["compId", "layerIds"]);

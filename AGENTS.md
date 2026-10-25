@@ -6,7 +6,7 @@ A local MCP server plus After Effects CEP panel that lets any AI agent control
 After Effects through validated, undoable plans. The AI plans; this project's
 typed code validates and executes. No AI image/video generation.
 
-**Current stage: Stage 4 — Editing existing projects.**
+**Current stage: Stage 4 — Editing existing projects (implemented; S4 10/10 in real AE; owner real-project check pending).**
 Checkpoints 0–3 passed in real AE 2026 (tag `stage-3`, 2026-10-25): the
 EditPlan v1 vocabulary (nineteen operations) and the MCP server (`npm run mcp`,
 seven tools, usage guide, audit log) are verified, the S3 prompt suite passed
@@ -79,11 +79,14 @@ Run from the repository root with Node 22+:
 <repo>/scripts/mcp-server.mjs`); on WSL it runs `dist/mcp-server.cjs` with
   Windows Node and stdout is protocol only.
 - `npm run ae:query -- status` — read-only query; also `inspectProject`,
-  `inspectComp`, `inspectLayers`, `listFonts` with a JSON params argument.
+  `inspectComp`, `inspectLayers`, `explainLayers`, `listFonts` with a JSON
+  params argument.
 - `npm run test:ae:read-only` — seven read-only checks against the one running AE.
 - `npm run test:ae:batch -- --owner-ready`, `npm run test:ae:plans -- --owner-ready`
   — native mutation suites in scratch comps. Read the
   `ae-bridge-verification` skill's `references/native-suites.md` first.
+- `npm run fixture:s4 -- --owner-ready` — builds the 20-layer S4 fixture comp in
+  the open project through the MCP server plus a test-only native harness.
 - `npm run clean` — removes only `.build/` and `dist/`.
 
 Pick checks by what changed: `npm run typecheck` plus `npm test` while

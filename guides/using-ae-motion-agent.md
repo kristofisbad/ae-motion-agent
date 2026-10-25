@@ -96,6 +96,11 @@ limit. `ae_list_fonts` returns exact PostScript font names.
   `setOrder` with `index` equal to the comp's layer count after the creation
   (one-based, bottom of the stack). The comp background color itself is not
   editable by this tool; say which one you changed.
+- Parent layers: `setParent` keeps the child's own values, so its Position
+  becomes relative to the parent and the layer moves on screen unless you
+  compensate. To keep it in place, set its static `position` in the same plan to
+  `old position − parent position + parent anchorPoint` (unrotated, 100%
+  parent). A new `createNull` has anchorPoint `[0, 0]`.
 - Group layers: `precompose`; the result maps old ids to new ids
   (`movedLayerIds`).
 

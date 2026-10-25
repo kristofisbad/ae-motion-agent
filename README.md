@@ -12,8 +12,8 @@ intended to be undone with a single Ctrl+Z.
 passed their real-After-Effects checkpoints. Plans can create and animate text,
 shapes, nulls and solids, edit existing layers (text/style, order, names,
 parenting, timing, easing, fill/stroke), duplicate and remove owned layers, create
-new comps, precompose layers and stagger layers in time, each as one validated,
-undoable step. They are
+new comps, precompose layers, stagger layers in time and shift or rescale every
+keyframe of a layer, each as one validated, undoable step. They are
 verified in real AE through native test suites and the installed panel.
 Native nulls/solids create backing footage in the Project panel. Removing their
 layers does not delete that footage; it may be shared elsewhere. Polygons and
@@ -134,7 +134,9 @@ step: **one Ctrl+Z in After Effects undoes it**. Try it on test comps first.
 Comp settings, fonts and colors must be explicit, so the AI may ask or state the
 defaults it used.
 
-Tools: `ae_status`, `ae_capabilities`, `ae_inspect_comp`, `ae_inspect_layers`,
+Tools: `ae_status`, `ae_capabilities`, `ae_inspect_comp` (pages comps above 200
+layers), `ae_explain_comp` (hierarchy, keyed properties, expressions, effects,
+masks, mattes and what plans cannot edit), `ae_inspect_layers`,
 `ae_list_fonts`, `ae_apply_plan` (with `dryRun`) and `ae_undo_last` (explains
 the manual Ctrl+Z; it never runs Undo). The server also offers the guide
 [guides/using-ae-motion-agent.md](guides/using-ae-motion-agent.md) as an MCP
@@ -144,9 +146,6 @@ pairing token.
 
 ## Planned features
 
-- Inspect and explain compositions
-- Create and animate text, shapes, and nulls from plain-language requests
-- Edit existing comps: stagger, retime, recolor, reparent
 - Self-check: render frames and fix obvious mistakes
 - A curated template library for good-looking motion
 - Full scenes from a prompt, then approximate recreation from a style frame
