@@ -1,6 +1,6 @@
 # AE Motion Agent — Plan
 
-Current stage: **Stage 6 — Chat panel inside AE (planned).**
+Current stage: **Stage 7 — Full scenes from a prompt (next).**
 **Checkpoints 0–5 passed** in real AE 2026. Checkpoint 1 (2026-10-05): typed
 engine, CEP mutations/readback, one-step undo, panel sizing, recovery and AE
 restart. Checkpoint 2 (2026-10-08): the EditPlan v1 vocabulary runs safely
@@ -47,7 +47,7 @@ concrete reason recorded in this file.
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Product shape        | Local tool for the owner first; a product/service may come later                                                                                                               |
 | Scope of AI          | The AI **controls After Effects only**. No AI image or video generation                                                                                                        |
-| Agent                | Any MCP client is the agent. From Stage 6 an AE chat panel also runs the agent locally (owner's Claude subscription via Claude Code, or an API key) over the same MCP tools    |
+| Agent                | Any MCP client is the agent. From Stage 10 an AE chat panel also runs the agent locally (owner's Claude subscription via Claude Code, or an API key) over the same MCP tools   |
 | Code reuse           | Own `figma-to-ae` code may be reused after Stage 0 verifies it. Third-party GitHub projects are **reference only**: read for ideas, never copy code                            |
 | Execution safety     | The AI never sends raw ExtendScript. It sends validated plans compiled by our code                                                                                             |
 | Undo                 | Each applied plan is one AE undo group, so one Ctrl+Z reverts it                                                                                                               |
@@ -81,7 +81,7 @@ This project competes on depth of AE control:
 ### 1.3 Non-goals (until explicitly added)
 
 - AI image, video, audio, or voice generation.
-- A multi-provider model abstraction: the Stage 6 panel supports only the
+- A multi-provider model abstraction: the Stage 10 panel supports only the
   owner's Claude subscription (via Claude Code) and an Anthropic API key.
 - macOS, multiple AE versions, cross-platform packaging.
 - 3D scenes, cameras, lights, camera solving.
@@ -102,11 +102,11 @@ This project competes on depth of AE control:
 | Simple create    | "Create HELLO and slide it up over 15 frames"          | 3               |
 | Edit existing    | "Stagger the selected layers by 2 frames"              | 4               |
 | Self-check       | "Render frame 30 and fix anything off-screen"          | 5               |
-| Chat in AE       | Any of these typed into the AE panel                   | 6               |
 | Scene generation | "5-second kinetic typography intro, blue palette"      | 7               |
 | Image recreation | "Rebuild this style frame in AE"                       | 9               |
-| Template motion  | "Pop in the logo with a bounce, then a lower third"    | 10              |
-| Video recreation | "Roughly recreate this 4-second clip"                  | 11 (experiment) |
+| Chat in AE       | Any of these typed into the AE panel                   | 10              |
+| Template motion  | "Pop in the logo with a bounce, then a lower third"    | 11              |
+| Video recreation | "Roughly recreate this 4-second clip"                  | 12 (experiment) |
 
 Behaviour rules for all modes:
 
@@ -154,14 +154,14 @@ Behaviour rules for all modes:
 
 Responsibilities:
 
-| Layer             | Does                                                                            | Never does                                            |
-| ----------------- | ------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| AI agent          | Understands requests, inspects, writes plans, picks templates, judges renders   | Send raw scripts; bypass validation                   |
-| Agent runner (S6) | Runs the panel's AI conversation through Claude Code or the API, MCP tools only | Touch AE except via MCP tools; store keys in the repo |
-| MCP server        | Exposes tools, validates, compiles, enforces limits, logs, stores templates     | Contain AE host code; call AI models                  |
-| Bridge            | Transport, pairing, health, timeouts, request IDs                               | Interpret plans; retry mutations silently             |
-| AE panel          | Shows connection state, forwards validated batches; from S6 the chat view       | Plan anything itself; expose keys after entry         |
-| Host JSX          | Execute whitelisted operations in AE; return structured results                 | `eval` received code; call network; decide design     |
+| Layer              | Does                                                                            | Never does                                            |
+| ------------------ | ------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| AI agent           | Understands requests, inspects, writes plans, picks templates, judges renders   | Send raw scripts; bypass validation                   |
+| Agent runner (S10) | Runs the panel's AI conversation through Claude Code or the API, MCP tools only | Touch AE except via MCP tools; store keys in the repo |
+| MCP server         | Exposes tools, validates, compiles, enforces limits, logs, stores templates     | Contain AE host code; call AI models                  |
+| Bridge             | Transport, pairing, health, timeouts, request IDs                               | Interpret plans; retry mutations silently             |
+| AE panel           | Shows connection state, forwards validated batches; from S10 the chat view      | Plan anything itself; expose keys after entry         |
+| Host JSX           | Execute whitelisted operations in AE; return structured results                 | `eval` received code; call network; decide design     |
 
 ### 3.2 Why MCP is the only public interface
 
@@ -214,7 +214,7 @@ each built only from the level below, all executed through `ae_apply_plan`:
 | Level              | Examples                                                       | Source                                      |
 | ------------------ | -------------------------------------------------------------- | ------------------------------------------- |
 | 1. Primitives      | create, set transform, keys, easing, parent, duplicate, timing | EditPlan operations (§4.3), Stage 2         |
-| 2. Motion moves    | stagger, split text, entrance/exit, overshoot, layout          | Owner actions (§4.9) and recipes (Stage 10) |
+| 2. Motion moves    | stagger, split text, entrance/exit, overshoot, layout          | Owner actions (§4.9) and recipes (Stage 11) |
 | 3. Design concepts | card sequence, logo ending, SaaS transition, typography intro  | Recipes and scenes (Stages 6–7)             |
 
 Prefer a few composable, predictable moves over many one-off tools. The owner's
@@ -594,11 +594,11 @@ SceneSpec
                zOrder, transform, geometry, style, text, asset, confidence,
                fallbackPolicy, source? }
 - animations[] { targetId, tracks[] { property, keys[] }
-               | template? { id, params, startFrame } (from Stage 10) }
+               | template? { id, params, startFrame } (from Stage 11) }
 - metadata { prompt?, reference?, notes[] }
 ```
 
-### 4.5 Template (Stage 10)
+### 4.5 Template (Stage 11)
 
 ```text
 Template
@@ -608,7 +608,7 @@ Template
 - params[] { name, type, default, min, max, description }
 - build: operation list with parameter placeholders, relative frames
 - preview: path to a reference render (GIF/PNG strip) approved by the owner
-- approvedBy / approvedAt (owner approval gate, §Stage 10)
+- approvedBy / approvedAt (owner approval gate, §Stage 11)
 ```
 
 Templates are data (JSON), not code. The compiler expands them into plain
@@ -744,9 +744,9 @@ use each tool. Keep the set small; prefer one powerful validated tool
 | `ae_list_comps`     | 4     | no      | Project comps with folder, size, timing, layer count, active flag and top-level (`usedIn`) marker           |
 | `ae_render_frame`   | 5     | no*     | Render one or more frames to PNG and return them as images (*writes temp files only)                        |
 | `ae_explain_comp`   | 4     | no      | Structured summary: hierarchy, animated properties, expressions, effects, unsupported items                 |
-| `ae_list_templates` | 10    | no      | Templates with descriptions and params                                                                      |
-| `ae_apply_template` | 10    | yes     | Expand a template onto layers (sugar over `ae_apply_plan`)                                                  |
-| `ae_save_template`  | 10    | no**    | Capture owned/selected animation as a new draft template (**writes template store)                          |
+| `ae_list_templates` | 11    | no      | Templates with descriptions and params                                                                      |
+| `ae_apply_template` | 11    | yes     | Expand a template onto layers (sugar over `ae_apply_plan`)                                                  |
+| `ae_save_template`  | 11    | no**    | Capture owned/selected animation as a new draft template (**writes template store)                          |
 | `ae_build_scene`    | 7     | yes     | Validate + compile a SceneSpec into a new comp                                                              |
 | `ae_compare_frames` | 9     | no      | Compare a rendered frame with a reference image; return regions of large difference                         |
 | `ae_raw_script`     | dev   | yes     | **Developer mode only**, disabled by default, never listed to normal clients, fully logged                  |
@@ -1321,65 +1321,11 @@ frames ≤ 6}` returns comp-space boxes (2D affine chain through parents over
      1920 px comp: three lines, or about 68 px on one line).
      The first real render also exposed and fixed double background compositing.
 
-### Stage 6 — Chat panel inside AE (M–L)
+### Stage 6 — (number retired)
 
-Goal: the owner types requests in an AE panel and the AI plans, applies,
-renders and self-checks there, with the same safety as any MCP client.
-
-Decisions (2026-10-25, owner): the panel chats with the AI; templates move
-after Stage 9; backends are the owner's Claude subscription (Claude Code run
-headless on this PC) and, optionally, an Anthropic API key.
-
-Design:
-
-- The agent runner is a panel module (`apps/ae-panel/src/agent/runner.ts`,
-  bundled to `agent/runner.cjs` for CEP Node 16) that the panel UI loads in
-  CEP's mixed context: no extra process or listening socket. It emits events
-  for streamed text, tool activity, plan results (status, warnings, Ctrl+Z
-  hint), render images, turn end and process exit.
-- The installer (WSL) writes `agent.json` (WSL paths of Claude Code, an MCP
-  config naming only this repo's server, and an empty working directory under
-  `~/.cache/ae-motion-agent/agent`); without Claude Code the panel installs
-  with chat disabled.
-- Subscription backend: one long-lived Claude Code process per conversation
-  (`wsl.exe --cd <workdir> -e claude -p`, stream-json in and out, partial
-  messages) with only this project's MCP server and only
-  `mcp__ae-motion-agent__*` tools (no shell, file or web tools) and a short
-  panel system prompt; cancel stops the process and the next message resumes
-  its session id.
-- API-key backend: a Messages API tool loop over the same tool layer
-  (`createAeMcpServer` in process). The key lives in a user-level config file
-  outside the repo, is never logged, echoed to the panel or bundled.
-- One conversation at a time; cancel stops the current turn without replaying
-  any plan; every applied plan stays one Ctrl+Z; the audit log records panel
-  sessions like any client.
-
-Milestones:
-
-- [x] **6a — Spike (D7).** Prove headless Claude Code with the owner's subscription,
-      the tool allowlist and our MCP server from Windows (native or via WSL),
-      streaming events and session resume; prove CEP Node 17 can start and
-      supervise the runner. Record the result as decision D7.
-- [ ] **6b — Agent runner.** Subscription backend, events, cancellation and
-      resume, installer configuration and fake-spawn tests are done; the
-      API-key backend (Messages API tool loop over the same tools, key in a
-      user-level file) follows the chat UI.
-- [ ] **6c — Panel chat UI.** Done: chat view (Chromium 99) under the status
-      line, streamed replies, cards per tool and per plan (intent, applied or
-      not, `Check:` warnings, Ctrl+Z hint), render thumbnails, Enter to send,
-      Shift+Enter for a new line, Stop, busy states, a "chat is off" note, all
-      text via `textContent`, CSP `img-src data:` only; default panel size
-      360×540. The installed runner answered a real request from Windows
-      through WSL Claude Code, the MCP server and the panel bridge. Pending:
-      the owner's look at the panel, and the settings view with the API-key
-      backend.
-- [ ] **6d — Checkpoint run.** S3 prompts and the Stage 5 self-check cases
-      typed into the panel in real AE; owner runs 3–5 real requests from the
-      panel.
-
-✅ **Checkpoint 6:** the owner completes real requests from the panel with the
-subscription backend (and the API-key backend if a key is supplied), every
-plan one Ctrl+Z, no tools beyond ae-motion-agent. Tag `stage-6`.
+The owner reordered the roadmap on 2026-10-25: scenes, hardening and image
+recreation (Stages 7–9) come first, then the chat panel (Stage 10), then
+templates (Stage 11). Stage 6 stays unused so later numbers keep their meaning.
 
 ### Stage 7 — Full scenes from a prompt (L)
 
@@ -1391,7 +1337,7 @@ Tasks:
 - [ ] `ae_build_scene`; layout helpers (safe margins, alignment, text fitting
       with `sourceRectAtTime`).
 - [ ] Style presets: 3–5 palettes + font pairs.
-- [ ] Simple rigs as reusable element groups (templates arrive in Stage 10):
+- [ ] Simple rigs as reusable element groups (templates arrive in Stage 11):
       bicycle (wheels rotate, pedals + legs cycle, whole rig travels), and one
       more (e.g. bouncing ball or loader).
 - [ ] Guide resource "scene building".
@@ -1458,7 +1404,69 @@ frame using a missing font, frame with an effect we cannot make natively.
 
 ✅ **Checkpoint 9:** at least 4/5 rated "Usable starting point". Tag `stage-9`.
 
-### Stage 10 — Template library v1 (M–L)
+### Stage 10 — Chat panel inside AE (M–L)
+
+Goal: the owner types requests in an AE panel and the AI plans, applies,
+renders and self-checks there, with the same safety as any MCP client.
+
+Decisions (2026-10-25, owner): the panel chats with the AI and comes after
+Stage 9; templates follow it; backends are the owner's Claude subscription
+(Claude Code run headless on this PC) and, optionally, an Anthropic API key.
+Milestones 10a–10c were built early (before the order was clarified) and are
+installed and working; the rest waits until Stage 9 has passed.
+
+Design:
+
+- The agent runner is a panel module (`apps/ae-panel/src/agent/runner.ts`,
+  bundled to `agent/runner.cjs` for CEP Node 16) that the panel UI loads in
+  CEP's mixed context: no extra process or listening socket. It emits events
+  for streamed text, tool activity, plan results (status, warnings, Ctrl+Z
+  hint), render images, turn end and process exit.
+- The installer (WSL) writes `agent.json` (WSL paths of Claude Code, an MCP
+  config naming only this repo's server, and an empty working directory under
+  `~/.cache/ae-motion-agent/agent`); without Claude Code the panel installs
+  with chat disabled.
+- Subscription backend: one long-lived Claude Code process per conversation
+  (`wsl.exe --cd <workdir> -e claude -p`, stream-json in and out, partial
+  messages) with only this project's MCP server and only
+  `mcp__ae-motion-agent__*` tools (no shell, file or web tools) and a short
+  panel system prompt; cancel stops the process and the next message resumes
+  its session id.
+- API-key backend: a Messages API tool loop over the same tool layer
+  (`createAeMcpServer` in process). The key lives in a user-level config file
+  outside the repo, is never logged, echoed to the panel or bundled.
+- One conversation at a time; cancel stops the current turn without replaying
+  any plan; every applied plan stays one Ctrl+Z; the audit log records panel
+  sessions like any client.
+
+Milestones:
+
+- [x] **10a — Spike (D7).** Prove headless Claude Code with the owner's subscription,
+      the tool allowlist and our MCP server from Windows (native or via WSL),
+      streaming events and session resume; prove CEP Node 17 can start and
+      supervise the runner. Record the result as decision D7.
+- [ ] **10b — Agent runner.** Subscription backend, events, cancellation and
+      resume, installer configuration and fake-spawn tests are done; the
+      API-key backend (Messages API tool loop over the same tools, key in a
+      user-level file) follows the chat UI.
+- [ ] **10c — Panel chat UI.** Done: chat view (Chromium 99) under the status
+      line, streamed replies, cards per tool and per plan (intent, applied or
+      not, `Check:` warnings, Ctrl+Z hint), render thumbnails, Enter to send,
+      Shift+Enter for a new line, Stop, busy states, a "chat is off" note, all
+      text via `textContent`, CSP `img-src data:` only; default panel size
+      360×540. The installed runner answered a real request from Windows
+      through WSL Claude Code, the MCP server and the panel bridge. Pending:
+      the owner's look at the panel, and the settings view with the API-key
+      backend.
+- [ ] **10d — Checkpoint run.** S3 prompts and the Stage 5 self-check cases
+      typed into the panel in real AE; owner runs 3–5 real requests from the
+      panel.
+
+✅ **Checkpoint 10:** the owner completes real requests from the panel with the
+subscription backend (and the API-key backend if a key is supplied), every
+plan one Ctrl+Z, no tools beyond ae-motion-agent. Tag `stage-10`.
+
+### Stage 11 — Template library v1 (M–L)
 
 Goal: good-looking motion from the owner's taste (moved after Stage 9 by the
 owner, 2026-10-25).
@@ -1486,9 +1494,9 @@ Tests:
 - 👀 Owner reviews every template's motion and approves or requests changes.
   **This is the most important review in the project.**
 
-✅ **Checkpoint 10:** all 8 templates approved by the owner. Tag `stage-10`.
+✅ **Checkpoint 11:** all 8 templates approved by the owner. Tag `stage-11`.
 
-### Stage 11 — Video recreation experiment (research)
+### Stage 12 — Video recreation experiment (research)
 
 Goal: find out whether it is worth building.
 
@@ -1498,7 +1506,7 @@ Goal: find out whether it is worth building.
   and keyframes at those timing landmarks.
 - Try 3 simple clips (title entrance, two-scene explainer, logo reveal).
 
-✅ **Checkpoint 11:** a written decision in this file: continue (with a new
+✅ **Checkpoint 12:** a written decision in this file: continue (with a new
 stage plan), park, or drop.
 
 ### Later (not scheduled)
@@ -1534,15 +1542,17 @@ stage plan), park, or drop.
 2. Should `ae_apply_plan` auto-render a preview frame, or only on request?
    (Stage 5)
 3. Where do templates live for use across projects — repo only, or also a
-   user folder? (Stage 10)
+   user folder? (Stage 11)
 4. Which fonts are the defaults for style presets? (Stage 7)
-5. Is a panel chat UI wanted? — Yes, as Stage 6 (owner, 2026-10-25).
+5. Is a panel chat UI wanted? — Yes, as Stage 10, after Stage 9 (owner,
+   2026-10-25).
 6. Which owner scripts become owner actions, in what order? (Demo slice, Stage 4)
-7. Which 10–20 SaaS moves should be captured as the first recipes? (Stage 10)
+7. Which 10–20 SaaS moves should be captured as the first recipes? (Stage 11)
 
 ## 12. Next action
 
-Checkpoint 5 has passed (tag `stage-5`). The owner reordered the roadmap on
-2026-10-25: Stage 6 is now the chat panel inside AE, followed by scenes (7),
-hardening (8) and image recreation (9); templates moved to Stage 10. Next: the
-Stage 6a spike. Still open: an S3/S4 run from a second MCP client.
+Checkpoint 5 has passed (tag `stage-5`). Owner order (2026-10-25): Stages 7
+(scenes), 8 (hardening → v1.0) and 9 (image recreation), then the chat panel
+(Stage 10, 10a–10c already built), then templates (Stage 11). Next: plan
+Stage 7 in detail and implement it. Still open: an S3/S4 run from a second MCP
+client.

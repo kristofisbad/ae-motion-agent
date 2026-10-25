@@ -6,7 +6,7 @@ A local MCP server plus After Effects CEP panel that lets any AI agent control
 After Effects through validated, undoable plans. The AI plans; this project's
 typed code validates and executes. No AI image/video generation.
 
-**Current stage: Stage 6 — Chat panel inside AE (planned; templates moved to Stage 10).**
+**Current stage: Stage 7 — Full scenes from a prompt (next; then 8, 9, the chat panel as Stage 10 and templates as Stage 11).**
 Checkpoints 0–5 passed in real AE 2026 (tag `stage-5`, 2026-10-25): the
 EditPlan vocabulary (nineteen operations plus `offsetKeys`, `scaleKeyTiming`
 and the `stagger` macro), the MCP server (ten tools including
