@@ -1331,16 +1331,43 @@ templates (Stage 11). Stage 6 stays unused so later numbers keep their meaning.
 
 Goal: "make a 5-second intro" builds a clean, editable scene.
 
-Tasks:
+Design (2026-10-25):
 
-- [ ] SceneSpec v1 (§4.4), validator, compiler to EditPlans, new-comp policy.
-- [ ] `ae_build_scene`; layout helpers (safe margins, alignment, text fitting
-      with `sourceRectAtTime`).
-- [ ] Style presets: 3–5 palettes + font pairs.
-- [ ] Simple rigs as reusable element groups (templates arrive in Stage 11):
-      bicycle (wheels rotate, pedals + legs cycle, whole rig travels), and one
-      more (e.g. bouncing ball or loader).
-- [ ] Guide resource "scene building".
+- SceneSpec v1 (§4.4) is validated and compiled in core into ordinary plans:
+  one project plan (`createComp`) and one comp plan (elements bottom to top,
+  parenting, keys). Everything passes the existing validator, host preflight
+  and structural checks; nothing new runs in AE except the image import below.
+- Elements: `text`, `shape` (rect/ellipse/polygon/path), `solid`, `null`,
+  `group` (a null that children parent to), `image` and `rig`. Colors are
+  `#RRGGBB` or palette roles (`background`, `text`, `muted`, `accent`,
+  `accent2`); text uses `display`/`body` roles or an exact font.
+- Layout: `position` in comp pixels, or `align` (left/center/right ×
+  top/center/bottom) inside a safe area (default 5% margins); optional
+  `maxWidth` for text.
+- Animation: keyframe tracks per element (the plan key vocabulary); templates
+  plug in at Stage 11.
+- `ae_build_scene {spec, dryRun?}` applies the two plans, then measures text
+  with `checkLayers` and, when a text exceeds its `maxWidth` or the safe area,
+  shrinks its font size in one fit plan. The result maps element ids to layer
+  ids and states how many Ctrl+Z revert the scene (2, or 3 with a fit pass).
+
+Milestones:
+
+- [ ] **7a — SceneSpec contract, presets, layout and compiler** (Node only):
+      schema, validator (unique ids, parents exist and form no cycle, roles,
+      limits), 5 style presets (palette + display/body fonts with installed
+      fallbacks), alignment/safe-area math, deterministic compilation to plans.
+- [ ] **7b — `ae_build_scene`.** Tool, comp + layer plans, fit pass from
+      measured bounds, result mapping, dry run; fake and real-AE tests.
+- [ ] **7c — Rigs.** `bicycle` (wheels rotate, pedals and legs cycle, the rig
+      travels) and `loader` (looping dots), expanded into ordinary elements and
+      keys; rendered and checked in real AE.
+- [ ] **7d — Image import.** New operation `createImage` with `ref`, `file`,
+      `position` and optional `size`: an absolute local Windows path the user
+      gave, PNG/JPEG only, no network paths, size-limited, imported into an
+      owned assets folder; Node/ES3 validation, fake and native tests.
+- [ ] **7e — Guide and checkpoint.** Guide "scene building" (resource and
+      prompt); S7 prompts in real AE with self-check; owner ratings.
 
 Prompt suite S7:
 
