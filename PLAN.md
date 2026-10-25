@@ -1,7 +1,7 @@
 # AE Motion Agent — Plan
 
-Current stage: **Stage 7 — Full scenes from a prompt (next).**
-**Checkpoints 0–5 passed** in real AE 2026. Checkpoint 1 (2026-10-05): typed
+Current stage: **Stage 8 — Hardening → v1.0 (next).**
+**Checkpoints 0–5 and 7 passed** in real AE 2026. Checkpoint 1 (2026-10-05): typed
 engine, CEP mutations/readback, one-step undo, panel sizing, recovery and AE
 restart. Checkpoint 2 (2026-10-08): the EditPlan v1 vocabulary runs safely
 without any AI. Checkpoint 3 (2026-10-25): the MCP server passed S3 from Claude
@@ -1327,88 +1327,61 @@ The owner reordered the roadmap on 2026-10-25: scenes, hardening and image
 recreation (Stages 7–9) come first, then the chat panel (Stage 10), then
 templates (Stage 11). Stage 6 stays unused so later numbers keep their meaning.
 
-### Stage 7 — Full scenes from a prompt (L)
+### Stage 7 — Scenes from a prompt contract
 
-Goal: "make a 5-second intro" builds a clean, editable scene.
+**Checkpoint 7 passed — 2026-10-25, AE 26.5x89.** "Make a 5-second intro"
+builds a clean, editable scene in a new comp. The owner rated the second S7
+run (with motion curves) "Usable starting point" and deferred further polish;
+the first run (AE's soft named eases, easing direction mistake) was "rough".
 
-Design (2026-10-25):
+#### Runtime and interfaces
 
-- SceneSpec v1 (§4.4) is validated and compiled in core into ordinary plans:
+- SceneSpec v1 (§4.4, `packages/contracts/src/scene.ts`, `sceneProblem`,
+  `SCENE_SPEC_SCHEMA`) compiles in core (`compileScene`) into ordinary plans:
   one project plan (`createComp`) and one comp plan (elements bottom to top,
-  parenting, keys). Everything passes the existing validator, host preflight
-  and structural checks; nothing new runs in AE except the image import below.
-- Elements: `text`, `shape` (rect/ellipse/polygon/path), `solid`, `null`,
-  `group` (a null that children parent to), `image` and `rig`. Colors are
-  `#RRGGBB` or palette roles (`background`, `text`, `muted`, `accent`,
-  `accent2`); text uses `display`/`body` roles or an exact font.
-- Layout: `position` in comp pixels, or `align` (left/center/right ×
-  top/center/bottom) inside a safe area (default 5% margins); optional
-  `maxWidth` for text.
-- Animation: keyframe tracks per element (the plan key vocabulary); templates
-  plug in at Stage 11.
-- `ae_build_scene {spec, dryRun?}` applies the two plans, then measures text
-  with `checkLayers` and, when a text exceeds its `maxWidth` or the safe area,
-  shrinks its font size in one fit plan. The result maps element ids to layer
-  ids and states how many Ctrl+Z revert the scene (2, or 3 with a fit pass).
+  parenting, keys). Everything passes the plan validator, host preflight and
+  structural checks.
+- Elements: `text`, `shape` (rect/ellipse/polygon/path, with `fill`,
+  `fillOpacity` and `stroke`), `solid`, `null`, `group`, `image` and `rig`.
+  Colors are `#RRGGBB` or palette roles (`background`, `text`, `muted`,
+  `accent`, `accent2`); text uses `display`/`body` roles or an exact font.
+  Style presets (`STYLES`): midnight, daylight, bold, pastel, mono, each a
+  palette plus font candidates with installed fallbacks (open question 4).
+- Layout: `position` in comp pixels or `align` inside a safe area (default 5%);
+  children of groups are created in parent space; position keys of parented
+  elements are local.
+- Animation tracks use plan keys, or `curve` (one name or one per segment; keys
+  `{frame, value}`): `linear`, `outSoft`/`out`/`outStrong`/`outExpo`, the
+  matching `in*` and `inOut*` families, and `overshoot` (+10% at 60% of the
+  segment, then an `inOut` settle; not on opacity, at least 4 frames). Curves
+  compile to custom keys at speed 0 with fixed influences (`SCENE_CURVES`;
+  0.1/0.1 is exactly linear). The owner's own curves were read as a reference
+  only, never a default. Named plan eases follow AE: `easeOut` eases leaving a
+  key.
+- Rigs (`packages/core/src/rigs.ts`): `bicycle` and `loader` expand into
+  parented shapes and keys; the rig id works as a parent and animation target.
+- `createImage {ref, name, file, position, size?}`: an absolute local Windows
+  PNG/JPEG path the user gave (no UNC/device paths or `.`/`..`, ≤ 260 chars,
+  ≤ 50 MB), checked in Node and ES3, preflighted natively (exists, `File.length`
+  ≥ 0 because AE reports a file path as an existing `Folder`, importable) and
+  imported into one owned "AE Motion Agent Assets" folder.
+- `ae_build_scene {scene, dryRun?}` reads installed fonts, applies the comp and
+  layer plans, measures texts with `checkLayers` at their settled frame and
+  shrinks or re-aligns them in one fit plan. The result maps element ids to
+  layer ids, lists fitted texts and says how many Ctrl+Z revert the scene.
+- Guide `scene-building` (resource and prompt) teaches the spec, curve choice
+  by brief, timing and the self-check loop.
 
-Milestones:
+#### Tests and evidence
 
-- [x] **7a — SceneSpec contract, presets, layout and compiler** (Node only):
-      schema, validator (unique ids, parents exist and form no cycle, roles,
-      limits), 5 style presets (palette + display/body fonts with installed
-      fallbacks), alignment/safe-area math, deterministic compilation to plans.
-      Done: `packages/contracts/src/scene.ts` (`sceneProblem`) and
-      `packages/core/src/scene.ts` (`compileScene`, `STYLES`: midnight,
-      daylight, bold, pastel, mono); compiled plans pass the plan validator;
-      children of groups are created in parent space; text uses size estimates
-      until the 7b fit pass measures it.
-- [x] **7b — `ae_build_scene`.** Tool, comp + layer plans, fit pass from
-      measured bounds, result mapping, dry run; fake and real-AE tests. Done:
-      core `buildScene` (fonts read first; comp, layer and fit plans; a failing
-      operation is named by its element; fitted texts are re-checked at their
-      settled frame and the fit plan's frame-0 checks are dropped) and the
-      `ae_build_scene` tool; `fromLastPlan` renders default to the built comp.
-      Real AE: a midnight intro built in three plans, both texts fitted and
-      re-centered, no warnings, clean render.
-- [x] **7c — Rigs.** `bicycle` (wheels rotate, pedals and legs cycle, the rig
-      travels) and `loader` (looping dots), expanded into ordinary elements and
-      keys; rendered and checked in real AE. Done: `type: "rig"` elements
-      (`bicycle`, `loader`; `scale`, `color`, `accent`, `travel`, `dots`,
-      `loopFrames`) expand in core into parented shapes and keys; the rig id
-      still works as a parent and animation target. Shapes gained `stroke`
-      and `fillOpacity` (outlines, rings, lines). Real AE: the bicycle travels
-      with turning wheels, crank and swinging legs; the loader's pulse loops.
-      Structural checks now skip nulls; a rig that rides out of frame is
-      flagged as off-screen at the last frame by design.
-- [x] **7d — Image import.** New operation `createImage` with `ref`, `file`,
-      `position` and optional `size`: an absolute local Windows path the user
-      gave, PNG/JPEG only, no network paths, size-limited, imported into an
-      owned assets folder; Node/ES3 validation, fake and native tests.
-      Implemented: `createImage` (plan `size` becomes batch `fit`, `[0, 0]` =
-      natural size), the shared path rule (drive path, no UNC/device paths or
-      `.`/`..`, PNG/JPEG, ≤ 260 chars) in Node and ES3, native preflight (file
-      exists, not a folder, ≤ 50 MB, importable as footage), import into one
-      owned "AE Motion Agent Assets" folder reused across plans, fit scaling,
-      executor source accounting, the fake, and the scene `image` element.
-      Real AE: a logo-reveal scene imported a PNG and fitted it. That run found
-      that AE reports a file path as an existing `Folder`, so the folder check
-      now uses `File.length` (-1 for a folder); the stub models this.
-- [x] **7f — Motion curves.** The first S7 run was rated "rough" on all five:
-      the named eases are AE's soft 33%, and the guide put `easeOut` on landing
-      keys (AE eases _leaving_ the key), so entrances landed linearly. Scene
-      tracks now take `curve` (one name or one per segment; keys are
-      `{frame, value}`): `linear`, `outSoft`/`out`/`outStrong`/`outExpo`, the
-      matching `in*` and `inOut*` families, and `overshoot` (+10% at 60% of the
-      segment, then an `inOut` settle; not on opacity, ≥ 4 frames). Each compiles
-      to custom keys at speed 0 with fixed influences (0.1/0.1 is exactly
-      linear), the approach found in the owner's own comps. The owner's curves are
-      a reference, not a default. Rigs use curves; both guides explain ease
-      direction and when to pick which curve. Real AE: the written influences
-      match the table.
-- [ ] **7e — Guide and checkpoint.** Guide "scene building" (done: resource and
-      prompt); S7 prompts in real AE with self-check; owner ratings.
+- Automatic: scene validation and compile determinism, rigs, curves and
+  overshoot, image path rules and ES3 preflight (stub models AE's
+  File/Folder behaviour), build-scene with the fit pass on the fake.
+- Real AE: all five S7 prompts built (kinetic intro, logo reveal with an
+  imported PNG, three-feature slide, bicycle rider, 2-second loader), named
+  layers and clean hierarchy, written key influences read back as compiled.
 
-Prompt suite S7:
+Prompt suite S7 (rerun after scene changes):
 
 1. "5-second kinetic typography intro: 'BUILD SOMETHING GREAT', dark palette."
 2. "Logo reveal with my logo file and tagline." (asset import)
@@ -1416,14 +1389,8 @@ Prompt suite S7:
 4. "Simple geometric character riding a bicycle left to right."
 5. "Looping loader animation, 2 seconds."
 
-Tests:
-
-- 🤖 SceneSpec validation, compile determinism, layer limits.
-- 🎬 S7 in real AE: layers named clearly, hierarchy clean, all editable.
-- 👀 Owner rates each with the quality labels.
-
-✅ **Checkpoint 7:** at least 4/5 rated "Usable starting point" or better.
-Tag `stage-7`.
+Open items: motion polish (the owner will refine later; the bicycle rider's
+pedalling is the weakest part), an optional owner "house style" curve set.
 
 ### Stage 8 — Hardening → v1.0 (M)
 
@@ -1609,7 +1576,8 @@ stage plan), park, or drop.
    (Stage 5)
 3. Where do templates live for use across projects — repo only, or also a
    user folder? (Stage 11)
-4. Which fonts are the defaults for style presets? (Stage 7)
+4. Which fonts are the defaults for style presets? — `STYLES` font candidates
+   with installed fallbacks (Stage 7).
 5. Is a panel chat UI wanted? — Yes, as Stage 10, after Stage 9 (owner,
    2026-10-25).
 6. Which owner scripts become owner actions, in what order? (Demo slice, Stage 4)
@@ -1617,8 +1585,8 @@ stage plan), park, or drop.
 
 ## 12. Next action
 
-Checkpoint 5 has passed (tag `stage-5`). Owner order (2026-10-25): Stages 7
-(scenes), 8 (hardening → v1.0) and 9 (image recreation), then the chat panel
-(Stage 10, 10a–10c already built), then templates (Stage 11). Next: plan
-Stage 7 in detail and implement it. Still open: an S3/S4 run from a second MCP
-client.
+Checkpoint 7 has passed (tag `stage-7`). Owner order (2026-10-25): Stages 8
+(hardening → v1.0) and 9 (image recreation), then the chat panel (Stage 10,
+10a–10c already built), then templates (Stage 11). Next: plan Stage 8 in
+detail and implement it. Still open: an S3/S4 run from a second MCP client and
+S7 motion polish.
