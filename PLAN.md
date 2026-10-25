@@ -1,15 +1,15 @@
 # AE Motion Agent — Plan
 
-Current stage: **Stage 3 — MCP server (implemented; real-AE S3 run pending).**
-**Checkpoints 0, 1 and 2 passed** in real AE 2026. The typed engine, production
+Current stage: **Stage 4 — Editing existing projects.**
+**Checkpoints 0–3 passed** in real AE 2026. The typed engine, production
 CEP mutations/readback, owner-confirmed one-step undo, native panel sizing,
 bridge recovery and owner-performed AE restart are verified (Checkpoint 1,
-2026-10-05). Checkpoint 2 passed on 2026-10-08: the complete EditPlan v1
-vocabulary (nineteen operations, comp- and project-targeted plans) validates,
-compiles and runs safely in real AE without any AI, through both guarded native
-harnesses and the matching installed production CEP. Resulting contracts are in
-§4.3 and §9. The Stage 3 MCP server (seven tools, usage guide, audit log)
-passes its automatic checks; Checkpoint 3 waits on the real-AE S3 prompt run.
+2026-10-05). Checkpoint 2 (2026-10-08): the complete EditPlan v1 vocabulary
+(nineteen operations, comp- and project-targeted plans) runs safely in real AE
+without any AI. Checkpoint 3 (2026-10-25): the MCP server (seven tools, usage
+guide, audit log) passed the S3 prompt suite from Claude Code in real AE with
+owner-confirmed one-step undo — the first usable version. Resulting contracts
+are in §4.3 and §9.
 Target: Windows 11 + **Adobe After Effects 2026**, developed from WSL.
 Quality target: editable, good-looking, approximately correct motion graphics,
 not pixel-perfect reconstruction.
@@ -1064,55 +1064,72 @@ are automatic coverage, not forced real-AE failures. Large-project performance,
 crash/cancel recovery and paging remain Stage 4/8 work. Stage 2 implements no
 MCP adapter, audit log, templates or rendering.
 
-### Stage 3 — MCP server: the AI takes control (M)
+### Stage 3 — Verified MCP server contract
 
-Goal: Claude Code / Codex / Gemini CLI control AE through validated plans.
+**Checkpoint 3 passed — 2026-10-25, AE 26.5x89, Claude Code.** Any MCP client
+controls AE only through validated EditPlans; no raw scripts exist in the tool
+set.
 
-Tasks:
+#### Runtime and interfaces
 
-- [x] `apps/mcp-server` with stdio transport; tools `ae_status`,
-      `ae_capabilities`, `ae_inspect_comp`, `ae_inspect_layers`,
-      `ae_list_fonts`, `ae_apply_plan` (with `dryRun`), `ae_undo_last`.
-      `ae_inspect_comp` returns a compact layer list (summary fields, keyed
-      property counts, expression flags, text string, vector item count) from
-      one pinned summary+detail read; `ae_inspect_layers` returns full detail
-      for unique `layerIds` or, when omitted, the host's selection, fenced by
-      the same revision. `ae_capabilities` is derived from contracts without
-      an AE call. `ae_undo_last` reports the last applied (or partial) plan of
-      the session and the manual Ctrl+Z; it never contacts AE (D5).
-- [x] Tool schemas generated from `packages/contracts`.
-- [x] Guide `guides/using-ae-motion-agent.md` bundled as text and served as
-      MCP resource `ae-motion-agent://guides/using-ae-motion-agent` and prompt
-      `using-ae-motion-agent`.
-- [x] Audit log: `createAuditLog` in core writes one JSONL file per session to
-      ignored `logs/audit/` beside the token file. Every tool call records tool,
-      arguments, status, error code and duration; `ae_apply_plan` also records
-      its result; read results are not logged. Write failures never hide a
-      result.
-- [ ] Setup docs for Claude Code, Codex, and Gemini CLI MCP config (written in
-      README; Codex and Gemini CLI configs not yet tried against real AE).
+- `apps/mcp-server` (stdio, `@modelcontextprotocol/sdk`): `ae_status`,
+  `ae_capabilities`, `ae_inspect_comp`, `ae_inspect_layers`, `ae_list_fonts`,
+  `ae_apply_plan` (with `dryRun`), `ae_undo_last`. Tool schemas come from
+  `packages/contracts`; calls are serialized; refusals and uncertain outcomes
+  come straight from the core and are never replayed.
+- `ae_inspect_comp` returns a compact layer list (summary fields, keyed
+  property counts, expression flags, text string, vector item count) from one
+  pinned summary+detail read; `ae_inspect_layers` returns full detail for
+  unique `layerIds` or, when omitted, the host's selection, fenced by the same
+  revision. `ae_capabilities` is derived from contracts without an AE call.
+  `ae_undo_last` reports the last applied (or partial) plan of the session and
+  the manual Ctrl+Z; it never contacts AE (D5).
+- Each applied plan is one AE undo group named `AE Motion Agent: <intent>`.
+- Revisions carry a project-wide change counter: a plan in one comp makes every
+  other comp's inspected revision stale (`STALE_STATE`, nothing changed).
+- Guide `guides/using-ae-motion-agent.md` is bundled as text and served as MCP
+  resource `ae-motion-agent://guides/using-ae-motion-agent` and prompt
+  `using-ae-motion-agent`.
+- Audit log: `createAuditLog` in core writes one JSONL file per session to
+  ignored `logs/audit/` beside the token file. Every tool call records tool,
+  arguments, status, error code and duration; `ae_apply_plan` also records its
+  result; read results are not logged. Write failures never hide a result.
 
-Prompt suite S3 (each run from a fresh comp):
+#### Verification contract
 
-1. "Create the text HELLO in the center of the active comp."
-2. "Make HELLO slide up 200 px over 15 frames."
-3. "Fade in the selected text over 8 frames starting at frame 10."
-4. "Create a blue circle 300 px wide in the bottom-left corner."
-5. "Make the background dark gray." (solid or comp background, stated)
-6. "Rotate the selected shape 360° over 2 seconds."
-7. "Scale the logo from 0 to 100% with ease out over 12 frames."
-8. "Move all selected layers 100 px to the right." (no animation)
-9. "Change the text to WELCOME and make it bold."
-10. "Delete the circle you created."
+- **Automatic:** MCP contract tests (tool list, contracts schema, unknown tool,
+  bad args, MCP result equal to a direct core call, dry run/stale/invalid
+  without mutation, uncertain mutation not replayed) run in `npm test`.
+- **S3 prompt suite (real AE, Claude Code, owner "ready"):** each prompt ran in
+  its own fresh scratch comp of an otherwise empty project, with setup layers
+  created by separate plans; the owner made the selections for prompts 3, 6
+  and 8. 10/10 passed with native readback:
+  1. "Create the text HELLO in the center of the active comp."
+  2. "Make HELLO slide up 200 px over 15 frames."
+  3. "Fade in the selected text over 8 frames starting at frame 10."
+  4. "Create a blue circle 300 px wide in the bottom-left corner."
+  5. "Make the background dark gray." (a full-frame solid under the content)
+  6. "Rotate the selected shape 360° over 2 seconds."
+  7. "Scale the logo from 0 to 100% with ease out over 12 frames."
+  8. "Move all selected layers 100 px to the right." (no animation)
+  9. "Change the text to WELCOME and make it bold."
+  10. "Delete the circle you created."
+- **Undo:** the owner stepped Ctrl+Z through the 19 plans of the run; each
+  press reverted exactly one plan.
+- **Audit log:** one entry per tool call (47 by the end of the unattended
+  part), including the one `STALE_STATE` refusal; every applied plan entry
+  holds its plan and result.
 
-Tests:
+Open items (not Checkpoint 3 criteria):
 
-- 🤖 MCP contract: tool list, schema validation, unknown tool, bad args.
-- 🤖 Direct core call and MCP call produce equivalent results.
-- 🎬 S3 run from Claude Code (and at least one other client) against real AE.
-
-✅ **Checkpoint 3:** 10/10 S3 prompts succeed, each undoable with one Ctrl+Z,
-no raw scripts, audit log complete. **First usable version.** Tag `stage-3`.
+- Codex and Gemini CLI configs are documented in README but not yet run
+  against real AE; run the S3 suite from a second client.
+- `createText` positions the baseline (center-justified), so "centered" text
+  sits about half its cap height high unless the plan also sets `anchorPoint`
+  from the inspected `sourceRect`. The guide documents the workaround; a
+  vertically centered creation option is a candidate for Stage 4.
+- No comp is made active by `createComp`; "the active comp" prompts on a fresh
+  comp target it by id.
 
 ### Stage 4 — Editing existing projects (M)
 
@@ -1338,8 +1355,9 @@ stage plan), park, or drop.
 
 ## 12. Next action
 
-Checkpoint 2 has passed (tag `stage-2`). The Stage 3 MCP server (seven tools,
-usage guide, audit log) passes its automatic MCP contract tests. Next: with the
-owner's "ready", run the S3 prompt suite from Claude Code and one other client
-against real AE, then tag `stage-3`. Keep every Stage 2
-invariant; desktop tests stay scratch-only with fresh exact shared leases.
+Checkpoint 3 has passed (tag `stage-3`). Stage 4: plan the remaining
+editing operations (`offsetKeys`, `scaleKeyTiming`, `stagger`) in §4.3,
+`ae_explain_comp`, large-comp paging and the generated 20-layer fixture, then
+implement them against the fake before any native verification. Keep every
+Stage 2 and 3 invariant; desktop tests stay scratch-only with fresh exact shared
+leases.

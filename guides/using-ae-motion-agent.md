@@ -88,6 +88,11 @@ limit. `ae_list_fonts` returns exact PostScript font names.
 
 - `status: "ok"` — applied as one undo step. `data.createdRefs` maps each
   plan ref to its new layer id; `revision` is the comp's new revision.
+  Revisions also track project-wide changes: after a plan in one comp,
+  inspect any other comp again before targeting it.
+- Created text is center-justified on its baseline, so `position` places the
+  baseline, not the visual middle. To center it, set `anchorPoint` to the
+  middle of the inspected `sourceRect`.
 - `status: "error"` with `partialChanges: false` — nothing changed. Fix the
   plan (inspect again for `STALE_STATE` or `LAYER_NOT_FOUND`) and retry.
 - `status: "partial"` or `partialChanges: true` — AE may have changed. Do not
