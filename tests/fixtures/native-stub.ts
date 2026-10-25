@@ -10,10 +10,12 @@ function FootageItem() {}
 function FolderItem() {}
 var renders = [];
 // Keep a File the test context already provides (read-only suite fixtures).
-// stubFiles[path] = {length, width, height, importable} models files on disk.
+// stubFiles[path] = {length, width, height, importable} models files on disk;
+// stubFolders[path] a folder. Like AE, File and Folder both report either as
+// existing, and a File for a folder has length -1.
 var stubFiles = {}, stubFolders = {};
-var File = typeof File === "function" ? File : function (path) { var known = stubFiles[path]; this.fsName = path; this.exists = !!known; this.length = known ? known.length : -1; this.remove = function () { return true; }; };
-function Folder(path) { this.fsName = path; this.exists = !!stubFolders[path]; this.create = function () { return true; }; }
+var File = typeof File === "function" ? File : function (path) { var known = stubFiles[path]; this.fsName = path; this.exists = !!known || !!stubFolders[path]; this.length = known ? known.length : -1; this.remove = function () { return true; }; };
+function Folder(path) { this.fsName = path; this.exists = !!stubFolders[path] || !!stubFiles[path]; this.create = function () { return true; }; }
 Folder.temp = new Folder("/stub/temp");
 var ImportAsType = { FOOTAGE: "footage" };
 function ImportOptions(file) { this.file = file; this.canImportAs = function () { var known = stubFiles[file.fsName]; return !!known && known.importable !== false; }; }

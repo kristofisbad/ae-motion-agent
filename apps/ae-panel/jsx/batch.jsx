@@ -266,8 +266,9 @@ function preflightImage(op) {
   var file = new File(op.file);
   if (typeof ImportOptions !== "function" || typeof project().importFile !== "function")
     fail("UNSUPPORTED", "Native image import is unavailable.");
-  if (!file.exists || new Folder(op.file).exists)
-    fail("INVALID_VALUE", "The image file does not exist.");
+  // AE reports a folder path as existing in both File and Folder; only a
+  // File for a folder has length -1.
+  if (!file.exists || file.length < 0) fail("INVALID_VALUE", "The image file does not exist.");
   if (!(file.length > 0) || file.length > contract.batch.imageFile.maxBytes)
     fail("LIMIT_EXCEEDED", "The image file is empty or larger than the import limit.");
   if (!new ImportOptions(file).canImportAs(ImportAsType.FOOTAGE))

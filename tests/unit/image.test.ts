@@ -154,15 +154,7 @@ const op = (fit: [number, number] = [0, 0]) => ({
 
 for (const [name, setup, code] of [
   ["a missing file", "", "INVALID_VALUE"],
-  [
-    "a folder",
-    "stubFiles[" +
-      JSON.stringify(LOGO) +
-      "]={length:10,width:10,height:10};stubFolders[" +
-      JSON.stringify(LOGO) +
-      "]=true;",
-    "INVALID_VALUE"
-  ],
+  ["a folder", "stubFolders[" + JSON.stringify(LOGO) + "]=true;", "INVALID_VALUE"],
   [
     "an oversized file",
     "stubFiles[" + JSON.stringify(LOGO) + "]={length:60*1024*1024,width:10,height:10};",
