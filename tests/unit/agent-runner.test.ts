@@ -1,0 +1,232 @@
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PassThrough } from "node:stream";
+import { test } from "node:test";
+import {
+  claudeArgs,
+  createAgent,
+  readAgentConfig,
+  TOOL_PREFIX,
+  type AgentConfig,
+  type AgentEvent,
+  type Spawn
+} from "../../apps/ae-panel/src/agent/runner";
+
+const config: AgentConfig = {
+  schemaVersion: 1,
+  claude: "/home/u/.local/bin/claude",
+  mcpConfig: "/home/u/.cache/ae-motion-agent/agent/mcp.json",
+  workdir: "/home/u/.cache/ae-motion-agent/agent",
+  model: null
+};
+class FakeChild extends EventEmitter {
+  stdin = new PassThrough();
+  stdout = new PassThrough();
+  stderr = new PassThrough();
+  killed = false;
+  written: string[] = [];
+  constructor() {
+    super();
+    this.stdin.on("data", (chunk: Buffer) => this.written.push(chunk.toString()));
+  }
+  kill() {
+    this.killed = true;
+    setImmediate(() => this.emit("close", null));
+    return true;
+  }
+  emitLines(events: unknown[]) {
+    for (const event of events) this.stdout.write(JSON.stringify(event) + "\n");
+  }
+}
+function harness() {
+  const children: FakeChild[] = [];
+  const calls: { command: string; args: string[] }[] = [];
+  const events: AgentEvent[] = [];
+  const spawn = ((command: string, args: string[]) => {
+    calls.push({ command, args });
+    const child = new FakeChild();
+    children.push(child);
+    return child;
+  }) as unknown as Spawn;
+  const agent = createAgent(config, (event) => events.push(event), spawn);
+  return { agent, children, calls, events };
+}
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+const turn = (session: string) => [
+  { type: "system", subtype: "init", session_id: session },
+  {
+    type: "stream_event",
+    event: { type: "content_block_delta", delta: { type: "text_delta", text: "Cent" } }
+  },
+  {
+    type: "assistant",
+    message: {
+      content: [
+        { type: "text", text: "Centering the title." },
+        {
+          type: "tool_use",
+          id: "t1",
+          name: TOOL_PREFIX + "ae_apply_plan",
+          input: { plan: { intent: "Center the title" } }
+        },
+        { type: "tool_use", id: "t2", name: TOOL_PREFIX + "ae_render_frame", input: {} }
+      ]
+    }
+  },
+  {
+    type: "user",
+    message: {
+      content: [
+        {
+          type: "tool_result",
+          tool_use_id: "t1",
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({
+                status: "ok",
+                warnings: [
+                  'Check: layer "T" (5) is mostly off-screen',
+                  "One Ctrl+Z in After Effects reverts this plan."
+                ]
+              })
+            }
+          ]
+        },
+        {
+          type: "tool_result",
+          tool_use_id: "t2",
+          content: [
+            { type: "text", text: "{}" },
+            { type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw0K" } }
+          ]
+        }
+      ]
+    }
+  },
+  { type: "result", subtype: "success", is_error: false, session_id: session }
+];
+
+test("claude arguments allow only the ae-motion-agent tools and no shell", () => {
+  const args = claudeArgs(config, null);
+  assert.deepEqual(args.slice(0, 5), ["--cd", config.workdir, "-e", config.claude, "-p"]);
+  assert.equal(args[args.indexOf("--tools") + 1], "");
+  assert.equal(args[args.indexOf("--allowedTools") + 1], "mcp__ae-motion-agent__*");
+  assert.equal(args[args.indexOf("--permission-mode") + 1], "dontAsk");
+  assert.ok(args.includes("--strict-mcp-config"));
+  assert.ok(!args.includes("--resume"));
+  assert.deepEqual(claudeArgs(config, "abc").slice(-2), ["--resume", "abc"]);
+  assert.deepEqual(claudeArgs({ ...config, model: "claude-opus-5-5" }, null).slice(-2), [
+    "--model",
+    "claude-opus-5-5"
+  ]);
+});
+
+test("a turn streams text, plan and render results, then ends", async () => {
+  const { agent, children, calls, events } = harness();
+  agent.send("  center the title  ");
+  assert.equal(calls[0]!.command, "wsl.exe");
+  assert.equal(agent.busy, true);
+  assert.throws(() => agent.send("again"), /still working/);
+  const message = JSON.parse(children[0]!.written[0]!);
+  assert.deepEqual(message, {
+    type: "user",
+    message: { role: "user", content: [{ type: "text", text: "center the title" }] }
+  });
+  children[0]!.emitLines(turn("s1"));
+  await tick();
+  assert.equal(agent.busy, false);
+  assert.equal(agent.sessionId, "s1");
+  assert.deepEqual(
+    events.map((event) => event.type),
+    [
+      "started",
+      "text-delta",
+      "assistant-text",
+      "tool-start",
+      "tool-start",
+      "tool-result",
+      "tool-result",
+      "turn-end"
+    ]
+  );
+  const plan = events.find(
+    (event) => event.type === "tool-start" && event.name === "ae_apply_plan"
+  );
+  assert.deepEqual(plan, {
+    type: "tool-start",
+    id: "t1",
+    name: "ae_apply_plan",
+    intent: "Center the title"
+  });
+  const results = events.filter((event) => event.type === "tool-result");
+  assert.deepEqual(results[0], {
+    type: "tool-result",
+    id: "t1",
+    name: "ae_apply_plan",
+    isError: false,
+    status: "ok",
+    warnings: [
+      'Check: layer "T" (5) is mostly off-screen',
+      "One Ctrl+Z in After Effects reverts this plan."
+    ],
+    images: []
+  });
+  assert.deepEqual((results[1] as { images: string[] }).images, ["iVBORw0K"]);
+  // The same process takes the next message.
+  agent.send("thanks");
+  assert.equal(calls.length, 1);
+  assert.equal(children[0]!.written.length, 2);
+});
+
+test("cancel ends the turn and the next message resumes the session", async () => {
+  const { agent, children, calls, events } = harness();
+  agent.send("first");
+  children[0]!.emitLines([{ type: "system", subtype: "init", session_id: "s9" }]);
+  await tick();
+  agent.cancel();
+  await tick();
+  assert.equal(children[0]!.killed, true);
+  assert.equal(agent.busy, false);
+  assert.deepEqual(
+    events.filter((event) => event.type === "turn-end"),
+    [{ type: "turn-end", ok: false, error: "Claude Code stopped before finishing." }]
+  );
+  agent.send("second");
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1]!.args.slice(-2), ["--resume", "s9"]);
+});
+
+test("a failed turn and a spawn error both end the turn with a message", async () => {
+  const { agent, children, events } = harness();
+  agent.send("go");
+  children[0]!.emitLines([{ type: "result", subtype: "error_during_execution", is_error: true }]);
+  await tick();
+  assert.deepEqual(events.at(-1), { type: "turn-end", ok: false, error: "The turn failed." });
+  agent.send("again");
+  children[0]!.emit("error", new Error("wsl.exe not found"));
+  assert.match(
+    (events.at(-1) as { error: string }).error,
+    /Could not start Claude Code: wsl.exe not found/
+  );
+  assert.equal(agent.busy, false);
+});
+
+test("agent config accepts only absolute WSL paths and a safe model name", () => {
+  const dir = mkdtempSync(join(tmpdir(), "agent-config-"));
+  const write = (value: unknown) => writeFileSync(join(dir, "agent.json"), JSON.stringify(value));
+  write(config);
+  assert.deepEqual(readAgentConfig(dir), config);
+  for (const bad of [
+    { ...config, claude: "claude" },
+    { ...config, workdir: "/tmp/x\nrm -rf /" },
+    { ...config, model: "opus; rm" },
+    { ...config, schemaVersion: 2 }
+  ]) {
+    write(bad);
+    assert.throws(() => readAgentConfig(dir), /not configured/);
+  }
+});

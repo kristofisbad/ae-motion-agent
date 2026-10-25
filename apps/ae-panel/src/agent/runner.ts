@@ -1,0 +1,281 @@
+// Panel agent runner (Stage 6, D7): drives headless Claude Code in WSL with only
+// the ae-motion-agent MCP tools and turns its stream-json output into events.
+// Loaded by the panel UI through CEP Node (mixed context); bundled for node16.
+import { spawn as nodeSpawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+export interface AgentConfig {
+  schemaVersion: 1;
+  // WSL paths written by the panel installer.
+  claude: string;
+  mcpConfig: string;
+  workdir: string;
+  model: string | null;
+}
+export type AgentEvent =
+  | { type: "started"; sessionId: string }
+  | { type: "text-delta"; text: string }
+  | { type: "assistant-text"; text: string }
+  | { type: "tool-start"; id: string; name: string; intent: string | null }
+  | {
+      type: "tool-result";
+      id: string;
+      name: string;
+      isError: boolean;
+      status: string | null;
+      warnings: string[];
+      images: string[];
+    }
+  | { type: "turn-end"; ok: boolean; error: string | null }
+  | { type: "exit"; code: number | null; detail: string };
+export type Spawn = (
+  command: string,
+  args: string[],
+  options: { windowsHide: boolean }
+) => ChildProcessWithoutNullStreams;
+
+export const TOOL_PREFIX = "mcp__ae-motion-agent__";
+export const PANEL_PROMPT =
+  "You are AE Motion Agent's assistant inside an After Effects panel. Replies appear in a small panel: keep them short and plain, no tables. " +
+  "Use only the ae-motion-agent tools; never claim to run scripts or other programs. " +
+  "Inspect before changing anything, follow the self-check guide after visual changes (warnings, render, at most two fixes), " +
+  "and end every change by saying how many Ctrl+Z presses revert it.";
+
+export function readAgentConfig(extensionPath: string): AgentConfig {
+  const raw = JSON.parse(readFileSync(join(extensionPath, "agent.json"), "utf8")) as Record<
+    string,
+    unknown
+  >;
+  const path = (value: unknown) => typeof value === "string" && /^\/[^\0\r\n]*$/.test(value);
+  if (
+    raw.schemaVersion !== 1 ||
+    !path(raw.claude) ||
+    !path(raw.mcpConfig) ||
+    !path(raw.workdir) ||
+    !(raw.model === null || (typeof raw.model === "string" && /^[a-z0-9.-]{1,64}$/.test(raw.model)))
+  )
+    throw new Error("The panel agent is not configured. Reinstall the panel from WSL.");
+  return raw as unknown as AgentConfig;
+}
+// Fixed, data-only command line: no shell, no user text in arguments.
+export function claudeArgs(config: AgentConfig, sessionId: string | null): string[] {
+  return [
+    "--cd",
+    config.workdir,
+    "-e",
+    config.claude,
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--tools",
+    "",
+    "--strict-mcp-config",
+    "--mcp-config",
+    config.mcpConfig,
+    "--allowedTools",
+    TOOL_PREFIX + "*",
+    "--permission-mode",
+    "dontAsk",
+    "--append-system-prompt",
+    PANEL_PROMPT,
+    ...(config.model === null ? [] : ["--model", config.model]),
+    ...(sessionId === null ? [] : ["--resume", sessionId])
+  ];
+}
+interface ToolResultBlock {
+  type: "tool_result";
+  tool_use_id: string;
+  is_error?: boolean;
+  content?: unknown;
+}
+// Our tools return JSON text (status, warnings) and, for renders, PNG images.
+function toolResult(block: ToolResultBlock, name: string): AgentEvent {
+  const parts = Array.isArray(block.content)
+    ? (block.content as Record<string, unknown>[])
+    : [{ type: "text", text: String(block.content ?? "") }];
+  let status: string | null = null,
+    warnings: string[] = [];
+  const images: string[] = [];
+  for (const part of parts) {
+    if (part.type === "image") {
+      const source = part.source as { data?: unknown } | undefined;
+      const data = source?.data ?? part.data;
+      if (typeof data === "string") images.push(data);
+    } else if (part.type === "text" && typeof part.text === "string" && status === null) {
+      try {
+        const body = JSON.parse(part.text) as { status?: unknown; warnings?: unknown };
+        if (typeof body.status === "string") status = body.status;
+        if (Array.isArray(body.warnings))
+          warnings = body.warnings.filter((item): item is string => typeof item === "string");
+      } catch {
+        // Plain text result.
+      }
+    }
+  }
+  return {
+    type: "tool-result",
+    id: block.tool_use_id,
+    name,
+    isError: block.is_error === true,
+    status,
+    warnings,
+    images
+  };
+}
+export interface Agent {
+  readonly busy: boolean;
+  readonly sessionId: string | null;
+  send(text: string): void;
+  cancel(): void;
+  dispose(): void;
+}
+export function createAgent(
+  config: AgentConfig,
+  onEvent: (event: AgentEvent) => void,
+  spawn: Spawn = nodeSpawn as unknown as Spawn
+): Agent {
+  let child: ChildProcessWithoutNullStreams | null = null;
+  let sessionId: string | null = null;
+  let busy = false;
+  let buffer = "";
+  let stderr = "";
+  const tools = new Map<string, string>();
+  function handle(line: string): void {
+    let event: Record<string, unknown>;
+    try {
+      event = JSON.parse(line) as Record<string, unknown>;
+    } catch {
+      return;
+    }
+    if (
+      event.type === "system" &&
+      event.subtype === "init" &&
+      typeof event.session_id === "string"
+    ) {
+      sessionId = event.session_id;
+      onEvent({ type: "started", sessionId });
+      return;
+    }
+    if (event.type === "stream_event") {
+      const inner = event.event as { type?: string; delta?: { type?: string; text?: string } };
+      if (inner?.type === "content_block_delta" && inner.delta?.type === "text_delta")
+        onEvent({ type: "text-delta", text: inner.delta.text ?? "" });
+      return;
+    }
+    const message = event.message as { content?: unknown } | undefined;
+    const blocks = Array.isArray(message?.content)
+      ? (message!.content as Record<string, unknown>[])
+      : [];
+    if (event.type === "assistant")
+      for (const block of blocks) {
+        if (block.type === "text" && typeof block.text === "string")
+          onEvent({ type: "assistant-text", text: block.text });
+        if (block.type === "tool_use" && typeof block.id === "string") {
+          const name = String(block.name ?? "").replace(TOOL_PREFIX, "");
+          tools.set(block.id, name);
+          const input = block.input as { plan?: { intent?: unknown } } | undefined;
+          onEvent({
+            type: "tool-start",
+            id: block.id,
+            name,
+            intent: typeof input?.plan?.intent === "string" ? input.plan.intent : null
+          });
+        }
+      }
+    if (event.type === "user")
+      for (const block of blocks)
+        if (block.type === "tool_result")
+          onEvent(
+            toolResult(
+              block as unknown as ToolResultBlock,
+              tools.get(String(block.tool_use_id)) ?? "unknown"
+            )
+          );
+    if (event.type === "result") {
+      busy = false;
+      const ok = event.subtype === "success" && event.is_error !== true;
+      onEvent({
+        type: "turn-end",
+        ok,
+        error: ok ? null : typeof event.result === "string" ? event.result : "The turn failed."
+      });
+    }
+  }
+  function start(): ChildProcessWithoutNullStreams {
+    const process = spawn("wsl.exe", claudeArgs(config, sessionId), { windowsHide: true });
+    buffer = "";
+    stderr = "";
+    process.stdout.setEncoding("utf8");
+    process.stderr.setEncoding("utf8");
+    process.stdout.on("data", (chunk: string) => {
+      buffer += chunk;
+      let newline = buffer.indexOf("\n");
+      while (newline >= 0) {
+        const line = buffer.slice(0, newline).trim();
+        buffer = buffer.slice(newline + 1);
+        if (line) handle(line);
+        newline = buffer.indexOf("\n");
+      }
+    });
+    process.stderr.on("data", (chunk: string) => {
+      stderr = (stderr + chunk).slice(-2000);
+    });
+    process.on("error", (error) => {
+      if (child === process) child = null;
+      if (busy) {
+        busy = false;
+        onEvent({
+          type: "turn-end",
+          ok: false,
+          error: "Could not start Claude Code: " + error.message
+        });
+      }
+    });
+    process.on("close", (code) => {
+      if (child === process) child = null;
+      if (busy) {
+        busy = false;
+        onEvent({ type: "turn-end", ok: false, error: "Claude Code stopped before finishing." });
+      }
+      onEvent({ type: "exit", code, detail: stderr.trim() });
+    });
+    return process;
+  }
+  return {
+    get busy() {
+      return busy;
+    },
+    get sessionId() {
+      return sessionId;
+    },
+    send(text: string) {
+      const message = text.trim();
+      if (busy) throw new Error("The assistant is still working on the last message.");
+      if (!message) return;
+      child ??= start();
+      busy = true;
+      child.stdin.write(
+        JSON.stringify({
+          type: "user",
+          message: { role: "user", content: [{ type: "text", text: message }] }
+        }) + "\n"
+      );
+    },
+    // Stops the current turn; a plan already sent to AE still completes there.
+    cancel() {
+      child?.kill();
+    },
+    dispose() {
+      const current = child;
+      child = null;
+      busy = false;
+      current?.stdin.end();
+      current?.kill();
+    }
+  };
+}

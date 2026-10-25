@@ -29,6 +29,15 @@ await Promise.all([
     legalComments: "linked"
   }),
   build({
+    entryPoints: [resolve(root, "apps/ae-panel/src/agent/runner.ts")],
+    bundle: true,
+    platform: "node",
+    target: "node16",
+    format: "cjs",
+    outfile: resolve(panel, "agent/runner.cjs"),
+    legalComments: "linked"
+  }),
+  build({
     entryPoints: [resolve(root, "apps/ae-panel/src/ui/index.ts")],
     bundle: true,
     platform: "browser",

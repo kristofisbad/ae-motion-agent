@@ -1332,13 +1332,21 @@ headless on this PC) and, optionally, an Anthropic API key.
 
 Design:
 
-- `apps/agent` (Windows Node 22) is a local agent runner the panel starts on
-  demand. It speaks a small loopback, token-authenticated event protocol with
-  the panel (user message, cancel; streamed assistant text, tool activity,
-  plan results with warnings and the Ctrl+Z hint, render thumbnails, errors).
-- Subscription backend: Claude Code in headless mode with only this project's
-  MCP server configured and only `mcp__ae-motion-agent__*` tools allowed (no
-  shell, file or web tools); conversation continuity through its session id.
+- The agent runner is a panel module (`apps/ae-panel/src/agent/runner.ts`,
+  bundled to `agent/runner.cjs` for CEP Node 16) that the panel UI loads in
+  CEP's mixed context: no extra process or listening socket. It emits events
+  for streamed text, tool activity, plan results (status, warnings, Ctrl+Z
+  hint), render images, turn end and process exit.
+- The installer (WSL) writes `agent.json` (WSL paths of Claude Code, an MCP
+  config naming only this repo's server, and an empty working directory under
+  `~/.cache/ae-motion-agent/agent`); without Claude Code the panel installs
+  with chat disabled.
+- Subscription backend: one long-lived Claude Code process per conversation
+  (`wsl.exe --cd <workdir> -e claude -p`, stream-json in and out, partial
+  messages) with only this project's MCP server and only
+  `mcp__ae-motion-agent__*` tools (no shell, file or web tools) and a short
+  panel system prompt; cancel stops the process and the next message resumes
+  its session id.
 - API-key backend: a Messages API tool loop over the same tool layer
   (`createAeMcpServer` in process). The key lives in a user-level config file
   outside the repo, is never logged, echoed to the panel or bundled.
@@ -1352,9 +1360,10 @@ Milestones:
       the tool allowlist and our MCP server from Windows (native or via WSL),
       streaming events and session resume; prove CEP Node 17 can start and
       supervise the runner. Record the result as decision D7.
-- [ ] **6b — Agent runner.** Both backends behind one interface, event
-      protocol, settings store, cancellation, limits and audit; fake-backed
-      tests.
+- [ ] **6b — Agent runner.** Subscription backend, events, cancellation and
+      resume, installer configuration and fake-spawn tests are done; the
+      API-key backend (Messages API tool loop over the same tools, key in a
+      user-level file) follows the chat UI.
 - [ ] **6c — Panel chat UI.** Chat view (Chromium 99), streaming text, plan
       cards (intent, warnings, Ctrl+Z hint), render thumbnails, settings
       (backend, masked key entry, model), connection/busy states, keyboard use

@@ -1,4 +1,6 @@
 import { execFileSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { resolve, join } from "node:path";
 import { localToken } from "./pairing.mjs";
 import { installPanel } from "./install-artifacts.mjs";
@@ -26,14 +28,45 @@ const local = (path) =>
   process.platform === "win32"
     ? path
     : execFileSync("wslpath", ["-u", path], { encoding: "utf8" }).trim();
+// Panel chat (Stage 6, D7): headless Claude Code in WSL with only this
+// project's MCP server, run from an empty working directory.
+function agentConfig() {
+  if (process.platform === "win32") return null;
+  let claude = process.env.AEMOTIONAGENT_CLAUDE ?? "";
+  if (!claude)
+    try {
+      claude = execFileSync("bash", ["-lc", "command -v claude"], { encoding: "utf8" }).trim();
+    } catch {
+      return null;
+    }
+  if (!claude.startsWith("/")) return null;
+  const workdir = join(homedir(), ".cache/ae-motion-agent/agent");
+  mkdirSync(workdir, { recursive: true });
+  const mcpConfig = join(workdir, "mcp.json");
+  writeFileSync(
+    mcpConfig,
+    JSON.stringify({
+      mcpServers: {
+        "ae-motion-agent": {
+          command: process.execPath,
+          args: [join(root, "scripts/mcp-server.mjs")]
+        }
+      }
+    }) + "\n"
+  );
+  return { claude, mcpConfig, workdir };
+}
+const agent = agentConfig();
 const destination = await installPanel({
   source: join(root, "dist/ae-panel"),
   userCepRoot: join(local(windows.appData), "Adobe/CEP/extensions"),
   otherCepRoots: [join(local(windows.commonFiles), "Adobe/CEP/extensions")],
-  token: await localToken(join(root, ".ae-motion-agent-token"))
+  token: await localToken(join(root, ".ae-motion-agent-token")),
+  agent
 });
 process.stdout.write(
-  "Installed AE Motion Agent: " +
+  (agent ? "" : "Panel chat disabled: Claude Code was not found in WSL.\n") +
+    "Installed AE Motion Agent: " +
     destination +
     "\nReopen the panel (or restart AE if it is not listed) via Window > Extensions > AE Motion Agent.\n"
 );

@@ -4,4 +4,5 @@ export function installPanel(options: {
   userCepRoot: string;
   otherCepRoots?: string[];
   token: string;
+  agent?: { claude: string; mcpConfig: string; workdir: string } | null;
 }): Promise<string>;

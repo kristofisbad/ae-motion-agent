@@ -11,11 +11,25 @@ const files = [
   "panel.css",
   "ui.js",
   "bridge/embedded.cjs",
+  "agent/runner.cjs",
   "jsx/host.jsx",
   "CSXS/manifest.xml"
 ];
-export async function installPanel({ source, userCepRoot, otherCepRoots = [], token }) {
+// agent (optional): the panel chat runner's WSL paths, written as agent.json.
+export async function installPanel({
+  source,
+  userCepRoot,
+  otherCepRoots = [],
+  token,
+  agent = null
+}) {
   if (!/^[a-f0-9]{64}$/.test(token)) throw new Error("Invalid pairing token.");
+  const wslPath = (value) => typeof value === "string" && /^\/[^\0\r\n]*$/.test(value);
+  if (
+    agent !== null &&
+    !(wslPath(agent.claude) && wslPath(agent.mcpConfig) && wslPath(agent.workdir))
+  )
+    throw new Error("Invalid panel agent configuration.");
   for (const file of files)
     if (!(await lstat(join(source, file))).isFile())
       throw new Error("Build the complete panel before installing.");
@@ -76,6 +90,17 @@ export async function installPanel({ source, userCepRoot, otherCepRoots = [], to
       JSON.stringify({ schemaVersion: 1, port: 38422, token }) + "\n",
       { mode: 0o600 }
     );
+    if (agent !== null)
+      await writeFile(
+        join(staging, "agent.json"),
+        JSON.stringify({
+          schemaVersion: 1,
+          claude: agent.claude,
+          mcpConfig: agent.mcpConfig,
+          workdir: agent.workdir,
+          model: null
+        }) + "\n"
+      );
     if (exists) {
       await rename(destination, backup);
       moved = true;
