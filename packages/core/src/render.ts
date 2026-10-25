@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { agentError, LIMITS, type EditPlan, type JsonValue } from "@ae-motion-agent/contracts";
 import { prepareFrame } from "@ae-motion-agent/visual";
 import { MotionAgentError } from "./errors";
+import { sampleFrames } from "./checks";
 
 export const RENDER_FOLDER = "ae-motion-agent-renders";
 const STALE_MS = 60 * 60 * 1000;
@@ -35,12 +36,7 @@ export function planFrames(plan: EditPlan): number[] {
       for (const frame of [op.timing.startFrame, op.timing.inFrame])
         if (frame !== undefined && frame >= 0) frames.add(frame);
   }
-  const sorted = [...frames].sort((a, b) => a - b);
-  if (sorted.length <= LIMITS.renderFrames) return sorted;
-  return Array.from(
-    { length: LIMITS.renderFrames },
-    (_, index) => sorted[Math.round((index * (sorted.length - 1)) / (LIMITS.renderFrames - 1))]!
-  );
+  return sampleFrames(frames);
 }
 // Reads the PNGs a renderFrame reply names. Only files under the render folder
 // named <requestId>-<index>.png are accepted; they are deleted afterwards.

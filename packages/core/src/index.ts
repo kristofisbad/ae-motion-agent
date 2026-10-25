@@ -6,6 +6,7 @@ export { validatePlan } from "./plan-validator";
 export { compilePlan, type CompiledPlan } from "./plan-compiler";
 export { expandPlan, type PlanExpansion } from "./plan-expander";
 export { explainComp } from "./explain";
+export { checkFrames, checkTargets, sampleFrames, structuralWarnings } from "./checks";
 export {
   collectRenders,
   planFrames,

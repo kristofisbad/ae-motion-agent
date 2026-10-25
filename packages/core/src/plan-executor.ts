@@ -18,6 +18,7 @@ import {
 } from "@ae-motion-agent/contracts";
 import { compilePlan } from "./plan-compiler";
 import { MotionAgentError } from "./errors";
+import { checkFrames, checkTargets, structuralWarnings } from "./checks";
 
 export interface PlanHost {
   request(request: HostRequest, hostSessionId?: string): Promise<HostReply>;
@@ -420,6 +421,37 @@ export async function applyPlan(
       )
         fail("PROTOCOL_MISMATCH", "Host changes did not match explicit plan targets.", true);
     }
+    const checks: string[] = [];
+    if (result.status === "ok" && compId !== null) {
+      // Advisory only: a failed check never changes the applied outcome.
+      try {
+        const comp = (current.result.data as { comp?: Record<string, number> }).comp ?? {};
+        const ids = checkTargets(
+          compiled.batch.operations,
+          (result.data as { createdRefs?: Record<string, number> } | null)?.createdRefs ?? {}
+        );
+        if (ids.length > 0) {
+          const frames = checkFrames(
+            compiled.batch.operations,
+            comp.durationFrames ?? 1,
+            Math.round((comp.timeSeconds ?? 0) / (comp.frameDuration ?? 1))
+          );
+          const check = await read(
+            host,
+            {
+              schemaVersion: 1,
+              requestId: randomUUID(),
+              method: "checkLayers",
+              params: { compId, layerIds: ids, frames }
+            } as HostRequest,
+            reply.hostSessionId
+          );
+          checks.push(...structuralWarnings(check.result.data));
+        }
+      } catch {
+        checks.push("Check: structural check unavailable; render frames to verify.");
+      }
+    }
     return {
       ...result,
       tool: base.tool,
@@ -427,7 +459,7 @@ export async function applyPlan(
       status: result.error?.partialChanges ? "partial" : result.status,
       durationMs: Date.now() - started,
       data: result.data,
-      warnings: [...result.warnings, ...compiled.assumptions]
+      warnings: [...result.warnings, ...compiled.assumptions, ...checks]
     };
   } catch (error) {
     const detail =

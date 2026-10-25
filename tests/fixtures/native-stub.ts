@@ -61,6 +61,7 @@ function nativeProperty(initial, label) {
     setValueAtTime: function (time, value) { write(label + ":key"); var index = p.keys.findIndex(function (key) { return Math.abs(key.time - time) < 0.0000001; }); if (index >= 0) p.keys[index].value = value; else p.keys.push({time: time, value: value}); p.keys.sort(function(a,b) {return a.time-b.time}); },
     nearestKeyIndex: function (time) { var best = 0; for (var i = 1; i < p.keys.length; i++) if (Math.abs(p.keys[i].time-time) < Math.abs(p.keys[best].time-time)) best = i; return best+1; },
     keyTime: function (i) { return p.keys[i-1].time; }, keyValue: function (i) { return p.keys[i-1].value; },
+    valueAtTime: function (time) { var value = p.value; p.keys.forEach(function (key) { if (key.time <= time + 0.0000001) value = key.value; }); return value; },
     keyInInterpolationType: function(i) { return p.keys[i-1].incoming || 'linear'; }, keyOutInterpolationType: function(i) { return p.keys[i-1].outgoing || 'linear'; },
     keyInTemporalEase: function(i) { return p.keys[i-1].incomingEase || Array.from({length: label === 'scale' ? 3 : 1}, function() {return new KeyframeEase(0,33);}); },
     keyOutTemporalEase: function(i) { return p.keys[i-1].outgoingEase || Array.from({length: label === 'scale' ? 3 : 1}, function() {return new KeyframeEase(0,33);}); },

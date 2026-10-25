@@ -44,9 +44,10 @@ import {
   type PlanHost
 } from "@ae-motion-agent/core";
 import usageGuide from "../../../guides/using-ae-motion-agent.md";
+import selfCheckGuide from "../../../guides/self-check.md";
 
 export const SERVER_INSTRUCTIONS = `AE Motion Agent controls the user's open After Effects project through validated plans. You never send scripts.
-Workflow: find the comp with ae_list_comps when the user names one, call ae_inspect_comp (or ae_status for new comps) and ae_inspect_layers for the layers you edit, then write ONE EditPlan and call ae_apply_plan. Use dryRun to check a plan without changing AE. Read the guide resource ${"`"}ae-motion-agent://guides/using-ae-motion-agent${"`"} for plan examples.
+Workflow: find the comp with ae_list_comps when the user names one, call ae_inspect_comp (or ae_status for new comps) and ae_inspect_layers for the layers you edit, then write ONE EditPlan and call ae_apply_plan. Use dryRun to check a plan without changing AE. Read the guide resource ${"`"}ae-motion-agent://guides/using-ae-motion-agent${"`"} for plan examples. After visual changes follow ${"`"}ae-motion-agent://guides/self-check${"`"}: read Check warnings, ae_render_frame, fix at most twice, then stop.
 - Address existing layers by their numeric id from the inspection ({"id": 431}); layers created in the same plan by {"ref": "name"}. Never guess ids or use names as identity.
 - target: {"compId", "expectRevision"} from ae_inspect_comp. To create comps, use target {"project": true, "expectRevision": projectRevision from ae_status}; such plans may contain only createComp. Then inspect the new comp and build in it with a second plan.
 - Frames are integers at the comp's real frame rate; colors are "#RRGGBB"; text fonts must be exact PostScript names from ae_list_fonts.
@@ -56,6 +57,7 @@ Workflow: find the comp with ae_list_comps when the user names one, call ae_insp
 - Stagger = one plan with setTiming per layer. Only delete layers this tool created unless the user explicitly asked.`;
 
 export const GUIDE_URI = "ae-motion-agent://guides/using-ae-motion-agent";
+export const SELF_CHECK_URI = "ae-motion-agent://guides/self-check";
 const emptySchema = { type: "object", properties: {}, additionalProperties: false };
 const idSchema = { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER };
 export const TOOLS = [
@@ -574,28 +576,44 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
     return text(result, result.status !== "ok");
   }
   server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: [...TOOLS] }));
-  const guide = {
-    uri: GUIDE_URI,
-    name: "using-ae-motion-agent",
-    title: "How to use AE Motion Agent",
-    description: "Workflow, EditPlan format, units, recipes and failure handling.",
-    mimeType: "text/markdown"
-  };
-  server.setRequestHandler(ListResourcesRequestSchema, () => ({ resources: [guide] }));
+  const guides = [
+    {
+      uri: GUIDE_URI,
+      name: "using-ae-motion-agent",
+      title: "How to use AE Motion Agent",
+      description: "Workflow, EditPlan format, units, recipes and failure handling.",
+      mimeType: "text/markdown",
+      text: usageGuide
+    },
+    {
+      uri: SELF_CHECK_URI,
+      name: "self-check",
+      title: "Self-check workflow",
+      description:
+        "After a visual change: read Check warnings, render, fix at most twice, then stop and report.",
+      mimeType: "text/markdown",
+      text: selfCheckGuide
+    }
+  ];
+  server.setRequestHandler(ListResourcesRequestSchema, () => ({
+    resources: guides.map(({ text: _text, ...resource }) => resource)
+  }));
   server.setRequestHandler(ReadResourceRequestSchema, (request) => {
-    if (request.params.uri !== GUIDE_URI)
+    const found = guides.find((entry) => entry.uri === request.params.uri);
+    if (!found)
       throw new McpError(ErrorCode.InvalidParams, "Unknown resource: " + request.params.uri);
-    return { contents: [{ uri: GUIDE_URI, mimeType: "text/markdown", text: usageGuide }] };
+    return { contents: [{ uri: found.uri, mimeType: "text/markdown", text: found.text }] };
   });
   server.setRequestHandler(ListPromptsRequestSchema, () => ({
-    prompts: [{ name: guide.name, title: guide.title, description: guide.description }]
+    prompts: guides.map(({ name, title, description }) => ({ name, title, description }))
   }));
   server.setRequestHandler(GetPromptRequestSchema, (request) => {
-    if (request.params.name !== guide.name)
+    const found = guides.find((entry) => entry.name === request.params.name);
+    if (!found)
       throw new McpError(ErrorCode.InvalidParams, "Unknown prompt: " + request.params.name);
     return {
-      description: guide.description,
-      messages: [{ role: "user", content: { type: "text", text: usageGuide } }]
+      description: found.description,
+      messages: [{ role: "user", content: { type: "text", text: found.text } }]
     };
   });
   server.setRequestHandler(CallToolRequestSchema, (request) =>

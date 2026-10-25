@@ -1,0 +1,55 @@
+# Self-check workflow
+
+Use this after any plan that changes what the comp looks like. The goal is to
+catch obvious mistakes, fix them, and stop — not to polish forever.
+
+## 1. Read the warnings
+
+Every applied plan returns structural warnings that start with `Check:`. They
+judge each created or changed layer at the last of the plan's key frames where
+the layer is on its time range:
+
+- completely or mostly off-screen,
+- invisible (opacity 0),
+- empty text.
+
+Entrances that start off-screen or transparent are not flagged; only where a
+layer ends up counts. Treat every `Check:` warning as a problem to fix or to
+explain.
+
+## 2. Look at the result
+
+Call `ae_render_frame` with `fromLastPlan: true` (the plan's key frames) or with
+the frames that matter, such as the end of each animation. Look for:
+
+- **Off-screen or cut off:** text or shapes past the comp edge.
+- **Overlap:** a layer covering text or another important element, or words
+  and items crowding into each other.
+- **Contrast:** text or shapes that disappear into what is behind them (white
+  on white, dark on dark).
+- **Invisible layers:** something the user asked for that cannot be seen.
+- **Timing:** things appearing in the wrong order or too early/late compared to
+  the request.
+- **Request mismatch:** wrong color, size, text or position.
+
+Warnings cover only geometry and opacity; overlap, contrast and timing need
+your eyes on the render.
+
+## 3. Fix, at most twice
+
+- Write one corrective plan per pass that fixes every problem you found. Fix
+  only layers this request created or changed unless the user asked otherwise.
+- Render again after each pass.
+- **Stop after 2 correction passes**, even if something still looks wrong.
+
+## 4. Stop and report
+
+Stop and tell the user when:
+
+- the result looks right — say what you checked;
+- a good scene needed no changes — say so and change nothing;
+- 2 passes did not fix it, or the fix needs something plans cannot do
+  (effects, masks, expressions, 3D) — say what remains and why.
+
+Each plan is one undo step: tell the user how many Ctrl+Z presses revert the
+whole request (the original plan plus each correction).

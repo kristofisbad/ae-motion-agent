@@ -447,6 +447,53 @@ export class FakeAe implements PlanHost {
       layerCount: comp.layers.length
     };
   }
+  // Independent geometry for post-apply checks: unparented, unrotated boxes
+  // from position, scale and content size (text approximated from its size).
+  private checkFrame(layer: FakeLayer, time: number, frame: number): JsonValue {
+    const at = (name: string) => {
+      const property = layer.properties.find((entry) => entry.path[1] === name)!;
+      const keys = property.keys;
+      if (keys.length === 0) return property.value as number | number[];
+      if (time <= keys[0]!.time) return keys[0]!.value as number | number[];
+      if (time >= keys.at(-1)!.time) return keys.at(-1)!.value as number | number[];
+      const next = keys.findIndex((key) => key.time > time);
+      const a = keys[next - 1]!,
+        b = keys[next]!,
+        t = (time - a.time) / (b.time - a.time);
+      const mix = (x: number, y: number) => x + (y - x) * t;
+      return Array.isArray(a.value)
+        ? (a.value as number[]).map((value, index) => mix(value, (b.value as number[])[index]!))
+        : mix(a.value as number, b.value as number);
+    };
+    const position = at("ADBE Position") as number[],
+      scale = at("ADBE Scale") as number[];
+    let size: number[] | null = null;
+    if (layer.geometry && "size" in layer.geometry) size = layer.geometry.size;
+    else if (layer.geometry && "radius" in layer.geometry)
+      size = [layer.geometry.radius * 2, layer.geometry.radius * 2];
+    else if (layer.text)
+      size = [Math.max(1, layer.text.text.length) * layer.text.size * 0.6, layer.text.size];
+    else if (layer.sourceId !== undefined) {
+      const item = this.items.get(layer.sourceId);
+      if (item?.kind === "footage") size = item.size;
+    }
+    const half = size && [(size[0]! * scale[0]!) / 100 / 2, (size[1]! * scale[1]!) / 100 / 2];
+    return {
+      frame,
+      inRange: time >= layer.timing.inPoint && time < layer.timing.outPoint,
+      opacity: at("ADBE Opacity") as number,
+      bounds:
+        half === null
+          ? null
+          : [
+              position[0]! - half[0]!,
+              position[1]! - half[1]!,
+              position[0]! + half[0]!,
+              position[1]! + half[1]!
+            ],
+      ...(layer.text ? { emptyText: layer.text.text.trim() === "" } : {})
+    };
+  }
   // Premultiplied RGBA like saveFrameToPng: transparent, one white square per layer.
   renderPng(comp: FakeComp, frame: number): Uint8Array {
     const width = Math.min(comp.width, 64),
@@ -1198,6 +1245,31 @@ export class FakeAe implements PlanHost {
           height: comp.height,
           background: comp.background ?? [0, 0, 0],
           files
+        };
+      } else if (request.method === "checkLayers") {
+        const comp = this.comp(request.params.compId);
+        revision = this.revision(comp.id);
+        for (const frame of request.params.frames)
+          if (frame * comp.frameDuration >= comp.durationSeconds - 0.0000001)
+            reject("INVALID_VALUE", "Check frame outside the comp.");
+        data = {
+          compId: comp.id,
+          width: comp.width,
+          height: comp.height,
+          layers: request.params.layerIds.map((id) => {
+            const layer = comp.layers.find((entry) => entry.id === id);
+            if (!layer) return { id, missing: true };
+            return {
+              id,
+              name: layer.name,
+              type: layer.type,
+              enabled: true,
+              threeD: layer.threeD,
+              frames: request.params.frames.map((frame) =>
+                this.checkFrame(layer, frame * comp.frameDuration, frame)
+              )
+            };
+          })
         };
       } else if (request.method === "listComps") {
         const offset = request.params.offset ?? 0,

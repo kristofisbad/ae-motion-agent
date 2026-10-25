@@ -4,7 +4,12 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { EDIT_PLAN_SCHEMA, type EditPlan, type ToolResult } from "@ae-motion-agent/contracts";
 import { applyPlan, capturePlanContext, type AuditEntry } from "@ae-motion-agent/core";
-import { createAeMcpServer, GUIDE_URI, TOOLS } from "../../apps/mcp-server/src/server";
+import {
+  createAeMcpServer,
+  GUIDE_URI,
+  SELF_CHECK_URI,
+  TOOLS
+} from "../../apps/mcp-server/src/server";
 import { FakeAe } from "../fake-ae/fake-ae";
 import { card, title } from "../fixtures/plans";
 
@@ -277,12 +282,12 @@ test("undo_last only explains the manual Ctrl+Z and never calls AE", async () =>
   assert.match(after.data.instructions, /Ctrl\+Z once .*AE Motion Agent: MCP test plan/);
   assert.equal(ae.requests.length, requests);
 });
-test("the usage guide is served as a resource and a prompt", async () => {
+test("the usage and self-check guides are served as resources and prompts", async () => {
   const { client } = await connect(new FakeAe());
   const resources = (await client.listResources()).resources;
   assert.deepEqual(
     resources.map((resource) => resource.uri),
-    [GUIDE_URI]
+    [GUIDE_URI, SELF_CHECK_URI]
   );
   const read = await client.readResource({ uri: GUIDE_URI });
   const guide = (read.contents[0] as { text: string }).text;
@@ -291,10 +296,17 @@ test("the usage guide is served as a resource and a prompt", async () => {
   const prompts = (await client.listPrompts()).prompts;
   assert.deepEqual(
     prompts.map((prompt) => prompt.name),
-    ["using-ae-motion-agent"]
+    ["using-ae-motion-agent", "self-check"]
   );
   const prompt = await client.getPrompt({ name: "using-ae-motion-agent" });
   assert.equal((prompt.messages[0]!.content as { text: string }).text, guide);
+  const selfCheck = (
+    (await client.readResource({ uri: SELF_CHECK_URI })).contents[0] as { text: string }
+  ).text;
+  assert.match(selfCheck, /^# Self-check workflow/);
+  assert.match(selfCheck, /Stop after 2 correction passes/);
+  const checkPrompt = await client.getPrompt({ name: "self-check" });
+  assert.equal((checkPrompt.messages[0]!.content as { text: string }).text, selfCheck);
   await assert.rejects(client.readResource({ uri: "file:///etc/passwd" }));
   await assert.rejects(client.getPrompt({ name: "other" }));
 });

@@ -1292,7 +1292,7 @@ Milestones:
       suites pass; three real frames of the owner's copy rendered and returned
       in about one second with the temp folder left empty. Renders follow the
       comp's viewer resolution (a Half-resolution 4K comp renders 1920×1080).
-- [ ] **5b — Structural checks after apply.** Read-only host `checkLayers`
+- [x] **5b — Structural checks after apply.** Read-only host `checkLayers`
       takes `compId`, `layerIds` and `frames` and returns each layer's
       comp-space bounding box (2D affine chain through parents from
       `sourceRectAtTime` and post-expression transform values), opacity,
@@ -1300,11 +1300,16 @@ Milestones:
       created/changed layers at the plan's key frames (or the comp's current
       frame) and adds warnings: fully off-screen, more than half off-screen,
       opacity 0 at the last checked frame, empty text. A failed check never
-      fails the applied plan.
-- [ ] **5c — Self-check guide.** Guide resource/prompt "self-check workflow":
+      fails the applied plan. Each layer is judged at the last checked frame
+      inside its time range, so entrances are not flagged; renames, order and
+      paint-only edits are not checked; 3D layers and 3D parents are skipped.
+      Verified: ES3 transform math on a rotated, scaled, parented stub; native
+      suites; a read-only native check on the owner's comp matched its render.
+- [x] **5c — Self-check guide.** Guide resource/prompt "self-check workflow":
       render after visual changes, check off-screen, overlap, contrast,
       invisible layers and timing, at most 2 correction passes, then stop and
-      explain what remains.
+      explain what remains. Served as `ae-motion-agent://guides/self-check` and
+      prompt `self-check`; the server instructions point to it.
 
 Test cases (deliberately broken scenes):
 

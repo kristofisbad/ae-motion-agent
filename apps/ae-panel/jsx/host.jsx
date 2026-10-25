@@ -699,6 +699,132 @@
       layers[layers.length] = explainLayer(comp.layer(i), comp);
     return { compId: comp.id, layerCount: comp.numLayers, offset: offset, layers: layers };
   }
+  // 2D affine [a, b, c, d, e, f]: x' = a*x + c*y + e, y' = b*x + d*y + f.
+  function multiply(m, n) {
+    return [
+      m[0] * n[0] + m[2] * n[1],
+      m[1] * n[0] + m[3] * n[1],
+      m[0] * n[2] + m[2] * n[3],
+      m[1] * n[2] + m[3] * n[3],
+      m[0] * n[4] + m[2] * n[5] + m[4],
+      m[1] * n[4] + m[3] * n[5] + m[5]
+    ];
+  }
+  function evaluated(group, name, time) {
+    var property = group.property(name);
+    return property ? property.valueAtTime(time, false) : null;
+  }
+  // Layer space -> comp space through the parent chain; null for 3D links.
+  function layerMatrix(layer, time, depth) {
+    var group = layer.property("ADBE Transform Group"),
+      anchor,
+      position,
+      scale,
+      angle,
+      cos,
+      sin,
+      local;
+    if (layer.threeDLayer || depth > contract.limits.inspectLayers) return null;
+    anchor = evaluated(group, "ADBE Anchor Point", time);
+    position = group.property("ADBE Position");
+    if (position.dimensionsSeparated)
+      position = [
+        evaluated(group, "ADBE Position_0", time),
+        evaluated(group, "ADBE Position_1", time)
+      ];
+    else position = position.valueAtTime(time, false);
+    scale = evaluated(group, "ADBE Scale", time);
+    angle = (evaluated(group, "ADBE Rotate Z", time) * Math.PI) / 180;
+    cos = Math.cos(angle);
+    sin = Math.sin(angle);
+    local = multiply(
+      [cos, sin, -sin, cos, position[0], position[1]],
+      [scale[0] / 100, 0, 0, scale[1] / 100, -anchor[0], -anchor[1]]
+    );
+    if (!layer.parent) return local;
+    group = layerMatrix(layer.parent, time, depth + 1);
+    return group ? multiply(group, local) : null;
+  }
+  function layerRect(layer, time) {
+    var rect;
+    if (layer instanceof TextLayer || layer instanceof ShapeLayer) {
+      rect = layer.sourceRectAtTime(time, false);
+      return [rect.left, rect.top, rect.left + rect.width, rect.top + rect.height];
+    }
+    if (layer.nullLayer || !layer.source) return null;
+    return [0, 0, layer.source.width, layer.source.height];
+  }
+  // Read-only geometry/visibility per layer and frame for post-apply checks.
+  function checkLayers(params) {
+    var comp = getComp(params.compId),
+      layers = [],
+      i,
+      j,
+      layer,
+      frames,
+      time,
+      matrix,
+      rect,
+      corners,
+      k,
+      x,
+      y,
+      box,
+      source;
+    for (i = 0; i < params.frames.length; i += 1)
+      if (params.frames[i] * comp.frameDuration >= comp.duration - 0.0000001)
+        fail("INVALID_VALUE", "Check frames must be inside the comp duration.");
+    for (i = 0; i < params.layerIds.length; i += 1) {
+      layer = project().layerByID(params.layerIds[i]);
+      if (!layer || !layer.containingComp || layer.containingComp.id !== comp.id) {
+        layers[layers.length] = { id: params.layerIds[i], missing: true };
+        continue;
+      }
+      frames = [];
+      for (j = 0; j < params.frames.length; j += 1) {
+        time = params.frames[j] * comp.frameDuration;
+        box = null;
+        if (layer instanceof AVLayer || layer instanceof TextLayer || layer instanceof ShapeLayer) {
+          matrix = layerMatrix(layer, time, 0);
+          rect = layerRect(layer, time);
+          if (matrix && rect) {
+            corners = [rect[0], rect[1], rect[2], rect[1], rect[2], rect[3], rect[0], rect[3]];
+            for (k = 0; k < 8; k += 2) {
+              x = matrix[0] * corners[k] + matrix[2] * corners[k + 1] + matrix[4];
+              y = matrix[1] * corners[k] + matrix[3] * corners[k + 1] + matrix[5];
+              if (!box) box = [x, y, x, y];
+              else
+                box = [
+                  Math.min(box[0], x),
+                  Math.min(box[1], y),
+                  Math.max(box[2], x),
+                  Math.max(box[3], y)
+                ];
+            }
+          }
+        }
+        frames[frames.length] = {
+          frame: params.frames[j],
+          inRange: time >= layer.inPoint && time < layer.outPoint,
+          opacity: evaluated(layer.property("ADBE Transform Group"), "ADBE Opacity", time),
+          bounds: box
+        };
+        if (layer instanceof TextLayer) {
+          source = layer.property("ADBE Text Properties").property("ADBE Text Document");
+          frames[frames.length - 1].emptyText = !/\S/.test(source.valueAtTime(time, false).text);
+        }
+      }
+      layers[layers.length] = {
+        id: layer.id,
+        name: layer.name,
+        type: kind(layer),
+        enabled: !!layer.enabled,
+        threeD: !!layer.threeDLayer,
+        frames: frames
+      };
+    }
+    return { compId: comp.id, width: comp.width, height: comp.height, layers: layers };
+  }
   // Writes PNGs under names the host chooses; saveFrameToPng finishes
   // asynchronously, so the caller waits for complete files (D4).
   function renderFrame(params, requestId) {
@@ -842,6 +968,7 @@
       else if (request.method === "listFonts") data = listFonts(request.params);
       else if (request.method === "explainLayers") data = explainLayers(request.params);
       else if (request.method === "listComps") data = listComps(request.params);
+      else if (request.method === "checkLayers") data = checkLayers(request.params);
       else if (request.method === "renderFrame")
         data = renderFrame(request.params, request.requestId);
       else if (request.method === "applyBatch") data = applyBatch(request.params.batch, result);
@@ -850,7 +977,11 @@
       if (request.method === "inspectProject" || request.method === "listComps")
         result.revision = projectRevision();
       if (request.method === "inspectComp") result.revision = stateRevision(getComp(data.comp.id));
-      if (request.method === "inspectLayers" || request.method === "explainLayers")
+      if (
+        request.method === "inspectLayers" ||
+        request.method === "explainLayers" ||
+        request.method === "checkLayers"
+      )
         result.revision = stateRevision(getComp(data.compId));
     } catch (error) {
       detail =

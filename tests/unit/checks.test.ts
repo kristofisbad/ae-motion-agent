@@ -1,0 +1,223 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createContext, runInContext } from "node:vm";
+import type { BatchOperation, HostResult, HostRequest } from "@ae-motion-agent/contracts";
+import {
+  applyPlan,
+  capturePlanContext,
+  checkFrames,
+  checkTargets,
+  structuralWarnings
+} from "@ae-motion-agent/core";
+import { FakeAe } from "../fake-ae/fake-ae";
+import { editPlan } from "../fixtures/plans";
+import { nativeStub } from "../fixtures/native-stub";
+import { hostSource } from "../fixtures/host-source";
+
+const frame = (frame: number, bounds: number[] | null, opacity = 100, inRange = true) => ({
+  frame,
+  inRange,
+  opacity,
+  bounds
+});
+const report = (frames: ReturnType<typeof frame>[], extra: Record<string, unknown> = {}) => ({
+  width: 1920,
+  height: 1080,
+  layers: [{ id: 7, name: "Title", enabled: true, threeD: false, frames, ...extra }]
+});
+
+test("structural warnings judge the last in-range frame only", () => {
+  assert.deepEqual(
+    structuralWarnings(report([frame(0, [-900, 0, -100, 100]), frame(15, [100, 100, 500, 200])])),
+    []
+  );
+  assert.match(
+    structuralWarnings(report([frame(15, [2000, 100, 2400, 200])]))[0]!,
+    /completely off-screen at frame 15/
+  );
+  assert.match(
+    structuralWarnings(report([frame(15, [1700, 100, 2300, 200])]))[0]!,
+    /mostly off-screen \(37% visible\)/
+  );
+  assert.deepEqual(structuralWarnings(report([frame(15, [1500, 100, 2000, 200])])), []);
+  assert.match(
+    structuralWarnings(report([frame(0, [0, 0, 10, 10], 0), frame(20, [0, 0, 10, 10], 0)]))[0]!,
+    /opacity 0\) at frame 20/
+  );
+  assert.deepEqual(
+    structuralWarnings(report([frame(0, [0, 0, 10, 10], 0), frame(20, [0, 0, 10, 10], 100)])),
+    []
+  );
+  assert.deepEqual(structuralWarnings(report([frame(0, [5000, 0, 5100, 10], 100, false)])), []);
+  assert.match(
+    structuralWarnings(report([{ ...frame(3, [0, 0, 10, 10]), emptyText: true } as never]))[0]!,
+    /empty text/
+  );
+  assert.deepEqual(
+    structuralWarnings(report([frame(0, [5000, 0, 5100, 10])], { enabled: false })),
+    []
+  );
+  assert.deepEqual(
+    structuralWarnings(report([frame(0, [5000, 0, 5100, 10])], { threeD: true })),
+    []
+  );
+});
+
+test("check targets cover visible edits and created refs, never deleted or renamed-only layers", () => {
+  const ops = [
+    {
+      op: "createText",
+      ref: "t",
+      name: "t",
+      text: "A",
+      style: { font: "ArialMT", size: 10, fill: [1, 1, 1] },
+      position: [0, 0]
+    },
+    { op: "rename", layer: { id: 3 }, name: "x" },
+    { op: "setFill", layer: { id: 4 }, vector: [1, 2], fill: { color: [1, 0, 0] } },
+    {
+      op: "setProperty",
+      layer: { id: 5 },
+      path: ["ADBE Transform Group", "ADBE Opacity"],
+      value: 50
+    },
+    { op: "offsetKeys", layer: { id: 6 }, frames: 3 },
+    { op: "setTiming", layer: { id: 8 }, timing: { startFrame: 4 } },
+    { op: "delete", layer: { id: 8 } }
+  ] as unknown as BatchOperation[];
+  assert.deepEqual(checkTargets(ops, { t: 99 }), [99, 5, 6]);
+  assert.deepEqual(checkFrames(ops, 300, 12), [4]);
+  assert.deepEqual(checkFrames([], 300, 12), [12]);
+  assert.deepEqual(checkFrames([], 10, 50), [9]);
+});
+
+async function apply(ae: FakeAe, operations: Parameters<typeof editPlan>[1], id: string) {
+  const context = await capturePlanContext(ae, 12);
+  return applyPlan(ae, editPlan(context, operations), context, { requestId: id });
+}
+test("applyPlan adds structural warnings for broken results and none for good ones", async () => {
+  const ae = new FakeAe();
+  const bad = await apply(
+    ae,
+    [
+      {
+        op: "createShape",
+        ref: "box",
+        shape: "rect",
+        size: [100, 100],
+        fill: "#FFFFFF",
+        position: [5000, 500]
+      }
+    ],
+    "check_bad"
+  );
+  assert.equal(bad.status, "ok", bad.error?.message);
+  assert.ok(
+    bad.warnings.some((warning) => /completely off-screen/.test(warning)),
+    bad.warnings.join("\n")
+  );
+  const good = await apply(
+    ae,
+    [
+      {
+        op: "createShape",
+        ref: "card",
+        shape: "rect",
+        size: [100, 100],
+        fill: "#FFFFFF",
+        position: [960, 540]
+      }
+    ],
+    "check_good"
+  );
+  assert.ok(
+    !good.warnings.some((warning) => warning.startsWith("Check:")),
+    good.warnings.join("\n")
+  );
+  const fade = await apply(
+    ae,
+    [
+      {
+        op: "createShape",
+        ref: "fade",
+        shape: "rect",
+        size: [100, 100],
+        fill: "#FFFFFF",
+        position: [960, 540]
+      },
+      {
+        op: "setKeyframes",
+        layer: { ref: "fade" },
+        property: "opacity",
+        keys: [
+          { frame: 0, value: 0, ease: "linear" },
+          { frame: 10, value: 0, ease: "linear" }
+        ]
+      }
+    ],
+    "check_fade"
+  );
+  assert.ok(
+    fade.warnings.some((warning) => /opacity 0\) at frame 10/.test(warning)),
+    fade.warnings.join("\n")
+  );
+});
+
+test("a failing structural check stays advisory and keeps the applied result", async () => {
+  const ae = new FakeAe();
+  const original = ae.request.bind(ae);
+  ae.request = async (request: HostRequest, pin?: string) => {
+    if (request.method === "checkLayers") throw new Error("check exploded");
+    return original(request, pin);
+  };
+  const result = await apply(
+    ae,
+    [
+      {
+        op: "createShape",
+        ref: "box",
+        shape: "rect",
+        size: [100, 100],
+        fill: "#FFFFFF",
+        position: [960, 540]
+      }
+    ],
+    "check_failure"
+  );
+  assert.equal(result.status, "ok");
+  assert.ok(
+    result.warnings.includes("Check: structural check unavailable; render frames to verify.")
+  );
+});
+
+test("ES3 checkLayers composes anchor, scale, rotation, position and parents", () => {
+  const context = createContext({});
+  runInContext(nativeStub, context);
+  runInContext(hostSource(), context);
+  runInContext(
+    "var parent=makeLayer('shape');parent.id=500;allLayers.push(parent);" +
+      "parent.transforms['ADBE Position'].value=[1000,500,0];parent.transforms['ADBE Rotate Z'].value=90;" +
+      "user.parent=parent;user.transforms['ADBE Position'].value=[100,0,0];user.transforms['ADBE Scale'].value=[200,200,100];" +
+      "user.transforms['ADBE Opacity'].keys=[{time:0,value:0},{time:0.5,value:100}];",
+    context
+  );
+  const json = JSON.stringify({
+    schemaVersion: 1,
+    requestId: "check_native",
+    method: "checkLayers",
+    params: { compId: 12, layerIds: [431, 999], frames: [0, 30] }
+  });
+  const result = JSON.parse(
+    runInContext("$.global.AEMotionAgent.execute(" + JSON.stringify(json) + ")", context) as string
+  ) as HostResult;
+  assert.equal(result.status, "ok", result.error?.message);
+  const layers = (result.data as { layers: Record<string, unknown>[] }).layers;
+  assert.deepEqual(layers[1], { id: 999, missing: true });
+  const frames = layers[0]!.frames as { opacity: number; bounds: number[]; emptyText: boolean }[];
+  assert.equal(frames[0]!.opacity, 0);
+  assert.equal(frames[1]!.opacity, 100);
+  assert.equal(frames[0]!.emptyText, true);
+  // Stub source rect 0..100 scaled 2x, offset 100 along the parent's rotated x axis (down).
+  const [left, top, right, bottom] = frames[0]!.bounds.map((value) => Math.round(value));
+  assert.deepEqual([left, top, right, bottom], [800, 600, 1000, 800]);
+});

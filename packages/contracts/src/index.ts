@@ -23,6 +23,8 @@ export const LIMITS = {
   // ae_render_frame: frames per call and the PNG wait budget (§4.7 render timeout).
   renderFrames: 6,
   renderTimeoutMs: 120_000,
+  // Post-apply structural checks: layers per check (frames share renderFrames).
+  checkLayers: 100,
   // ae_explain_comp: layers per page, and per-layer entry/text bounds.
   explainPage: 50,
   explainKeyed: 100,
@@ -90,6 +92,14 @@ export const HOST_CONTRACT = {
         frames: { type: "frames", max: LIMITS.renderFrames, required: true }
       }
     },
+    checkLayers: {
+      mutates: false,
+      params: {
+        compId: { type: "id", required: true },
+        layerIds: { type: "ids", max: LIMITS.checkLayers, required: true },
+        frames: { type: "frames", max: LIMITS.renderFrames, required: true }
+      }
+    },
     listComps: {
       mutates: false,
       params: { offset: { type: "offset" }, limit: { type: "limit", max: LIMITS.compPage } }
@@ -115,6 +125,7 @@ export interface HostParams {
   explainLayers: { compId?: number; offset?: number; limit?: number };
   listComps: { offset?: number; limit?: number };
   renderFrame: { compId?: number; frames: number[] };
+  checkLayers: { compId: number; layerIds: number[]; frames: number[] };
   applyBatch: { batch: HostBatch };
 }
 export type HostRequest = {

@@ -1,0 +1,123 @@
+import { LIMITS, type BatchOperation, type JsonValue } from "@ae-motion-agent/contracts";
+
+// Operations that can change where or whether a layer is visible.
+const VISUAL = new Set<string>([
+  "createText",
+  "createShape",
+  "createNull",
+  "createSolid",
+  "setProperty",
+  "setKeyframes",
+  "removeKeyframes",
+  "setParent",
+  "setTiming",
+  "duplicate",
+  "setText",
+  "setTextStyle",
+  "offsetKeys",
+  "scaleKeyTiming",
+  "precompose"
+]);
+// Evenly samples sorted distinct frames down to the render/check frame limit.
+export function sampleFrames(frames: Iterable<number>): number[] {
+  const sorted = [...new Set(frames)].sort((a, b) => a - b);
+  if (sorted.length <= LIMITS.renderFrames) return sorted;
+  return Array.from(
+    { length: LIMITS.renderFrames },
+    (_, index) => sorted[Math.round((index * (sorted.length - 1)) / (LIMITS.renderFrames - 1))]!
+  );
+}
+// Layers a compiled batch created or visibly changed, after deletions.
+export function checkTargets(
+  operations: BatchOperation[],
+  createdRefs: Record<string, number>
+): number[] {
+  const ids: number[] = [],
+    deleted = new Set<number>();
+  const resolve = (target: { id: number } | { ref: string }) =>
+    "id" in target ? target.id : createdRefs[target.ref];
+  for (const op of operations) {
+    if (op.op === "delete") {
+      const id = resolve(op.layer);
+      if (id !== undefined) deleted.add(id);
+      continue;
+    }
+    if (!VISUAL.has(op.op)) continue;
+    const id = "ref" in op && op.op !== "createComp" ? createdRefs[op.ref] : undefined;
+    if (id !== undefined) ids.push(id);
+    else if ("layer" in op) {
+      const target = resolve(op.layer);
+      if (target !== undefined) ids.push(target);
+    }
+  }
+  return [...new Set(ids)].filter((id) => !deleted.has(id)).slice(0, LIMITS.checkLayers);
+}
+// Key and timing frames inside the comp; the comp's current frame otherwise.
+export function checkFrames(
+  operations: BatchOperation[],
+  durationFrames: number,
+  currentFrame: number
+): number[] {
+  const frames: number[] = [];
+  for (const op of operations) {
+    if (op.op === "setKeyframes") for (const key of op.keys) frames.push(key.frame);
+    if (op.op === "setTiming")
+      for (const frame of [op.timing.startFrame, op.timing.inFrame])
+        if (frame !== undefined) frames.push(frame);
+  }
+  const inside = frames.filter((frame) => frame >= 0 && frame < durationFrames);
+  return inside.length > 0
+    ? sampleFrames(inside)
+    : [Math.max(0, Math.min(durationFrames - 1, currentFrame))];
+}
+interface CheckedLayer {
+  id: number;
+  name?: string;
+  missing?: boolean;
+  enabled?: boolean;
+  threeD?: boolean;
+  frames?: {
+    frame: number;
+    inRange: boolean;
+    opacity: number;
+    bounds: number[] | null;
+    emptyText?: boolean;
+  }[];
+}
+// Each layer is judged at the last checked frame inside its time range, so
+// entrances that start off-screen or transparent are not flagged.
+export function structuralWarnings(data: JsonValue): string[] {
+  const report = data as unknown as { width: number; height: number; layers: CheckedLayer[] };
+  const warnings: string[] = [];
+  for (const layer of report.layers) {
+    if (layer.missing || !layer.enabled || layer.threeD || !layer.frames) continue;
+    const last = [...layer.frames].reverse().find((frame) => frame.inRange);
+    if (!last) continue;
+    const label = 'Check: layer "' + layer.name + '" (' + layer.id + ") ";
+    if (last.emptyText) warnings.push(label + "has empty text at frame " + last.frame + ".");
+    if (last.opacity <= 0)
+      warnings.push(label + "is invisible (opacity 0) at frame " + last.frame + ".");
+    if (last.bounds) {
+      const [left, top, right, bottom] = last.bounds as [number, number, number, number];
+      const area = Math.max(0, right - left) * Math.max(0, bottom - top);
+      const visible =
+        Math.max(0, Math.min(right, report.width) - Math.max(left, 0)) *
+        Math.max(0, Math.min(bottom, report.height) - Math.max(top, 0));
+      const offscreen =
+        area > 0
+          ? visible === 0
+          : left >= report.width || right <= 0 || top >= report.height || bottom <= 0;
+      if (offscreen) warnings.push(label + "is completely off-screen at frame " + last.frame + ".");
+      else if (area > 0 && visible / area < 0.5)
+        warnings.push(
+          label +
+            "is mostly off-screen (" +
+            Math.round((visible / area) * 100) +
+            "% visible) at frame " +
+            last.frame +
+            "."
+        );
+    }
+  }
+  return warnings;
+}
