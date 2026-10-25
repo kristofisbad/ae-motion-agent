@@ -26,7 +26,12 @@ function fixture() {
     layer.id = 431; layer.index = 1; layer.name = "Ünïcødé ✓ 日本"; layer.comment = "User note";
     layer.containingComp = comp; layer.inPoint = 0; layer.outPoint = 2; layer.startTime = 0;
     layer.enabled = true; layer.selected = true; layer.parent = null; layer.locked = false;
-    var position = { value: [960,700,0], numKeys: 2, keyTime: function (i) { return i === 1 ? 0 : 0.5; }, keyValue: function (i) { return i === 1 ? [960,700,0] : [960,500,0]; } };
+    var KeyframeInterpolationType = { LINEAR: 1, BEZIER: 2, HOLD: 3 };
+    var position = { value: [960,700,0], numKeys: 2, keyTime: function (i) { return i === 1 ? 0 : 0.5; }, keyValue: function (i) { return i === 1 ? [960,700,0] : [960,500,0]; },
+      keyInInterpolationType: function (i) { return i === 1 ? 1 : 2; }, keyOutInterpolationType: function (i) { return i === 1 ? 2 : 2; },
+      keyInTemporalEase: function (i) { return [{ speed: i === 1 ? 0 : 40, influence: i === 1 ? 16.67 : 75 }]; },
+      keyOutTemporalEase: function (i) { return [{ speed: 0, influence: i === 1 ? 33 : 0.05 }]; },
+      keyTemporalAutoBezier: function () { return false; }, keyTemporalContinuous: function () { return false; } };
     var text = { value: { text: layer.name, font: "ArialMT", fontSize: 120, applyFill: true, fillColor: [1,1,1] }, numKeys: 0 };
     var transform = { property: function (name) { if (name === "ADBE Position") return position; return { value: name === "ADBE Opacity" ? 100 : [0,0,0], numKeys: 0 }; } };
     layer.property = function (name) { return name === "ADBE Transform Group" ? transform : name === "ADBE Text Properties" ? { property: function () { return text; } } : null; };
@@ -77,6 +82,18 @@ test("reader returns native IDs, values, keys, Unicode and normalized 2D dimensi
   const position = layer.properties.find((item) => item.path[1] === "ADBE Position")!;
   assert.deepEqual(position.value, [960, 700]);
   assert.equal(position.keys[1]!.frame, 15);
+  // Mixed linear/Bezier and sub-0.1 influence have no exact plan ease.
+  const eased = position.keys as unknown as {
+    inInterpolation: string;
+    outInterpolation: string;
+    incoming: { speed: number; influence: number }[];
+    planEase: unknown;
+  }[];
+  assert.equal(eased[0]!.inInterpolation, "linear");
+  assert.equal(eased[0]!.outInterpolation, "bezier");
+  assert.equal(eased[0]!.planEase, null);
+  assert.deepEqual(eased[1]!.incoming, [{ speed: 40, influence: 75 }]);
+  assert.equal(eased[1]!.planEase, null);
   assert.deepEqual(position.keys[1]!.value, [960, 500]);
 });
 test("empty selection is a valid empty inspection", () => {

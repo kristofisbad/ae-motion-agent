@@ -69,6 +69,13 @@ limit. `ae_list_fonts` returns exact PostScript font names.
 
 - Create centered text: `createText` with `position` at the comp center and
   a font from `ae_list_fonts`.
+- Find a comp: `ae_list_comps` with a `query` from the user's words; `usedIn: 0`
+  marks top-level comps, `active` the open one.
+- Change keyed values but keep the user's easing: read each key's `planEase`
+  from `ae_inspect_layers` and pass it unchanged with the new value in
+  `setKeyframes` (same frames). A key whose `planEase` is null has a curve no
+  plan ease reproduces (mixed linear/Bézier sides, auto-Bézier, continuous,
+  influence below 0.1); say that its easing will change before rewriting it.
 - Slide or fade in: `setKeyframes` on `position` or `opacity`. A property
   that already has keys must have them removed (`removeKeyframes`) before a
   static `setProperty`.

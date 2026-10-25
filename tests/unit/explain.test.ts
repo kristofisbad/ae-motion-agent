@@ -146,3 +146,145 @@ test("ES3 explainLayers walks every keyed property and reports bounded structure
   assert.equal(layer.masks, 0);
   assert.equal(layer.truncated, false);
 });
+
+test("inspected planEase rewrites key values without changing the curve", async () => {
+  const ae = new FakeAe(),
+    layer = ae.addLayer("shape");
+  let context = await capturePlanContext(ae, 12);
+  const custom = {
+    ease: "custom" as const,
+    incoming: [{ speed: 40, influence: 75 }],
+    outgoing: [{ speed: 0, influence: 20 }]
+  };
+  const setup = await applyPlan(
+    ae,
+    editPlan(context, [
+      {
+        op: "setKeyframes",
+        layer: { id: layer.id },
+        property: "position",
+        keys: [
+          { frame: 0, value: [0, 0], ease: "linear" },
+          { frame: 10, value: [100, 0], ...custom }
+        ]
+      }
+    ]),
+    context,
+    { requestId: "ease_setup" }
+  );
+  assert.equal(setup.status, "ok", setup.error?.message);
+  const call = await connect(ae);
+  const detail = await call("ae_inspect_layers", { compId: 12, layerIds: [layer.id] });
+  const keys = detail.data.layers[0].properties.find(
+    (property: { path: string[] }) => property.path[1] === "ADBE Position"
+  ).keys as { frame: number; value: number[]; planEase: Record<string, unknown> }[];
+  assert.deepEqual(keys[0]!.planEase, { ease: "linear" });
+  assert.deepEqual(keys[1]!.planEase, custom);
+  context = await capturePlanContext(ae, 12);
+  const rewrite = await applyPlan(
+    ae,
+    editPlan(context, [
+      {
+        op: "setKeyframes",
+        layer: { id: layer.id },
+        property: "position",
+        keys: keys.map((key) => ({
+          frame: key.frame,
+          value: [key.value[0]! * 2, key.value[1]!],
+          ...key.planEase
+        })) as never
+      }
+    ]),
+    context,
+    { requestId: "ease_rewrite" }
+  );
+  assert.equal(rewrite.status, "ok", rewrite.error?.message);
+  const after = await call("ae_inspect_layers", { compId: 12, layerIds: [layer.id] });
+  const rewritten = after.data.layers[0].properties.find(
+    (property: { path: string[] }) => property.path[1] === "ADBE Position"
+  ).keys;
+  assert.deepEqual(rewritten[1].value, [200, 0]);
+  assert.deepEqual(rewritten[1].planEase, custom);
+});
+
+test("ae_list_comps lists, filters and marks top-level comps", async () => {
+  const ae = new FakeAe();
+  const call = await connect(ae);
+  const status = await call("ae_status");
+  const created = await call("ae_apply_plan", {
+    plan: {
+      schemaVersion: 1,
+      target: { project: true, expectRevision: status.data.projectRevision },
+      intent: "Two comps",
+      assumptions: [],
+      operations: [
+        {
+          op: "createComp",
+          ref: "intro",
+          name: "Intro",
+          size: [1920, 1080],
+          frameRate: 30,
+          durationFrames: 90
+        },
+        {
+          op: "createComp",
+          ref: "outro",
+          name: "Outro",
+          size: [1920, 1080],
+          frameRate: 30,
+          durationFrames: 60
+        }
+      ]
+    }
+  });
+  assert.equal(created.data.status, "ok", JSON.stringify(created.data.error));
+  const all = await call("ae_list_comps");
+  assert.equal(all.data.total, 3);
+  assert.match(all.data.projectRevision, /^r1-/);
+  const intro = await call("ae_list_comps", { query: "intr" });
+  assert.equal(intro.data.matched, 1);
+  assert.equal(intro.data.comps[0].name, "Intro");
+  assert.equal(intro.data.comps[0].durationFrames, 90);
+  assert.equal(intro.data.comps[0].usedIn, 0);
+  const one = await call("ae_list_comps", { limit: 1 });
+  assert.equal(one.data.comps.length, 1);
+  await assert.rejects(call("ae_list_comps", { limit: 501 }));
+});
+
+test("ES3 listComps pages comps in project order with folder and use counts", () => {
+  const context = createContext({});
+  runInContext(nativeStub, context);
+  runInContext(hostSource(), context);
+  const run = (params: unknown) => {
+    const json = JSON.stringify({
+      schemaVersion: 1,
+      requestId: "comps_native",
+      method: "listComps",
+      params
+    });
+    return JSON.parse(
+      runInContext(
+        "$.global.AEMotionAgent.execute(" + JSON.stringify(json) + ")",
+        context
+      ) as string
+    ) as HostResult;
+  };
+  const result = run({});
+  assert.equal(result.status, "ok", result.error?.message);
+  assert.match(result.revision!, /^r1-/);
+  const data = result.data as { total: number; comps: Record<string, unknown>[] };
+  assert.equal(data.total, 1);
+  assert.deepEqual(data.comps[0], {
+    id: 12,
+    name: "Test comp",
+    folder: "",
+    width: 3840,
+    height: 2160,
+    frameRate: 30,
+    durationFrames: 60,
+    layerCount: 1,
+    usedIn: 0,
+    active: true
+  });
+  assert.equal((run({ offset: 1 }).data as { comps: unknown[] }).comps.length, 0);
+});

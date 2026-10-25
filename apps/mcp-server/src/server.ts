@@ -44,7 +44,7 @@ import {
 import usageGuide from "../../../guides/using-ae-motion-agent.md";
 
 export const SERVER_INSTRUCTIONS = `AE Motion Agent controls the user's open After Effects project through validated plans. You never send scripts.
-Workflow: call ae_inspect_comp (or ae_status for new comps) and ae_inspect_layers for the layers you edit, then write ONE EditPlan and call ae_apply_plan. Use dryRun to check a plan without changing AE. Read the guide resource ${"`"}ae-motion-agent://guides/using-ae-motion-agent${"`"} for plan examples.
+Workflow: find the comp with ae_list_comps when the user names one, call ae_inspect_comp (or ae_status for new comps) and ae_inspect_layers for the layers you edit, then write ONE EditPlan and call ae_apply_plan. Use dryRun to check a plan without changing AE. Read the guide resource ${"`"}ae-motion-agent://guides/using-ae-motion-agent${"`"} for plan examples.
 - Address existing layers by their numeric id from the inspection ({"id": 431}); layers created in the same plan by {"ref": "name"}. Never guess ids or use names as identity.
 - target: {"compId", "expectRevision"} from ae_inspect_comp. To create comps, use target {"project": true, "expectRevision": projectRevision from ae_status}; such plans may contain only createComp. Then inspect the new comp and build in it with a second plan.
 - Frames are integers at the comp's real frame rate; colors are "#RRGGBB"; text fonts must be exact PostScript names from ae_list_fonts.
@@ -93,6 +93,19 @@ export const TOOLS = [
         compId: idSchema,
         offset: { type: "integer", minimum: 0, maximum: LIMITS.inspectLayers },
         limit: { type: "integer", minimum: 1, maximum: LIMITS.explainPage }
+      },
+      additionalProperties: false
+    }
+  },
+  {
+    name: "ae_list_comps",
+    description:
+      "List the project's comps with id, name, folder, size, frame rate, duration, layer count, whether it is active and how many comps use it (usedIn 0 = top-level). Optionally filter by a case-insensitive name/folder substring. Read-only. Use it to find the comp the user means.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", minLength: 1, maxLength: 100 },
+        limit: { type: "integer", minimum: 1, maximum: LIMITS.compPage }
       },
       additionalProperties: false
     }
@@ -385,6 +398,43 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
             '"). Only do this if no other change was made in AE since; this tool never runs Undo itself.'
     });
   }
+  // One pinned session for every page; the project revision fences the list.
+  async function comps(query: unknown, limit: unknown): Promise<CallToolResult> {
+    const found: JsonValue[] = [];
+    let offset = 0,
+      total = 0,
+      pin: string | undefined,
+      revision: string | undefined;
+    for (;;) {
+      const reply = await read("listComps", { offset, limit: LIMITS.compPage }, pin);
+      pin ??= reply.hostSessionId;
+      if (revision !== undefined && reply.result.revision !== revision)
+        throw new MotionAgentError(
+          agentError("STALE_STATE", "The project changed while listing comps; list again.")
+        );
+      revision = reply.result.revision;
+      const page = reply.result.data as {
+        total: number;
+        comps: { name: string; folder: string }[];
+      };
+      total = page.total;
+      for (const comp of page.comps)
+        if (
+          query === undefined ||
+          (comp.folder + "/" + comp.name).toLowerCase().includes((query as string).toLowerCase())
+        )
+          found.push(comp as unknown as JsonValue);
+      offset += page.comps.length;
+      if (page.comps.length === 0 || offset >= total) break;
+    }
+    const max = (limit as number | undefined) ?? 100;
+    return text({
+      total,
+      matched: found.length,
+      projectRevision: revision ?? null,
+      comps: found.slice(0, max)
+    });
+  }
   async function fonts(query: unknown, limit: unknown): Promise<CallToolResult> {
     const names: string[] = [];
     let offset = 0;
@@ -542,6 +592,17 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
             "compId must be a positive integer; layerIds a nonempty list of unique layer ids."
           );
         return await inspectLayers(input.compId, input.layerIds);
+      }
+      if (name === "ae_list_comps") {
+        const input = args(raw, ["query", "limit"]);
+        if (
+          (input.query !== undefined &&
+            (typeof input.query !== "string" || input.query.length === 0)) ||
+          (input.limit !== undefined &&
+            (!isPositiveId(input.limit) || (input.limit as number) > LIMITS.compPage))
+        )
+          throw new McpError(ErrorCode.InvalidParams, "Invalid comp query or limit.");
+        return await comps(input.query, input.limit);
       }
       if (name === "ae_list_fonts") {
         const input = args(raw, ["query", "limit"]);

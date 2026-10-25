@@ -282,6 +282,49 @@ function retime(layer: FakeLayer, patch: TimingPatch, frameDuration: number) {
   layer.timing = { startTime: start, inPoint: leading, outPoint: trailing };
   for (const property of layer.properties) for (const key of property.keys) key.time += offset;
 }
+// Independent mirror of the host's per-key easing report and planEase.
+function fakeKeyEasing(
+  property: FakeProperty,
+  entry: FakeProperty["keys"][number]
+): Record<string, JsonValue> {
+  const dimensions =
+    BATCH_CONTRACT.properties.find((spec) => spec.path[1] === property.path[1])
+      ?.temporalDimensions ?? 1;
+  const flat = () => Array.from({ length: dimensions }, () => ({ speed: 0, influence: 100 / 6 }));
+  const key = entry.key;
+  const automatic = !!entry.temporalAutoBezier,
+    continuous = !!entry.temporalContinuous;
+  if (key.interpolation !== "bezier")
+    return {
+      inInterpolation: key.interpolation,
+      outInterpolation: key.interpolation,
+      incoming: flat(),
+      outgoing: flat(),
+      temporalAutoBezier: automatic,
+      temporalContinuous: continuous,
+      planEase: { ease: key.interpolation }
+    } as unknown as Record<string, JsonValue>;
+  const both =
+    key.inInterpolation === "bezier" &&
+    key.outInterpolation === "bezier" &&
+    !automatic &&
+    !continuous;
+  return {
+    inInterpolation: key.inInterpolation,
+    outInterpolation: key.outInterpolation,
+    incoming: structuredClone(key.incoming),
+    outgoing: structuredClone(key.outgoing),
+    temporalAutoBezier: automatic,
+    temporalContinuous: continuous,
+    planEase: both
+      ? {
+          ease: "custom",
+          incoming: structuredClone(key.incoming),
+          outgoing: structuredClone(key.outgoing)
+        }
+      : null
+  } as unknown as Record<string, JsonValue>;
+}
 // Independent model of in-place key retiming: offsets keep sub-frame times,
 // scaling snaps to whole frames and divides Bezier speeds by the factor.
 function retimeKeys(
@@ -468,7 +511,8 @@ export class FakeAe implements PlanHost {
               keys: property.keys.map((key) => ({
                 timeSeconds: key.time,
                 frame: key.time / comp.frameDuration,
-                value: key.value
+                value: key.value,
+                ...fakeKeyEasing(property, key)
               }))
             })),
             ...(layer.text ? { text: layer.text } : {}),
@@ -1121,6 +1165,32 @@ export class FakeAe implements PlanHost {
           offset,
           nextOffset: offset + limit < fonts.length ? offset + limit : null
         };
+      } else if (request.method === "listComps") {
+        const offset = request.params.offset ?? 0,
+          limit = request.params.limit ?? LIMITS.compPage;
+        const all = [...this.comps.values()];
+        const used = (id: number) =>
+          all.filter((comp) => comp.layers.some((layer) => layer.sourceId === id)).length;
+        data = {
+          total: all.length,
+          offset,
+          comps: all.slice(offset, offset + limit).map((comp) => {
+            const summary = this.summary(comp) as Record<string, JsonValue>;
+            return {
+              id: comp.id,
+              name: comp.name ?? (summary.name as string),
+              folder: "",
+              width: summary.width ?? null,
+              height: summary.height ?? null,
+              frameRate: summary.frameRate ?? null,
+              durationFrames: summary.durationFrames ?? null,
+              layerCount: comp.layers.length,
+              usedIn: used(comp.id),
+              active: comp.id === this.activeCompId
+            };
+          })
+        };
+        revision = this.revision("p");
       } else {
         const comp = this.comp(request.params.compId);
         revision = this.revision(comp.id);

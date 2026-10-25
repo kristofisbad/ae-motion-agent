@@ -321,6 +321,49 @@
       return value;
     return null;
   }
+  function interpolationName(type) {
+    if (type === KeyframeInterpolationType.HOLD) return "hold";
+    if (type === KeyframeInterpolationType.BEZIER) return "bezier";
+    return "linear";
+  }
+  function easeList(eases) {
+    var list = [],
+      i;
+    for (i = 0; i < eases.length; i += 1)
+      list[list.length] = { speed: eases[i].speed, influence: eases[i].influence };
+    return list;
+  }
+  // Native easing per key, plus planEase: the setKeyframes ease that rewrites
+  // this key with the same curve, or null when no plan ease reproduces it.
+  function keyEasing(property, index, key) {
+    var incoming = interpolationName(property.keyInInterpolationType(index)),
+      outgoing = interpolationName(property.keyOutInterpolationType(index)),
+      i,
+      exact;
+    key.inInterpolation = incoming;
+    key.outInterpolation = outgoing;
+    key.incoming = easeList(property.keyInTemporalEase(index));
+    key.outgoing = easeList(property.keyOutTemporalEase(index));
+    key.temporalAutoBezier = !!property.keyTemporalAutoBezier(index);
+    key.temporalContinuous = !!property.keyTemporalContinuous(index);
+    key.planEase = null;
+    if (incoming === "hold" && outgoing === "hold") key.planEase = { ease: "hold" };
+    else if (incoming === "linear" && outgoing === "linear") key.planEase = { ease: "linear" };
+    else if (
+      incoming === "bezier" &&
+      outgoing === "bezier" &&
+      !key.temporalAutoBezier &&
+      !key.temporalContinuous
+    ) {
+      exact = true;
+      for (i = 0; i < key.incoming.length; i += 1)
+        if (key.incoming[i].influence < 0.1 || key.incoming[i].speed < 0) exact = false;
+      for (i = 0; i < key.outgoing.length; i += 1)
+        if (key.outgoing[i].influence < 0.1 || key.outgoing[i].speed < 0) exact = false;
+      if (exact) key.planEase = { ease: "custom", incoming: key.incoming, outgoing: key.outgoing };
+    }
+    return key;
+  }
   function propertySnapshot(layer, path, comp) {
     var property = layer,
       i,
@@ -350,11 +393,11 @@
     }
     for (i = 1; i <= property.numKeys; i += 1) {
       if (property.isSpatial && property.keyRoving(i)) roving = true;
-      keys[keys.length] = {
+      keys[keys.length] = keyEasing(property, i, {
         timeSeconds: property.keyTime(i),
         frame: property.keyTime(i) / comp.frameDuration,
         value: propertyValue(property.keyValue(i), dimensions)
-      };
+      });
     }
     return {
       path: path,
@@ -646,6 +689,46 @@
       layers[layers.length] = explainLayer(comp.layer(i), comp);
     return { compId: comp.id, layerCount: comp.numLayers, offset: offset, layers: layers };
   }
+  function folderPath(item) {
+    var names = [],
+      folder = item.parentFolder,
+      depth = 0;
+    while (folder && folder !== app.project.rootFolder && depth < 32) {
+      names.unshift(folder.name);
+      folder = folder.parentFolder;
+      depth += 1;
+    }
+    return names.join("/");
+  }
+  // Read-only comp inventory in project order; usedIn 0 marks top-level comps.
+  function listComps(params) {
+    var p = project(),
+      offset = params.offset || 0,
+      limit = params.limit || contract.limits.compPage,
+      comps = [],
+      total = 0,
+      i,
+      item;
+    for (i = 1; i <= p.numItems; i += 1) {
+      item = p.item(i);
+      if (!(item instanceof CompItem)) continue;
+      if (total >= offset && comps.length < limit)
+        comps[comps.length] = {
+          id: item.id,
+          name: item.name,
+          folder: folderPath(item),
+          width: item.width,
+          height: item.height,
+          frameRate: item.frameRate,
+          durationFrames: Math.round(item.duration / item.frameDuration),
+          layerCount: item.numLayers,
+          usedIn: item.usedIn.length,
+          active: p.activeItem === item
+        };
+      total += 1;
+    }
+    return { total: total, offset: offset, comps: comps };
+  }
   function listFonts(params) {
     var groups,
       fonts = [],
@@ -715,10 +798,12 @@
       else if (request.method === "inspectLayers") data = inspectLayers(request.params);
       else if (request.method === "listFonts") data = listFonts(request.params);
       else if (request.method === "explainLayers") data = explainLayers(request.params);
+      else if (request.method === "listComps") data = listComps(request.params);
       else if (request.method === "applyBatch") data = applyBatch(request.params.batch, result);
       else fail("VALIDATION_FAILED", "Unwhitelisted host method.");
       result.data = data;
-      if (request.method === "inspectProject") result.revision = projectRevision();
+      if (request.method === "inspectProject" || request.method === "listComps")
+        result.revision = projectRevision();
       if (request.method === "inspectComp") result.revision = stateRevision(getComp(data.comp.id));
       if (request.method === "inspectLayers" || request.method === "explainLayers")
         result.revision = stateRevision(getComp(data.compId));

@@ -737,6 +737,7 @@ use each tool. Keep the set small; prefer one powerful validated tool
 | `ae_apply_plan`     | 3     | yes     | Validate + compile + execute an EditPlan in one undo group; `dryRun` option returns the compiled steps only |
 | `ae_undo_last`      | 3     | no      | Return manual Ctrl+Z instructions (D5); never dispatch generic Undo or claim the plan was undone            |
 | `ae_list_fonts`     | 3     | no      | Installed fonts (PostScript names) for text planning                                                        |
+| `ae_list_comps`     | 4     | no      | Project comps with folder, size, timing, layer count, active flag and top-level (`usedIn`) marker           |
 | `ae_render_frame`   | 5     | no*     | Render one or more frames to PNG and return them as images (*writes temp files only)                        |
 | `ae_explain_comp`   | 4     | no      | Structured summary: hierarchy, animated properties, expressions, effects, unsupported items                 |
 | `ae_list_templates` | 6     | no      | Templates with descriptions and params                                                                      |
@@ -1241,12 +1242,21 @@ vocabulary, plus `ae_explain_comp` and paged `ae_inspect_comp`.
   edits — 25% faster via `scaleKeyTiming`, `stagger` 3 frames, 110% scale,
   descriptive renames — each one plan with only the intended diff.
 
+Follow-ups shipped after the checkpoint (2026-10-25, native suites and panel
+update repeated, verified on the owner's copy):
+
+- `ae_list_comps {query?, limit?}` over read-only host `listComps {offset,
+limit ≤ 500}`: id, name, folder path, size, fps, duration frames, layer
+  count, `active`, `usedIn` (0 = top-level), fenced by the project revision
+  across pages.
+- `ae_inspect_layers` keys report native `inInterpolation`/`outInterpolation`,
+  `incoming`/`outgoing` eases, auto-Bézier/continuous flags and `planEase`: the
+  exact `setKeyframes` ease for that key (`hold`, `linear`, or `custom` when
+  both sides are Bézier with influence ≥ 0.1 and non-negative speeds), else
+  null. The plan context still uses only key times and values.
+
 Open items:
 
-- No tool lists a project's comps; work starts from the active comp or a known
-  comp id.
-- Changing a keyed property's values while keeping the owner's easing needs
-  ease data in inspection (inspection reports key times and values only).
 - Selection click order is not inspected (`stagger` offers stack orders and
   `given`).
 - An S3/S4 run from a second MCP client is still open from Stage 3.
@@ -1440,4 +1450,4 @@ stage plan), park, or drop.
 
 Checkpoint 4 has passed (tag `stage-4`). Next: plan Stage 5 (`ae_render_frame`
 and the self-check loop) in detail before implementing. Still open: an S3/S4
-run from a second MCP client, and a comp-listing tool.
+run from a second MCP client.

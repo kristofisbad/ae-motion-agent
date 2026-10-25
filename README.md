@@ -136,7 +136,8 @@ defaults it used.
 
 Tools: `ae_status`, `ae_capabilities`, `ae_inspect_comp` (pages comps above 200
 layers), `ae_explain_comp` (hierarchy, keyed properties, expressions, effects,
-masks, mattes and what plans cannot edit), `ae_inspect_layers`,
+masks, mattes and what plans cannot edit), `ae_list_comps` (find comps by name
+or folder), `ae_inspect_layers` (including each key's easing),
 `ae_list_fonts`, `ae_apply_plan` (with `dryRun`) and `ae_undo_last` (explains
 the manual Ctrl+Z; it never runs Undo). The server also offers the guide
 [guides/using-ae-motion-agent.md](guides/using-ae-motion-agent.md) as an MCP

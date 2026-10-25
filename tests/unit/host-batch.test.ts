@@ -97,11 +97,20 @@ test("text, native IDs, Unicode and frame keys run inside exactly one balanced u
   const data = detail.data as {
     layers: { properties: { path: string[]; keys: { frame: number; value: number[] }[] }[] }[];
   };
-  const keys = data.layers[0]!.properties.find((p) => p.path[1] === "ADBE Position")!.keys;
-  assert.deepEqual(keys, [
-    { timeSeconds: 0, frame: 0, value: [960, 700] },
-    { timeSeconds: 0.5, frame: 15, value: [960, 500] }
-  ]);
+  const keys = data.layers[0]!.properties.find((p) => p.path[1] === "ADBE Position")!.keys as {
+    timeSeconds: number;
+    frame: number;
+    value: number[];
+    planEase: { ease: string } | null;
+  }[];
+  assert.deepEqual(
+    keys.map(({ timeSeconds, frame, value }) => ({ timeSeconds, frame, value })),
+    [
+      { timeSeconds: 0, frame: 0, value: [960, 700] },
+      { timeSeconds: 0.5, frame: 15, value: [960, 500] }
+    ]
+  );
+  assert.deepEqual(keys[1]!.planEase, { ease: "hold" });
   assert.equal(f.evaluate("allLayers[0].transforms['ADBE Position'].keys[1].outgoing"), "hold");
 });
 for (const fps of [24, 30, 60, 24000 / 1001, 30000 / 1001])

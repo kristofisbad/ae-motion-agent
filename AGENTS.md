@@ -9,8 +9,8 @@ typed code validates and executes. No AI image/video generation.
 **Current stage: Stage 5 — The AI sees its own work (not started).**
 Checkpoints 0–4 passed in real AE 2026 (tag `stage-4`, 2026-10-25): the
 EditPlan vocabulary (nineteen operations plus `offsetKeys`, `scaleKeyTiming`
-and the `stagger` macro), the MCP server (eight tools including
-`ae_explain_comp`, usage guide, audit log), S3 and S4 suites and the owner's
+and the `stagger` macro), the MCP server (nine tools including
+`ae_explain_comp` and `ae_list_comps`, usage guide, audit log), S3 and S4 suites and the owner's
 real-project check. Never automate AE exit.
 
 `PLAN.md` (86 KB) is canonical for scope, architecture, contracts, stages,
@@ -80,7 +80,7 @@ Run from the repository root with Node 22+:
 <repo>/scripts/mcp-server.mjs`); on WSL it runs `dist/mcp-server.cjs` with
   Windows Node and stdout is protocol only.
 - `npm run ae:query -- status` — read-only query; also `inspectProject`,
-  `inspectComp`, `inspectLayers`, `explainLayers`, `listFonts` with a JSON
+  `inspectComp`, `inspectLayers`, `explainLayers`, `listComps`, `listFonts` with a JSON
   params argument.
 - `npm run test:ae:read-only` — seven read-only checks against the one running AE.
 - `npm run test:ae:batch -- --owner-ready`, `npm run test:ae:plans -- --owner-ready`
