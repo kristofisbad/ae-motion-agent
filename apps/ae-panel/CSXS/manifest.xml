@@ -12,6 +12,6 @@
       <CEFCommandLine><Parameter>--enable-nodejs</Parameter><Parameter>--mixed-context</Parameter></CEFCommandLine>
     </Resources>
     <Lifecycle><AutoVisible>true</AutoVisible></Lifecycle>
-    <UI><Type>Panel</Type><Menu>AE Motion Agent</Menu><Geometry><Size><Width>280</Width><Height>90</Height></Size><MinSize><Width>180</Width><Height>60</Height></MinSize></Geometry></UI>
+    <UI><Type>Panel</Type><Menu>AE Motion Agent</Menu><Geometry><Size><Width>360</Width><Height>540</Height></Size><MinSize><Width>180</Width><Height>60</Height></MinSize></Geometry></UI>
   </DispatchInfo></Extension></DispatchInfoList>
 </ExtensionManifest>

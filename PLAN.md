@@ -1364,10 +1364,15 @@ Milestones:
       resume, installer configuration and fake-spawn tests are done; the
       API-key backend (Messages API tool loop over the same tools, key in a
       user-level file) follows the chat UI.
-- [ ] **6c — Panel chat UI.** Chat view (Chromium 99), streaming text, plan
-      cards (intent, warnings, Ctrl+Z hint), render thumbnails, settings
-      (backend, masked key entry, model), connection/busy states, keyboard use
-      and small panel sizes.
+- [ ] **6c — Panel chat UI.** Done: chat view (Chromium 99) under the status
+      line, streamed replies, cards per tool and per plan (intent, applied or
+      not, `Check:` warnings, Ctrl+Z hint), render thumbnails, Enter to send,
+      Shift+Enter for a new line, Stop, busy states, a "chat is off" note, all
+      text via `textContent`, CSP `img-src data:` only; default panel size
+      360×540. The installed runner answered a real request from Windows
+      through WSL Claude Code, the MCP server and the panel bridge. Pending:
+      the owner's look at the panel, and the settings view with the API-key
+      backend.
 - [ ] **6d — Checkpoint run.** S3 prompts and the Stage 5 self-check cases
       typed into the panel in real AE; owner runs 3–5 real requests from the
       panel.

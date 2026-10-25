@@ -153,7 +153,7 @@ test("actual browser bundle pairs, shows Connected, and shuts down only its owne
   await nextTick();
   assert.deepEqual(f.counts(), { closed: 1, shutdown: 1 });
 });
-test("passive panel forwards the actual fixed host call and reports last task", async () => {
+test("panel forwards the actual fixed host call and reports last task", async () => {
   const f = await fixture();
   try {
     f.request("inspect");
@@ -167,7 +167,12 @@ test("passive panel forwards the actual fixed host call and reports last task", 
     assert.equal(f.task.textContent, "Last task: status.");
     const html = readFileSync("apps/ae-panel/src/ui/index.html", "utf8");
     assert.match(html, /aria-live="polite"/);
-    assert.doesNotMatch(html, /<input|<button|<textarea/i);
+    // Stage 6: the only controls are the chat composer (one textarea, Send, Stop).
+    assert.doesNotMatch(html, /<input|<select/i);
+    assert.equal(html.match(/<textarea/g)?.length, 1);
+    assert.equal(html.match(/<button/g)?.length, 2);
+    assert.match(html, /img-src data:/);
+    assert.match(html, /connect-src 'none'/);
   } finally {
     f.dispose();
   }

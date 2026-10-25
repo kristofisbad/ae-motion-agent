@@ -55,7 +55,7 @@ contracts (§4.3 EditPlan operations) before changing an operation, §6 safety,
 | Path                 | Responsibility                                                                    |
 | -------------------- | --------------------------------------------------------------------------------- |
 | `apps/mcp-server`    | Thin MCP adapter: tool definitions, no business logic                             |
-| `apps/ae-panel`      | CEP manifest, bundled bridge, passive status UI, `jsx/host.jsx`                   |
+| `apps/ae-panel`      | CEP manifest, bundled bridge, status + chat UI, agent runner, `jsx/host.jsx`      |
 | `packages/contracts` | Single source of truth: EditPlan, SceneSpec, Template, ToolResult, errors, limits |
 | `packages/core`      | Validator, compiler, executor, bridge client, audit log                           |
 | `packages/templates` | Template expansion engine                                                         |

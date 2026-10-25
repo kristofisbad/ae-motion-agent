@@ -8,6 +8,7 @@ import {
   type HostRequest
 } from "@ae-motion-agent/contracts";
 import type * as BridgeModule from "../bridge/embedded";
+import { startChat } from "./chat";
 
 declare global {
   interface Window {
@@ -184,3 +185,8 @@ window.addEventListener("beforeunload", () => {
   void bridge?.shutdownOwnedBridge();
 });
 void connect();
+try {
+  startChat(requireNode, extensionPath());
+} catch {
+  // The connection status above still works without the chat.
+}
