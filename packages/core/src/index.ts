@@ -6,6 +6,17 @@ export { validatePlan } from "./plan-validator";
 export { compilePlan, type CompiledPlan } from "./plan-compiler";
 export { expandPlan, type PlanExpansion } from "./plan-expander";
 export { explainComp } from "./explain";
+export {
+  compileScene,
+  estimateTextBox,
+  safeArea,
+  STYLES,
+  DEFAULT_SAFE_MARGIN,
+  type CompiledScene,
+  type SceneTextFit,
+  type SafeArea,
+  type StyleDefinition
+} from "./scene";
 export { checkFrames, checkTargets, sampleFrames, structuralWarnings } from "./checks";
 export {
   collectRenders,

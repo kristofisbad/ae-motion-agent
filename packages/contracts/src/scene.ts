@@ -1,0 +1,288 @@
+// SceneSpec v1 (§4.4, Stage 7): a whole new comp, compiled by core into
+// ordinary EditPlans. Structural checks only; plans carry the deep validation.
+import { type BezierGeometry, type Pair } from "./batch";
+import { PROPERTY_ALIASES, type PlanKey, type PropertyAlias } from "./plan";
+import { type AgentError } from "./index";
+
+export const STYLE_PRESETS = ["midnight", "daylight", "bold", "pastel", "mono"] as const;
+export type StylePreset = (typeof STYLE_PRESETS)[number];
+export const COLOR_ROLES = ["background", "text", "muted", "accent", "accent2"] as const;
+export type ColorRole = (typeof COLOR_ROLES)[number];
+export type SceneColor = string; // "#RRGGBB" or a ColorRole
+export const SCENE_LIMITS = {
+  elements: 100,
+  animations: 200,
+  safeMargin: 0.4
+} as const;
+export interface SceneLayout {
+  // Comp-space position of the element's center (text: visual middle), or an
+  // alignment inside the safe area plus an optional pixel offset.
+  position?: Pair;
+  align?: { h: "left" | "center" | "right"; v: "top" | "center" | "bottom" };
+  offset?: Pair;
+}
+interface ElementBase {
+  id: string;
+  name?: string;
+  parent?: string;
+  layout?: SceneLayout;
+}
+export type SceneElement =
+  | (ElementBase & {
+      type: "text";
+      text: string;
+      size: number;
+      role?: "display" | "body";
+      font?: string;
+      fill?: SceneColor;
+      maxWidth?: number;
+    })
+  | (ElementBase & {
+      type: "shape";
+      shape: "rect" | "ellipse";
+      size: Pair;
+      fill?: SceneColor;
+    })
+  | (ElementBase & {
+      type: "shape";
+      shape: "polygon";
+      points: number;
+      radius: number;
+      fill?: SceneColor;
+    })
+  | (ElementBase & { type: "shape"; shape: "path"; geometry: BezierGeometry; fill?: SceneColor })
+  | (ElementBase & { type: "solid"; size?: Pair; fill?: SceneColor })
+  | (ElementBase & { type: "null" | "group" });
+export interface SceneAnimation {
+  target: string;
+  property: PropertyAlias;
+  keys: PlanKey[];
+}
+export interface SceneSpec {
+  schemaVersion: 1;
+  comp: {
+    name: string;
+    size: Pair;
+    frameRate: number;
+    durationFrames: number;
+    background?: SceneColor;
+  };
+  style?: StylePreset;
+  safeMargin?: number;
+  elements: SceneElement[];
+  animations: SceneAnimation[];
+}
+
+const ID = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
+const HEX = /^#[0-9a-fA-F]{6}$/;
+function record(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+function only(value: Record<string, unknown>, allowed: string[], required: string[]): boolean {
+  return (
+    required.every((key) => Object.prototype.hasOwnProperty.call(value, key)) &&
+    Object.keys(value).every((key) => allowed.includes(key))
+  );
+}
+function pair(value: unknown, min: number, max: number): boolean {
+  return (
+    Array.isArray(value) &&
+    value.length === 2 &&
+    value.every(
+      (item) => typeof item === "number" && Number.isFinite(item) && item >= min && item <= max
+    )
+  );
+}
+function number(value: unknown, min: number, max: number): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= min && value <= max;
+}
+export function sceneColor(value: unknown): value is SceneColor {
+  return (
+    typeof value === "string" &&
+    (HEX.test(value) || (COLOR_ROLES as readonly string[]).includes(value))
+  );
+}
+function problem(message: string, path: string): AgentError {
+  return {
+    code: "VALIDATION_FAILED",
+    message: path + ": " + message,
+    retryable: false,
+    partialChanges: false,
+    hint: "Correct the SceneSpec; nothing was changed."
+  };
+}
+function layoutProblem(value: unknown, path: string): AgentError | undefined {
+  if (value === undefined) return undefined;
+  if (!record(value) || !only(value, ["position", "align", "offset"], []))
+    return problem("layout takes position, align and offset only", path);
+  if ((value.position === undefined) === (value.align === undefined))
+    return problem("layout needs exactly one of position or align", path);
+  if (value.position !== undefined && !pair(value.position, -100000, 100000))
+    return problem("position must be two numbers", path);
+  if (value.align !== undefined) {
+    const align = value.align;
+    if (
+      !record(align) ||
+      !only(align, ["h", "v"], ["h", "v"]) ||
+      !["left", "center", "right"].includes(align.h as string) ||
+      !["top", "center", "bottom"].includes(align.v as string)
+    )
+      return problem("align needs h (left|center|right) and v (top|center|bottom)", path);
+  }
+  if (value.offset !== undefined && !pair(value.offset, -100000, 100000))
+    return problem("offset must be two numbers", path);
+  return undefined;
+}
+// Structural validation; colors, sizes, geometry and keys are checked again
+// by the compiled plans. Ids are plan refs, so they share the ref pattern.
+export function sceneProblem(value: unknown): AgentError | undefined {
+  if (
+    !record(value) ||
+    !only(
+      value,
+      ["schemaVersion", "comp", "style", "safeMargin", "elements", "animations"],
+      ["schemaVersion", "comp", "elements", "animations"]
+    ) ||
+    value.schemaVersion !== 1
+  )
+    return problem("expected schemaVersion 1, comp, elements and animations", "scene");
+  const comp = value.comp;
+  if (
+    !record(comp) ||
+    !only(
+      comp,
+      ["name", "size", "frameRate", "durationFrames", "background"],
+      ["name", "size", "frameRate", "durationFrames"]
+    ) ||
+    typeof comp.name !== "string" ||
+    comp.name.length < 1 ||
+    comp.name.length > 256 ||
+    !pair(comp.size, 4, 30000) ||
+    !(comp.size as number[]).every(Number.isInteger) ||
+    !number(comp.frameRate, 1, 999) ||
+    !Number.isSafeInteger(comp.durationFrames) ||
+    (comp.durationFrames as number) < 1 ||
+    (comp.background !== undefined && !sceneColor(comp.background))
+  )
+    return problem(
+      "comp needs name, integer size, frameRate, durationFrames and an optional background color",
+      "comp"
+    );
+  if (
+    value.style !== undefined &&
+    !(STYLE_PRESETS as readonly string[]).includes(value.style as string)
+  )
+    return problem("unknown style preset", "style");
+  if (value.safeMargin !== undefined && !number(value.safeMargin, 0, SCENE_LIMITS.safeMargin))
+    return problem("safeMargin is a fraction from 0 to 0.4", "safeMargin");
+  if (
+    !Array.isArray(value.elements) ||
+    value.elements.length < 1 ||
+    value.elements.length > SCENE_LIMITS.elements
+  )
+    return problem("1-" + SCENE_LIMITS.elements + " elements", "elements");
+  const ids = new Map<string, Record<string, unknown>>();
+  for (const [index, element] of value.elements.entries()) {
+    const path = "elements[" + index + "]";
+    if (
+      !record(element) ||
+      typeof element.id !== "string" ||
+      !ID.test(element.id) ||
+      ["constructor", "prototype", "__proto__"].includes(element.id)
+    )
+      return problem("id must start with a letter and use letters, digits, _ or -", path);
+    if (ids.has(element.id)) return problem("duplicate id " + element.id, path);
+    ids.set(element.id, element);
+    const base = ["id", "type", "name", "parent", "layout"];
+    let allowed: string[], required: string[];
+    if (element.type === "text") {
+      allowed = [...base, "text", "size", "role", "font", "fill", "maxWidth"];
+      required = ["text", "size"];
+    } else if (element.type === "shape") {
+      const extra: Record<string, string[]> = {
+        rect: ["size"],
+        ellipse: ["size"],
+        polygon: ["points", "radius"],
+        path: ["geometry"]
+      };
+      if (typeof element.shape !== "string" || !(element.shape in extra))
+        return problem("shape is rect, ellipse, polygon or path", path);
+      allowed = [...base, "shape", "fill", ...extra[element.shape]!];
+      required = ["shape", ...extra[element.shape]!];
+    } else if (element.type === "solid") {
+      allowed = [...base, "size", "fill"];
+      required = [];
+    } else if (element.type === "null" || element.type === "group") {
+      allowed = base;
+      required = [];
+    } else return problem("type is text, shape, solid, null or group", path);
+    if (!only(element, allowed, required))
+      return problem("unexpected or missing fields for " + element.type, path);
+    if (
+      element.name !== undefined &&
+      (typeof element.name !== "string" || element.name.length < 1 || element.name.length > 256)
+    )
+      return problem("invalid name", path);
+    if (element.parent !== undefined && typeof element.parent !== "string")
+      return problem("parent must be an element id", path);
+    if (element.fill !== undefined && !sceneColor(element.fill))
+      return problem("fill is #RRGGBB or a palette role", path);
+    if (element.type === "text") {
+      if (
+        typeof element.text !== "string" ||
+        element.text.length < 1 ||
+        element.text.length > 10000
+      )
+        return problem("text must be 1-10000 characters", path);
+      if (!number(element.size, 1, 1296)) return problem("size must be 1-1296", path);
+      if (element.role !== undefined && element.role !== "display" && element.role !== "body")
+        return problem("role is display or body", path);
+      if (
+        element.font !== undefined &&
+        (typeof element.font !== "string" || element.font.length < 1)
+      )
+        return problem("font is an exact PostScript name", path);
+      if (element.maxWidth !== undefined && !number(element.maxWidth, 1, 30000))
+        return problem("maxWidth must be 1-30000", path);
+    }
+    if (
+      element.type === "solid" &&
+      element.size !== undefined &&
+      !(pair(element.size, 4, 30000) && (element.size as number[]).every(Number.isInteger))
+    )
+      return problem("solid size is two integers 4-30000", path);
+    const layout = layoutProblem(element.layout, path + ".layout");
+    if (layout) return layout;
+  }
+  for (const [id, element] of ids) {
+    const seen = new Set([id]);
+    let parent = element.parent as string | undefined;
+    while (parent !== undefined) {
+      if (!ids.has(parent))
+        return problem("parent " + parent + " is not an element", "elements." + id);
+      if (seen.has(parent)) return problem("parenting forms a cycle", "elements." + id);
+      seen.add(parent);
+      parent = ids.get(parent)!.parent as string | undefined;
+    }
+  }
+  if (!Array.isArray(value.animations) || value.animations.length > SCENE_LIMITS.animations)
+    return problem("at most " + SCENE_LIMITS.animations + " animations", "animations");
+  for (const [index, animation] of value.animations.entries()) {
+    const path = "animations[" + index + "]";
+    if (
+      !record(animation) ||
+      !only(animation, ["target", "property", "keys"], ["target", "property", "keys"])
+    )
+      return problem("animation needs target, property and keys", path);
+    if (typeof animation.target !== "string" || !ids.has(animation.target))
+      return problem("target is not an element", path);
+    if (
+      typeof animation.property !== "string" ||
+      !Object.prototype.hasOwnProperty.call(PROPERTY_ALIASES, animation.property)
+    )
+      return problem("property is anchorPoint, position, scale, rotation or opacity", path);
+    if (!Array.isArray(animation.keys) || animation.keys.length < 1)
+      return problem("keys must be a nonempty list", path);
+  }
+  return undefined;
+}

@@ -1353,10 +1353,15 @@ Design (2026-10-25):
 
 Milestones:
 
-- [ ] **7a — SceneSpec contract, presets, layout and compiler** (Node only):
+- [x] **7a — SceneSpec contract, presets, layout and compiler** (Node only):
       schema, validator (unique ids, parents exist and form no cycle, roles,
       limits), 5 style presets (palette + display/body fonts with installed
       fallbacks), alignment/safe-area math, deterministic compilation to plans.
+      Done: `packages/contracts/src/scene.ts` (`sceneProblem`) and
+      `packages/core/src/scene.ts` (`compileScene`, `STYLES`: midnight,
+      daylight, bold, pastel, mono); compiled plans pass the plan validator;
+      children of groups are created in parent space; text uses size estimates
+      until the 7b fit pass measures it.
 - [ ] **7b — `ae_build_scene`.** Tool, comp + layer plans, fit pass from
       measured bounds, result mapping, dry run; fake and real-AE tests.
 - [ ] **7c — Rigs.** `bicycle` (wheels rotate, pedals and legs cycle, the rig
