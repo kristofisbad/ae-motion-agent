@@ -36,8 +36,8 @@ opened; settings must be given explicitly (size, frame rate, length up to 120
 seconds). Precomposing moves the chosen layers into a new comp and gives them new
 internal IDs; a layer can be precomposed only together with its parent and
 children, and layers using track mattes are refused.
-The MCP server is usable from Claude Code; Stage 3 (the first usable version)
-is finishing its real-After-Effects prompt checks.
+The MCP server is usable from Claude Code. Checkpoints 0–5 and 7 (scenes from
+a prompt) passed in real After Effects; Stage 8 (hardening toward v1.0) is next.
 See [PLAN.md](PLAN.md) for scope and checkpoints.
 
 ## Requirements
@@ -140,7 +140,7 @@ masks, mattes and what plans cannot edit), `ae_list_comps` (find comps by name
 or folder), `ae_inspect_layers` (including each key's easing),
 `ae_render_frame` (returns frames as images so the AI can check its work),
 `ae_build_scene` (a whole new comp from one SceneSpec: styles, layout, rigs,
-images), `ae_list_fonts`, `ae_apply_plan` (with `dryRun`; every applied plan also returns
+images, named motion curves), `ae_list_fonts`, `ae_apply_plan` (with `dryRun`; every applied plan also returns
 structural `Check:` warnings) and `ae_undo_last` (explains the manual Ctrl+Z;
 it never runs Undo). The server also offers the guides
 [guides/using-ae-motion-agent.md](guides/using-ae-motion-agent.md) and
@@ -152,8 +152,9 @@ ignored `logs/audit/` folder; it never contains the pairing token.
 
 ## Planned features
 
+- Approximate recreation from a style frame
+- A chat panel inside After Effects
 - A curated template library for good-looking motion
-- Full scenes from a prompt, then approximate recreation from a style frame
 
 No AI image or video generation is planned.
 Development verification commands are in [AGENTS.md](AGENTS.md).
