@@ -1276,25 +1276,27 @@ Decisions (2026-10-25, owner may override):
 
 Milestones:
 
-- [ ] **5a — `ae_render_frame {compId?, frames? (1–6 integers), fromLastPlan?,
-    maxSize? (256–2048, default 1024)}`.** Read-only host `renderFrame`
-      writes one PNG per frame to `%TEMP%/ae-motion-agent-renders/<requestId>-<n>.png`
-      (names chosen by the host, never by the AI) and returns the paths and the
-      comp background. The server accepts only those paths, polls until each
-      file is complete and decodes with CRC checks (120 s render timeout),
+- [ ] **5a — Render frames.** Tool `ae_render_frame` takes optional `compId`,
+      `frames` (1–6 integers), `fromLastPlan` and `maxSize` (256–2048, default
+      1024). Read-only host `renderFrame` writes one PNG per frame to
+      `%TEMP%/ae-motion-agent-renders/` under names the host chooses (request
+      ID plus index), never the AI, and returns the paths and the comp
+      background. The server accepts only those paths, polls until each file is
+      complete and decodes it with CRC checks (120 s render timeout),
       composites onto the comp background, box-downscales to `maxSize`, returns
       MCP image content plus a text summary, and deletes the files in `finally`
       (stale renders older than an hour are swept too). `fromLastPlan` renders
       the distinct key frames of the session's last applied plan in that comp
       (at most 6, evenly sampled, else frame 0).
-- [ ] **5b — Structural checks after apply.** Read-only host `checkLayers
-    {compId, layerIds, frames}` returns each layer's comp-space bounding box
-      (2D affine chain through parents from `sourceRectAtTime` and post-expression
-      transform values), opacity, enabled/in-range state and empty text per
-      frame. `applyPlan` runs it for created/changed layers at the plan's key
-      frames (or the comp's current frame) and adds warnings: fully off-screen,
-      more than half off-screen, opacity 0 at the last checked frame, empty
-      text. A failed check never fails the applied plan.
+- [ ] **5b — Structural checks after apply.** Read-only host `checkLayers`
+      takes `compId`, `layerIds` and `frames` and returns each layer's
+      comp-space bounding box (2D affine chain through parents from
+      `sourceRectAtTime` and post-expression transform values), opacity,
+      enabled/in-range state and empty text per frame. `applyPlan` runs it for
+      created/changed layers at the plan's key frames (or the comp's current
+      frame) and adds warnings: fully off-screen, more than half off-screen,
+      opacity 0 at the last checked frame, empty text. A failed check never
+      fails the applied plan.
 - [ ] **5c — Self-check guide.** Guide resource/prompt "self-check workflow":
       render after visual changes, check off-screen, overlap, contrast,
       invisible layers and timing, at most 2 correction passes, then stop and
