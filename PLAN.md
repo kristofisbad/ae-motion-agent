@@ -1370,9 +1370,16 @@ Milestones:
       `ae_build_scene` tool; `fromLastPlan` renders default to the built comp.
       Real AE: a midnight intro built in three plans, both texts fitted and
       re-centered, no warnings, clean render.
-- [ ] **7c — Rigs.** `bicycle` (wheels rotate, pedals and legs cycle, the rig
+- [x] **7c — Rigs.** `bicycle` (wheels rotate, pedals and legs cycle, the rig
       travels) and `loader` (looping dots), expanded into ordinary elements and
-      keys; rendered and checked in real AE.
+      keys; rendered and checked in real AE. Done: `type: "rig"` elements
+      (`bicycle`, `loader`; `scale`, `color`, `accent`, `travel`, `dots`,
+      `loopFrames`) expand in core into parented shapes and keys; the rig id
+      still works as a parent and animation target. Shapes gained `stroke`
+      and `fillOpacity` (outlines, rings, lines). Real AE: the bicycle travels
+      with turning wheels, crank and swinging legs; the loader's pulse loops.
+      Structural checks now skip nulls; a rig that rides out of frame is
+      flagged as off-screen at the last frame by design.
 - [ ] **7d — Image import.** New operation `createImage` with `ref`, `file`,
       `position` and optional `size`: an absolute local Windows path the user
       gave, PNG/JPEG only, no network paths, size-limited, imported into an

@@ -10,6 +10,7 @@ import {
   type StylePreset
 } from "@ae-motion-agent/contracts";
 import { MotionAgentError } from "./errors";
+import { expandRigs } from "./rigs";
 
 export interface StyleDefinition {
   palette: Record<ColorRole, string>;
@@ -180,7 +181,13 @@ const round = (value: number) => Math.round(value * 100) / 100;
 export function compileScene(spec: unknown, fonts: string[]): CompiledScene {
   const issue = sceneProblem(spec);
   if (issue) throw new MotionAgentError(issue);
-  const scene = spec as SceneSpec;
+  const scene = expandRigs(spec as SceneSpec);
+  const expanded = sceneProblem(scene);
+  if (expanded)
+    throw new MotionAgentError({
+      ...expanded,
+      message: "After rig expansion: " + expanded.message
+    });
   const style = scene.style ?? "midnight";
   const definition = STYLES[style];
   const palette = definition.palette;
@@ -297,6 +304,25 @@ export function compileScene(spec: unknown, fonts: string[]): CompiledScene {
         position
       });
     else add(element.id, { op: "createNull", ref: element.id, name, position });
+  }
+  // Shape outlines/transparency: plan shapes hold path [1,1] and fill [1,2].
+  for (const element of scene.elements) {
+    if (element.type !== "shape") continue;
+    if (element.fillOpacity !== undefined)
+      add(element.id, {
+        op: "setFill",
+        layer: { ref: element.id },
+        vector: [1, 2],
+        fill: { opacity: element.fillOpacity }
+      });
+    if (element.stroke)
+      add(element.id, {
+        op: "setStroke",
+        layer: { ref: element.id },
+        group: [1],
+        index: 3,
+        stroke: { color: color(element.stroke.color, "text", palette), width: element.stroke.width }
+      });
   }
   for (const element of scene.elements)
     if (element.parent && elements.has(element.parent))

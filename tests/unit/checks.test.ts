@@ -61,6 +61,7 @@ test("structural warnings judge the last in-range frame only", () => {
     structuralWarnings(report([frame(0, [5000, 0, 5100, 10])], { threeD: true })),
     []
   );
+  assert.deepEqual(structuralWarnings(report([frame(0, null, 0)], { type: "null" })), []);
 });
 
 test("check targets cover visible edits and created refs, never deleted or renamed-only layers", () => {

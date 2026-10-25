@@ -207,3 +207,117 @@ for (const [name, broken, pattern] of [
         pattern.test(error.detail.message)
     );
   });
+
+test("rigs expand into ordinary parented elements with valid keys", () => {
+  const compiled = compileScene(
+    {
+      schemaVersion: 1,
+      comp: { name: "Rigs", size: [1920, 1080], frameRate: 30, durationFrames: 150 },
+      elements: [
+        { id: "bg", type: "solid" },
+        { id: "bike", type: "rig", rig: "bicycle", layout: { position: [960, 900] } },
+        {
+          id: "spin",
+          type: "rig",
+          rig: "loader",
+          dots: 4,
+          loopFrames: 60,
+          layout: { position: [960, 300] }
+        },
+        {
+          id: "label",
+          type: "text",
+          text: "Riding",
+          size: 40,
+          parent: "bike",
+          layout: { position: [960, 600] }
+        }
+      ],
+      animations: [
+        { target: "bike", property: "opacity", keys: [{ frame: 0, value: 100, ease: "linear" }] }
+      ]
+    },
+    fonts
+  );
+  const refs = compiled.operations
+    .filter((op) => "ref" in op)
+    .map((op) => (op as { ref: string }).ref);
+  assert.ok(
+    refs.includes("bike_rig") && refs.includes("bike_wheel_back") && refs.includes("bike_leg_left")
+  );
+  assert.equal(refs.filter((ref) => ref.startsWith("spin_dot_")).length, 4);
+  // The rig id still works as a parent and as an animation target.
+  assert.ok(
+    compiled.operations.some(
+      (op) =>
+        op.op === "setParent" &&
+        (op.layer as { ref: string }).ref === "label" &&
+        (op.parent as { ref: string }).ref === "bike_rig"
+    )
+  );
+  assert.ok(
+    compiled.operations.some(
+      (op) =>
+        op.op === "setKeyframes" &&
+        (op.layer as { ref: string }).ref === "bike_rig" &&
+        op.property === "opacity"
+    )
+  );
+  // Rings: transparent fill plus an added stroke on the shape's group.
+  assert.ok(
+    compiled.operations.some(
+      (op) =>
+        op.op === "setStroke" &&
+        (op.layer as { ref: string }).ref === "bike_wheel_back" &&
+        "group" in op
+    )
+  );
+  const dotKeys = compiled.operations.find(
+    (op) => op.op === "setKeyframes" && (op.layer as { ref: string }).ref === "spin_dot_2"
+  ) as { keys: { frame: number; value: number[] }[] };
+  assert.deepEqual(dotKeys.keys[0], { frame: 0, value: [100, 100], ease: "ease" });
+  assert.ok(
+    dotKeys.keys.every((key, index, list) => index === 0 || key.frame > list[index - 1]!.frame)
+  );
+  assert.ok(
+    dotKeys.keys.some((key) => key.frame === 60 && key.value[0] === 100),
+    "next cycle starts at rest"
+  );
+  const context = planContext();
+  context.layers = [];
+  context.comp.layerCount = 0;
+  context.comp.durationSeconds = 5;
+  context.fonts = fonts;
+  assert.equal(planProblem(editPlan(context, compiled.operations)), undefined);
+});
+
+test("shape outlines compile to stroke and fill-opacity operations", () => {
+  const compiled = compileScene(
+    {
+      schemaVersion: 1,
+      comp: { name: "Outline", size: [1920, 1080], frameRate: 30, durationFrames: 30 },
+      elements: [
+        {
+          id: "ring",
+          type: "shape",
+          shape: "ellipse",
+          size: [200, 200],
+          fillOpacity: 0,
+          stroke: { color: "accent", width: 6 }
+        }
+      ],
+      animations: []
+    },
+    fonts
+  );
+  assert.deepEqual(compiled.operations.slice(1), [
+    { op: "setFill", layer: { ref: "ring" }, vector: [1, 2], fill: { opacity: 0 } },
+    {
+      op: "setStroke",
+      layer: { ref: "ring" },
+      group: [1],
+      index: 3,
+      stroke: { color: STYLES.midnight.palette.accent, width: 6 }
+    }
+  ]);
+});

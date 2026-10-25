@@ -73,6 +73,7 @@ export function checkFrames(
 interface CheckedLayer {
   id: number;
   name?: string;
+  type?: string;
   missing?: boolean;
   enabled?: boolean;
   threeD?: boolean;
@@ -90,7 +91,9 @@ export function structuralWarnings(data: JsonValue): string[] {
   const report = data as unknown as { width: number; height: number; layers: CheckedLayer[] };
   const warnings: string[] = [];
   for (const layer of report.layers) {
-    if (layer.missing || !layer.enabled || layer.threeD || !layer.frames) continue;
+    // Nulls never render, so visibility and placement checks do not apply.
+    if (layer.missing || !layer.enabled || layer.threeD || layer.type === "null" || !layer.frames)
+      continue;
     const last = [...layer.frames].reverse().find((frame) => frame.inRange);
     if (!last) continue;
     const label = 'Check: layer "' + layer.name + '" (' + layer.id + ") ";

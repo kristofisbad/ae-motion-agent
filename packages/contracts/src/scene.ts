@@ -27,6 +27,14 @@ interface ElementBase {
   parent?: string;
   layout?: SceneLayout;
 }
+// Optional outline and fill transparency for shapes (rings, lines, outlines).
+interface ShapePaint {
+  fill?: SceneColor;
+  fillOpacity?: number;
+  stroke?: { color: SceneColor; width: number };
+}
+export const RIGS = ["bicycle", "loader"] as const;
+export type RigKind = (typeof RIGS)[number];
 export type SceneElement =
   | (ElementBase & {
       type: "text";
@@ -37,22 +45,22 @@ export type SceneElement =
       fill?: SceneColor;
       maxWidth?: number;
     })
-  | (ElementBase & {
-      type: "shape";
-      shape: "rect" | "ellipse";
-      size: Pair;
-      fill?: SceneColor;
-    })
-  | (ElementBase & {
-      type: "shape";
-      shape: "polygon";
-      points: number;
-      radius: number;
-      fill?: SceneColor;
-    })
-  | (ElementBase & { type: "shape"; shape: "path"; geometry: BezierGeometry; fill?: SceneColor })
+  | (ElementBase & ShapePaint & { type: "shape"; shape: "rect" | "ellipse"; size: Pair })
+  | (ElementBase & ShapePaint & { type: "shape"; shape: "polygon"; points: number; radius: number })
+  | (ElementBase & ShapePaint & { type: "shape"; shape: "path"; geometry: BezierGeometry })
   | (ElementBase & { type: "solid"; size?: Pair; fill?: SceneColor })
-  | (ElementBase & { type: "null" | "group" });
+  | (ElementBase & { type: "null" | "group" })
+  // Expanded by core into ordinary elements and keys (see the scene guide).
+  | (ElementBase & {
+      type: "rig";
+      rig: RigKind;
+      scale?: number;
+      color?: SceneColor;
+      accent?: SceneColor;
+      travel?: Pair;
+      dots?: number;
+      loopFrames?: number;
+    });
 export interface SceneAnimation {
   target: string;
   property: PropertyAlias;
@@ -207,7 +215,7 @@ export function sceneProblem(value: unknown): AgentError | undefined {
       };
       if (typeof element.shape !== "string" || !(element.shape in extra))
         return problem("shape is rect, ellipse, polygon or path", path);
-      allowed = [...base, "shape", "fill", ...extra[element.shape]!];
+      allowed = [...base, "shape", "fill", "fillOpacity", "stroke", ...extra[element.shape]!];
       required = ["shape", ...extra[element.shape]!];
     } else if (element.type === "solid") {
       allowed = [...base, "size", "fill"];
@@ -215,7 +223,29 @@ export function sceneProblem(value: unknown): AgentError | undefined {
     } else if (element.type === "null" || element.type === "group") {
       allowed = base;
       required = [];
-    } else return problem("type is text, shape, solid, null or group", path);
+    } else if (element.type === "rig") {
+      allowed = [...base, "rig", "scale", "color", "accent", "travel", "dots", "loopFrames"];
+      required = ["rig"];
+      if (!(RIGS as readonly string[]).includes(element.rig as string))
+        return problem("rig is bicycle or loader", path);
+      if (element.scale !== undefined && !number(element.scale, 0.25, 4))
+        return problem("rig scale is 0.25-4", path);
+      for (const key of ["color", "accent"])
+        if (element[key] !== undefined && !sceneColor(element[key]))
+          return problem(key + " is #RRGGBB or a palette role", path);
+      if (element.travel !== undefined && !pair(element.travel, -100000, 100000))
+        return problem("travel is [fromX, toX]", path);
+      if (
+        element.dots !== undefined &&
+        !(Number.isInteger(element.dots) && number(element.dots, 3, 8))
+      )
+        return problem("dots is 3-8", path);
+      if (
+        element.loopFrames !== undefined &&
+        !(Number.isInteger(element.loopFrames) && number(element.loopFrames, 12, 600))
+      )
+        return problem("loopFrames is 12-600", path);
+    } else return problem("type is text, shape, solid, null, group or rig", path);
     if (!only(element, allowed, required))
       return problem("unexpected or missing fields for " + element.type, path);
     if (
@@ -227,6 +257,18 @@ export function sceneProblem(value: unknown): AgentError | undefined {
       return problem("parent must be an element id", path);
     if (element.fill !== undefined && !sceneColor(element.fill))
       return problem("fill is #RRGGBB or a palette role", path);
+    if (element.fillOpacity !== undefined && !number(element.fillOpacity, 0, 100))
+      return problem("fillOpacity is 0-100", path);
+    if (element.stroke !== undefined) {
+      const stroke = element.stroke;
+      if (
+        !record(stroke) ||
+        !only(stroke, ["color", "width"], ["color", "width"]) ||
+        !sceneColor(stroke.color) ||
+        !number(stroke.width, 0, 1000)
+      )
+        return problem("stroke needs color and width 0-1000", path);
+    }
     if (element.type === "text") {
       if (
         typeof element.text !== "string" ||
@@ -380,7 +422,17 @@ export const SCENE_SPEC_SCHEMA = {
               points: { type: "integer", minimum: 3, maximum: 128 },
               radius: { type: "number", minimum: 1, maximum: 16000 },
               geometry: { type: "object" },
-              fill: colorSchema
+              fill: colorSchema,
+              fillOpacity: { type: "number", minimum: 0, maximum: 100 },
+              stroke: {
+                type: "object",
+                additionalProperties: false,
+                properties: {
+                  color: colorSchema,
+                  width: { type: "number", minimum: 0, maximum: 1000 }
+                },
+                required: ["color", "width"]
+              }
             },
             ["shape"]
           ),
@@ -397,7 +449,20 @@ export const SCENE_SPEC_SCHEMA = {
             },
             []
           ),
-          element({ enum: ["null", "group"] }, {}, [])
+          element({ enum: ["null", "group"] }, {}, []),
+          element(
+            { const: "rig" },
+            {
+              rig: { enum: [...RIGS] },
+              scale: { type: "number", minimum: 0.25, maximum: 4 },
+              color: colorSchema,
+              accent: colorSchema,
+              travel: pairSchema,
+              dots: { type: "integer", minimum: 3, maximum: 8 },
+              loopFrames: { type: "integer", minimum: 12, maximum: 600 }
+            },
+            ["rig"]
+          )
         ]
       }
     },
