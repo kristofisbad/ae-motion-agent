@@ -7,6 +7,14 @@ export { compilePlan, type CompiledPlan } from "./plan-compiler";
 export { expandPlan, type PlanExpansion } from "./plan-expander";
 export { explainComp } from "./explain";
 export {
+  collectRenders,
+  planFrames,
+  renderFolder,
+  sweepStaleRenders,
+  RENDER_FOLDER,
+  type RenderedFrame
+} from "./render";
+export {
   capturePlanContext,
   captureProjectContext,
   applyPlan,

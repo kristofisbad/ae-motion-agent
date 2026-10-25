@@ -1,0 +1,111 @@
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync, unlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { agentError, LIMITS, type EditPlan, type JsonValue } from "@ae-motion-agent/contracts";
+import { prepareFrame } from "@ae-motion-agent/visual";
+import { MotionAgentError } from "./errors";
+
+export const RENDER_FOLDER = "ae-motion-agent-renders";
+const STALE_MS = 60 * 60 * 1000;
+export interface RenderedFrame {
+  frame: number;
+  width: number;
+  height: number;
+  sourceWidth: number;
+  sourceHeight: number;
+  png: Uint8Array;
+}
+export function renderFolder(): string {
+  return join(tmpdir(), RENDER_FOLDER);
+}
+function samePath(a: string, b: string): boolean {
+  const left = realpathSync.native(a),
+    right = realpathSync.native(b);
+  return process.platform === "win32" ? left.toLowerCase() === right.toLowerCase() : left === right;
+}
+function fail(message: string): never {
+  throw new MotionAgentError(agentError("RENDER_FAILED", message));
+}
+// Distinct key/timing frames a plan wrote, evenly sampled to the render limit.
+export function planFrames(plan: EditPlan): number[] {
+  const frames = new Set<number>();
+  for (const op of plan.operations) {
+    if (op.op === "setKeyframes") for (const key of op.keys) frames.add(key.frame);
+    if (op.op === "setTiming")
+      for (const frame of [op.timing.startFrame, op.timing.inFrame])
+        if (frame !== undefined && frame >= 0) frames.add(frame);
+  }
+  const sorted = [...frames].sort((a, b) => a - b);
+  if (sorted.length <= LIMITS.renderFrames) return sorted;
+  return Array.from(
+    { length: LIMITS.renderFrames },
+    (_, index) => sorted[Math.round((index * (sorted.length - 1)) / (LIMITS.renderFrames - 1))]!
+  );
+}
+// Reads the PNGs a renderFrame reply names. Only files under the render folder
+// named <requestId>-<index>.png are accepted; they are deleted afterwards.
+export async function collectRenders(
+  data: JsonValue,
+  requestId: string,
+  maxSize: number,
+  timeoutMs: number = LIMITS.renderTimeoutMs
+): Promise<{ background: number[]; frames: RenderedFrame[] }> {
+  const reply = data as { background?: unknown; files?: { frame: number; path: string }[] };
+  if (
+    !Array.isArray(reply.files) ||
+    !Array.isArray(reply.background) ||
+    reply.files.length === 0 ||
+    reply.files.length > LIMITS.renderFrames
+  )
+    throw new MotionAgentError(agentError("PROTOCOL_MISMATCH", "Invalid render reply."));
+  const background = reply.background.map(Number);
+  const expected = reply.files.map((_, index) =>
+    join(renderFolder(), requestId + "-" + index + ".png")
+  );
+  const frames: RenderedFrame[] = [];
+  const deadline = Date.now() + timeoutMs;
+  try {
+    for (const [index, file] of reply.files.entries()) {
+      const path = expected[index]!;
+      let prepared: ReturnType<typeof prepareFrame> | undefined;
+      while (prepared === undefined) {
+        if (existsSync(path)) {
+          if (typeof file.path !== "string" || !existsSync(file.path) || !samePath(file.path, path))
+            fail("The host named a render file outside the render folder.");
+          try {
+            prepared = prepareFrame(readFileSync(path), background, maxSize);
+            break;
+          } catch {
+            // Still being written: AE returns before the PNG is complete (D4).
+          }
+        }
+        if (Date.now() > deadline)
+          fail("Frame " + file.frame + " did not finish rendering in time; inspect AE.");
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      frames.push({ frame: file.frame, ...prepared });
+    }
+    return { background, frames };
+  } finally {
+    for (const path of expected)
+      try {
+        if (existsSync(path)) unlinkSync(path);
+      } catch {
+        // A locked file is swept by a later call.
+      }
+    sweepStaleRenders();
+  }
+}
+export function sweepStaleRenders(now = Date.now()): void {
+  const folder = renderFolder();
+  if (!existsSync(folder)) return;
+  for (const name of readdirSync(folder)) {
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,95}-\d+\.png$/.test(name)) continue;
+    const path = join(folder, name);
+    try {
+      if (now - statSync(path).mtimeMs > STALE_MS) unlinkSync(path);
+    } catch {
+      // Ignore files AE still holds.
+    }
+  }
+}

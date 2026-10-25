@@ -238,6 +238,16 @@
           fail("VALIDATION_FAILED", "Expected a non-negative integer offset.");
         if (spec.type === "limit" && !integer(value, 1, spec.max))
           fail("VALIDATION_FAILED", "Invalid page limit.");
+        if (spec.type === "frames") {
+          if (!(value instanceof Array) || value.length < 1 || value.length > spec.max)
+            fail("VALIDATION_FAILED", "Expected 1-" + spec.max + " frames.");
+          seen = {};
+          for (i = 0; i < value.length; i += 1) {
+            if (!integer(value[i], 0) || own(seen, "$" + value[i]))
+              fail("VALIDATION_FAILED", "Frames must be unique non-negative integers.");
+            seen["$" + value[i]] = true;
+          }
+        }
         if (spec.type === "ids") {
           if (!(value instanceof Array) || value.length > spec.max)
             fail("VALIDATION_FAILED", "Invalid layer ID array.");
@@ -689,6 +699,39 @@
       layers[layers.length] = explainLayer(comp.layer(i), comp);
     return { compId: comp.id, layerCount: comp.numLayers, offset: offset, layers: layers };
   }
+  // Writes PNGs under names the host chooses; saveFrameToPng finishes
+  // asynchronously, so the caller waits for complete files (D4).
+  function renderFrame(params, requestId) {
+    var comp = getComp(params.compId),
+      folder = new Folder(Folder.temp.fsName + "/ae-motion-agent-renders"),
+      files = [],
+      i,
+      time,
+      file;
+    if (typeof comp.saveFrameToPng !== "function")
+      fail("UNSUPPORTED", "Native frame rendering is unavailable.");
+    if (!folder.exists && !folder.create())
+      fail("RENDER_FAILED", "The render folder could not be created.");
+    for (i = 0; i < params.frames.length; i += 1) {
+      time = params.frames[i] * comp.frameDuration;
+      if (time >= comp.duration - 0.0000001)
+        fail("INVALID_VALUE", "Render frames must be inside the comp duration.");
+    }
+    for (i = 0; i < params.frames.length; i += 1) {
+      file = new File(folder.fsName + "/" + requestId + "-" + i + ".png");
+      if (file.exists && !file.remove())
+        fail("RENDER_FAILED", "A stale render file could not be replaced.");
+      comp.saveFrameToPng(params.frames[i] * comp.frameDuration, file);
+      files[files.length] = { frame: params.frames[i], path: file.fsName };
+    }
+    return {
+      compId: comp.id,
+      width: comp.width,
+      height: comp.height,
+      background: propertyValue(comp.bgColor, 3),
+      files: files
+    };
+  }
   function folderPath(item) {
     var names = [],
       folder = item.parentFolder,
@@ -799,6 +842,8 @@
       else if (request.method === "listFonts") data = listFonts(request.params);
       else if (request.method === "explainLayers") data = explainLayers(request.params);
       else if (request.method === "listComps") data = listComps(request.params);
+      else if (request.method === "renderFrame")
+        data = renderFrame(request.params, request.requestId);
       else if (request.method === "applyBatch") data = applyBatch(request.params.batch, result);
       else fail("VALIDATION_FAILED", "Unwhitelisted host method.");
       result.data = data;

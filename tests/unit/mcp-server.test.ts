@@ -47,6 +47,7 @@ test("lists exactly the Stage 3-4 tools with the contracts' EditPlan schema and 
       "ae_explain_comp",
       "ae_list_comps",
       "ae_inspect_layers",
+      "ae_render_frame",
       "ae_list_fonts",
       "ae_apply_plan",
       "ae_undo_last"

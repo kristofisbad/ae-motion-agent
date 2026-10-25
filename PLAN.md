@@ -1276,7 +1276,7 @@ Decisions (2026-10-25, owner may override):
 
 Milestones:
 
-- [ ] **5a — Render frames.** Tool `ae_render_frame` takes optional `compId`,
+- [x] **5a — Render frames.** Tool `ae_render_frame` takes optional `compId`,
       `frames` (1–6 integers), `fromLastPlan` and `maxSize` (256–2048, default
       1024). Read-only host `renderFrame` writes one PNG per frame to
       `%TEMP%/ae-motion-agent-renders/` under names the host chooses (request
@@ -1287,7 +1287,11 @@ Milestones:
       MCP image content plus a text summary, and deletes the files in `finally`
       (stale renders older than an hour are swept too). `fromLastPlan` renders
       the distinct key frames of the session's last applied plan in that comp
-      (at most 6, evenly sampled, else frame 0).
+      (at most 6, evenly sampled, else frame 0). Verified 2026-10-25: tests for
+      waiting, foreign-path refusal, timeout cleanup and stale sweep; native
+      suites pass; three real frames of the owner's copy rendered and returned
+      in about one second with the temp folder left empty. Renders follow the
+      comp's viewer resolution (a Half-resolution 4K comp renders 1920×1080).
 - [ ] **5b — Structural checks after apply.** Read-only host `checkLayers`
       takes `compId`, `layerIds` and `frames` and returns each layer's
       comp-space bounding box (2D affine chain through parents from

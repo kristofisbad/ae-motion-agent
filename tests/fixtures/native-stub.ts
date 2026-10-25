@@ -8,6 +8,11 @@ function Shape() { this.vertices = []; this.inTangents = []; this.outTangents = 
 function AVLayer() {}
 function FootageItem() {}
 function FolderItem() {}
+var renders = [];
+function Folder(path) { this.fsName = path; this.exists = true; this.create = function () { return true; }; }
+Folder.temp = new Folder("/stub/temp");
+// Keep a File the test context already provides (read-only suite fixtures).
+var File = typeof File === "function" ? File : function (path) { this.fsName = path; this.exists = false; this.remove = function () { return true; }; };
 function SolidSource() {}
 function CameraLayer() {}
 function LightLayer() {}
@@ -18,6 +23,7 @@ function KeyframeEase(speed, influence) { this.speed = speed; this.influence = i
 var comp = new CompItem();
 comp.id = 12; comp.name = "Test comp"; comp.width = 3840; comp.height = 2160;
 comp.frameRate = 30; comp.frameDuration = 1 / 30; comp.duration = 2; comp.time = 0; comp.pixelAspect = 1; comp.usedIn = [];
+comp.bgColor = [0.1, 0.2, 0.3]; comp.saveFrameToPng = function (time, file) { renders.push({ time: time, path: file.fsName }); };
 var nativeItems = [comp], nextItemId = 1000, solidFolder = null;
 var rootFolder = new FolderItem(); rootFolder.id = 1; rootFolder.comment = 'Owner root';
 var app = { version: "26.5-stub", project: { revision: 1, numItems: 1, rootFolder: rootFolder, dirty: false, file: null, activeItem: comp, renderQueue: { numItems: 0 }, item: function (i) { return nativeItems[i-1]; }, layerByID: function (id) { var every = allLayers.concat(otherLayers); for (var i = 0; i < every.length; i++) if (every[i].id === id) return every[i]; return null; } },

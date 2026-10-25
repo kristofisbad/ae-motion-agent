@@ -1,6 +1,10 @@
 // Independent in-memory HOST model. Does not evaluate JSX, use native API stubs,
 // or call the production compiler/semantic validator. Shared wire validation is
 // deliberate: real bridge and fake host reject the same batch vocabulary.
+import { mkdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { encodePng } from "@ae-motion-agent/visual";
 import {
   BATCH_CONTRACT,
   LIMITS,
@@ -442,6 +446,18 @@ export class FakeAe implements PlanHost {
       timeSeconds: 0,
       layerCount: comp.layers.length
     };
+  }
+  // Premultiplied RGBA like saveFrameToPng: transparent, one white square per layer.
+  renderPng(comp: FakeComp, frame: number): Uint8Array {
+    const width = Math.min(comp.width, 64),
+      height = Math.min(comp.height, 36),
+      pixels = new Uint8Array(width * height * 4);
+    comp.layers.forEach((_layer, index) => {
+      const x = (index * 7 + frame) % width;
+      for (let y = 0; y < Math.min(4, height); y++)
+        pixels.set([255, 255, 255, 255], (y * width + x) * 4);
+    });
+    return encodePng({ width, height, pixels });
   }
   private explainData(layer: FakeLayer, comp: FakeComp): JsonValue {
     const summary = this.layerData(layer, comp) as Record<string, JsonValue>;
@@ -1164,6 +1180,24 @@ export class FakeAe implements PlanHost {
           total: fonts.length,
           offset,
           nextOffset: offset + limit < fonts.length ? offset + limit : null
+        };
+      } else if (request.method === "renderFrame") {
+        const comp = this.comp(request.params.compId);
+        const folder = join(tmpdir(), "ae-motion-agent-renders");
+        mkdirSync(folder, { recursive: true });
+        const files = request.params.frames.map((frame, index) => {
+          if (frame * comp.frameDuration >= comp.durationSeconds - 0.0000001)
+            reject("INVALID_VALUE", "Render frame outside the comp.");
+          const path = join(folder, request.requestId + "-" + index + ".png");
+          writeFileSync(path, this.renderPng(comp, frame));
+          return { frame, path };
+        });
+        data = {
+          compId: comp.id,
+          width: comp.width,
+          height: comp.height,
+          background: comp.background ?? [0, 0, 0],
+          files
         };
       } else if (request.method === "listComps") {
         const offset = request.params.offset ?? 0,

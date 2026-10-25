@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@ae-motion-agent/contracts": "0.1.0",
-    "ws": "8.21.3"
+    "ws": "8.21.3",
+    "@ae-motion-agent/visual": "0.1.0"
   }
 }

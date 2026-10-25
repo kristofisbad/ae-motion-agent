@@ -36,7 +36,9 @@ import {
   applyPlan,
   capturePlanContext,
   captureProjectContext,
+  collectRenders,
   explainComp,
+  planFrames,
   type AuditEntry,
   type AuditSink,
   type PlanHost
@@ -119,6 +121,26 @@ export const TOOLS = [
       properties: {
         compId: idSchema,
         layerIds: { type: "array", minItems: 1, maxItems: LIMITS.inspectLayers, items: idSchema }
+      },
+      additionalProperties: false
+    }
+  },
+  {
+    name: "ae_render_frame",
+    description:
+      "Render frames of a comp (the active comp when compId is omitted) and return them as images so you can check your work: by frame number, or fromLastPlan for the key frames of the last applied plan; default is the comp's current frame. Read-only; temporary files are deleted.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        compId: idSchema,
+        frames: {
+          type: "array",
+          minItems: 1,
+          maxItems: LIMITS.renderFrames,
+          items: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER }
+        },
+        fromLastPlan: { type: "boolean" },
+        maxSize: { type: "integer", minimum: 256, maximum: 2048 }
       },
       additionalProperties: false
     }
@@ -248,7 +270,13 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
       instructions: SERVER_INSTRUCTIONS
     }
   );
-  let lastPlan: { intent: string; status: string; appliedAt: string } | null = null;
+  let lastPlan: {
+    intent: string;
+    status: string;
+    appliedAt: string;
+    compId: number | null;
+    frames: number[];
+  } | null = null;
   let queue: Promise<unknown> = Promise.resolve();
   const serial = <T>(run: () => Promise<T>): Promise<T> => {
     const next = queue.then(run, run);
@@ -435,6 +463,70 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
       comps: found.slice(0, max)
     });
   }
+  async function render(
+    compId: unknown,
+    frames: number[] | undefined,
+    fromLastPlan: boolean,
+    maxSize: number
+  ): Promise<CallToolResult> {
+    const summary = await read(
+      "inspectComp",
+      compId === undefined ? {} : { compId: compId as number }
+    );
+    const comp = (
+      summary.result.data as {
+        comp: { id: number; durationFrames: number; timeSeconds: number; frameDuration: number };
+      }
+    ).comp;
+    let chosen = frames;
+    let source = "frames";
+    if (chosen === undefined && fromLastPlan) {
+      if (lastPlan === null || lastPlan.compId !== comp.id)
+        throw new MotionAgentError(
+          agentError("INVALID_VALUE", "No plan was applied to this comp in this session.")
+        );
+      chosen = lastPlan.frames.filter((frame) => frame < comp.durationFrames);
+      source = "lastPlan";
+    }
+    if (chosen === undefined || chosen.length === 0) {
+      chosen = [
+        Math.min(comp.durationFrames - 1, Math.round(comp.timeSeconds / comp.frameDuration))
+      ];
+      source = source === "lastPlan" ? "lastPlan (no key frames; current frame)" : "current frame";
+    }
+    const reply = await read(
+      "renderFrame",
+      { compId: comp.id, frames: chosen },
+      summary.hostSessionId
+    );
+    const { frames: rendered } = await collectRenders(
+      reply.result.data,
+      reply.result.requestId,
+      maxSize
+    );
+    return {
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify(
+            {
+              compId: comp.id,
+              revision: summary.result.revision,
+              source,
+              frames: rendered.map(({ png: _png, ...frame }) => frame)
+            },
+            null,
+            2
+          )
+        },
+        ...rendered.map((frame) => ({
+          type: "image" as const,
+          data: Buffer.from(frame.png).toString("base64"),
+          mimeType: "image/png"
+        }))
+      ]
+    };
+  }
   async function fonts(query: unknown, limit: unknown): Promise<CallToolResult> {
     const names: string[] = [];
     let offset = 0;
@@ -473,7 +565,9 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
       lastPlan = {
         intent: (plan as EditPlan).intent,
         status: result.status,
-        appliedAt: new Date().toISOString()
+        appliedAt: new Date().toISOString(),
+        compId: "compId" in target ? target.compId : null,
+        frames: planFrames(plan as EditPlan)
       };
     if (result.status === "ok" && dryRun !== true)
       result.warnings = [...result.warnings, "One Ctrl+Z in After Effects reverts this plan."];
@@ -603,6 +697,36 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
         )
           throw new McpError(ErrorCode.InvalidParams, "Invalid comp query or limit.");
         return await comps(input.query, input.limit);
+      }
+      if (name === "ae_render_frame") {
+        const input = args(raw, ["compId", "frames", "fromLastPlan", "maxSize"]);
+        if (
+          (input.compId !== undefined && !isPositiveId(input.compId)) ||
+          (input.frames !== undefined &&
+            (!Array.isArray(input.frames) ||
+              input.frames.length === 0 ||
+              input.frames.length > LIMITS.renderFrames ||
+              !input.frames.every((frame) => Number.isSafeInteger(frame) && frame >= 0) ||
+              new Set(input.frames).size !== input.frames.length)) ||
+          (input.fromLastPlan !== undefined && typeof input.fromLastPlan !== "boolean") ||
+          (input.frames !== undefined && input.fromLastPlan === true) ||
+          (input.maxSize !== undefined &&
+            (!Number.isSafeInteger(input.maxSize) ||
+              (input.maxSize as number) < 256 ||
+              (input.maxSize as number) > 2048))
+        )
+          throw new McpError(
+            ErrorCode.InvalidParams,
+            "Pass up to " +
+              LIMITS.renderFrames +
+              " unique frames or fromLastPlan (not both), and maxSize 256-2048."
+          );
+        return await render(
+          input.compId,
+          input.frames as number[] | undefined,
+          input.fromLastPlan === true,
+          (input.maxSize as number | undefined) ?? 1024
+        );
       }
       if (name === "ae_list_fonts") {
         const input = args(raw, ["query", "limit"]);

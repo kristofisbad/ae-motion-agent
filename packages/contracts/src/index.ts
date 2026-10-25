@@ -20,6 +20,9 @@ export const LIMITS = {
   inspectKeys: 2000,
   fontPage: 500,
   compPage: 500,
+  // ae_render_frame: frames per call and the PNG wait budget (§4.7 render timeout).
+  renderFrames: 6,
+  renderTimeoutMs: 120_000,
   // ae_explain_comp: layers per page, and per-layer entry/text bounds.
   explainPage: 50,
   explainKeyed: 100,
@@ -80,6 +83,13 @@ export const HOST_CONTRACT = {
       mutates: false,
       params: { offset: { type: "offset" }, limit: { type: "limit", max: LIMITS.fontPage } }
     },
+    renderFrame: {
+      mutates: false,
+      params: {
+        compId: { type: "id" },
+        frames: { type: "frames", max: LIMITS.renderFrames, required: true }
+      }
+    },
     listComps: {
       mutates: false,
       params: { offset: { type: "offset" }, limit: { type: "limit", max: LIMITS.compPage } }
@@ -104,6 +114,7 @@ export interface HostParams {
   listFonts: { offset?: number; limit?: number };
   explainLayers: { compId?: number; offset?: number; limit?: number };
   listComps: { offset?: number; limit?: number };
+  renderFrame: { compId?: number; frames: number[] };
   applyBatch: { batch: HostBatch };
 }
 export type HostRequest = {
@@ -260,6 +271,17 @@ export function validateHostRequest(value: unknown): value is HostRequest {
     if (spec.type === "ids" && !ids(item, spec.max)) return false;
     if (spec.type === "offset" && !integer(item, 0)) return false;
     if (spec.type === "limit" && !integer(item, 1, spec.max)) return false;
+    if (
+      spec.type === "frames" &&
+      !(
+        Array.isArray(item) &&
+        item.length >= 1 &&
+        item.length <= (spec.max ?? 0) &&
+        item.every((frame) => integer(frame, 0)) &&
+        new Set(item).size === item.length
+      )
+    )
+      return false;
     if (spec.type === "batch" && batchProblem(item) !== undefined) return false;
   }
   return isJsonValue(value.params);
