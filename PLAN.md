@@ -1,13 +1,13 @@
 # AE Motion Agent — Plan
 
-Current stage: **Stage 5 — The AI sees its own work (not started).**
-**Checkpoints 0–4 passed** in real AE 2026. Checkpoint 1 (2026-10-05): typed
-engine, production CEP mutations/readback, one-step undo, panel sizing, bridge
-recovery and AE restart. Checkpoint 2 (2026-10-08): the complete EditPlan v1
-vocabulary runs safely without any AI. Checkpoint 3 (2026-10-25): the MCP
-server passed the S3 prompt suite from Claude Code — the first usable version.
-Checkpoint 4 (2026-10-25): editing existing work (stagger, key retiming,
-explain, paging) passed S4 10/10 and the owner's real-project check. Resulting
+Current stage: **Stage 6 — Template library v1 (not started).**
+**Checkpoints 0–5 passed** in real AE 2026. Checkpoint 1 (2026-10-05): typed
+engine, CEP mutations/readback, one-step undo, panel sizing, recovery and AE
+restart. Checkpoint 2 (2026-10-08): the EditPlan v1 vocabulary runs safely
+without any AI. Checkpoint 3 (2026-10-25): the MCP server passed S3 from Claude
+Code. Checkpoint 4 (2026-10-25): editing existing work passed S4 and the
+owner's real-project check. Checkpoint 5 (2026-10-25): the AI renders frames,
+reads structural warnings and self-corrects within two passes. Resulting
 contracts are in §4.3 and §9.
 Target: Windows 11 + **Adobe After Effects 2026**, developed from WSL.
 Quality target: editable, good-looking, approximately correct motion graphics,
@@ -1261,68 +1261,61 @@ Open items:
   `given`).
 - An S3/S4 run from a second MCP client is still open from Stage 3.
 
-### Stage 5 — The AI sees its own work (M)
+### Stage 5 — Verified self-check contract
 
-Goal: render, look, fix obvious mistakes, stop.
+**Checkpoint 5 passed — 2026-10-25, AE 26.5x89.** The AI renders its work,
+reads structural warnings, fixes obvious mistakes in at most two passes and
+stops.
 
-Decisions (2026-10-25, owner may override):
+#### Runtime and interfaces
 
-- Open question 2: `ae_apply_plan` does **not** auto-render. Structural
-  warnings come back with every applied plan; renders happen on request, and
-  the guide tells the AI to render after visual changes.
-- Frame PNGs come from `saveFrameToPng` (D4). Decoding/encoding reuses
-  figma-to-ae `packages/visual-diff` (commit 5dc607e), copied into
-  `packages/visual` per §3.4; no new runtime dependency.
+- Decision (open question 2): `ae_apply_plan` does not auto-render; every
+  applied plan returns structural `Check:` warnings and renders happen on
+  request, as the self-check guide directs.
+- `ae_render_frame {compId?, frames? (1–6), fromLastPlan?, maxSize? 256–2048}`
+  over read-only host `renderFrame` (`saveFrameToPng`, D4). The host names the
+  files in `%TEMP%/ae-motion-agent-renders/` (request ID plus index); core
+  `collectRenders` accepts only those files, waits until each PNG decodes
+  completely (CRC, end chunk, 120 s), keeps AE's background-matted RGB opaque
+  (AE writes transparent pixels with the comp background color, 16-bit),
+  box-downscales and always deletes the files; stale renders are swept.
+  Renders follow the comp's viewer resolution. `fromLastPlan` is per MCP
+  session (the server remembers its last applied plan's key frames).
+- PNG decode/encode: `packages/visual`, copied from figma-to-ae
+  `packages/visual-diff` at commit 5dc607e.
+- Structural checks: read-only host `checkLayers {compId, layerIds ≤ 100,
+frames ≤ 6}` returns comp-space boxes (2D affine chain through parents over
+  `sourceRectAtTime` or source size, post-expression values), opacity, time
+  range and empty text. `applyPlan` checks created and visibly changed layers
+  (not rename/order/paint-only edits) at the plan's key frames, judges each at
+  its last in-range frame (entrances are not flagged) and warns on fully or
+  mostly off-screen, opacity 0 and empty text; 3D layers are skipped and a
+  failed check stays advisory.
+- Guide `guides/self-check.md` (resource `ae-motion-agent://guides/self-check`,
+  prompt `self-check`): read warnings, render, check off-screen, overlap,
+  contrast, invisible layers, timing and the request, fix at most twice, stop
+  and report.
 
-Milestones:
+#### Verification contract
 
-- [x] **5a — Render frames.** Tool `ae_render_frame` takes optional `compId`,
-      `frames` (1–6 integers), `fromLastPlan` and `maxSize` (256–2048, default
-      1024). Read-only host `renderFrame` writes one PNG per frame to
-      `%TEMP%/ae-motion-agent-renders/` under names the host chooses (request
-      ID plus index), never the AI, and returns the paths and the comp
-      background. The server accepts only those paths, polls until each file is
-      complete and decodes it with CRC checks (120 s render timeout),
-      keeps AE's background-matted RGB opaque (AE writes transparent pixels with
-      the comp background color, 16-bit), box-downscales to `maxSize`, returns
-      MCP image content plus a text summary, and deletes the files in `finally`
-      (stale renders older than an hour are swept too). `fromLastPlan` renders
-      the distinct key frames of the session's last applied plan in that comp
-      (at most 6, evenly sampled, else frame 0). Verified 2026-10-25: tests for
-      waiting, foreign-path refusal, timeout cleanup and stale sweep; native
-      suites pass; three real frames of the owner's copy rendered and returned
-      in about one second with the temp folder left empty. Renders follow the
-      comp's viewer resolution (a Half-resolution 4K comp renders 1920×1080).
-- [x] **5b — Structural checks after apply.** Read-only host `checkLayers`
-      takes `compId`, `layerIds` and `frames` and returns each layer's
-      comp-space bounding box (2D affine chain through parents from
-      `sourceRectAtTime` and post-expression transform values), opacity,
-      enabled/in-range state and empty text per frame. `applyPlan` runs it for
-      created/changed layers at the plan's key frames (or the comp's current
-      frame) and adds warnings: fully off-screen, more than half off-screen,
-      opacity 0 at the last checked frame, empty text. A failed check never
-      fails the applied plan. Each layer is judged at the last checked frame
-      inside its time range, so entrances are not flagged; renames, order and
-      paint-only edits are not checked; 3D layers and 3D parents are skipped.
-      Verified: ES3 transform math on a rotated, scaled, parented stub; native
-      suites; a read-only native check on the owner's comp matched its render.
-- [x] **5c — Self-check guide.** Guide resource/prompt "self-check workflow":
-      render after visual changes, check off-screen, overlap, contrast,
-      invisible layers and timing, at most 2 correction passes, then stop and
-      explain what remains. Served as `ae-motion-agent://guides/self-check` and
-      prompt `self-check`; the server instructions point to it.
-
-Test cases (deliberately broken scenes):
-
-- Text off-screen → fixed. Logo overlapping title → fixed. White text on white
-  background → fixed or flagged. Layer with 0 opacity at the key frame → fixed.
-  A **good** scene → left unchanged. Unfixable request → stops after 2 passes
-  and explains.
-
-Tests: 🤖 structural checks on fake AE; 🎬 all cases in real AE.
-
-✅ **Checkpoint 5:** fixes the obvious problems, leaves good scenes alone,
-never exceeds the pass limit. Tag `stage-5`.
+- **Automatic:** `npm run check` passes 1066 tests: render waiting, foreign
+  path refusal, timeout cleanup, stale sweep and matted-background colors;
+  check rules, target/frame selection, advisory failure; ES3 transform math on
+  a rotated, scaled, parented layer; MCP tools and guides.
+- **Native:** read-only 7/7 and all eight plan harnesses with the new host
+  methods; panel updated by the guarded procedure; a read-only check on the
+  owner's comp matched its render.
+- **Checkpoint cases (real AE, six fresh comps, self-check workflow):**
+  1. Text off-screen — flagged "completely off-screen", fixed in one pass.
+  2. Logo over the title — no warning (overlap needs pixels), seen in the
+     render, fixed in one pass.
+  3. White text on white — seen in the render, fixed in one pass.
+  4. Fade ending at opacity 0 — flagged "invisible", fixed in one pass.
+  5. Good scene — no warnings, clean render, left unchanged.
+  6. 200 px sentence on one line, fully visible — flagged 36% visible; after
+     one pass the AI stopped and explained it cannot fit (5291 px box vs a
+     1920 px comp: three lines, or about 68 px on one line).
+     The first real render also exposed and fixed double background compositing.
 
 ### Stage 6 — Template library v1 (M–L)
 
@@ -1484,6 +1477,6 @@ stage plan), park, or drop.
 
 ## 12. Next action
 
-Checkpoint 4 has passed (tag `stage-4`). Next: plan Stage 5 (`ae_render_frame`
-and the self-check loop) in detail before implementing. Still open: an S3/S4
-run from a second MCP client.
+Checkpoint 5 has passed (tag `stage-5`). Next: plan Stage 6 (template library
+v1) in detail before implementing; it needs the owner's motion taste for the
+first templates. Still open: an S3/S4 run from a second MCP client.

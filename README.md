@@ -138,16 +138,17 @@ Tools: `ae_status`, `ae_capabilities`, `ae_inspect_comp` (pages comps above 200
 layers), `ae_explain_comp` (hierarchy, keyed properties, expressions, effects,
 masks, mattes and what plans cannot edit), `ae_list_comps` (find comps by name
 or folder), `ae_inspect_layers` (including each key's easing),
-`ae_list_fonts`, `ae_apply_plan` (with `dryRun`) and `ae_undo_last` (explains
-the manual Ctrl+Z; it never runs Undo). The server also offers the guide
-[guides/using-ae-motion-agent.md](guides/using-ae-motion-agent.md) as an MCP
-resource and prompt. Each session writes a JSONL audit log of tool calls and
-plan results to the ignored `logs/audit/` folder; it never contains the
-pairing token.
+`ae_render_frame` (returns frames as images so the AI can check its work),
+`ae_list_fonts`, `ae_apply_plan` (with `dryRun`; every applied plan also returns
+structural `Check:` warnings) and `ae_undo_last` (explains the manual Ctrl+Z;
+it never runs Undo). The server also offers the guides
+[guides/using-ae-motion-agent.md](guides/using-ae-motion-agent.md) and
+[guides/self-check.md](guides/self-check.md) as MCP resources and prompts.
+Each session writes a JSONL audit log of tool calls and plan results to the
+ignored `logs/audit/` folder; it never contains the pairing token.
 
 ## Planned features
 
-- Self-check: render frames and fix obvious mistakes
 - A curated template library for good-looking motion
 - Full scenes from a prompt, then approximate recreation from a style frame
 

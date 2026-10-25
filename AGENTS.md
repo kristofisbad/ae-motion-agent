@@ -6,12 +6,13 @@ A local MCP server plus After Effects CEP panel that lets any AI agent control
 After Effects through validated, undoable plans. The AI plans; this project's
 typed code validates and executes. No AI image/video generation.
 
-**Current stage: Stage 5 — The AI sees its own work (not started).**
-Checkpoints 0–4 passed in real AE 2026 (tag `stage-4`, 2026-10-25): the
+**Current stage: Stage 6 — Template library v1 (not started).**
+Checkpoints 0–5 passed in real AE 2026 (tag `stage-5`, 2026-10-25): the
 EditPlan vocabulary (nineteen operations plus `offsetKeys`, `scaleKeyTiming`
-and the `stagger` macro), the MCP server (nine tools including
-`ae_explain_comp` and `ae_list_comps`, usage guide, audit log), S3 and S4 suites and the owner's
-real-project check. Never automate AE exit.
+and the `stagger` macro), the MCP server (ten tools including
+`ae_explain_comp`, `ae_list_comps` and `ae_render_frame`, usage and self-check
+guides, audit log), structural checks after every plan, and the S3, S4 and
+self-check suites. Never automate AE exit.
 
 `PLAN.md` (86 KB) is canonical for scope, architecture, contracts, stages,
 checkpoints and tests. Do not read it whole. Read the header, §1.1 confirmed
@@ -58,7 +59,7 @@ contracts (§4.3 EditPlan operations) before changing an operation, §6 safety,
 | `packages/contracts` | Single source of truth: EditPlan, SceneSpec, Template, ToolResult, errors, limits |
 | `packages/core`      | Validator, compiler, executor, bridge client, audit log                           |
 | `packages/templates` | Template expansion engine                                                         |
-| `packages/visual`    | Frame render handling and comparison                                              |
+| `packages/visual`    | PNG decode/encode, frame preparation and comparison                               |
 | `templates/`         | Template JSON + owner-approved previews                                           |
 | `guides/`            | Runtime guides bundled as text and served as MCP resources/prompts                |
 | `tests/`             | unit, contract, fake-ae, host (real AE), prompts, fixtures                        |
