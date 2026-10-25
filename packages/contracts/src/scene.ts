@@ -63,10 +63,32 @@ export type SceneElement =
       dots?: number;
       loopFrames?: number;
     });
+// Named segment curves: [start key's outgoing influence, end key's incoming
+// influence], both at speed 0 (0.1/0.1 is exactly linear). `overshoot` passes
+// the end value by 10% at 60% of the segment, then settles with `inOut`.
+export const SCENE_CURVES = {
+  linear: [0.1, 0.1],
+  outSoft: [0.1, 40],
+  out: [0.1, 70],
+  outStrong: [0.1, 90],
+  outExpo: [0.1, 100],
+  inSoft: [40, 0.1],
+  in: [70, 0.1],
+  inStrong: [90, 0.1],
+  inExpo: [100, 0.1],
+  inOutSoft: [40, 40],
+  inOut: [60, 60],
+  inOutStrong: [85, 85],
+  inOutExpo: [100, 100],
+  overshoot: [0.1, 85]
+} as const satisfies Record<string, readonly [number, number]>;
+export type SceneCurve = keyof typeof SCENE_CURVES;
+// With `curve` (one name, or one per segment), keys are {frame, value} only.
 export interface SceneAnimation {
   target: string;
   property: PropertyAlias;
-  keys: PlanKey[];
+  keys: PlanKey[] | { frame: number; value: number | number[] }[];
+  curve?: SceneCurve | SceneCurve[];
 }
 export interface SceneSpec {
   schemaVersion: 1;
@@ -322,7 +344,7 @@ export function sceneProblem(value: unknown): AgentError | undefined {
     const path = "animations[" + index + "]";
     if (
       !record(animation) ||
-      !only(animation, ["target", "property", "keys"], ["target", "property", "keys"])
+      !only(animation, ["target", "property", "keys", "curve"], ["target", "property", "keys"])
     )
       return problem("animation needs target, property and keys", path);
     if (typeof animation.target !== "string" || !ids.has(animation.target))
@@ -334,10 +356,37 @@ export function sceneProblem(value: unknown): AgentError | undefined {
       return problem("property is anchorPoint, position, scale, rotation or opacity", path);
     if (!Array.isArray(animation.keys) || animation.keys.length < 1)
       return problem("keys must be a nonempty list", path);
+    if (animation.curve !== undefined) {
+      const failure = curveProblem(animation.curve, animation.keys, animation.property);
+      if (failure) return problem(failure, path);
+    }
   }
   return undefined;
 }
 
+const curveName = (value: unknown): value is SceneCurve =>
+  typeof value === "string" && Object.prototype.hasOwnProperty.call(SCENE_CURVES, value);
+function curveProblem(curve: unknown, keys: unknown[], property: string): string | undefined {
+  const segments = keys.length - 1;
+  if (segments < 1) return "a curve needs at least two keys";
+  const names = Array.isArray(curve) ? curve : [curve];
+  if (!names.every(curveName)) return "curve must name curves from the scene guide";
+  if (Array.isArray(curve) && curve.length !== segments)
+    return "a curve list needs one name per segment (" + segments + ")";
+  for (const [index, key] of keys.entries())
+    if (!record(key) || !only(key, ["frame", "value"], ["frame", "value"]))
+      return "keys[" + index + "]: with a curve, keys are {frame, value} only";
+  const frames = keys.map((key) => (key as { frame: unknown }).frame);
+  for (let index = 0; index < segments; index++) {
+    const name = Array.isArray(curve) ? curve[index] : curve;
+    if (name !== "overshoot") continue;
+    if (property === "opacity") return "overshoot cannot be used on opacity";
+    const [from, to] = [frames[index], frames[index + 1]];
+    if (typeof from !== "number" || typeof to !== "number" || to - from < 4)
+      return "an overshoot segment needs at least 4 frames";
+  }
+  return undefined;
+}
 // JSON Schema for MCP clients; sceneProblem and the compiled plans enforce the rest.
 const colorSchema = {
   type: "string",
@@ -501,7 +550,13 @@ export const SCENE_SPEC_SCHEMA = {
         properties: {
           target: idSchema,
           property: { enum: Object.keys(PROPERTY_ALIASES) },
-          keys: { type: "array", minItems: 1, maxItems: 60, items: { type: "object" } }
+          keys: { type: "array", minItems: 1, maxItems: 60, items: { type: "object" } },
+          curve: {
+            anyOf: [
+              { enum: Object.keys(SCENE_CURVES) },
+              { type: "array", maxItems: 59, items: { enum: Object.keys(SCENE_CURVES) } }
+            ]
+          }
         },
         required: ["target", "property", "keys"]
       }

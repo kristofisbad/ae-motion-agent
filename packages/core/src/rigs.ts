@@ -216,10 +216,18 @@ function bicycle(
       stroke: { color: accent, width: round(12 * s) },
       layout: { position: at(...hip) }
     });
-    const keys: PlanKey[] = [];
+    const keys: { frame: number; value: number }[] = [];
     for (let frame = 0, step = 0; frame <= end && keys.length < 60; frame += 15, step++)
-      keys.push({ frame, value: phase * (step % 2 === 0 ? 18 : -18), ease: "ease" });
-    animations.push({ target: id("leg_" + leg), property: "rotation", keys });
+      keys.push({ frame, value: phase * (step % 2 === 0 ? 18 : -18) });
+    animations.push(
+      keys.length > 1
+        ? { target: id("leg_" + leg), property: "rotation", curve: "inOut", keys }
+        : {
+            target: id("leg_" + leg),
+            property: "rotation",
+            keys: [{ ...keys[0]!, ease: "linear" }]
+          }
+    );
   }
   return { elements, animations };
 }
@@ -271,8 +279,12 @@ function loader(
     const keys = [...frames.entries()]
       .sort((a, b) => a[0] - b[0])
       .slice(0, 60)
-      .map(([frame, value]) => ({ frame, value: [value, value] as Pair, ease: "ease" as const }));
-    animations.push({ target: dot, property: "scale", keys });
+      .map(([frame, value]) => ({ frame, value: [value, value] as Pair }));
+    animations.push(
+      keys.length > 1
+        ? { target: dot, property: "scale", curve: "inOutStrong", keys }
+        : { target: dot, property: "scale", keys: [{ ...keys[0]!, ease: "linear" }] }
+    );
   }
   return { elements, animations };
 }

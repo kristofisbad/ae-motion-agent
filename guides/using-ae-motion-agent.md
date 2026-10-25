@@ -63,7 +63,14 @@ limit. `ae_list_fonts` returns exact PostScript font names.
 - Colors are `"#RRGGBB"`.
 - Properties: `anchorPoint`, `position`, `scale`, `rotation`, `opacity`.
 - Ease: `linear`, `hold`, `ease`, `easeIn`, `easeOut`, or `custom` with explicit
-  `incoming`/`outgoing` speed and influence.
+  `incoming`/`outgoing` speed and influence. Names follow AE and describe one
+  key: `easeOut` eases _leaving_ that key (slow start), `easeIn` eases
+  _arriving_ at it (soft landing). The named eases are AE's gentle 33%.
+- Stronger curves use `custom` with speed 0 and influence 0.1–100 per side:
+  the start key's `outgoing` shapes the start, the end key's `incoming` the
+  landing. A typical entrance: start `outgoing` 0.1 (fast start), end
+  `incoming` 90 (long soft landing); an exit mirrors it; an S-curve uses 60–85
+  on both. Give one entry per temporal dimension (scale 3, others 1).
 
 ## Recipes
 

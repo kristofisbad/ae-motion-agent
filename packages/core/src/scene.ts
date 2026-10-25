@@ -11,6 +11,7 @@ import {
 } from "@ae-motion-agent/contracts";
 import { MotionAgentError } from "./errors";
 import { expandRigs } from "./rigs";
+import { curveKeys } from "./curves";
 
 export interface StyleDefinition {
   palette: Record<ColorRole, string>;
@@ -346,7 +347,7 @@ export function compileScene(spec: unknown, fonts: string[]): CompiledScene {
       op: "setKeyframes",
       layer: { ref: animation.target },
       property: animation.property,
-      keys: animation.keys
+      keys: curveKeys(animation)
     });
   return {
     style,

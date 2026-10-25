@@ -1393,6 +1393,18 @@ Milestones:
       Real AE: a logo-reveal scene imported a PNG and fitted it. That run found
       that AE reports a file path as an existing `Folder`, so the folder check
       now uses `File.length` (-1 for a folder); the stub models this.
+- [x] **7f — Motion curves.** The first S7 run was rated "rough" on all five:
+      the named eases are AE's soft 33%, and the guide put `easeOut` on landing
+      keys (AE eases _leaving_ the key), so entrances landed linearly. Scene
+      tracks now take `curve` (one name or one per segment; keys are
+      `{frame, value}`): `linear`, `outSoft`/`out`/`outStrong`/`outExpo`, the
+      matching `in*` and `inOut*` families, and `overshoot` (+10% at 60% of the
+      segment, then an `inOut` settle; not on opacity, ≥ 4 frames). Each compiles
+      to custom keys at speed 0 with fixed influences (0.1/0.1 is exactly
+      linear), the approach found in the owner's own comps. The owner's curves are
+      a reference, not a default. Rigs use curves; both guides explain ease
+      direction and when to pick which curve. Real AE: the written influences
+      match the table.
 - [ ] **7e — Guide and checkpoint.** Guide "scene building" (done: resource and
       prompt); S7 prompts in real AE with self-check; owner ratings.
 

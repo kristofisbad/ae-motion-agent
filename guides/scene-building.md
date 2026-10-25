@@ -27,9 +27,10 @@ existing comp, use `ae_apply_plan` instead.
     {
       "target": "title",
       "property": "opacity",
+      "curve": "out",
       "keys": [
-        { "frame": 0, "value": 0, "ease": "linear" },
-        { "frame": 15, "value": 100, "ease": "easeOut" }
+        { "frame": 0, "value": 0 },
+        { "frame": 12, "value": 100 }
       ]
     }
   ]
@@ -90,13 +91,57 @@ existing comp, use `ae_apply_plan` instead.
 ## Animation
 
 - Each animation is a keyframe track: `target`, `property` (`anchorPoint`,
-  `position`, `scale`, `rotation`, `opacity`) and keys in the plan key format
-  (integer frames, eases `linear`, `hold`, `ease`, `easeIn`, `easeOut`,
-  `custom`).
-- Good defaults at 30 fps: entrances 8–15 frames with `easeOut`, stagger
-  related items by 2–4 frames, hold the final state for at least a second.
-- Fade from `opacity` 0, slide by animating `position` over 60–200 px, pop
-  with `scale` from 0 to about 110 then 100.
+  `position`, `scale`, `rotation`, `opacity`) and `keys` at integer frames.
+- Prefer `curve`: then keys are `{ "frame", "value" }` only and the curve
+  shapes every segment between them. Give one name for all segments or a list
+  with one name per segment:
+
+  | Curve                                            | Motion                                       | Use for                                         |
+  | ------------------------------------------------ | -------------------------------------------- | ----------------------------------------------- |
+  | `outSoft`, `out`, `outStrong`, `outExpo`         | fast start, soft landing (gentle → dramatic) | entrances, things arriving                      |
+  | `inSoft`, `in`, `inStrong`, `inExpo`             | slow start, fast finish                      | exits, things leaving                           |
+  | `inOutSoft`, `inOut`, `inOutStrong`, `inOutExpo` | S-curve                                      | moves from A to B on screen, camera-like drifts |
+  | `overshoot`                                      | passes the target by 10%, then settles       | pops and playful entrances (not opacity)        |
+  | `linear`                                         | constant speed                               | spins, loops, scrolling, slow drifts            |
+
+- Choose by the brief: clean UI or corporate → `out` and `inOut`; punchy
+  intros and titles → `outStrong`/`outExpo` and `overshoot`; calm explainers →
+  `outSoft` and `inOutSoft`. Keep one family per scene so it feels consistent,
+  and follow the user's words ("snappier" → stronger curves and shorter moves,
+  "smoother" → softer and longer).
+- Without `curve`, keys carry plan eases (`linear`, `hold`, `ease`, `easeIn`,
+  `easeOut`, `custom`). `easeOut` on a key eases _leaving_ it, so never put it
+  on a landing key; a curve avoids that mistake.
+- Timing at 30 fps: entrances 10–18 frames, exits 8–12, moves across the
+  screen 20–30; stagger related items by 3–5 frames and let moves overlap
+  slightly; hold the final state for at least a second.
+- Fade from `opacity` 0 (a shorter `out` than the move), slide by animating
+  `position` over 60–200 px, pop with `scale` from 0 using `overshoot`.
+
+Example entrance (slide up and fade in):
+
+```json
+[
+  {
+    "target": "title",
+    "property": "position",
+    "curve": "outStrong",
+    "keys": [
+      { "frame": 0, "value": [960, 640] },
+      { "frame": 16, "value": [960, 540] }
+    ]
+  },
+  {
+    "target": "title",
+    "property": "opacity",
+    "curve": "out",
+    "keys": [
+      { "frame": 0, "value": 0 },
+      { "frame": 10, "value": 100 }
+    ]
+  }
+]
+```
 
 ## After building
 

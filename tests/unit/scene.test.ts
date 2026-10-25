@@ -274,8 +274,11 @@ test("rigs expand into ordinary parented elements with valid keys", () => {
   );
   const dotKeys = compiled.operations.find(
     (op) => op.op === "setKeyframes" && (op.layer as { ref: string }).ref === "spin_dot_2"
-  ) as { keys: { frame: number; value: number[] }[] };
-  assert.deepEqual(dotKeys.keys[0], { frame: 0, value: [100, 100], ease: "ease" });
+  ) as { keys: { frame: number; value: number[]; incoming: { influence: number }[] }[] };
+  assert.deepEqual(
+    [dotKeys.keys[0]!.frame, dotKeys.keys[0]!.value, dotKeys.keys[1]!.incoming[0]!.influence],
+    [0, [100, 100], 85]
+  );
   assert.ok(
     dotKeys.keys.every((key, index, list) => index === 0 || key.frame > list[index - 1]!.frame)
   );
@@ -320,6 +323,141 @@ test("shape outlines compile to stroke and fill-opacity operations", () => {
       stroke: { color: STYLES.midnight.palette.accent, width: 6 }
     }
   ]);
+});
+
+test("curve tracks compile to custom influence keys; overshoot adds a settle key", () => {
+  const curved = (animations: SceneSpec["animations"]) =>
+    compileScene(
+      {
+        schemaVersion: 1,
+        comp: { name: "Curves", size: [1920, 1080], frameRate: 30, durationFrames: 90 },
+        elements: [{ id: "box", type: "shape", shape: "rect", size: [100, 100] }],
+        animations
+      },
+      fonts
+    );
+  const keysOf = (compiled: ReturnType<typeof compileScene>, property: string) =>
+    (
+      compiled.operations.find((op) => op.op === "setKeyframes" && op.property === property) as {
+        keys: {
+          frame: number;
+          value: unknown;
+          incoming: { influence: number }[];
+          outgoing: { influence: number }[];
+        }[];
+      }
+    ).keys;
+  const entrance = keysOf(
+    curved([
+      {
+        target: "box",
+        property: "position",
+        curve: "outStrong",
+        keys: [
+          { frame: 0, value: [960, 640] },
+          { frame: 13, value: [960, 540] }
+        ]
+      }
+    ]),
+    "position"
+  );
+  // Fast start, long landing: the curve eases the arrival, never the start.
+  assert.deepEqual(
+    entrance.map((key) => [key.outgoing[0]!.influence, key.incoming[0]!.influence]),
+    [
+      [0.1, 100 / 6],
+      [100 / 6, 90]
+    ]
+  );
+  const pop = keysOf(
+    curved([
+      {
+        target: "box",
+        property: "scale",
+        curve: ["overshoot", "linear"],
+        keys: [
+          { frame: 0, value: [0, 0] },
+          { frame: 10, value: [100, 100] },
+          { frame: 40, value: [104, 104] }
+        ]
+      }
+    ]),
+    "scale"
+  );
+  assert.deepEqual(
+    pop.map((key) => [key.frame, key.value]),
+    [
+      [0, [0, 0]],
+      [6, [110, 110]],
+      [10, [100, 100]],
+      [40, [104, 104]]
+    ]
+  );
+  assert.equal(pop[1]!.incoming.length, 3, "scale eases have three temporal dimensions");
+  assert.deepEqual(
+    pop.map((key) => key.incoming[0]!.influence),
+    [100 / 6, 85, 60, 0.1]
+  );
+  for (const [animation, pattern] of [
+    [
+      {
+        curve: "bouncy",
+        keys: [
+          { frame: 0, value: 0 },
+          { frame: 9, value: 9 }
+        ]
+      },
+      /name curves/
+    ],
+    [{ curve: ["out"], keys: [{ frame: 0, value: 0 }] }, /at least two keys/],
+    [
+      {
+        curve: "out",
+        keys: [
+          { frame: 0, value: 0, ease: "linear" },
+          { frame: 9, value: 9 }
+        ]
+      },
+      /\{frame, value\} only/
+    ],
+    [
+      {
+        curve: ["out"],
+        keys: [
+          { frame: 0, value: 0 },
+          { frame: 5, value: 5 },
+          { frame: 9, value: 9 }
+        ]
+      },
+      /one name per segment/
+    ],
+    [
+      {
+        property: "opacity",
+        curve: "overshoot",
+        keys: [
+          { frame: 0, value: 0 },
+          { frame: 9, value: 100 }
+        ]
+      },
+      /overshoot cannot be used on opacity/
+    ],
+    [
+      {
+        curve: "overshoot",
+        keys: [
+          { frame: 0, value: 0 },
+          { frame: 3, value: 90 }
+        ]
+      },
+      /at least 4 frames/
+    ]
+  ] as [Record<string, unknown>, RegExp][])
+    assert.throws(
+      () => curved([{ target: "box", property: "rotation", ...animation } as never]),
+      (error: unknown) => error instanceof MotionAgentError && pattern.test(error.detail.message),
+      JSON.stringify(animation)
+    );
 });
 
 test("image elements compile to createImage with an optional fit box", () => {
