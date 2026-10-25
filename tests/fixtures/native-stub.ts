@@ -12,6 +12,8 @@ function SolidSource() {}
 function CameraLayer() {}
 function LightLayer() {}
 var KeyframeInterpolationType = { LINEAR: "linear", HOLD: "hold", BEZIER: "bezier" };
+var PropertyType = { PROPERTY: "property", INDEXED_GROUP: "indexed", NAMED_GROUP: "named" };
+var PropertyValueType = { OneD: "1d", TwoD: "2d", TwoD_SPATIAL: "2ds", ThreeD: "3d", ThreeD_SPATIAL: "3ds", COLOR: "color", SHAPE: "shape", TEXT_DOCUMENT: "text", CUSTOM_VALUE: "custom", NO_VALUE: "none" };
 function KeyframeEase(speed, influence) { this.speed = speed; this.influence = influence; }
 var comp = new CompItem();
 comp.id = 12; comp.name = "Test comp"; comp.width = 3840; comp.height = 2160;
@@ -44,6 +46,11 @@ function write(label) {
 }
 function nativeProperty(initial, label) {
   var p = { value: initial, keys: [], canVaryOverTime: true, expressionEnabled: false, isSpatial: false,
+    propertyType: PropertyType.PROPERTY, matchName: "Stub " + label,
+    propertyValueType: label === "text" ? PropertyValueType.TEXT_DOCUMENT : label === "path" ? PropertyValueType.SHAPE : /^(fill|stroke)$/.test(label) ? PropertyValueType.COLOR : Array.isArray(initial) ? PropertyValueType.ThreeD : PropertyValueType.OneD,
+    keySelected: function(i) { return !!p.keys[i-1].selected; }, setSelectedAtKey: function(i, value) { write(label + ":selected"); p.keys[i-1].selected = value; },
+    keyLabel: function(i) { return p.keys[i-1].label || 0; }, setLabelAtKey: function(i, value) { write(label + ":label"); p.keys[i-1].label = value; },
+    setRovingAtKey: function(i, value) { write(label + ":roving"); p.keys[i-1].roving = value; },
     setValue: function (value) { write(label + ":value"); if (p.keys.length) throw { description: "Static write over keys" }; p.value = value; },
     setValueAtTime: function (time, value) { write(label + ":key"); var index = p.keys.findIndex(function (key) { return Math.abs(key.time - time) < 0.0000001; }); if (index >= 0) p.keys[index].value = value; else p.keys.push({time: time, value: value}); p.keys.sort(function(a,b) {return a.time-b.time}); },
     nearestKeyIndex: function (time) { var best = 0; for (var i = 1; i < p.keys.length; i++) if (Math.abs(p.keys[i].time-time) < Math.abs(p.keys[best].time-time)) best = i; return best+1; },
@@ -61,7 +68,7 @@ function nativeProperty(initial, label) {
     setTemporalEaseAtKey: function(i, incoming, outgoing) { write(label + ":ease"); var dimensions = label === "scale" ? 3 : 1; if (incoming.length !== dimensions || outgoing.length !== dimensions) throw {description: "Wrong temporal ease dimensions"}; p.keys[i-1].incomingEase = incoming; p.keys[i-1].outgoingEase = outgoing; },
     setTemporalAutoBezierAtKey: function(i, enabled) { write(label + ":autoBezier"); p.keys[i-1].autoBezier = enabled; },
     setTemporalContinuousAtKey: function(i, enabled) { write(label + ":continuous"); p.keys[i-1].continuous = enabled; },
-    removeKey: function(i) { write(label + ":remove"); p.keys.splice(i-1,1); }, keyRoving: function () { return false; }
+    removeKey: function(i) { write(label + ":remove"); p.keys.splice(i-1,1); }, keyRoving: function (i) { return !!p.keys[i-1].roving; }
   };
   p.fixtureClone = function() {
     var copy = nativeProperty(JSON.parse(JSON.stringify(p.value)), label);
@@ -154,12 +161,19 @@ function makeLayer(type) {
   }});
   Object.defineProperty(layer, 'inPoint', {get: function() {return inPoint;}, set: function(value) {write('timing:in'); inPoint=value; if(outPoint<inPoint)outPoint=inPoint;}});
   Object.defineProperty(layer, 'outPoint', {get: function() {return outPoint;}, set: function(value) {write('timing:out'); if(value<inPoint){outPoint=inPoint;inPoint=value;}else outPoint=value;}});
-  layer.locked = false; layer.enabled = true; layer.selected = true; layer.parent = null; layer.threeDLayer = false;
+  layer.locked = false; layer.enabled = true; layer.selected = true; layer.parent = null; layer.threeDLayer = false; layer.stretch = 100;
   layer.transforms = { "ADBE Anchor Point": nativeProperty([0,0,0], "anchor"), "ADBE Position": nativeProperty([0,0,0], "position"), "ADBE Scale": nativeProperty([100,100,100], "scale"), "ADBE Rotate Z": nativeProperty(0, "rotation"), "ADBE Opacity": nativeProperty(100, "opacity") };
   var doc = {text: "", font: "ArialMT", fontSize: 12, applyFill: true, fillColor: [1,1,1]};
   Object.defineProperty(doc, "fontObject", {get: function () {return {postScriptName: doc.font};}, set: function(font) {doc.font = font.postScriptName;}});
   layer.sourceText = nativeProperty(doc, "text"); layer.root = shapeRoot(layer);
-  layer.property = function(name) { if (name === "ADBE Transform Group") return {property: function(key) {return layer.transforms[key] || null;}}; if (name === "ADBE Text Properties") return {property: function(key) {return key === "ADBE Text Document" ? layer.sourceText : null;}}; if (name === "ADBE Root Vectors Group") return layer.root; return null; };
+  // Generic enumeration for key retiming: Marker, Transform, Text. Shape
+  // contents enumerate as an empty group here; native suites cover them.
+  function group(type, members) { var g = {propertyType: type, numProperties: members.length, property: function(i) { return members[i-1]; }}; return g; }
+  var marker = nativeProperty(0, "marker"); marker.matchName = "ADBE Marker";
+  function topLevel() { var list = [marker, group(PropertyType.NAMED_GROUP, Object.values(layer.transforms))]; if (layer instanceof TextLayer) list.push(group(PropertyType.NAMED_GROUP, [layer.sourceText])); list.push(group(PropertyType.INDEXED_GROUP, [])); return list; }
+  Object.defineProperty(layer, "numProperties", {get: function() { return topLevel().length; }});
+  layer.marker = marker;
+  layer.property = function(name) { if (typeof name === "number") return topLevel()[name-1] || null; if (name === "ADBE Transform Group") return {property: function(key) {return layer.transforms[key] || null;}}; if (name === "ADBE Text Properties") return {property: function(key) {return key === "ADBE Text Document" ? layer.sourceText : null;}}; if (name === "ADBE Root Vectors Group") return layer.root; return null; };
   layer.sourceRectAtTime = function () { return {left:0, top:0, width:100, height:100}; };
   layer.setParentWithJump = function (parent) { write("parent"); layer.parent = parent; };
   layer.remove = function () { write("delete"); allLayers.splice(allLayers.indexOf(layer), 1); };

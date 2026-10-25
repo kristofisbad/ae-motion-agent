@@ -12,6 +12,7 @@ import {
   validateHostRequest,
   type AgentError,
   type BatchKey,
+  type BatchOperation,
   type HostBatch,
   type HostReply,
   type HostRequest,
@@ -277,6 +278,45 @@ function retime(layer: FakeLayer, patch: TimingPatch, frameDuration: number) {
   layer.timing = { startTime: start, inPoint: leading, outPoint: trailing };
   for (const property of layer.properties) for (const key of property.keys) key.time += offset;
 }
+// Independent model of in-place key retiming: offsets keep sub-frame times,
+// scaling snaps to whole frames and divides Bezier speeds by the factor.
+function retimeKeys(
+  layer: FakeLayer,
+  op: Extract<BatchOperation, { op: "offsetKeys" | "scaleKeyTiming" }>,
+  frameDuration: number
+) {
+  const keyed = layer.properties.filter((property) => property.keys.length > 0);
+  if (keyed.length === 0) reject("INVALID_VALUE", "No keys to retime.");
+  const factor = op.op === "scaleKeyTiming" ? op.factor : 1;
+  const move = (time: number) =>
+    op.op === "offsetKeys"
+      ? time + op.frames * frameDuration
+      : Math.round(op.anchorFrame + (time / frameDuration - op.anchorFrame) * op.factor) *
+        frameDuration;
+  for (const property of keyed) {
+    const times = property.keys.map((entry) => move(entry.time));
+    if (times.some((time) => !Number.isFinite(time) || Math.abs(time) > 10800))
+      reject("INVALID_VALUE", "Retimed key overflow.");
+    for (let index = 1; index < times.length; index++)
+      if (times[index]! - times[index - 1]! < 0.0000001)
+        reject("INVALID_VALUE", "Retimed keys collide.");
+  }
+  for (const property of keyed)
+    for (const entry of property.keys) {
+      entry.time = move(entry.time);
+      entry.key = { ...entry.key, frame: Math.round(entry.time / frameDuration) };
+      if (entry.key.interpolation === "bezier" && !entry.temporalAutoBezier) {
+        entry.key.incoming = entry.key.incoming.map((ease) => ({
+          ...ease,
+          speed: ease.speed / factor
+        }));
+        entry.key.outgoing = entry.key.outgoing.map((ease) => ({
+          ...ease,
+          speed: ease.speed / factor
+        }));
+      }
+    }
+}
 export class FakeAe implements PlanHost {
   readonly comps = new Map<number, FakeComp>();
   readonly items = new Map<number, FakeProjectItem>();
@@ -524,6 +564,10 @@ export class FakeAe implements PlanHost {
         }
         if (op.op === "setTiming") {
           retime(model.layer, op.timing, comp.frameDuration);
+          continue;
+        }
+        if (op.op === "offsetKeys" || op.op === "scaleKeyTiming") {
+          retimeKeys(model.layer, op, comp.frameDuration);
           continue;
         }
         if (op.op === "rename") continue;
@@ -883,6 +927,8 @@ export class FakeAe implements PlanHost {
             target.parentId = op.parent === null ? null : layer(op.parent).id;
           else if (op.op === "delete") comp.layers.splice(comp.layers.indexOf(target), 1);
           else if (op.op === "setTiming") retime(target, op.timing, comp.frameDuration);
+          else if (op.op === "offsetKeys" || op.op === "scaleKeyTiming")
+            retimeKeys(target, op, comp.frameDuration);
           else if (op.op === "rename") target.name = op.name;
           else if (
             op.op === "setFill" ||

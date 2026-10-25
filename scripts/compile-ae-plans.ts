@@ -10,6 +10,7 @@ import {
   planContext,
   resourcePlans,
   timingPlans,
+  retimePlans,
   vectorStylePlans,
   compositionPlans,
   projectContext,
@@ -116,6 +117,22 @@ if (compositionSource.split(compositionMarker).length !== 2)
 writeFileSync(
   ".local/stage-2/CompiledComposition-SelfTest.jsx",
   compositionSource.replace(compositionMarker, () => JSON.stringify(compositions)),
+  "utf8"
+);
+// Retiming targets an inspected layer, so it compiles against the default
+// fixture context; the harness rebinds layer 431 to its native scratch layer.
+const retimeContext = planContext();
+const retimes = Object.entries(retimePlans(retimeContext)).map(([name, plan]) => ({
+  name,
+  batch: compilePlan(plan, retimeContext).batch
+}));
+const retimeSource = readFileSync("tests/host/Retime-SelfTest.jsx", "utf8"),
+  retimeMarker = "/* @RETIME_PLANS@ */ []";
+if (retimeSource.split(retimeMarker).length !== 2)
+  throw new Error("Expected one retime fixture marker.");
+writeFileSync(
+  ".local/stage-2/CompiledRetime-SelfTest.jsx",
+  retimeSource.replace(retimeMarker, () => JSON.stringify(retimes)),
   "utf8"
 );
 const host = readFileSync("dist/ae-panel/jsx/host.jsx", "utf8"),

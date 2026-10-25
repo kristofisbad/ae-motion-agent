@@ -320,8 +320,8 @@ The unit the AI submits for create/edit work.
   `setTiming` (in/out/start), `rename`, `duplicate`, `delete` (owned layers
   only unless the user explicitly asked), `createComp`, `precompose`.
 - Stage 4 macro: `stagger` (contract below).
-- Later additions: `applyTemplate`, `setExpression` (restricted list),
-  `offsetKeys`, `scaleKeyTiming`.
+- Stage 4 key retiming: `offsetKeys`, `scaleKeyTiming` (contract below).
+- Later additions: `applyTemplate`, `setExpression` (restricted list).
 - Ease classes: `linear`, `hold`, `ease`, `easeIn`, `easeOut`, plus
   `custom` (speed/influence) for templates.
 
@@ -532,6 +532,27 @@ background?}`. Integer 4–30000 px sizes, 1–999 fps (fractional rates allowed
   native preflight passed. Applied results preserve indexed errors/actual IDs;
   dispatched uncertainty or inconsistent success/unchanged callbacks reports
   partial/unknown changes without replay. No MCP adapter is implemented.
+
+Key retiming (Stage 4; real-AE verified 2026-10-25):
+
+- `offsetKeys {layer: {id}, frames: nonzero integer}` and `scaleKeyTiming {layer:
+{id}, factor: 0.01–100 (not 1), anchorFrame: integer}` retime **every keyed
+  property** of one inspected layer in place: transform, effects, masks, shape
+  contents, Source Text, Time Remapping. Layer markers do not move. Offsets keep
+  sub-frame times; scaling maps `anchor + (frame − anchor) × factor`, rounds to
+  whole comp frames and divides Bézier ease speeds by the factor.
+- Host algorithm and preserved attributes follow the 4a probe (§9 Stage 4):
+  values, interpolation, eases, continuity and auto-Bézier flags, spatial
+  tangents, roving, labels, key selection and expressions survive; AE derives
+  auto-Bézier/roving eases and linear/hold side speeds itself.
+- Refused before mutation: no keyed property (`INVALID_VALUE`); keys merging onto
+  one frame or leaving ±10800 s (`INVALID_VALUE`); time-stretched layers, value
+  types outside 1D/2D/3D/spatial/color/shape/text, and Bézier sides with
+  influence below 0.1 (`UNSUPPORTED`); locked/3D layers as for every write.
+- A retimed layer is exclusive within one plan: no other operation on it may
+  key, re-time its start (`setTiming` with `startFrame`), duplicate, delete,
+  precompose or retime it again (`VALIDATION_FAILED`). Trim-only `setTiming`,
+  rename, parenting, order and paint edits may accompany it.
 
 Macro operations (Stage 4; real-AE verified 2026-10-25):
 
@@ -1204,12 +1225,11 @@ Milestones:
     color properties report `isSpatial` but refuse them.
   - Adding a sibling property invalidates earlier property objects; resolve
     properties fresh by path.
-- [ ] **4b — `offsetKeys` and `scaleKeyTiming`.** `offsetKeys {layer, frames}`
-      shifts every key by an integer delta. `scaleKeyTiming {layer, factor,
-anchorFrame}` scales key times around an anchor and divides temporal ease
-      speeds by the factor so curves keep their shape. Contracts, Node/ES3
-      validation, compiler, host, fake and a native suite, like every Stage 2
-      operation.
+- **4b — `offsetKeys` and `scaleKeyTiming` (done, §4.3 key retiming).**
+  Contracts, Node/ES3 validation, compiler, host, fake and the native
+  `CompiledRetime` harness (part of `npm run test:ae:plans`): 1298/1298 native
+  checks on 14 keyed property kinds across offset ±, ×1.5 scaling and three
+  refusals, with all seven earlier harnesses still passing.
 - **4c — `stagger` (done, §4.3 macro contract).** 23 unit/fake tests; real AE
   26.5 through the production stdio MCP server: 17/17 checks (native timing of
   trimmed/offset layers, keys moving with their layer, dry run, refusal without

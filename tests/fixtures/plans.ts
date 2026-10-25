@@ -572,6 +572,19 @@ export function geometryPlans(context: PlanContext): Record<string, EditPlan> {
 }
 // The checkpoint fixtures are ordinary plans, not a second compiler/host API.
 // Each uses only created refs so native tests never target owner artwork.
+// Stage 4 key retiming on the inspected layer 431; native harnesses rebind the ID.
+export function retimePlans(context: PlanContext): Record<string, EditPlan> {
+  return {
+    offsetLater: editPlan(context, [{ op: "offsetKeys", layer: { id: 431 }, frames: 7 }]),
+    offsetEarlier: editPlan(context, [{ op: "offsetKeys", layer: { id: 431 }, frames: -5 }]),
+    scaleSlower: editPlan(context, [
+      { op: "scaleKeyTiming", layer: { id: 431 }, factor: 1.5, anchorFrame: 2 }
+    ]),
+    scaleMerge: editPlan(context, [
+      { op: "scaleKeyTiming", layer: { id: 431 }, factor: 0.01, anchorFrame: 0 }
+    ])
+  };
+}
 export function handwrittenPlans(context: PlanContext): Record<string, EditPlan> {
   const text = {
     ...title,

@@ -397,6 +397,30 @@ export function validatePlan(
         }
         continue;
       }
+      if (op.op === "offsetKeys" || op.op === "scaleKeyTiming") {
+        // Inspected keys are simulated here; AE preflight is authoritative for
+        // every other keyed property (effects, masks, shapes, time remap).
+        const frame = context.comp.frameDuration;
+        const map =
+          op.op === "offsetKeys"
+            ? (seconds: number) => seconds + op.frames * frame
+            : (seconds: number) =>
+                Math.round(op.anchorFrame + (seconds / frame - op.anchorFrame) * op.factor) * frame;
+        for (const property of model.state.properties) {
+          const times = property.keys.map((key) => map(key.timeSeconds));
+          if (
+            times.some(
+              (seconds) =>
+                !Number.isFinite(seconds) || Math.abs(seconds) > BATCH_CONTRACT.timingSeconds
+            )
+          )
+            reject("INVALID_VALUE", "Retimed keys would leave native +/-10800-second bounds.");
+          if (times.some((seconds, index) => index > 0 && seconds <= times[index - 1]! + 0.0000001))
+            reject("INVALID_VALUE", "Retiming would merge keys of one property onto one frame.");
+          property.keys.forEach((key, index) => (key.timeSeconds = times[index]!));
+        }
+        continue;
+      }
       if (op.op === "rename") continue;
       if (op.op === "setOrder") {
         if (op.index > layerCount)

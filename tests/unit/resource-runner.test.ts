@@ -15,6 +15,7 @@ const timingReport = "PASS CompiledTiming-SelfTest.jsx: 125 passed, 0 failed; AE
 const duplicateReport = "PASS CompiledDuplicate-SelfTest.jsx: 90 passed, 0 failed; AE 26.5\n";
 const vectorReport = "PASS CompiledVectorStyle-SelfTest.jsx: 80 passed, 0 failed; AE 26.5\n";
 const compositionReport = "PASS CompiledComposition-SelfTest.jsx: 90 passed, 0 failed; AE 26.5\n";
+const retimeReport = "PASS CompiledRetime-SelfTest.jsx: 1298 passed, 0 failed; AE 26.5\n";
 const allReports =
   planReport +
   resourceReport +
@@ -22,7 +23,8 @@ const allReports =
   timingReport +
   duplicateReport +
   vectorReport +
-  compositionReport;
+  compositionReport +
+  retimeReport;
 for (const [label, output, complete, failed] of [
   ["all complete", allReports, true, false],
   ["only baseline", planReport, false, true],
@@ -33,6 +35,14 @@ for (const [label, output, complete, failed] of [
   ["only vector style", vectorReport, false, true],
   ["only composition", compositionReport, false, true],
   ["missing composition", allReports.replace(compositionReport, ""), false, true],
+  ["only retime", retimeReport, false, true],
+  ["missing retime", allReports.replace(retimeReport, ""), false, true],
+  [
+    "trusted retime FAIL",
+    allReports.replace("PASS CompiledRetime", "FAIL CompiledRetime"),
+    true,
+    true
+  ],
   [
     "trusted composition FAIL",
     allReports.replace("PASS CompiledComposition", "FAIL CompiledComposition"),
@@ -154,7 +164,7 @@ for (const [label, output, complete, failed] of [
     assert.equal(released, complete);
     assert.equal(launched, true);
     assert.equal(dispatched.length, 1);
-    assert.equal(dispatched[0]!.filter((arg) => arg.endsWith("-SelfTest.jsx")).length, 7);
+    assert.equal(dispatched[0]!.filter((arg) => arg.endsWith("-SelfTest.jsx")).length, 8);
     assert.deepEqual(JSON.parse(writes.get("/fixture/.local/stage-2/selftest-owner.json")!), owner);
     const review = JSON.parse(writes.get("/fixture/.local/stage-2/native-session.json")!) as {
       knownHostCompletion: boolean;

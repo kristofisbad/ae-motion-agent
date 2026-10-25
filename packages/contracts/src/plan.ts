@@ -121,6 +121,9 @@ export type PlanOperation =
   // Moves all attributes of the listed layers into a new comp. Their native IDs
   // are replaced; ref names the new comp and the precomp layer replacing them.
   | { op: "precompose"; layers: LayerTarget[]; ref: string; name?: string }
+  // Retime every keyed property of one inspected layer in place (§4.3).
+  | { op: "offsetKeys"; layer: { id: number }; frames: number }
+  | { op: "scaleKeyTiming"; layer: { id: number }; factor: number; anchorFrame: number }
   // Macro: the first layer in order keeps its visible in-point; each next one
   // moves whole (keys included) to start stepFrames after the previous one.
   | { op: "stagger"; layers: { id: number }[]; stepFrames: number; order: StaggerOrder };
@@ -292,7 +295,9 @@ export function planOperations(plan: EditPlan): BatchOperation[] {
       op.op === "setText" ||
       op.op === "rename" ||
       op.op === "setOrder" ||
-      op.op === "setTiming"
+      op.op === "setTiming" ||
+      op.op === "offsetKeys" ||
+      op.op === "scaleKeyTiming"
     )
       return { ...op };
     const path = PROPERTY_ALIASES[op.property];
@@ -347,6 +352,8 @@ export function planProblem(value: unknown): AgentError | undefined {
       createComp: ["ref", "size", "frameRate", "durationFrames"],
       precompose: ["layers", "ref"],
       stagger: ["layers", "stepFrames", "order"],
+      offsetKeys: ["layer", "frames"],
+      scaleKeyTiming: ["layer", "factor", "anchorFrame"],
       setFill: own(op, "group") ? ["layer", "group", "index", "fill"] : ["layer", "vector", "fill"],
       setStroke: own(op, "group")
         ? ["layer", "group", "index", "stroke"]
@@ -807,6 +814,31 @@ const operationSchemas = [
     },
     ["name"]
   ),
+  objectSchema({
+    op: { const: "offsetKeys" },
+    layer: targetSchema.oneOf[0],
+    frames: {
+      type: "integer",
+      minimum: -Number.MAX_SAFE_INTEGER,
+      maximum: Number.MAX_SAFE_INTEGER,
+      not: { const: 0 }
+    }
+  }),
+  objectSchema({
+    op: { const: "scaleKeyTiming" },
+    layer: targetSchema.oneOf[0],
+    factor: {
+      type: "number",
+      minimum: BATCH_CONTRACT.timeFactor.min,
+      maximum: BATCH_CONTRACT.timeFactor.max,
+      not: { const: 1 }
+    },
+    anchorFrame: {
+      type: "integer",
+      minimum: -Number.MAX_SAFE_INTEGER,
+      maximum: Number.MAX_SAFE_INTEGER
+    }
+  }),
   objectSchema({
     op: { const: "stagger" },
     layers: {

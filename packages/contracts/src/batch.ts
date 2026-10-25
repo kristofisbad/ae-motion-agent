@@ -145,8 +145,26 @@ export const BATCH_CONTRACT = {
       background: "rgb"
     },
     // Moves all attributes; ref names the replacing precomp layer and new comp.
-    precompose: { layers: "layers", ref: "ref", name: "name" }
-  }
+    precompose: { layers: "layers", ref: "ref", name: "name" },
+    // Retime every keyed property of one inspected layer in place (Stage 4).
+    offsetKeys: { layer: "layer", frames: "frameOffset" },
+    scaleKeyTiming: { layer: "layer", factor: "timeFactor", anchorFrame: "signedFrame" }
+  },
+  // A retimed layer is exclusive to its key operation within one batch (trim-only
+  // setTiming excepted), so neither preflight models key/timing interactions.
+  keyRetimeOperations: ["offsetKeys", "scaleKeyTiming"],
+  keyRetimeConflicts: [
+    "setProperty",
+    "setKeyframes",
+    "removeKeyframes",
+    "setTiming",
+    "duplicate",
+    "delete",
+    "precompose",
+    "offsetKeys",
+    "scaleKeyTiming"
+  ],
+  timeFactor: { min: 0.01, max: 100 }
 } as const;
 export type Pair = [number, number];
 export type Rgb = [number, number, number];
@@ -255,7 +273,9 @@ export type BatchOperation =
       pixelAspect: number;
       background: Rgb;
     }
-  | { op: "precompose"; layers: LayerTarget[]; ref: string; name: string };
+  | { op: "precompose"; layers: LayerTarget[]; ref: string; name: string }
+  | { op: "offsetKeys"; layer: { id: number }; frames: number }
+  | { op: "scaleKeyTiming"; layer: { id: number }; factor: number; anchorFrame: number };
 export interface HostBatch {
   schemaVersion: 1;
   taskId: string;
@@ -473,6 +493,14 @@ function field(value: unknown, kind: string): boolean {
             (i === 0 || key.frame > value[i - 1].frame)
         )
       );
+    case "frameOffset":
+      return integer(value, -Number.MAX_SAFE_INTEGER) && value !== 0;
+    case "signedFrame":
+      return integer(value, -Number.MAX_SAFE_INTEGER);
+    case "timeFactor":
+      return (
+        number(value, BATCH_CONTRACT.timeFactor.min, BATCH_CONTRACT.timeFactor.max) && value !== 1
+      );
     case "frames":
       return (
         Array.isArray(value) &&
@@ -618,6 +646,11 @@ export function batchProblem(batch: unknown): AgentError | undefined {
           );
         continue;
       }
+      if ((BATCH_CONTRACT.keyRetimeOperations as readonly string[]).includes(op.op)) {
+        if (!("id" in layer))
+          return problem("VALIDATION_FAILED", "Key retiming targets an inspected layer ID.", index);
+        continue;
+      }
       if (
         [
           "delete",
@@ -668,6 +701,31 @@ export function batchProblem(batch: unknown): AgentError | undefined {
         if (count > BATCH_CONTRACT.limits.keys)
           return problem("LIMIT_EXCEEDED", "Too many keys for one property in this batch.", index);
       }
+    }
+  }
+  return keyRetimeConflict(batch.operations as BatchOperation[]);
+}
+function keyRetimeConflict(operations: BatchOperation[]): AgentError | undefined {
+  const retimed = new Set<number>();
+  for (const op of operations)
+    if (op.op === "offsetKeys" || op.op === "scaleKeyTiming") retimed.add(op.layer.id);
+  if (retimed.size === 0) return undefined;
+  const seen = new Set<number>();
+  for (const [index, op] of operations.entries()) {
+    if (!(BATCH_CONTRACT.keyRetimeConflicts as readonly string[]).includes(op.op)) continue;
+    // Trim-only timing never moves keys, so it may accompany a retime.
+    if (op.op === "setTiming" && op.timing.startFrame === undefined) continue;
+    const targets = op.op === "precompose" ? op.layers : "layer" in op ? [op.layer] : [];
+    for (const target of targets) {
+      if (!("id" in target) || !retimed.has(target.id)) continue;
+      const retiming = op.op === "offsetKeys" || op.op === "scaleKeyTiming";
+      if (!retiming || seen.has(target.id))
+        return problem(
+          "VALIDATION_FAILED",
+          "A retimed layer cannot be keyed, re-timed, duplicated, deleted, precomposed or retimed again in the same batch.",
+          index
+        );
+      seen.add(target.id);
     }
   }
   return undefined;

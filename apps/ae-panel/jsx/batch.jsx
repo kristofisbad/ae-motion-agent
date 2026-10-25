@@ -149,6 +149,13 @@ function batchField(value, type) {
       boundedNumber(value.size, 1, 1296) &&
       vectorMatches(value.fill, 3, 0, 1)
     );
+  if (type === "frameOffset") return integer(value, -9007199254740991) && value !== 0;
+  if (type === "signedFrame") return integer(value, -9007199254740991);
+  if (type === "timeFactor")
+    return (
+      boundedNumber(value, contract.batch.timeFactor.min, contract.batch.timeFactor.max) &&
+      value !== 1
+    );
   if (type === "timingPatch") {
     if (!record(value)) return false;
     i = 0;
@@ -422,6 +429,11 @@ function validateBatch(batch) {
           batchFail("VALIDATION_FAILED", "Parent reference must be created before use.", i);
         continue;
       }
+      if (op.op === "offsetKeys" || op.op === "scaleKeyTiming") {
+        if (!own(op.layer, "id"))
+          batchFail("VALIDATION_FAILED", "Key retiming targets an inspected layer ID.", i);
+        continue;
+      }
       if (
         op.op === "delete" ||
         op.op === "setText" ||
@@ -462,6 +474,49 @@ function validateBatch(batch) {
         if (count > contract.batch.limits.keys)
           batchFail("LIMIT_EXCEEDED", "Too many keys for one property in this batch.", i);
       }
+    }
+  }
+  validateKeyRetimeConflicts(batch.operations);
+}
+function listed(list, value) {
+  var i;
+  for (i = 0; i < list.length; i += 1) if (list[i] === value) return true;
+  return false;
+}
+// A retimed layer is exclusive to its key operation within one batch.
+function validateKeyRetimeConflicts(operations) {
+  var retimed = {},
+    seen = {},
+    any = false,
+    i,
+    j,
+    op,
+    targets,
+    key;
+  for (i = 0; i < operations.length; i += 1)
+    if (listed(contract.batch.keyRetimeOperations, operations[i].op)) {
+      retimed["$" + operations[i].layer.id] = true;
+      any = true;
+    }
+  if (!any) return;
+  for (i = 0; i < operations.length; i += 1) {
+    op = operations[i];
+    if (!listed(contract.batch.keyRetimeConflicts, op.op)) continue;
+    // Trim-only timing never moves keys, so it may accompany a retime.
+    if (op.op === "setTiming" && !own(op.timing, "startFrame")) continue;
+    targets = [op.layer];
+    if (op.op === "precompose") targets = op.layers;
+    for (j = 0; j < targets.length; j += 1) {
+      if (!own(targets[j], "id")) continue;
+      key = "$" + targets[j].id;
+      if (!own(retimed, key)) continue;
+      if (!listed(contract.batch.keyRetimeOperations, op.op) || own(seen, key))
+        batchFail(
+          "VALIDATION_FAILED",
+          "A retimed layer cannot be keyed, re-timed, duplicated, deleted, precomposed or retimed again in the same batch.",
+          i
+        );
+      seen[key] = true;
     }
   }
 }
@@ -927,6 +982,210 @@ function preflightPaint(nodes, op) {
         fail("INVALID_VALUE", "Static paint edits refuse keyed paint properties.");
     }
 }
+// In-place key retiming (Stage 4a probe contract). Value types AE scripting
+// can read and write back exactly; everything else refuses before mutation.
+function retimableValueType(type) {
+  return (
+    type === PropertyValueType.OneD ||
+    type === PropertyValueType.TwoD ||
+    type === PropertyValueType.TwoD_SPATIAL ||
+    type === PropertyValueType.ThreeD ||
+    type === PropertyValueType.ThreeD_SPATIAL ||
+    type === PropertyValueType.COLOR ||
+    type === PropertyValueType.SHAPE ||
+    type === PropertyValueType.TEXT_DOCUMENT
+  );
+}
+// Shape and color properties report isSpatial but refuse spatial key APIs.
+function spatialValue(property) {
+  return (
+    property.isSpatial &&
+    (property.propertyValueType === PropertyValueType.TwoD_SPATIAL ||
+      property.propertyValueType === PropertyValueType.ThreeD_SPATIAL)
+  );
+}
+function keyedProperties(group, list) {
+  var i, property;
+  for (i = 1; i <= group.numProperties; i += 1) {
+    property = group.property(i);
+    if (!property) continue;
+    if (property.propertyType === PropertyType.PROPERTY) {
+      if (property.matchName !== "ADBE Marker" && property.numKeys > 0)
+        list[list.length] = property;
+    } else if (property.numProperties > 0) keyedProperties(property, list);
+  }
+  return list;
+}
+function retimeMap(op, comp) {
+  var frame = comp.frameDuration;
+  if (op.op === "offsetKeys")
+    return function (time) {
+      return time + op.frames * frame;
+    };
+  return function (time) {
+    return Math.round(op.anchorFrame + (time / frame - op.anchorFrame) * op.factor) * frame;
+  };
+}
+function lowInfluence(eases) {
+  var i;
+  for (i = 0; i < eases.length; i += 1) if (eases[i].influence < 0.1) return true;
+  return false;
+}
+// Native preflight: every keyed property must be rewritable exactly.
+function retimeTargets(layer, op, comp) {
+  var list,
+    map = retimeMap(op, comp),
+    total = 0,
+    i,
+    j,
+    property,
+    time,
+    previous,
+    roving,
+    automatic;
+  if (layer.stretch !== 100) fail("UNSUPPORTED", "Key retiming refuses time-stretched layers.");
+  if (typeof KeyframeEase !== "function")
+    fail("UNSUPPORTED", "Native temporal easing is unavailable.");
+  list = keyedProperties(layer, []);
+  if (list.length === 0) fail("INVALID_VALUE", "The layer has no keyframes to retime.");
+  for (i = 0; i < list.length; i += 1) {
+    property = list[i];
+    if (!retimableValueType(property.propertyValueType))
+      fail("UNSUPPORTED", "The layer has keys of a type AE scripting cannot rewrite exactly.");
+    total += property.numKeys;
+    if (total > contract.limits.inspectKeys)
+      fail("LIMIT_EXCEEDED", "The layer has too many keys for safe retiming.");
+    previous = null;
+    for (j = 1; j <= property.numKeys; j += 1) {
+      time = map(property.keyTime(j));
+      if (!isFinite(time) || Math.abs(time) > contract.batch.timingSeconds)
+        fail("INVALID_VALUE", "Retimed keys would leave native +/-10800-second bounds.");
+      if (previous !== null && time <= previous + 0.0000001)
+        fail("INVALID_VALUE", "Retiming would merge keys of one property onto one frame.");
+      previous = time;
+      if (property.propertyValueType === PropertyValueType.TEXT_DOCUMENT) continue;
+      roving = spatialValue(property) && property.keyRoving(j);
+      automatic = property.keyTemporalAutoBezier(j);
+      if (
+        !roving &&
+        !automatic &&
+        ((property.keyInInterpolationType(j) === KeyframeInterpolationType.BEZIER &&
+          lowInfluence(property.keyInTemporalEase(j))) ||
+          (property.keyOutInterpolationType(j) === KeyframeInterpolationType.BEZIER &&
+            lowInfluence(property.keyOutTemporalEase(j))))
+      )
+        fail(
+          "UNSUPPORTED",
+          "A Bezier key side has influence below 0.1, which AE scripting cannot write back."
+        );
+    }
+  }
+  return list;
+}
+function retimeEase(eases, factor) {
+  var copy = [],
+    i;
+  // Linear/hold sides can read 0; AE accepts 0.1-100 and reads them back unchanged.
+  for (i = 0; i < eases.length; i += 1)
+    copy[copy.length] = new KeyframeEase(
+      eases[i].speed / factor,
+      Math.max(eases[i].influence, 0.1)
+    );
+  return copy;
+}
+function retimeKeyState(property, index, spatial) {
+  var text = property.propertyValueType === PropertyValueType.TEXT_DOCUMENT,
+    state = {
+      time: property.keyTime(index),
+      value: property.keyValue(index),
+      inType: property.keyInInterpolationType(index),
+      outType: property.keyOutInterpolationType(index),
+      text: text,
+      selected: property.keySelected(index),
+      label: null,
+      roving: false
+    };
+  if (typeof property.keyLabel === "function") state.label = property.keyLabel(index);
+  if (!text) {
+    state.inEase = property.keyInTemporalEase(index);
+    state.outEase = property.keyOutTemporalEase(index);
+    state.continuous = property.keyTemporalContinuous(index);
+    state.automatic = property.keyTemporalAutoBezier(index);
+  }
+  if (spatial) {
+    state.inTangent = property.keyInSpatialTangent(index);
+    state.outTangent = property.keyOutSpatialTangent(index);
+    state.spatialContinuous = property.keySpatialContinuous(index);
+    state.spatialAuto = property.keySpatialAutoBezier(index);
+    state.roving = property.keyRoving(index);
+  }
+  return state;
+}
+function keyIndexAt(property, time) {
+  var i;
+  for (i = 1; i <= property.numKeys; i += 1)
+    if (Math.abs(property.keyTime(i) - time) < 0.0000001) return i;
+  fail("INVALID_VALUE", "A key changed during retiming.");
+}
+function retimeProperty(property, map, factor) {
+  var spatial = spatialValue(property),
+    states = [],
+    order = [],
+    later = [],
+    i,
+    state,
+    target;
+  for (i = 1; i <= property.numKeys; i += 1)
+    states[states.length] = retimeKeyState(property, i, spatial);
+  // Frozen (non-roving) keys keep their times while neighbors move.
+  for (i = 0; i < states.length; i += 1)
+    if (states[i].roving) property.setRovingAtKey(i + 1, false);
+  // Strictly increasing maps processed outward from fixed points never collide,
+  // and the property never loses its last key (Time Remapping stays enabled).
+  for (i = 0; i < states.length; i += 1) {
+    target = map(states[i].time);
+    if (target < states[i].time - 0.0000001) order[order.length] = i;
+    else if (target > states[i].time + 0.0000001) later[later.length] = i;
+  }
+  for (i = later.length - 1; i >= 0; i -= 1) order[order.length] = later[i];
+  for (i = 0; i < order.length; i += 1) {
+    state = states[order[i]];
+    property.setValueAtTime(map(state.time), state.value);
+    property.removeKey(keyIndexAt(property, state.time));
+  }
+  for (i = 0; i < states.length; i += 1) {
+    state = states[i];
+    // Ease first: writing an ease converts linear/hold sides to Bezier. AE
+    // derives the ease of temporal auto-Bezier and roving keys itself.
+    if (!state.text && !state.automatic && !state.roving)
+      property.setTemporalEaseAtKey(
+        i + 1,
+        retimeEase(state.inEase, factor),
+        retimeEase(state.outEase, factor)
+      );
+    property.setInterpolationTypeAtKey(i + 1, state.inType, state.outType);
+    if (!state.text) {
+      property.setTemporalContinuousAtKey(i + 1, state.continuous);
+      property.setTemporalAutoBezierAtKey(i + 1, state.automatic);
+    }
+    if (spatial) {
+      property.setSpatialTangentsAtKey(i + 1, state.inTangent, state.outTangent);
+      property.setSpatialContinuousAtKey(i + 1, state.spatialContinuous);
+      property.setSpatialAutoBezierAtKey(i + 1, state.spatialAuto);
+    }
+    if (state.label !== null) property.setLabelAtKey(i + 1, state.label);
+    property.setSelectedAtKey(i + 1, state.selected);
+  }
+  for (i = 0; i < states.length; i += 1) if (states[i].roving) property.setRovingAtKey(i + 1, true);
+}
+function retimeLayerKeys(layer, op, comp) {
+  var list = retimeTargets(layer, op, comp),
+    map = retimeMap(op, comp),
+    factor = 1,
+    i;
+  if (op.op === "scaleKeyTiming") factor = op.factor;
+  for (i = 0; i < list.length; i += 1) retimeProperty(list[i], map, factor);
+}
 function preflightBatch(batch) {
   var comp = getComp(batch.compId),
     targets = {},
@@ -1076,6 +1335,10 @@ function preflightBatch(batch) {
       }
       identity = targetIdentity(op.layer);
       layer = resolve(op.layer);
+      if (op.op === "offsetKeys" || op.op === "scaleKeyTiming") {
+        retimeTargets(layer, op, comp);
+        continue;
+      }
       if (op.op === "duplicate") {
         if (layer && typeof layer.duplicate !== "function")
           fail("UNSUPPORTED", "Native layer duplication is unavailable.");
@@ -1677,6 +1940,8 @@ function applyBatch(batch, result) {
         } else if (op.op === "delete") {
           layer.remove();
         } else if (op.op === "setTiming") editBatchTiming(layer, op.timing, comp);
+        else if (op.op === "offsetKeys" || op.op === "scaleKeyTiming")
+          retimeLayerKeys(layer, op, comp);
         else if (op.op === "rename") layer.name = op.name;
         else if (
           op.op === "setFill" ||

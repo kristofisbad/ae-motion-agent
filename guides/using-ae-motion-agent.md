@@ -81,6 +81,15 @@ limit. `ae_list_fonts` returns exact PostScript font names.
   position). Selection click order is not inspected. Put `stagger` before other
   timing or order edits of the same layers; result indices refer to the
   expanded `setTiming` operations listed in the warnings.
+- Shift all keys of a layer: `{"op": "offsetKeys", "layer": {"id": 12}, "frames": 10}`
+  moves every keyframe of that layer (transform, effects, masks, shapes, text,
+  time remap; not markers) and keeps its easing. Use `setTiming` `startFrame`
+  instead to move the whole layer bar with its keys.
+- Speed up or slow down: `{"op": "scaleKeyTiming", "layer": {"id": 12}, "factor":
+0.8, "anchorFrame": 0}` scales key times around the anchor (0.8 = 25% faster)
+  and snaps them to whole frames; add a trim-only `setTiming` (`inFrame`,
+  `outFrame`) for the same layer if its bar should shrink too. A retimed layer
+  takes no other key, start-time, duplicate or delete edit in the same plan.
 - Recolor a shape: `setFill`/`setStroke` with the `vector` path from the
   layer's inspected `vectors`.
 - Background: `createSolid` at comp size centered in the comp, then
