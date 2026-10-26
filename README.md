@@ -36,11 +36,11 @@ opened; settings must be given explicitly (size, frame rate, length up to 120
 seconds). Precomposing moves the chosen layers into a new comp and gives them new
 internal IDs; a layer can be precomposed only together with its parent and
 children, and layers using track mattes are refused.
-The MCP server is usable from Claude Code. Checkpoints 0–5 and 7 (scenes from
-a prompt) passed in real After Effects; Stage 8 (hardening:
-build check, cancel, large-comp inspection, log retention and the
-uninstaller) is done, and Stage 9 (recreating a scene from an image) is in
-progress.
+The MCP server is usable from Claude Code. Checkpoints 0–5, 7 (scenes from
+a prompt) and 9 (recreating a scene from an image) passed in real After
+Effects; Stage 8 (hardening: build check, cancel, large-comp inspection, log
+retention and the uninstaller) is done, and Stage 10 (the chat panel inside
+AE) is in progress.
 See [PLAN.md](PLAN.md) for scope and checkpoints.
 
 ## Requirements

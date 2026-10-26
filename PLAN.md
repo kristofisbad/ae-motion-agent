@@ -1,14 +1,15 @@
 # AE Motion Agent — Plan
 
-Current stage: **Stage 9 — Recreate from an image (in progress).**
-**Checkpoints 0–5 and 7 passed** in real AE 2026; Checkpoint 8 was closed by
+Current stage: **Stage 10 — Chat panel inside AE (in progress).**
+**Checkpoints 0–5, 7 and 9 passed** in real AE 2026; Checkpoint 8 was closed by
 owner decision with its desktop resilience checks waived. Checkpoint 1 (2026-10-05): typed
 engine, CEP mutations/readback, one-step undo, panel sizing, recovery and AE
 restart. Checkpoint 2 (2026-10-08): the EditPlan v1 vocabulary runs safely
 without any AI. Checkpoint 3 (2026-10-25): the MCP server passed S3 from Claude
 Code. Checkpoint 4 (2026-10-25): editing existing work passed S4 and the
 owner's real-project check. Checkpoint 5 (2026-10-25): the AI renders frames,
-reads structural warnings and self-corrects within two passes. Resulting
+reads structural warnings and self-corrects within two passes. Checkpoint 9
+(2026-10-26, owner decision): image recreation with `ae_compare_frames`. Resulting
 contracts are in §4.3 and §9.
 Target: Windows 11 + **Adobe After Effects 2026**, developed from WSL.
 Quality target: editable, good-looking, approximately correct motion graphics,
@@ -1440,70 +1441,59 @@ failure points there. `v1.0` is not tagged.
 - README covers install, MCP setup per client, usage, limits, uninstall and
   troubleshooting.
 
-### Stage 9 — Recreate from an image (L)
+### Stage 9 — Recreate from an image contract
 
-Goal: a style frame becomes an approximate, editable AE scene.
+**Checkpoint 9 passed — 2026-10-26, AE 26.5, by owner decision.** The five
+reference tests were built in real AE through the MCP tools (one build, at
+most two corrections each); the owner approved the stage after rating the
+effect test v2 usable, with the other ratings and further polish deferred.
 
-Workflow: AI reads the image (vision in the MCP client) → writes SceneSpec with
-confidence per element → `ae_build_scene` in a new comp → `ae_render_frame` →
-`ae_compare_frames` → one or two corrections.
+#### Workflow and interfaces
 
-Tasks:
+- Workflow: the AI reads the image (vision in the MCP client) → writes a
+  SceneSpec with `confidence` per element → `ae_build_scene` in a new comp →
+  `ae_render_frame` → `ae_compare_frames` → at most two corrections. Guide
+  resource and prompt `recreation-workflow`.
+- `ae_compare_frames {reference, compId?, frame?, maxSize? 256–1024 (512)}`
+  (read-only): `reference` follows the `createImage` path rule (absolute local
+  Windows PNG/JPEG, ≤ 260 chars, ≤ 50 MB; JPEG via `jpeg-js` 0.4.4, BSD-3) and
+  is read only by the server, never logged or copied. It renders one frame,
+  composites the reference over the comp background, stretches it to the
+  render size (warning above 1% aspect difference) and returns `similarity`
+  (100 × (1 − mean absolute error)), `meanAbsoluteError`, `changedPixelRatio`
+  (channel delta > 32), up to 8 `regions` in comp pixels (16-cell grid on the
+  long side, cells with mean delta ≥ 0.1 merged 4-connected, largest first)
+  with `kind` (`missing`/`extra`/`color`/`shape`) and reference/render
+  colors, plus one image: reference | render | differences
+  (`packages/visual/src/compare.ts`). Real AE: 0.8 s on 1920×1080.
+- Fallback order native → `approximation` → `image` (a file the user gave) →
+  `placeholder`, recorded per SceneSpec element as `fallback` with
+  `confidence` `high`/`medium`/`low`; validated and echoed in the build
+  result's `recreation` list, never compiled.
 
-- [x] `ae_compare_frames {reference, compId?, frame?, maxSize? 256–1024 (512)}`
-      (read-only): `reference` follows the `createImage` path rule (absolute
-      local Windows PNG/JPEG, ≤ 260 chars, ≤ 50 MB; JPEG via `jpeg-js` 0.4.4,
-      BSD-3, no dependencies) and is read only by the server, never logged or
-      copied. It renders one frame (default the current frame), composites the
-      reference over the comp background and stretches it to the render size
-      (warning when the aspect differs by more than 1%), and returns
-      `similarity` (100 × (1 − mean absolute error)), `meanAbsoluteError`,
-      `changedPixelRatio` (channel delta > 32), up to 8 `regions` in comp
-      pixels (16-cell grid on the long side, cells whose mean pixel delta
-      ≥ 0.1 merged 4-connected, largest first) with `kind`
-      (`missing`/`extra`/`color`/`shape`, from detail spread and mean color)
-      and reference/render colors, plus one image: reference | render |
-      differences (`packages/visual/src/compare.ts`, reusing the copied
-      figma-to-ae comparison and heatmap).
-- [ ] Optional helpers if vision coordinates are too imprecise: color
-      sampling, dominant-color palette, text-box detection. Decide after the
-      first 5 tests; do not build upfront.
-- [x] Fallback order native → `approximation` → `image` (a file the user gave)
-      → `placeholder`, recorded per SceneSpec element as `fallback`, with
-      `confidence` `high`/`medium`/`low`; both are validated and echoed in the
-      build result's `recreation` list, never compiled.
-- [x] Guide resource and prompt `recreation-workflow`.
-- [x] Real AE 26.5 (2026-10-26, fresh stdio MCP client on the new build): a
-      SceneSpec built with a deliberately narrow card and a misplaced,
-      miscoloured circle echoed its `recreation` list; `ae_compare_frames`
-      against a 1920×1080 synthetic reference took 0.8 s, scored 94.7 and
-      returned a `color` region over the circle and a `missing` strip at the
-      card's left edge (the card's right strip merges into the circle region
-      when their cells touch); a missing file refused with `INVALID_VALUE`.
-- [ ] The five reference tests with the owner's style frames. Built
-      2026-10-26 in real AE 26.5 through the MCP tools, following the guide
-      (one build, at most two corrections). Owner ratings: effect frame
-      v1 not usable (hard-edged glow shapes); v2 approved as usable — each
-      glow built from 10–16 stacked low-opacity steps (4–9%) that fade
-      smoothly, 94.9 after one correction; others pending.
-      Similarity first → final: typography (upload modal, Roboto) 99.2 →
-      99.3; shape-heavy (status pills) 97.9 → 98.1; logo (Drive menu, 3×,
-      four owner logo files as `image`) 96.1 → 96.7; missing font (date
-      picker, Gilroy for the absent face) 96.0 → 96.2; effect (glowing
-      button, overlay ignored) 93.6 → 95.2. Findings: text has no
-      left/right alignment, so placing left-aligned labels needs the measured
-      width; `setProperty` position on text sets the baseline anchor, not the
-      visual middle `layout.position` uses; no rounded-rect corner radius
-      (paths with tangents instead), no rotation on SceneSpec elements, no
-      gradient fill or feather (soft glows and gradients become banded
-      ellipses); the 100-element SceneSpec cap is hit by a month calendar;
-      the off-screen check reported a correctly placed rescaled image layer
-      as 43% visible.
+#### Evidence
 
-Test references: typography-only frame, shape-heavy frame, frame with a logo,
-frame using a missing font, frame with an effect we cannot make natively.
+Similarity first → final: typography (upload modal) 99.2 → 99.3; shape-heavy
+(status pills) 97.9 → 98.1; logo (Drive menu, 3×, owner logo files as
+`image`) 96.1 → 96.7; missing font (date picker, Gilroy substitute) 96.0 →
+96.2; effect (glowing button) 93.6 → 95.2 (v1 rejected for hard-edged glows;
+v2 with glows from 10–16 stacked 4–9% steps approved, 94.9). Extra: the Linear
+website (1440×900, 89 layers) 96.1.
 
-✅ **Checkpoint 9:** at least 4/5 rated "Usable starting point". Tag `stage-9`.
+#### Open items (later work, not scheduled)
+
+- Text: no left/right alignment (left-aligned labels need the measured
+  width), no letter-spacing/tracking (text runs ~7% wide against tight web
+  type), one style per text layer; `setProperty` position on text sets the
+  baseline anchor, not the visual middle `layout.position` uses.
+- Shapes: no corner radius (paths with tangents instead), no rotation on
+  SceneSpec elements, no gradient fill, feather or blur (soft glows need
+  stacked steps).
+- The 100-element SceneSpec cap is hit by dense frames (a month calendar).
+- The off-screen check reported a correctly placed rescaled image as 43%
+  visible.
+- Optional helpers (color sampling, palette, text-box detection) were not
+  needed; the compare tool can't read `\\wsl.localhost` paths.
 
 ### Stage 10 — Chat panel inside AE (M–L)
 
@@ -1514,7 +1504,7 @@ Decisions (2026-10-25, owner): the panel chats with the AI and comes after
 Stage 9; templates follow it; backends are the owner's Claude subscription
 (Claude Code run headless on this PC) and, optionally, an Anthropic API key.
 Milestones 10a–10c were built early (before the order was clarified) and are
-installed and working; the rest waits until Stage 9 has passed.
+installed and working; Stage 9 passed on 2026-10-26.
 
 Design:
 
@@ -1653,10 +1643,8 @@ stage plan), park, or drop.
 
 ## 12. Next action
 
-Stage 9: `ae_compare_frames`, recreation fields and the guide are built and
-pass automatic tests. `ae_compare_frames` passed its real-AE check. The five
-reference comps are built (comps "S9 Ref1"–"S9 Ref5" in the open project). Next:
-the owner rates each "Usable starting point" or not (4/5 passes Checkpoint 9),
-then decide on helpers and which findings above to fix. Still open:
-an S3/S4 run from a second MCP client, S7 motion polish and the waived
-Stage 8 desktop checks.
+Stage 10: finish 10b (API-key backend) and 10c (settings view, owner's look at
+the panel), then the 10d checkpoint run. Still open: the Stage 9 open items
+(text tracking and alignment, corner radius, gradients/blur), an S3/S4 run
+from a second MCP client, S7 motion polish and the waived Stage 8 desktop
+checks.
