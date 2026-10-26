@@ -1,8 +1,15 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { agentError, LIMITS, type EditPlan, type JsonValue } from "@ae-motion-agent/contracts";
-import { prepareFrame } from "@ae-motion-agent/visual";
+import {
+  agentError,
+  BATCH_CONTRACT,
+  imageFile,
+  LIMITS,
+  type EditPlan,
+  type JsonValue
+} from "@ae-motion-agent/contracts";
+import { decodeImage, prepareFrame, type PngImage } from "@ae-motion-agent/visual";
 import { MotionAgentError } from "./errors";
 import { sampleFrames } from "./checks";
 
@@ -103,5 +110,32 @@ export function sweepStaleRenders(now = Date.now()): void {
     } catch {
       // Ignore files AE still holds.
     }
+  }
+}
+// A reference image the user gave: the same local PNG/JPEG path rule as
+// createImage, read only to compare against a render.
+export function readReference(
+  path: unknown,
+  read: (path: string) => Uint8Array = readFileSync
+): PngImage {
+  const refuse = (message: string): never => {
+    throw new MotionAgentError(agentError("INVALID_VALUE", message));
+  };
+  if (!imageFile(path))
+    return refuse(
+      "reference must be an absolute local Windows path to a PNG or JPEG file, such as C:\\Users\\you\\frame.png (map WSL paths with wslpath -w)."
+    );
+  let bytes: Uint8Array;
+  try {
+    bytes = read(path);
+  } catch {
+    return refuse("Cannot read the reference image " + path + ".");
+  }
+  if (bytes.byteLength > BATCH_CONTRACT.imageFile.maxBytes)
+    return refuse("The reference image is larger than 50 MB.");
+  try {
+    return decodeImage(bytes);
+  } catch (error) {
+    return refuse("Cannot decode the reference image: " + (error as Error).message);
   }
 }

@@ -23,6 +23,7 @@ export { checkFrames, checkTargets, sampleFrames, structuralWarnings } from "./c
 export {
   collectRenders,
   planFrames,
+  readReference,
   renderFolder,
   sweepStaleRenders,
   RENDER_FOLDER,

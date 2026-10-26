@@ -66,6 +66,9 @@ existing comp, use `ae_apply_plan` instead.
   `C:\Users\Name\Desktop\logo.png`), optional `size` fit box. Never invent a
   path; ask the user for it.
 - `group` / `null`: an invisible parent; children set `parent` to its id.
+- Any element may carry `confidence` (`high`, `medium`, `low`) and `fallback`
+  (`native`, `approximation`, `image`, `placeholder`) when recreating a
+  reference image; see the recreation-workflow guide.
 - `rig`: ready-made animated parts built from ordinary layers:
   - `bicycle`: a rider on a bicycle travelling across the comp (wheels turn,
     crank spins, legs pedal). Options: `scale`, `color`, `accent`, `travel`

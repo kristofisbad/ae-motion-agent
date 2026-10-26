@@ -6,6 +6,7 @@
   "dependencies": {
     "@ae-motion-agent/contracts": "0.1.0",
     "@ae-motion-agent/core": "0.1.0",
+    "@ae-motion-agent/visual": "0.1.0",
     "@modelcontextprotocol/sdk": "1.32.1"
   }
 }

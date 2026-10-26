@@ -1450,14 +1450,31 @@ confidence per element → `ae_build_scene` in a new comp → `ae_render_frame` 
 
 Tasks:
 
-- [ ] `ae_compare_frames`: align sizes, report difference regions and scores
-      (reuse figma-to-ae visual-diff approach).
+- [x] `ae_compare_frames {reference, compId?, frame?, maxSize? 256–1024 (512)}`
+      (read-only): `reference` follows the `createImage` path rule (absolute
+      local Windows PNG/JPEG, ≤ 260 chars, ≤ 50 MB; JPEG via `jpeg-js` 0.4.4,
+      BSD-3, no dependencies) and is read only by the server, never logged or
+      copied. It renders one frame (default the current frame), composites the
+      reference over the comp background and stretches it to the render size
+      (warning when the aspect differs by more than 1%), and returns
+      `similarity` (100 × (1 − mean absolute error)), `meanAbsoluteError`,
+      `changedPixelRatio` (channel delta > 32), up to 8 `regions` in comp
+      pixels (16-cell grid on the long side, cells whose mean pixel delta
+      ≥ 0.1 merged 4-connected, largest first) with `kind`
+      (`missing`/`extra`/`color`/`shape`, from detail spread and mean color)
+      and reference/render colors, plus one image: reference | render |
+      differences (`packages/visual/src/compare.ts`, reusing the copied
+      figma-to-ae comparison and heatmap).
 - [ ] Optional helpers if vision coordinates are too imprecise: color
       sampling, dominant-color palette, text-box detection. Decide after the
       first 5 tests; do not build upfront.
-- [ ] Fallback order: native text/shape → simpler native approximation →
-      imported image crop → placeholder with warning. Record which was used.
-- [ ] Guide resource "recreation workflow".
+- [x] Fallback order native → `approximation` → `image` (a file the user gave)
+      → `placeholder`, recorded per SceneSpec element as `fallback`, with
+      `confidence` `high`/`medium`/`low`; both are validated and echoed in the
+      build result's `recreation` list, never compiled.
+- [x] Guide resource and prompt `recreation-workflow`.
+- [ ] Real AE: `ae_compare_frames` against a built scene, then the five
+      reference tests with the owner.
 
 Test references: typography-only frame, shape-heavy frame, frame with a logo,
 frame using a missing font, frame with an effect we cannot make natively.
@@ -1612,8 +1629,9 @@ stage plan), park, or drop.
 
 ## 12. Next action
 
-Stage 9: build `ae_compare_frames` (reference image vs. rendered frame:
-aligned sizes, scores and difference regions) and the "recreation workflow"
-guide, then run the five reference tests and decide on helpers. Still open:
+Stage 9: `ae_compare_frames`, recreation fields and the guide are built and
+pass automatic tests. Next: restart the MCP client on the new build, check
+`ae_compare_frames` in real AE, then run the five reference tests with the
+owner's style frames and decide on helpers. Still open:
 an S3/S4 run from a second MCP client, S7 motion polish and the waived
 Stage 8 desktop checks.

@@ -1,5 +1,6 @@
 // Panel chat (Stage 6): renders the agent runner's events. All text is set
-// through textContent; images are PNG data from ae_render_frame only.
+// through textContent; images are PNG data from ae_render_frame and
+// ae_compare_frames only.
 import type * as RunnerModule from "../agent/runner";
 import type { AgentEvent } from "../agent/runner";
 
@@ -17,6 +18,7 @@ const TOOL_LABELS: Record<string, string> = {
   ae_inspect_layers: "Inspected layers",
   ae_list_fonts: "Looked up fonts",
   ae_render_frame: "Rendered frames",
+  ae_compare_frames: "Compared with the reference",
   ae_undo_last: "Looked up the undo step"
 };
 export function startChat(requireNode: (name: string) => unknown, extensionPath: string): void {

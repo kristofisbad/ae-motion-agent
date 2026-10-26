@@ -185,3 +185,26 @@ test("fitText keeps keyed or parented text in place and only shrinks it", () => 
     {}
   );
 });
+
+test("recreation confidence and fallback are validated and echoed in the build result", async () => {
+  const ae = fake();
+  const elements: SceneSpec["elements"] = [
+    { id: "bg", type: "solid", confidence: "high", fallback: "native" },
+    { id: "logo", type: "shape", shape: "ellipse", size: [80, 80], fallback: "placeholder" },
+    { id: "plain", type: "null" }
+  ];
+  const build = await buildScene(ae, scene(elements), "recreate");
+  assert.equal(build.status, "ok");
+  assert.deepEqual(build.recreation, [
+    { id: "bg", confidence: "high", fallback: "native" },
+    { id: "logo", fallback: "placeholder" }
+  ]);
+  assert.equal((await buildScene(fake(), scene([elements[2]!]), "plain")).recreation, undefined);
+  const call = await connect(fake());
+  const refused = await call("ae_build_scene", {
+    scene: scene([{ id: "bg", type: "solid", confidence: "sure" } as never]),
+    dryRun: true
+  });
+  assert.equal(refused.isError, true);
+  assert.match(JSON.stringify(refused.data), /confidence is high, medium or low/);
+});

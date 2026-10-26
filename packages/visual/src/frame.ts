@@ -15,12 +15,9 @@ export function flattenMatted(image: PngImage): PngImage {
   for (let index = 3; index < pixels.length; index += 4) pixels[index] = 255;
   return { width: image.width, height: image.height, pixels };
 }
-// Area-average downscale so the longest side is at most maxSize (never upscales).
-export function downscale(image: PngImage, maxSize: number): PngImage {
-  const scale = Math.min(1, maxSize / Math.max(image.width, image.height));
-  if (scale === 1) return image;
-  const width = Math.max(1, Math.round(image.width * scale)),
-    height = Math.max(1, Math.round(image.height * scale));
+// Area-average resample to an exact size (nearest pixel when upscaling).
+export function resize(image: PngImage, width: number, height: number): PngImage {
+  if (width === image.width && height === image.height) return image;
   const pixels = new Uint8Array(width * height * 4);
   for (let y = 0; y < height; y++) {
     const top = Math.floor((y * image.height) / height),
@@ -42,6 +39,16 @@ export function downscale(image: PngImage, maxSize: number): PngImage {
     }
   }
   return { width, height, pixels };
+}
+// Area-average downscale so the longest side is at most maxSize (never upscales).
+export function downscale(image: PngImage, maxSize: number): PngImage {
+  const scale = Math.min(1, maxSize / Math.max(image.width, image.height));
+  if (scale === 1) return image;
+  return resize(
+    image,
+    Math.max(1, Math.round(image.width * scale)),
+    Math.max(1, Math.round(image.height * scale))
+  );
 }
 export function prepareFrame(png: Uint8Array, maxSize: number): PreparedFrame {
   const decoded = decodePng(png);

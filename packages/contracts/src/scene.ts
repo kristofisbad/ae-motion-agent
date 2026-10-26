@@ -21,11 +21,17 @@ export interface SceneLayout {
   align?: { h: "left" | "center" | "right"; v: "top" | "center" | "bottom" };
   offset?: Pair;
 }
+// Image recreation (Stage 9): how sure the AI is of an element and which rung
+// of the fallback order it used; echoed in the build result, not compiled.
+export const SCENE_CONFIDENCE = ["high", "medium", "low"] as const;
+export const SCENE_FALLBACKS = ["native", "approximation", "image", "placeholder"] as const;
 interface ElementBase {
   id: string;
   name?: string;
   parent?: string;
   layout?: SceneLayout;
+  confidence?: (typeof SCENE_CONFIDENCE)[number];
+  fallback?: (typeof SCENE_FALLBACKS)[number];
 }
 // Optional outline and fill transparency for shapes (rings, lines, outlines).
 interface ShapePaint {
@@ -225,7 +231,7 @@ export function sceneProblem(value: unknown): AgentError | undefined {
       return problem("id must start with a letter and use letters, digits, _ or -", path);
     if (ids.has(element.id)) return problem("duplicate id " + element.id, path);
     ids.set(element.id, element);
-    const base = ["id", "type", "name", "parent", "layout"];
+    const base = ["id", "type", "name", "parent", "layout", "confidence", "fallback"];
     let allowed: string[], required: string[];
     if (element.type === "text") {
       allowed = [...base, "text", "size", "role", "font", "fill", "maxWidth"];
@@ -284,6 +290,16 @@ export function sceneProblem(value: unknown): AgentError | undefined {
       (typeof element.name !== "string" || element.name.length < 1 || element.name.length > 256)
     )
       return problem("invalid name", path);
+    if (
+      element.confidence !== undefined &&
+      !(SCENE_CONFIDENCE as readonly unknown[]).includes(element.confidence)
+    )
+      return problem("confidence is high, medium or low", path);
+    if (
+      element.fallback !== undefined &&
+      !(SCENE_FALLBACKS as readonly unknown[]).includes(element.fallback)
+    )
+      return problem("fallback is native, approximation, image or placeholder", path);
     if (element.parent !== undefined && typeof element.parent !== "string")
       return problem("parent must be an element id", path);
     if (element.fill !== undefined && !sceneColor(element.fill))
@@ -420,7 +436,9 @@ const base = {
   id: idSchema,
   name: { type: "string", minLength: 1, maxLength: 256 },
   parent: idSchema,
-  layout: layoutSchema
+  layout: layoutSchema,
+  confidence: { enum: [...SCENE_CONFIDENCE] },
+  fallback: { enum: [...SCENE_FALLBACKS] }
 };
 function element(type: unknown, properties: Record<string, unknown>, required: string[]) {
   return {

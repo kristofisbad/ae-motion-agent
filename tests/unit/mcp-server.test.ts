@@ -19,6 +19,7 @@ import {
   createAeMcpServer,
   GUIDE_URI,
   SCENE_GUIDE_URI,
+  RECREATION_GUIDE_URI,
   SELF_CHECK_URI,
   TOOLS
 } from "../../apps/mcp-server/src/server";
@@ -65,6 +66,7 @@ test("lists exactly the Stage 3-4 tools with the contracts' EditPlan schema and 
       "ae_list_comps",
       "ae_inspect_layers",
       "ae_render_frame",
+      "ae_compare_frames",
       "ae_list_fonts",
       "ae_apply_plan",
       "ae_build_scene",
@@ -326,7 +328,7 @@ test("the usage and self-check guides are served as resources and prompts", asyn
   const resources = (await client.listResources()).resources;
   assert.deepEqual(
     resources.map((resource) => resource.uri),
-    [GUIDE_URI, SELF_CHECK_URI, SCENE_GUIDE_URI]
+    [GUIDE_URI, SELF_CHECK_URI, SCENE_GUIDE_URI, RECREATION_GUIDE_URI]
   );
   const read = await client.readResource({ uri: GUIDE_URI });
   const guide = (read.contents[0] as { text: string }).text;
@@ -335,7 +337,7 @@ test("the usage and self-check guides are served as resources and prompts", asyn
   const prompts = (await client.listPrompts()).prompts;
   assert.deepEqual(
     prompts.map((prompt) => prompt.name),
-    ["using-ae-motion-agent", "self-check", "scene-building"]
+    ["using-ae-motion-agent", "self-check", "scene-building", "recreation-workflow"]
   );
   const prompt = await client.getPrompt({ name: "using-ae-motion-agent" });
   assert.equal((prompt.messages[0]!.content as { text: string }).text, guide);

@@ -27,6 +27,8 @@ export interface SceneBuild {
   fonts: Record<string, string>;
   plansApplied: number;
   fitted: { id: string; size?: number; moved?: boolean }[];
+  // Elements that carry recreation confidence or fallback, in spec order.
+  recreation?: { id: string; confidence?: string; fallback?: string }[];
   warnings: string[];
   error?: ToolResult["error"];
 }
@@ -127,6 +129,14 @@ export async function buildScene(
     fitted: [],
     warnings: []
   };
+  const recreation = scene.elements
+    .filter((element) => element.confidence !== undefined || element.fallback !== undefined)
+    .map(({ id, confidence, fallback }) => ({
+      id,
+      ...(confidence === undefined ? {} : { confidence }),
+      ...(fallback === undefined ? {} : { fallback })
+    }));
+  if (recreation.length > 0) result.recreation = recreation;
   // The fit plan has no keys, so its checks would judge frame 0 (mid-entrance);
   // the layer plan already checked every layer at the scene's key frames.
   const finish = (applied: ToolResult, checks = true) => {

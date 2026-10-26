@@ -10,9 +10,10 @@ typed code validates and executes. No AI image/video generation.
 Checkpoints 0–5 and 7 passed in real AE 2026 (tag `stage-7`); Checkpoint 8
 was closed by owner decision with its desktop checks waived. Owner order:
 9 image recreation, then the chat panel (Stage 10, partly built)
-and templates (Stage 11). The MCP server has eleven tools (including
-`ae_build_scene`, `ae_render_frame`, `ae_explain_comp`, `ae_list_comps`), the
-usage, self-check and scene-building guides, and an audit log. Never automate AE exit.
+and templates (Stage 11). The MCP server has twelve tools (including
+`ae_build_scene`, `ae_render_frame`, `ae_compare_frames`, `ae_explain_comp`,
+`ae_list_comps`), the usage, self-check, scene-building and
+recreation-workflow guides, and an audit log. Never automate AE exit.
 
 `PLAN.md` (86 KB) is canonical for scope, architecture, contracts, stages,
 checkpoints and tests. Do not read it whole. Read the header, §1.1 confirmed

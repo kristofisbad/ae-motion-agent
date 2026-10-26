@@ -35,6 +35,7 @@ import {
   type JsonValue,
   type SceneSpec
 } from "@ae-motion-agent/contracts";
+import { compareFrames, decodePng, encodePng } from "@ae-motion-agent/visual";
 import {
   MISMATCH_HINT,
   MotionAgentError,
@@ -51,6 +52,7 @@ import {
   sceneSummary,
   explainComp,
   planFrames,
+  readReference,
   type AuditEntry,
   type AuditSink,
   type PlanHost
@@ -58,9 +60,10 @@ import {
 import usageGuide from "../../../guides/using-ae-motion-agent.md";
 import selfCheckGuide from "../../../guides/self-check.md";
 import sceneGuide from "../../../guides/scene-building.md";
+import recreationGuide from "../../../guides/recreation-workflow.md";
 
 export const SERVER_INSTRUCTIONS = `AE Motion Agent controls the user's open After Effects project through validated plans. You never send scripts.
-Workflow: find the comp with ae_list_comps when the user names one, call ae_inspect_comp (or ae_status for new comps) and ae_inspect_layers for the layers you edit, then write ONE EditPlan and call ae_apply_plan. Use dryRun to check a plan without changing AE. Read the guide resource ${"`"}ae-motion-agent://guides/using-ae-motion-agent${"`"} for plan examples. After visual changes follow ${"`"}ae-motion-agent://guides/self-check${"`"}: read Check warnings, ae_render_frame, fix at most twice, then stop.
+Workflow: find the comp with ae_list_comps when the user names one, call ae_inspect_comp (or ae_status for new comps) and ae_inspect_layers for the layers you edit, then write ONE EditPlan and call ae_apply_plan. Use dryRun to check a plan without changing AE. Read the guide resource ${"`"}ae-motion-agent://guides/using-ae-motion-agent${"`"} for plan examples. After visual changes follow ${"`"}ae-motion-agent://guides/self-check${"`"}: read Check warnings, ae_render_frame, fix at most twice, then stop. To recreate a reference image, follow ${"`"}ae-motion-agent://guides/recreation-workflow${"`"}.
 - Address existing layers by their numeric id from the inspection ({"id": 431}); layers created in the same plan by {"ref": "name"}. Never guess ids or use names as identity.
 - target: {"compId", "expectRevision"} from ae_inspect_comp. To create comps, use target {"project": true, "expectRevision": projectRevision from ae_status}; such plans may contain only createComp. Then inspect the new comp and build in it with a second plan.
 - Frames are integers at the comp's real frame rate; colors are "#RRGGBB"; text fonts must be exact PostScript names from ae_list_fonts.
@@ -72,6 +75,7 @@ Workflow: find the comp with ae_list_comps when the user names one, call ae_insp
 export const GUIDE_URI = "ae-motion-agent://guides/using-ae-motion-agent";
 export const SELF_CHECK_URI = "ae-motion-agent://guides/self-check";
 export const SCENE_GUIDE_URI = "ae-motion-agent://guides/scene-building";
+export const RECREATION_GUIDE_URI = "ae-motion-agent://guides/recreation-workflow";
 const emptySchema = { type: "object", properties: {}, additionalProperties: false };
 const idSchema = { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER };
 export const TOOLS = [
@@ -158,6 +162,27 @@ export const TOOLS = [
         fromLastPlan: { type: "boolean" },
         maxSize: { type: "integer", minimum: 256, maximum: 2048 }
       },
+      additionalProperties: false
+    }
+  },
+  {
+    name: "ae_compare_frames",
+    description:
+      "Compare a reference image (the style frame you are recreating) with a rendered frame of a comp (the active comp when compId is omitted; default its current frame). Returns similarity, the largest difference regions in comp pixels with a kind hint and reference/render colors, and one image: reference | render | differences in red. Read-only. Follow the recreation-workflow guide.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        reference: {
+          type: "string",
+          description:
+            "Absolute local Windows path to the PNG or JPEG reference, e.g. C:\\Users\\you\\frame.png.",
+          maxLength: BATCH_CONTRACT.imageFile.maxLength
+        },
+        compId: idSchema,
+        frame: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+        maxSize: { type: "integer", minimum: 256, maximum: 1024 }
+      },
+      required: ["reference"],
       additionalProperties: false
     }
   },
@@ -290,6 +315,8 @@ export interface ServerOptions {
   audit?: AuditSink;
   /** Build of the connected panel, when the host is a bridge client. */
   panelBuild?: () => string | undefined;
+  /** Reads a reference image file (tests replace it). */
+  readFile?: (path: string) => Uint8Array;
 }
 // ae_status answers a lost connection with what to do, not just an error code.
 const RECOVERY: Partial<Record<AgentError["code"], string[]>> = {
@@ -597,6 +624,81 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
       ]
     };
   }
+  async function compare(
+    referencePath: string,
+    compId: unknown,
+    frame: number | undefined,
+    maxSize: number
+  ): Promise<CallToolResult> {
+    const referenceImage = readReference(referencePath, options.readFile);
+    const summary = await read(
+      "inspectComp",
+      compId === undefined ? {} : { compId: compId as number }
+    );
+    const comp = (
+      summary.result.data as {
+        comp: { id: number; durationFrames: number; timeSeconds: number; frameDuration: number };
+      }
+    ).comp;
+    const chosen =
+      frame ?? Math.min(comp.durationFrames - 1, Math.round(comp.timeSeconds / comp.frameDuration));
+    const reply = await read(
+      "renderFrame",
+      { compId: comp.id, frames: [chosen] },
+      summary.hostSessionId
+    );
+    const { background, frames } = await collectRenders(
+      reply.result.data,
+      reply.result.requestId,
+      maxSize
+    );
+    const rendered = frames[0]!;
+    const result = compareFrames(
+      referenceImage,
+      decodePng(rendered.png),
+      background.map((value) => Math.round(value * 255)),
+      rendered.sourceWidth / rendered.width
+    );
+    const warnings = result.aspectMismatch
+      ? [
+          "The reference is " +
+            referenceImage.width +
+            "x" +
+            referenceImage.height +
+            " but the comp is " +
+            rendered.sourceWidth +
+            "x" +
+            rendered.sourceHeight +
+            "; the reference was stretched to compare. Recreate in a comp with the reference's aspect ratio."
+        ]
+      : [];
+    const { review, ...scores } = result;
+    return {
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify(
+            {
+              compId: comp.id,
+              revision: summary.result.revision,
+              frame: rendered.frame,
+              reference: { width: referenceImage.width, height: referenceImage.height },
+              comp: { width: rendered.sourceWidth, height: rendered.sourceHeight },
+              ...scores,
+              warnings
+            },
+            null,
+            2
+          )
+        },
+        {
+          type: "image",
+          data: Buffer.from(encodePng(review)).toString("base64"),
+          mimeType: "image/png"
+        }
+      ]
+    };
+  }
   async function scene(spec: unknown, dryRun: boolean, target: PlanHost): Promise<CallToolResult> {
     if (dryRun) {
       const compiled = compileScene(spec, await installedFonts(host));
@@ -694,6 +796,15 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
         "SceneSpec for ae_build_scene: styles, palette roles, layout, rigs, images, animation defaults.",
       mimeType: "text/markdown",
       text: sceneGuide
+    },
+    {
+      uri: RECREATION_GUIDE_URI,
+      name: "recreation-workflow",
+      title: "Recreate a style frame",
+      description:
+        "Turn a reference image into an editable scene: read it, choose fallbacks, build, ae_compare_frames, correct at most twice.",
+      mimeType: "text/markdown",
+      text: recreationGuide
     }
   ];
   server.setRequestHandler(ListResourcesRequestSchema, () => ({
@@ -845,6 +956,29 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
           input.frames as number[] | undefined,
           input.fromLastPlan === true,
           (input.maxSize as number | undefined) ?? 1024
+        );
+      }
+      if (name === "ae_compare_frames") {
+        const input = args(raw, ["reference", "compId", "frame", "maxSize"]);
+        if (
+          typeof input.reference !== "string" ||
+          (input.compId !== undefined && !isPositiveId(input.compId)) ||
+          (input.frame !== undefined &&
+            (!Number.isSafeInteger(input.frame) || (input.frame as number) < 0)) ||
+          (input.maxSize !== undefined &&
+            (!Number.isSafeInteger(input.maxSize) ||
+              (input.maxSize as number) < 256 ||
+              (input.maxSize as number) > 1024))
+        )
+          throw new McpError(
+            ErrorCode.InvalidParams,
+            "Expected a reference path, optional compId, frame and maxSize 256-1024."
+          );
+        return await compare(
+          input.reference,
+          input.compId,
+          input.frame as number | undefined,
+          (input.maxSize as number | undefined) ?? 512
         );
       }
       if (name === "ae_build_scene") {

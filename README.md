@@ -147,13 +147,17 @@ layers), `ae_explain_comp` (hierarchy, keyed properties, expressions, effects,
 masks, mattes and what plans cannot edit), `ae_list_comps` (find comps by name
 or folder), `ae_inspect_layers` (including each key's easing),
 `ae_render_frame` (returns frames as images so the AI can check its work),
+`ae_compare_frames` (compares a reference PNG/JPEG, given as a Windows path,
+with a rendered frame: similarity, difference regions and a side-by-side
+image),
 `ae_build_scene` (a whole new comp from one SceneSpec: styles, layout, rigs,
 images, named motion curves), `ae_list_fonts`, `ae_apply_plan` (with `dryRun`; every applied plan also returns
 structural `Check:` warnings) and `ae_undo_last` (explains the manual Ctrl+Z;
 it never runs Undo). The server also offers the guides
 [guides/using-ae-motion-agent.md](guides/using-ae-motion-agent.md) and
-[guides/self-check.md](guides/self-check.md) and
-[guides/scene-building.md](guides/scene-building.md) as MCP resources and
+[guides/self-check.md](guides/self-check.md),
+[guides/scene-building.md](guides/scene-building.md) and
+[guides/recreation-workflow.md](guides/recreation-workflow.md) as MCP resources and
 prompts.
 Each session writes a JSONL audit log of tool calls and plan results to the
 ignored `logs/audit/` folder; it never contains the pairing token. A session
