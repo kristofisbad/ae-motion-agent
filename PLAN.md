@@ -1535,8 +1535,8 @@ Milestones:
       names its effect), catalog in `packages/contracts`, and read-only MCP
       tools `ae_list_effects {query?, category?}` and
       `ae_describe_effect {effect}` (parameters with types, ranges, items).
-- [ ] **9b-3 — Effect operations.** `addEffect {layer, effect, ref?, name?,
-    params?}`, `setEffectParams`, `setEffectKeys` (the existing ease model),
+- [ ] **9b-3 — Effect operations.** `addEffect` (layer, effect, optional
+      ref, name and params), `setEffectParams`, `setEffectKeys` (the existing ease model),
       `removeEffect`, `setEffectEnabled`, `setEffectOrder`; effects addressed by
       plan ref or the index/matchName from inspection. `ae_inspect_layers` and
       `ae_explain_comp` list effects with parameter values and keys. Node and
