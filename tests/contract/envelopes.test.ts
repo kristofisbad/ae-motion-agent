@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { readFileSync } from "node:fs";
 import {
+  BUILD_ID,
   LIMITS,
   PROTOCOL,
+  VERSION,
+  isBuildId,
   agentError,
   errorResult,
   frame,
@@ -23,8 +27,8 @@ test("round-trip every transport envelope", () => {
   };
   delete result.error;
   for (const item of [
-    frame("register", "reg-1", { role: "client", instanceId: "client-1", token }),
-    frame("registered", "ack-1", { bridgeId: "bridge-1" }, "reg-1"),
+    frame("register", "reg-1", { role: "client", instanceId: "client-1", token, build: BUILD_ID }),
+    frame("registered", "ack-1", { bridgeId: "bridge-1", build: BUILD_ID }, "reg-1"),
     frame("request", "req-1", { request, hostSessionId: "panel-1" }),
     frame("response", "result-1", { hostSessionId: "panel-1", result }, "req-1"),
     frame("error", "error-1", agentError("AE_NOT_CONNECTED", "Offline"), "req-1"),
@@ -135,7 +139,7 @@ test("batch transport requires both revision and a pinned host session", () => {
   );
 });
 test("foreign protocol and registration secret shapes fail", () => {
-  assert.equal(PROTOCOL, "ae-motion-agent/2");
+  assert.equal(PROTOCOL, "ae-motion-agent/3");
   assert.equal(
     validateEnvelope({
       ...frame("request", request.requestId, { request }),
@@ -145,9 +149,37 @@ test("foreign protocol and registration secret shapes fail", () => {
   );
   assert.equal(
     validateEnvelope(
-      frame("register", "reg", { role: "client", instanceId: "client", token: "short" })
+      frame("register", "reg", {
+        role: "client",
+        instanceId: "client",
+        token: "short",
+        build: BUILD_ID
+      })
     ),
     false
   );
-  assert.equal(validateEnvelope(frame("registered", "reg", { bridgeId: "bridge" })), false);
+  assert.equal(
+    validateEnvelope(frame("registered", "reg", { bridgeId: "bridge", build: BUILD_ID })),
+    false
+  );
+});
+
+test("the build ID pins version, protocol and host contract", () => {
+  const pkg = JSON.parse(readFileSync("package.json", "utf8")) as { version: string };
+  assert.equal(VERSION, pkg.version);
+  assert.ok(isBuildId(BUILD_ID));
+  assert.ok(BUILD_ID.startsWith(VERSION + "+"));
+  for (const build of ["", "0.8.0", "0.8.0+XYZ", "0.8.0+1234567", 7])
+    assert.equal(isBuildId(build), false);
+  assert.equal(
+    validateEnvelope(
+      frame("register", "reg", {
+        role: "panel",
+        instanceId: "p",
+        token: "c".repeat(64),
+        build: "x"
+      })
+    ),
+    false
+  );
 });

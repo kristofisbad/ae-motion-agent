@@ -2,8 +2,19 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { EDIT_PLAN_SCHEMA, type EditPlan, type ToolResult } from "@ae-motion-agent/contracts";
-import { applyPlan, capturePlanContext, type AuditEntry } from "@ae-motion-agent/core";
+import {
+  BUILD_ID,
+  EDIT_PLAN_SCHEMA,
+  agentError,
+  type EditPlan,
+  type ToolResult
+} from "@ae-motion-agent/contracts";
+import {
+  MotionAgentError,
+  applyPlan,
+  capturePlanContext,
+  type AuditEntry
+} from "@ae-motion-agent/core";
 import {
   createAeMcpServer,
   GUIDE_URI,
@@ -181,6 +192,32 @@ test("project-targeted plans create comps from the status projectRevision", asyn
   const id = result.data.data.createdCompRefs.intro as number;
   const inspection = await call("ae_inspect_comp", { compId: id });
   assert.equal(inspection.data.comp.layerCount, 0);
+});
+test("ae_status reports builds, and recovery steps instead of failing when disconnected", async () => {
+  const { call } = await connect(new FakeAe());
+  const connected = await call("ae_status");
+  assert.equal(connected.data.connected, true);
+  assert.equal(connected.data.serverBuild, BUILD_ID);
+  assert.equal(connected.data.panelBuild, null);
+  for (const code of ["AE_NOT_CONNECTED", "PROTOCOL_MISMATCH"] as const) {
+    const offline = {
+      request: () => Promise.reject(new MotionAgentError(agentError(code, "offline")))
+    };
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    await createAeMcpServer(offline, { panelBuild: () => undefined }).connect(serverSide);
+    const client = new Client({ name: "test", version: "0.0.0" });
+    await client.connect(clientSide);
+    const result = (await client.callTool({ name: "ae_status", arguments: {} })) as {
+      content: { text: string }[];
+      isError?: boolean;
+    };
+    const data = JSON.parse(result.content[0]!.text);
+    assert.equal(result.isError, false);
+    assert.equal(data.connected, false);
+    assert.equal(data.error.code, code);
+    assert.ok(data.recovery.length > 0);
+    await client.close();
+  }
 });
 test("an uncertain dispatched mutation is reported, never replayed", async () => {
   const ae = new FakeAe();

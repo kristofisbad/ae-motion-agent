@@ -5,6 +5,8 @@ import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { build } from "esbuild";
 import {
+  BUILD_ID,
+  VERSION,
   agentError,
   errorResult,
   frame,
@@ -41,7 +43,9 @@ async function fixture() {
         queueMicrotask(() =>
           this.emit(
             "message",
-            JSON.stringify(frame("registered", "registered", { bridgeId: "bridge" }, message.id)),
+            JSON.stringify(
+              frame("registered", "registered", { bridgeId: "bridge", build: BUILD_ID }, message.id)
+            ),
             false
           )
         );
@@ -146,7 +150,7 @@ async function fixture() {
 }
 test("actual browser bundle pairs, shows Connected, and shuts down only its owned bridge", async () => {
   const f = await fixture();
-  assert.equal(f.status.textContent, "● Connected");
+  assert.equal(f.status.textContent, "● Connected · v" + VERSION);
   assert.equal(f.status.dataset.kind, "ok");
   assert.equal(f.sent[0]!.kind, "register");
   f.dispose();

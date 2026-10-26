@@ -15,12 +15,14 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import {
   BATCH_CONTRACT,
+  BUILD_ID,
   EASE_CLASSES,
   EDIT_PLAN_SCHEMA,
   LIMITS,
   PLAN_LIMITS,
   PROPERTY_ALIASES,
   SCENE_SPEC_SCHEMA,
+  VERSION,
   agentError,
   isRecord,
   planProblem,
@@ -34,6 +36,7 @@ import {
   type SceneSpec
 } from "@ae-motion-agent/contracts";
 import {
+  MISMATCH_HINT,
   MotionAgentError,
   applyPlan,
   capturePlanContext,
@@ -283,10 +286,34 @@ function args(value: unknown, allowed: string[]): Record<string, unknown> {
 // One AE host call is in flight at a time; queue tool calls instead of AE_BUSY.
 export interface ServerOptions {
   audit?: AuditSink;
+  /** Build of the connected panel, when the host is a bridge client. */
+  panelBuild?: () => string | undefined;
 }
+// ae_status answers a lost connection with what to do, not just an error code.
+const RECOVERY: Partial<Record<AgentError["code"], string[]>> = {
+  AE_NOT_CONNECTED: [
+    "Start After Effects 2026 and open a project.",
+    "Open Window > Extensions > AE Motion Agent and wait for ● Connected.",
+    "If the panel shows an error, close and reopen it.",
+    "Call ae_status again. Layer IDs and revisions from before the reconnect are invalid; inspect again."
+  ],
+  AUTH_FAILED: [
+    "Run npm run panel:install in the ae-motion-agent repository.",
+    "Reopen the AE panel, then restart this MCP client."
+  ],
+  PROTOCOL_MISMATCH: [MISMATCH_HINT],
+  AE_BUSY: [
+    "Close any open After Effects dialog and wait for the current task to finish.",
+    "Call ae_status again."
+  ],
+  TIMEOUT: [
+    "Check After Effects for a modal dialog or a long render and close it.",
+    "Call ae_status again, then inspect before any new plan."
+  ]
+};
 export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): Server {
   const server = new Server(
-    { name: "ae-motion-agent", version: "0.3.0" },
+    { name: "ae-motion-agent", version: VERSION },
     {
       capabilities: { tools: {}, resources: {}, prompts: {} },
       instructions: SERVER_INSTRUCTIONS
@@ -318,13 +345,27 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
     return reply;
   }
   async function status(): Promise<CallToolResult> {
-    const state = await read("status", {});
+    let state: HostReply;
+    try {
+      state = await read("status", {});
+    } catch (error) {
+      const steps = error instanceof MotionAgentError ? RECOVERY[error.detail.code] : undefined;
+      if (steps === undefined) throw error;
+      return text({
+        connected: false,
+        serverBuild: BUILD_ID,
+        error: (error as MotionAgentError).detail,
+        recovery: steps
+      });
+    }
     const data = state.result.data as Record<string, JsonValue>;
     let projectRevision: string | null = null;
     if (data.projectOpen === true)
       projectRevision = (await read("inspectProject", {}, state.hostSessionId)).result.revision!;
     return text({
       connected: true,
+      serverBuild: BUILD_ID,
+      panelBuild: options.panelBuild?.() ?? null,
       hostSessionId: state.hostSessionId,
       aeVersion: data.aeVersion,
       projectOpen: data.projectOpen,

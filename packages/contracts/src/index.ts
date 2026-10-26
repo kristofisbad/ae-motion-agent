@@ -7,7 +7,9 @@ export * from "./scene";
 
 export const SCHEMA_VERSION = 1;
 // Mutations require the session-pinned protocol; refuse older read-only bridges.
-export const PROTOCOL = "ae-motion-agent/2";
+export const PROTOCOL = "ae-motion-agent/3";
+// Release version; tests keep it equal to the root package.json version.
+export const VERSION = "0.8.0";
 export const BRIDGE_HOST = "127.0.0.1";
 export const BRIDGE_PORT = 38422;
 export const CEP_BUNDLE_ID = "local.ae-motion-agent";
@@ -18,6 +20,8 @@ export const LIMITS = {
   handshakeTimeoutMs: 3_000,
   connections: 8,
   inspectLayers: 1000,
+  // Detailed layer inspection is requested in chunks under one revision.
+  inspectChunk: 100,
   inspectKeys: 2000,
   fontPage: 500,
   compPage: 500,
@@ -117,6 +121,20 @@ export const HOST_CONTRACT = {
   }
 } as const;
 export type HostMethod = keyof typeof HOST_CONTRACT.methods;
+// Panel and MCP server must run the same build: same version, protocol and host
+// contract. FNV-1a keeps the digest browser-safe and deterministic.
+function digest(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, "0");
+}
+export const BUILD_ID = VERSION + "+" + digest(PROTOCOL + JSON.stringify(HOST_CONTRACT));
+export function isBuildId(value: unknown): value is string {
+  return typeof value === "string" && /^[0-9]+\.[0-9]+\.[0-9]+\+[0-9a-f]{8}$/.test(value);
+}
 export interface HostParams {
   status: Record<string, never>;
   inspectProject: Record<string, never>;
@@ -157,8 +175,11 @@ type Frame<K extends string, P> = {
   payload: P;
 };
 export type Envelope =
-  | Frame<"register", { role: "client" | "panel"; instanceId: string; token: string }>
-  | (Frame<"registered", { bridgeId: string }> & { replyTo: string })
+  | Frame<
+      "register",
+      { role: "client" | "panel"; instanceId: string; token: string; build: string }
+    >
+  | (Frame<"registered", { bridgeId: string; build: string }> & { replyTo: string })
   | Frame<"request", { request: HostRequest; hostSessionId?: string }>
   | (Frame<"response", HostReply> & { replyTo: string })
   | (Frame<"error", AgentError> & { replyTo?: string })
@@ -370,13 +391,19 @@ export function validateEnvelope(value: unknown): value is Envelope {
     case "register":
       return (
         !own(value, "replyTo") &&
-        exact(p, ["role", "instanceId", "token"]) &&
+        exact(p, ["role", "instanceId", "token", "build"]) &&
         ["client", "panel"].includes(String(p.role)) &&
         isId(p.instanceId) &&
-        isToken(p.token)
+        isToken(p.token) &&
+        isBuildId(p.build)
       );
     case "registered":
-      return isId(value.replyTo) && exact(p, ["bridgeId"]) && isId(p.bridgeId);
+      return (
+        isId(value.replyTo) &&
+        exact(p, ["bridgeId", "build"]) &&
+        isId(p.bridgeId) &&
+        isBuildId(p.build)
+      );
     case "request":
       return (
         !own(value, "replyTo") &&

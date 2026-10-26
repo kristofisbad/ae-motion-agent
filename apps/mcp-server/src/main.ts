@@ -13,7 +13,10 @@ async function main(): Promise<void> {
   if (tokenFile === undefined) throw new Error("Usage: mcp-server <pairing-token-file>");
   const client = new AeBridgeClient({ token: readFileSync(tokenFile, "utf8").trim() });
   const audit = createAuditLog(join(dirname(tokenFile), "logs", "audit"), randomUUID());
-  const server = createAeMcpServer(client, { audit: audit.write });
+  const server = createAeMcpServer(client, {
+    audit: audit.write,
+    panelBuild: () => client.panelBuild
+  });
   server.onclose = () => void client.close();
   await server.connect(new StdioServerTransport());
 }

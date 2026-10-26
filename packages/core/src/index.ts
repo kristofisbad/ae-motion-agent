@@ -1,6 +1,6 @@
 export { AeBridgeClient, type ClientOptions } from "./bridge-client";
 export { startBridge, type BridgeHandle, type BridgeOptions } from "./bridge-server";
-export { MotionAgentError } from "./errors";
+export { MISMATCH_HINT, MotionAgentError } from "./errors";
 export { callHost, hostScript, type CepHost } from "./host-call";
 export { validatePlan } from "./plan-validator";
 export { compilePlan, type CompiledPlan } from "./plan-compiler";

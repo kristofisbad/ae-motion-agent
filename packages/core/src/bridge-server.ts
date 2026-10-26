@@ -5,6 +5,7 @@ import { WebSocket, WebSocketServer } from "ws";
 import {
   BRIDGE_HOST,
   BRIDGE_PORT,
+  BUILD_ID,
   HOST_CONTRACT,
   LIMITS,
   agentError,
@@ -15,6 +16,7 @@ import {
   type Envelope,
   type HostRequest
 } from "@ae-motion-agent/contracts";
+import { MISMATCH_HINT } from "./errors";
 
 export interface BridgeOptions {
   host?: "127.0.0.1";
@@ -157,7 +159,12 @@ export async function startBridge(options: BridgeOptions): Promise<BridgeHandle>
       try {
         message = parseEnvelope(raw.toString());
       } catch {
-        error(socket, agentError("PROTOCOL_MISMATCH", "Invalid or incompatible bridge message."));
+        error(
+          socket,
+          agentError("PROTOCOL_MISMATCH", "Invalid or incompatible bridge message.", {
+            hint: MISMATCH_HINT
+          })
+        );
         socket.close(1008, "Invalid message");
         return;
       }
@@ -180,6 +187,25 @@ export async function startBridge(options: BridgeOptions): Promise<BridgeHandle>
             message.id
           );
           socket.close(1008, "Pairing failed");
+          return;
+        }
+        if (message.payload.build !== BUILD_ID) {
+          error(
+            socket,
+            agentError(
+              "PROTOCOL_MISMATCH",
+              "Build mismatch: the AE panel runs " +
+                BUILD_ID +
+                ", the " +
+                message.payload.role +
+                " runs " +
+                message.payload.build +
+                ".",
+              { hint: MISMATCH_HINT }
+            ),
+            message.id
+          );
+          socket.close(1008, "Build mismatch");
           return;
         }
         if ([...peers.values()].some((item) => item.instanceId === message.payload.instanceId)) {
@@ -207,7 +233,7 @@ export async function startBridge(options: BridgeOptions): Promise<BridgeHandle>
         peers.set(socket, peer);
         if (peer.role === "panel") panel = peer;
         clearTimeout(registration);
-        send(socket, frame("registered", id(), { bridgeId }, message.id));
+        send(socket, frame("registered", id(), { bridgeId, build: BUILD_ID }, message.id));
         return;
       }
       if (peer === undefined) {

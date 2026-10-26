@@ -1,7 +1,9 @@
 import type { WebSocket } from "ws";
 import { callHost, type CepHost } from "@ae-motion-agent/core/host-call";
 import {
+  BUILD_ID,
   LIMITS,
+  VERSION,
   agentError,
   frame,
   parseEnvelope,
@@ -135,7 +137,8 @@ async function connect(): Promise<void> {
         frame("register", registrationId, {
           role: "panel",
           instanceId: sessionId,
-          token: pairing.token
+          token: pairing.token,
+          build: BUILD_ID
         })
       )
     );
@@ -147,7 +150,7 @@ async function connect(): Promise<void> {
         if (message.kind === "registered" && message.replyTo === registrationId) {
           clearTimeout(handshake);
           attempt = 0;
-          status("● Connected", "ok");
+          status("● Connected · v" + VERSION, "ok", "Build " + BUILD_ID);
         } else if (message.kind === "request") {
           void dispatch(current, sessionId, message.payload.request);
         } else if (message.kind === "error") {

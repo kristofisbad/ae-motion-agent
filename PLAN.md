@@ -693,8 +693,8 @@ MCP tools.
   project edits or host reload. A new host load/session invalidates old
   state; native IDs never recover by name.
 - Mutations require a pinned inspected `hostSessionId`. Transport protocol is
-  `ae-motion-agent/2`, refusing old read-only builds rather than assuming their
-  mutation safety. Reinstall/reopen matching panel and client together.
+  `ae-motion-agent/3` (Stage 8a), refusing other builds rather than assuming
+  their mutation safety. Reinstall/reopen matching panel and client together.
   Timeouts/disconnects/malformed callbacks mark an already dispatched mutation's
   outcome as uncertain (`partialChanges: true`); explicit pre-dispatch refusals
   remain unchanged. No replay. Request IDs are never evicted within a bridge
@@ -965,7 +965,7 @@ not an AI product. D1–D6 and the low-level batch contract in §4.8 remain bind
   refuses foreign/duplicate bundles and preserves other tools, ACLs and Adobe
   preferences. Stable pairing stays in private ignored configuration, never
   source, bundles, command-line token values or logs.
-- Protocol `ae-motion-agent/2` authenticates Windows `127.0.0.1:38422` only.
+- Protocol `ae-motion-agent/3` authenticates Windows `127.0.0.1:38422` only.
   Reject browser origins, binary/invalid envelopes and excessive payloads.
   Exactly one panel owns the host session; never guess a replacement host.
 - `status`, `inspectComp`, `inspectLayers` and `listFonts` are read-only.
@@ -1396,14 +1396,47 @@ pedalling is the weakest part), an optional owner "house style" curve set.
 
 Goal: safe for daily use.
 
+Already in place before Stage 8: panel reconnect with backoff, new host
+session per panel load (old IDs fail `STALE_STATE`), client reconnect only
+before a new request, no replay, stale render cleanup after one hour, MCP-level
+paging of `ae_inspect_comp`.
+
 Tasks:
 
-- [ ] AE crash/restart recovery, bridge restart, reconnect with clear state.
-- [ ] Large projects (500+ layers): inspect paging, performance budget.
-- [ ] Cancel a long plan cleanly (between operations, reported as partial).
-- [ ] Log rotation and temp/render cleanup command.
-- [ ] Installer/uninstaller, version check between MCP server and panel.
-- [ ] README: install, MCP setup per client, usage, limits, troubleshooting.
+- [x] **8a Version check.** `VERSION` (= root `package.json`, test-enforced)
+      and `BUILD_ID` = version + FNV-1a digest of `PROTOCOL` and
+      `HOST_CONTRACT`, computed browser-safe in contracts. `register` and
+      `registered` carry `build`; the bridge refuses a peer whose build differs
+      (`PROTOCOL_MISMATCH`, hint: rebuild, `npm run panel:install`, reopen the
+      panel, restart the MCP client). `ae_status` reports server and panel
+      builds; the panel shows its version. Protocol becomes `ae-motion-agent/3`.
+- [ ] **8b Cancel.** A `cancel` envelope (client → bridge → panel) names the
+      in-flight mutating request. The panel writes a marker file
+      `%TEMP%/ae-motion-agent-cancel/<requestId>`; the host checks it before
+      each operation and stops with the new `CANCELLED` code, reported as
+      `partial` with `operationIndex` and `partialChanges` (false when no
+      operation started). Changes so far stay inside the plan's one undo group.
+      Triggers: MCP request cancellation of `ae_apply_plan`/`ae_build_scene`,
+      and a Cancel button the panel shows while a plan applies. Best-effort:
+      a cancel after the last operation changes nothing.
+- [ ] **8c Large comps.** Plan context and MCP detail inspection request
+      `inspectLayers` in chunks (`LIMITS.inspectChunk` = 100) under one
+      revision, so 500–1000-layer comps stay under the 2 MB payload limit.
+      Performance budget (real AE, 500 layers): `ae_inspect_comp` ≤ 5 s, a
+      10-operation plan ≤ 15 s end to end; measured times go into §9.
+- [ ] **8d Logs and temp.** Audit logs: a session file rolls to a new part at
+      10 MB; on startup, keep the newest 100 files and drop files older than
+      30 days. `npm run logs:clean` deletes all audit logs, render temp files
+      and cancel markers (Windows `%TEMP%` via the session helper).
+- [ ] **8e Uninstaller.** `npm run panel:uninstall` removes only our
+      ownership-checked user CEP folder (same checks as install) and prints
+      the MCP removal command; the repo token stays.
+- [x] **8f Recovery messages.** Disconnected `ae_status` returns
+      `connected: false` with numbered recovery steps instead of an error;
+      `AE_NOT_CONNECTED`/`STALE_STATE` hints say what to do (open the panel,
+      inspect again).
+- [ ] **8g README.** Install, MCP setup per client (Claude Code, Codex,
+      Gemini CLI, Cursor), usage, limits, uninstall, troubleshooting table.
 
 Tests:
 

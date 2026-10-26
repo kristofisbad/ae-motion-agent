@@ -9,6 +9,7 @@ import {
   type BridgeHandle
 } from "@ae-motion-agent/core";
 import {
+  BUILD_ID,
   agentError,
   errorResult,
   frame,
@@ -59,7 +60,11 @@ async function panel(
     socket,
     (message) => "replyTo" in message && message.replyTo === "reg-panel"
   );
-  socket.send(JSON.stringify(frame("register", "reg-panel", { role: "panel", instanceId, token })));
+  socket.send(
+    JSON.stringify(
+      frame("register", "reg-panel", { role: "panel", instanceId, token, build: BUILD_ID })
+    )
+  );
   assert.equal((await response).kind, "registered");
   return socket;
 }
@@ -97,6 +102,32 @@ test("authenticated client -> single panel -> correlated host result", async (t)
   assert.equal(response.result.status, "ok");
   assert.equal(bridge.peerCount(), 2);
   assert.equal(core.bridgeId, bridge.bridgeId);
+  assert.equal(core.panelBuild, BUILD_ID);
+});
+test("a peer from another build is refused with rebuild instructions", async (t) => {
+  const bridge = await setup(t);
+  const socket = new WebSocket("ws://127.0.0.1:" + bridge.port);
+  t.after(() => socket.terminate());
+  await once(socket, "open");
+  const reply = receive(socket, (item) => item.kind === "error");
+  socket.send(
+    JSON.stringify(
+      frame("register", "reg-old", {
+        role: "panel",
+        instanceId: "panel-old",
+        token,
+        build: "0.0.1+00000000"
+      })
+    )
+  );
+  const result = await reply;
+  assert.equal(result.kind, "error");
+  if (result.kind === "error") {
+    assert.equal(result.payload.code, "PROTOCOL_MISMATCH");
+    assert.match(result.payload.message, /0\.0\.1\+00000000/);
+    assert.match(result.payload.hint, /panel:install/);
+  }
+  assert.equal(bridge.peerCount(), 0);
 });
 test("wrong pairing fails without echoing credentials", async (t) => {
   const bridge = await setup(t);
@@ -119,7 +150,14 @@ test("second panel is refused, never chosen as the newest or closest", async (t)
   await once(second, "open");
   const reply = receive(second, (item) => item.kind === "error");
   second.send(
-    JSON.stringify(frame("register", "reg-second", { role: "panel", instanceId: "panel-2", token }))
+    JSON.stringify(
+      frame("register", "reg-second", {
+        role: "panel",
+        instanceId: "panel-2",
+        token,
+        build: BUILD_ID
+      })
+    )
   );
   const result = await reply;
   assert.equal(result.kind, "error");
@@ -375,7 +413,12 @@ test("request-ID capacity refuses new work without evicting an old replay fence"
   const registered = receive(socket, (item) => item.kind === "registered");
   socket.send(
     JSON.stringify(
-      frame("register", "reg-capacity", { role: "client", instanceId: "capacity-client", token })
+      frame("register", "reg-capacity", {
+        role: "client",
+        instanceId: "capacity-client",
+        token,
+        build: BUILD_ID
+      })
     )
   );
   await registered;

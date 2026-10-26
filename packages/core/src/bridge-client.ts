@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { WebSocket } from "ws";
 import {
   BRIDGE_PORT,
+  BUILD_ID,
   HOST_CONTRACT,
   LIMITS,
   agentError,
@@ -18,7 +19,7 @@ import {
   type HostReply,
   type HostRequest
 } from "@ae-motion-agent/contracts";
-import { MotionAgentError } from "./errors";
+import { MISMATCH_HINT, MotionAgentError } from "./errors";
 
 export interface ClientOptions {
   token: string;
@@ -51,6 +52,8 @@ export class AeBridgeClient {
   private readonly options: ClientOptions;
   readonly instanceId = id();
   bridgeId: string | undefined;
+  /** Build reported by the connected panel's bridge. */
+  panelBuild: string | undefined;
 
   constructor(options: ClientOptions) {
     if (!isToken(options.token)) throw new Error("Invalid pairing token.");
@@ -90,6 +93,7 @@ export class AeBridgeClient {
       if (this.socket !== socket) return;
       this.socket = undefined;
       this.bridgeId = undefined;
+      this.panelBuild = undefined;
       this.failPending(
         new MotionAgentError(
           agentError("AE_NOT_CONNECTED", "The bridge disconnected; no request was replayed.")
@@ -110,7 +114,11 @@ export class AeBridgeClient {
         else pending.resolve(message);
       } catch {
         this.failPending(
-          new MotionAgentError(agentError("PROTOCOL_MISMATCH", "The bridge returned invalid data."))
+          new MotionAgentError(
+            agentError("PROTOCOL_MISMATCH", "The bridge returned invalid data.", {
+              hint: MISMATCH_HINT
+            })
+          )
         );
         socket.terminate();
       }
@@ -134,7 +142,8 @@ export class AeBridgeClient {
       const registration = frame("register", id(), {
         role: "client",
         instanceId: this.instanceId,
-        token: this.options.token
+        token: this.options.token,
+        build: BUILD_ID
       });
       const reply = await this.exchange(
         registration,
@@ -145,6 +154,7 @@ export class AeBridgeClient {
           agentError("PROTOCOL_MISMATCH", "Unexpected bridge registration reply.")
         );
       this.bridgeId = reply.payload.bridgeId;
+      this.panelBuild = reply.payload.build;
     })();
     this.connecting = attempt;
     try {
