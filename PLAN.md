@@ -1568,7 +1568,12 @@ Milestones:
       parameters, 3 blocked: Basic Text, Path Text and Numbers return no
       effect), 0 failures, project items unchanged; read-only suite 8/8 with
       the new `listEffects` check. Audio effects add to a solid and stay in
-      the catalog. The new panel build is not yet installed.
+      the catalog. Installed panel 0.8.0+07dca033 (server and panel builds
+      match), read-only MCP check: 333 effects in 21 categories (Generate 26,
+      "blur" 22), no third-party plugins; Displacement Map, Colorama and
+      Gaussian Blur (by display name) describe with correct types and
+      dropdown items, Colorama Output Cycle is `custom`; `mochaAECC` is
+      refused (`UNSUPPORTED`).
 - [ ] **9b-3 — Effect operations.** `addEffect` (layer, effect, optional
       ref, name and params), `setEffectParams`, `setEffectKeys` (the existing ease model),
       `removeEffect`, `setEffectEnabled`, `setEffectOrder`; effects addressed by
@@ -1793,9 +1798,8 @@ those first, then revisit video. Decision pending the owner.
 
 ## 12. Next action
 
-Stage 9b: 9b-1 and 9b-2 are done; install the new panel build
-(`npm run panel:install`, reopen the panel, restart the MCP client), then 9b-3
-effect operations. Afterwards resume Stage 10: 10b
+Stage 9b: 9b-1 and 9b-2 are done and panel 0.8.0+07dca033 is installed;
+next is 9b-3 effect operations. Afterwards resume Stage 10: 10b
 (API-key backend), 10c (settings view, owner's look at the panel), 10d
 checkpoint run. Checkpoint 12 decision (recommended: park) is the owner's.
 Still open: the remaining Stage 9 open items (100-element cap, off-screen
