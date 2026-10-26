@@ -1483,8 +1483,9 @@ Tasks:
 - [ ] The five reference tests with the owner's style frames. Built
       2026-10-26 in real AE 26.5 through the MCP tools, following the guide
       (one build, at most two corrections). Owner ratings: effect frame
-      not usable (no blur on the glow shapes, many visual differences);
-      others pending.
+      v1 not usable (hard-edged glow shapes); v2 approved as usable — each
+      glow built from 10–16 stacked low-opacity steps (4–9%) that fade
+      smoothly, 94.9 after one correction; others pending.
       Similarity first → final: typography (upload modal, Roboto) 99.2 →
       99.3; shape-heavy (status pills) 97.9 → 98.1; logo (Drive menu, 3×,
       four owner logo files as `image`) 96.1 → 96.7; missing font (date
