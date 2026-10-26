@@ -1621,8 +1621,9 @@ stage plan), park, or drop.
 
 ## 12. Next action
 
-Checkpoint 7 has passed (tag `stage-7`). Owner order (2026-10-25): Stages 8
-(hardening → v1.0) and 9 (image recreation), then the chat panel (Stage 10,
-10a–10c already built), then templates (Stage 11). Next: plan Stage 8 in
-detail and implement it. Still open: an S3/S4 run from a second MCP client and
-S7 motion polish.
+Stage 8 code (8a–8g) is implemented with automatic tests. Next: reinstall the
+panel (protocol `ae-motion-agent/3` refuses the old build), then the real-AE
+checks with owner "ready": cancel mid-plan from the panel and from the MCP
+client, the 500-layer budget, panel restart and bridge loss, then the owner's
+AE kill/restart and the 1-hour, 50-plan session; then the owner week and
+`v1.0`. Still open: an S3/S4 run from a second MCP client and S7 motion polish.
