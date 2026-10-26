@@ -1,6 +1,7 @@
 # AE Motion Agent — Plan
 
-Current stage: **Stage 10 — Chat panel inside AE (in progress).**
+Current stage: **Stage 9b — Effects and motion features** (inserted by the
+owner; Stage 10 chat panel paused until Checkpoint 9b).
 **Checkpoints 0–5, 7 and 9 passed** in real AE 2026; Checkpoint 8 was closed by
 owner decision with its desktop resilience checks waived. Checkpoint 1 (2026-10-05): typed
 engine, CEP mutations/readback, one-step undo, panel sizing, recovery and AE
@@ -59,6 +60,7 @@ concrete reason recorded in this file.
 | Desktop test consent | One owner “ready” authorizes the current AE session. No repeated prompt or empty/clean/unsaved-project gate; tests isolate marked scratch comps and preserve existing artwork. |
 | Owner scripts        | The owner's own AE scripts may become **owner actions** (§4.9): reviewed code bundled at build, called with typed parameters only                                              |
 | Early demo           | A thin end-to-end demo (§9 "Demo slice") may run before the full Stage 3 checkpoint so the owner can use the tool early; no checkpoint skipped                                 |
+| Effects              | Every built-in AE effect, through a catalog captured from real AE (Stage 9b, owner 2026-10-26); third-party plugins stay out                                                   |
 
 ### 1.2 How we differ from existing tools
 
@@ -1495,7 +1497,82 @@ website (1440×900, 89 layers) 96.1.
 - Optional helpers (color sampling, palette, text-box detection) were not
   needed; the compare tool can't read `\\wsl.localhost` paths.
 
+### Stage 9b — Effects and motion features (L)
+
+Goal: the AI can use every built-in AE effect (displacement maps, Colorama,
+glows, blurs, gradients, distortions, …) plus the motion features the Stage 9
+references and the Stage 12 experiment missed. Inserted before the rest of
+Stage 10 by the owner (2026-10-26); Stage 10 resumes after Checkpoint 9b.
+
+Approach:
+
+- **Effect catalog.** A dev script adds each built-in effect from
+  `app.effects` to a marked scratch solid in real AE 26.5 and records its
+  matchName, display name, category and parameters (matchName, value type,
+  min/max, dropdown items, keyable). Effects that throw or hang are
+  `blocked`. The result is tracked contracts data, so invariant §6.12 holds:
+  every matchName the host adds came from this capture. At runtime only
+  catalog effects that `app.effects` still lists are offered. Third-party
+  plugins stay a non-goal (§1.3).
+- **Parameter values** by type: number (within the captured range), point
+  `[x, y]` / `[x, y, z]`, color `#RRGGBB`, checkbox, dropdown item (name or
+  1-based index), and layer reference `{id}` (same comp; the host resolves
+  it to the native index, e.g. Displacement Map Layer). `CUSTOM_VALUE` and
+  `NO_VALUE` parameters (Curves, Colorama's custom output cycle) refuse
+  `UNSUPPORTED`; their presets and other parameters stay usable.
+- **Limits:** at most 16 effects per layer and 64 effect operations per plan;
+  the self-check render warns when a frame takes long.
+
+Milestones:
+
+- [ ] **9b-1 — Fixes from Stage 12.** Opacity on a SceneSpec `group` reaches
+      its children (compiled per child) instead of doing nothing; text
+      `position` keys are offset from the baseline anchor to the visual
+      middle `layout.position` uses; the build's text fit includes parented
+      text; decide (D8) whether the comp's current time leaves the revision
+      so scrubbing no longer causes `STALE_STATE`.
+- [ ] **9b-2 — Effect catalog.** Capture script with progress logging (a hang
+      names its effect), catalog in `packages/contracts`, and read-only MCP
+      tools `ae_list_effects {query?, category?}` and
+      `ae_describe_effect {effect}` (parameters with types, ranges, items).
+- [ ] **9b-3 — Effect operations.** `addEffect {layer, effect, ref?, name?,
+    params?}`, `setEffectParams`, `setEffectKeys` (the existing ease model),
+      `removeEffect`, `setEffectEnabled`, `setEffectOrder`; effects addressed by
+      plan ref or the index/matchName from inspection. `ae_inspect_layers` and
+      `ae_explain_comp` list effects with parameter values and keys. Node and
+      ES3 validation, fake-AE model.
+- [ ] **9b-4 — Layer features effects depend on.** Adjustment layers
+      (`createAdjustment`), blending modes, layer enabled/visible (hidden map
+      layers), track mattes (alpha/luma, inverted).
+- [ ] **9b-5 — Shape and text features.** Trim paths (start/end/offset keys)
+      for draw-on, keyed fill/stroke colour on shapes, rectangle roundness
+      (corner radius), text tracking and left/center/right justification.
+      Gradients come from the Gradient Ramp / 4-Color Gradient effects because
+      shape gradient colours are not reliably scriptable.
+- [ ] **9b-6 — SceneSpec and guide.** `effects` per SceneSpec element with
+      parameter keys; guide resource `effects` with recipes (soft glow, drop
+      shadow, gradient background, displacement-map distortion, Colorama
+      colour cycle, motion blur look, light sweep) and when to use each.
+
+Tests:
+
+- 🤖 Catalog schema; parameter validation per value type and range;
+  unsupported parameter refusal; layer-reference resolution; group opacity
+  compilation; text key offset; fake-AE runs of every new operation.
+- 🎬 Native suite in scratch comps: add/set/key/reorder/remove effects of each
+  value type, Displacement Map with a hidden map layer, Colorama preset on an
+  adjustment layer, track mattes, trim paths, colour keys, roundness,
+  tracking/justification; one Ctrl+Z each; selection restored.
+- 👀 Rebuild the three Stage 12 clips and the Stage 9 effect reference with the
+  new features; the owner rates them against the earlier builds.
+
+✅ **Checkpoint 9b:** automatic and native suites pass in AE 26.5 and the owner
+rates the rebuilt clips better than the Stage 12 builds. Tag `stage-9b`.
+
 ### Stage 10 — Chat panel inside AE (M–L)
+
+**Paused** after 10a and part of 10b/10c until Checkpoint 9b (owner,
+2026-10-26).
 
 Goal: the owner types requests in an AE panel and the AI plans, applies,
 renders and self-checks there, with the same safety as any MCP client.
@@ -1680,8 +1757,10 @@ those first, then revisit video. Decision pending the owner.
 
 ## 12. Next action
 
-Stage 10: finish 10b (API-key backend) and 10c (settings view, owner's look at
-the panel), then the 10d checkpoint run. Still open: the Stage 9 open items
-(text tracking and alignment, corner radius, gradients/blur), an S3/S4 run
-from a second MCP client, S7 motion polish and the waived Stage 8 desktop
-checks.
+Stage 9b: start with 9b-1 (Stage 12 fixes), then the effect catalog capture
+(9b-2, needs an owner "ready" in AE). Afterwards resume Stage 10: 10b
+(API-key backend), 10c (settings view, owner's look at the panel), 10d
+checkpoint run. Checkpoint 12 decision (recommended: park) is the owner's.
+Still open: the remaining Stage 9 open items (100-element cap, off-screen
+check on rescaled images), an S3/S4 run from a second MCP client, S7 motion
+polish and the waived Stage 8 desktop checks.
