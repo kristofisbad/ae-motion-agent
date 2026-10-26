@@ -1600,6 +1600,43 @@ Goal: find out whether it is worth building.
 ✅ **Checkpoint 12:** a written decision in this file: continue (with a new
 stage plan), park, or drop.
 
+#### Experiment run — 2026-10-26, AE 26.5 (side experiment during Stage 10)
+
+Run early at the owner's request, without product code changes. Clips from
+the owner's Desktop references; ffmpeg contact sheets at 10 fps gave the
+timing landmarks, the AI built each clip with one `ae_build_scene` (holds and
+keyframes at the landmarks, no templates yet) plus one `ae_apply_plan`
+correction, then `ae_compare_frames` against full-size stills.
+
+| Clip (comp)                                                  | Landmark similarity       |
+| ------------------------------------------------------------ | ------------------------- |
+| Title entrance — Google Vids 0–4 s, word swaps (S12 Clip1)   | 98.6 / 98.1 / 98.6        |
+| Two-scene explainer — Google Vids 79.5–84 s (S12 Clip2)      | 98.5 / 98.8 / 96.4 / 98.5 |
+| Logo reveal — Coeh branding 17–23.7 s, 26 layers (S12 Clip3) | 99.1 / 99.0 / 95.7 / 97.7 |
+
+Findings:
+
+- Timing is the easy part: a numbered 10 fps contact sheet was enough to read
+  appear/swap/settle frames; ffmpeg scene detection only finds hard cuts and
+  missed all in-shot motion design.
+- What separates the builds from the references is missing native features,
+  not planning: trim-path draw-on (Coeh), colour animation (each colour state
+  became its own layer set with hold opacity), gradients, blur/glow on text
+  and backgrounds, a slow camera drift, cursors.
+- Text `position` keys move the baseline anchor while `layout.position` is
+  the visual middle, so animated text landed ~40 px high until corrected.
+- Opacity keyed on a SceneSpec `group` does nothing (AE null opacity does not
+  reach children) and nothing warns; the logo stayed visible until each child
+  got its own keys.
+- The build's text fit skipped parented text (Clip3 `fitted: []`).
+- While the owner scrubbed or selected layers, `ae_apply_plan` failed with
+  `STALE_STATE` three times: comp time and selection are part of the revision.
+
+Recommendation: **park.** The keyframe-landmark workflow works, but more
+fidelity needs general features (draw-on, colour keys, gradients/blur, group
+opacity) that would help image recreation and templates just as much; build
+those first, then revisit video. Decision pending the owner.
+
 ### Later (not scheduled)
 
 - Reference adaptation: reuse a reference's structure with the owner's text,
