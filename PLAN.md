@@ -1438,7 +1438,7 @@ Tasks:
       `connected: false` with numbered recovery steps instead of an error;
       `AE_NOT_CONNECTED`/`STALE_STATE` hints say what to do (open the panel,
       inspect again).
-- [ ] **8g README.** Install, MCP setup per client (Claude Code, Codex,
+- [x] **8g README.** Install, MCP setup per client (Claude Code, Codex,
       Gemini CLI, Cursor), usage, limits, uninstall, troubleshooting table.
 
 Tests:

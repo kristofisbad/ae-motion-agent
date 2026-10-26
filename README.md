@@ -37,7 +37,9 @@ seconds). Precomposing moves the chosen layers into a new comp and gives them ne
 internal IDs; a layer can be precomposed only together with its parent and
 children, and layers using track mattes are refused.
 The MCP server is usable from Claude Code. Checkpoints 0–5 and 7 (scenes from
-a prompt) passed in real After Effects; Stage 8 (hardening toward v1.0) is next.
+a prompt) passed in real After Effects; Stage 8 (hardening toward v1.0) is in
+progress: build check, cancel, large-comp inspection, log retention and the
+uninstaller are implemented and await their real-AE checks.
 See [PLAN.md](PLAN.md) for scope and checkpoints.
 
 ## Requirements
@@ -58,9 +60,10 @@ npm run panel:install
 ```
 
 In AE, open **Window → Extensions → AE Motion Agent**. Restart AE if the new
-panel is not listed. It displays **● Connected**, an error, and the last task.
-There are no settings or chat controls. The installer leaves other tools alone
-and does not change Adobe preferences or folder permissions.
+panel is not listed. It displays **● Connected · v<version>** (or an error),
+the last task, and a **Cancel plan** button while a plan runs. The installer
+leaves other tools alone and does not change Adobe preferences or folder
+permissions.
 
 You can check the connection without modifying your project:
 
@@ -126,6 +129,10 @@ Gemini CLI (`~/.gemini/settings.json`):
 }
 ```
 
+Cursor (`~/.cursor/mcp.json`) uses the same `mcpServers` shape as Gemini CLI.
+Only Claude Code has been verified end to end; the other clients use the same
+stdio command and should work when they run inside WSL.
+
 Start a new session and ask for motion in plain language, for example "create
 a 1080p 30 fps comp called Intro", "add HELLO in the center and slide it up over
 15 frames", "give the card a white 6 px outline" or "stagger the selected layers
@@ -148,12 +155,56 @@ it never runs Undo). The server also offers the guides
 [guides/scene-building.md](guides/scene-building.md) as MCP resources and
 prompts.
 Each session writes a JSONL audit log of tool calls and plan results to the
-ignored `logs/audit/` folder; it never contains the pairing token.
+ignored `logs/audit/` folder; it never contains the pairing token. A session
+file rolls over at 10 MB, and startup keeps the newest 100 files from the last
+30 days. `npm run logs:clean` deletes all audit logs plus leftover render and
+cancel files in the Windows temp folder.
+
+### Cancelling a plan
+
+Click **Cancel plan** in the panel, or cancel the tool call in your MCP client
+(for example Esc in Claude Code). AE stops before its next operation and the
+result reports `CANCELLED` with the first operation that did not run. What
+already ran stays in the plan's single undo step, so one Ctrl+Z removes it.
+A plan that finishes before the cancel arrives is not changed.
+
+## Limits
+
+One plan holds up to 300 operations and creates up to 100 layers; comps up to
+1000 layers can be inspected (larger ones are refused); requests time out after
+30 s (renders 120 s) with the outcome reported as unknown, never retried. Only
+2D layers and the five transform properties, text, timing, order, parenting
+and shape paint are editable; 3D layers, expression-driven properties,
+effects and gradients are reported but refused. The full table is in
+[PLAN.md §4.7](PLAN.md).
+
+## Updating and uninstalling
+
+After `git pull`: `npm ci`, `npm run build`, `npm run panel:install`, reopen the
+panel and restart your MCP client. Panel and server must run the same build;
+otherwise the panel refuses the connection and `ae_status` says so.
+
+To uninstall, close the panel and run `npm run panel:uninstall` (it removes only
+this tool's CEP folder), then `claude mcp remove ae-motion-agent` or the
+matching entry in your client's config.
+
+## Troubleshooting
+
+| Symptom                                              | What to do                                                                                                    |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `ae_status` says `connected: false`                  | Open **Window → Extensions → AE Motion Agent** and wait for **● Connected**; follow the returned `recovery`.  |
+| `PROTOCOL_MISMATCH` / "Build mismatch"               | `npm run build`, `npm run panel:install`, reopen the panel, restart the MCP client.                           |
+| `AUTH_FAILED` / "Local pairing failed"               | Close older AE Motion Agent panels, run `npm run panel:install`, reopen the panel.                            |
+| `AE_BUSY`                                            | Close any AE dialog and wait for the running task; then ask again.                                            |
+| `TIMEOUT` or `partialChanges: true`                  | Check AE for a dialog, then inspect. Never repeat the plan blindly; one Ctrl+Z reverts a partly applied plan. |
+| `STALE_STATE` after AE or panel restart              | Expected: inspect again. Old layer IDs and revisions are invalid in a new session.                            |
+| Panel not listed in Window → Extensions              | Check `PlayerDebugMode=1`, run `npm run panel:install`, restart AE.                                           |
+| "Windows Node 22+ is required" when starting the MCP | Install Node 22+ on Windows or set `AEMOTIONAGENT_WINDOWS_NODE` to its WSL path.                              |
 
 ## Planned features
 
 - Approximate recreation from a style frame
-- A chat panel inside After Effects
+- A chat panel inside After Effects (partly built)
 - A curated template library for good-looking motion
 
 No AI image or video generation is planned.
