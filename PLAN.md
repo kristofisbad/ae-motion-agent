@@ -1480,7 +1480,22 @@ Tasks:
       returned a `color` region over the circle and a `missing` strip at the
       card's left edge (the card's right strip merges into the circle region
       when their cells touch); a missing file refused with `INVALID_VALUE`.
-- [ ] The five reference tests with the owner's style frames.
+- [ ] The five reference tests with the owner's style frames. Built
+      2026-10-26 in real AE 26.5 through the MCP tools, following the guide
+      (one build, at most two corrections); owner ratings pending.
+      Similarity first → final: typography (upload modal, Roboto) 99.2 →
+      99.3; shape-heavy (status pills) 97.9 → 98.1; logo (Drive menu, 3×,
+      four owner logo files as `image`) 96.1 → 96.7; missing font (date
+      picker, Gilroy for the absent face) 96.0 → 96.2; effect (glowing
+      button, overlay ignored) 93.6 → 95.2. Findings: text has no
+      left/right alignment, so placing left-aligned labels needs the measured
+      width; `setProperty` position on text sets the baseline anchor, not the
+      visual middle `layout.position` uses; no rounded-rect corner radius
+      (paths with tangents instead), no rotation on SceneSpec elements, no
+      gradient fill or feather (soft glows and gradients become banded
+      ellipses); the 100-element SceneSpec cap is hit by a month calendar;
+      the off-screen check reported a correctly placed rescaled image layer
+      as 43% visible.
 
 Test references: typography-only frame, shape-heavy frame, frame with a logo,
 frame using a missing font, frame with an effect we cannot make natively.
@@ -1636,8 +1651,9 @@ stage plan), park, or drop.
 ## 12. Next action
 
 Stage 9: `ae_compare_frames`, recreation fields and the guide are built and
-pass automatic tests. `ae_compare_frames` passed its real-AE check. Next: the five
-reference tests with the owner's style frames (restart the MCP client first so
-it loads the new build), then decide on helpers. Still open:
+pass automatic tests. `ae_compare_frames` passed its real-AE check. The five
+reference comps are built (comps "S9 Ref1"–"S9 Ref5" in the open project). Next:
+the owner rates each "Usable starting point" or not (4/5 passes Checkpoint 9),
+then decide on helpers and which findings above to fix. Still open:
 an S3/S4 run from a second MCP client, S7 motion polish and the waived
 Stage 8 desktop checks.
