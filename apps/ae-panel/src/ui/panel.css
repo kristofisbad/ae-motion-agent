@@ -35,6 +35,9 @@ p {
 #task {
   color: #aaa;
 }
+#cancel {
+  margin-top: 6px;
+}
 main {
   flex: 1;
   min-height: 0;

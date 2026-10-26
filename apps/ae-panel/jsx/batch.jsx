@@ -1937,6 +1937,11 @@ function nativeEase(descriptors) {
     result[result.length] = new KeyframeEase(descriptors[i].speed, descriptors[i].influence);
   return result;
 }
+// Cancel (Stage 8b): the panel's Node side writes this marker while the batch
+// runs; checking it between operations is the only safe stopping point.
+function cancelRequested(requestId) {
+  return new File(Folder.temp.fsName + "/ae-motion-agent-cancel/" + requestId).exists;
+}
 function applyBatch(batch, result) {
   var context,
     comp,
@@ -1968,6 +1973,8 @@ function applyBatch(batch, result) {
     opened = true;
     for (i = 0; i < batch.operations.length; i += 1) {
       op = batch.operations[i];
+      if (cancelRequested(result.requestId))
+        batchFail("CANCELLED", "The plan was cancelled before operation " + i + ".", i);
       attempted = true;
       /* @HOST_TEST_OPERATION_BOUNDARY@ */
       if (op.op === "createComp") {

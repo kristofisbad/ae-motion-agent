@@ -133,6 +133,11 @@ limit. `ae_list_fonts` returns exact PostScript font names.
   repeat the plan. Inspect again and tell the user; one Ctrl+Z reverts the
   partial undo group.
 - `AE_BUSY` — a previous request is still running in AE. Wait, then inspect.
+- `CANCELLED` — the user stopped the plan. `operationIndex` is the first
+  operation that did not run; earlier ones stay applied in one undo step. Tell
+  the user what completed and do not re-apply unless they ask.
+- `PROTOCOL_MISMATCH` or `connected: false` from `ae_status` — follow the
+  returned hint or `recovery` steps and tell the user; do not retry blindly.
 
 ## Rules
 

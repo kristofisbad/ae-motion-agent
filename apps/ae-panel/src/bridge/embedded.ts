@@ -1,9 +1,10 @@
 // Startup/reuse pattern adapted from verified figma-to-ae 747a56d.
 import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WebSocket } from "ws";
-import { BRIDGE_PORT, isRecord, isToken, LIMITS } from "@ae-motion-agent/contracts";
+import { BRIDGE_PORT, isId, isRecord, isToken, LIMITS } from "@ae-motion-agent/contracts";
 import { AeBridgeClient, startBridge, type BridgeHandle } from "@ae-motion-agent/core";
 
 export interface Pairing {
@@ -77,4 +78,20 @@ export async function shutdownOwnedBridge(): Promise<void> {
   owned = undefined;
   ownedToken = undefined;
   if (active?.isListening()) await active.close();
+}
+
+// Cancel markers (Stage 8b): the host checks for this file between operations.
+// CEP Node's tmpdir and ExtendScript's Folder.temp are the same Windows %TEMP%.
+const CANCEL_FOLDER = "ae-motion-agent-cancel";
+function cancelMarker(requestId: string): string {
+  if (!isId(requestId)) throw new Error("Invalid request ID.");
+  return join(tmpdir(), CANCEL_FOLDER, requestId);
+}
+export function requestCancel(requestId: string): void {
+  const path = cancelMarker(requestId);
+  mkdirSync(join(tmpdir(), CANCEL_FOLDER), { recursive: true });
+  writeFileSync(path, "");
+}
+export function clearCancel(requestId: string): void {
+  rmSync(cancelMarker(requestId), { force: true });
 }

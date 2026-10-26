@@ -12,6 +12,7 @@ import {
   frame,
   parseEnvelope,
   type Envelope,
+  type HostRequest,
   type HostResult
 } from "@ae-motion-agent/contracts";
 
@@ -27,6 +28,16 @@ async function fixture() {
   });
   const status = { textContent: "", dataset: { kind: "" }, title: "" };
   const task = { textContent: "" };
+  const cancelled: string[] = [],
+    cleared: string[] = [];
+  const cancel = {
+    hidden: true,
+    disabled: false,
+    click: undefined as (() => void) | undefined,
+    addEventListener(_name: string, callback: () => void) {
+      cancel.click = callback;
+    }
+  };
   let serial = 0,
     closed = 0,
     shutdown = 0,
@@ -74,6 +85,12 @@ async function fixture() {
     },
     async shutdownOwnedBridge() {
       shutdown++;
+    },
+    requestCancel(requestId: string) {
+      cancelled.push(requestId);
+    },
+    clearCancel(requestId: string) {
+      cleared.push(requestId);
     }
   };
   const window = {
@@ -106,7 +123,7 @@ async function fixture() {
             }
           }
         });
-        if (requestId === "slow") release = () => callback(result);
+        if (requestId.startsWith("slow")) release = () => callback(result);
         else callback(result);
       }
     },
@@ -118,6 +135,7 @@ async function fixture() {
     window,
     document: {
       querySelector(selector: string) {
+        if (selector === "#cancel") return cancel;
         return selector === "#status" ? status : task;
       }
     },
@@ -137,11 +155,48 @@ async function fixture() {
       false
     );
   }
+  function batch(requestId: string): void {
+    const request: HostRequest = {
+      schemaVersion: 1,
+      requestId,
+      method: "applyBatch",
+      params: {
+        batch: {
+          schemaVersion: 1,
+          taskId: "panel",
+          summary: "Set opacity",
+          compId: 12,
+          expectRevision: "r1-test",
+          operations: [
+            {
+              op: "setProperty",
+              layer: { id: 431 },
+              path: ["ADBE Transform Group", "ADBE Opacity"],
+              value: 50
+            }
+          ]
+        }
+      }
+    };
+    socket.emit(
+      "message",
+      JSON.stringify(frame("request", requestId, { request, hostSessionId: "session" })),
+      false
+    );
+  }
+  function cancelMessage(requestId: string): void {
+    socket.emit("message", JSON.stringify(frame("cancel", "cancel-1", { requestId })), false);
+  }
   return {
     status,
     task,
+    cancel,
+    cancelled,
+    cleared,
     sent,
     request,
+    batch,
+    cancelMessage,
     release: () => release?.(),
     calls: () => hostCalls,
     dispose: () => lifecycle.get("beforeunload")?.(),
@@ -171,10 +226,10 @@ test("panel forwards the actual fixed host call and reports last task", async ()
     assert.equal(f.task.textContent, "Last task: status.");
     const html = readFileSync("apps/ae-panel/src/ui/index.html", "utf8");
     assert.match(html, /aria-live="polite"/);
-    // Stage 6: the only controls are the chat composer (one textarea, Send, Stop).
+    // The only controls: the chat composer (textarea, Send, Stop) and Cancel plan.
     assert.doesNotMatch(html, /<input|<select/i);
     assert.equal(html.match(/<textarea/g)?.length, 1);
-    assert.equal(html.match(/<button/g)?.length, 2);
+    assert.equal(html.match(/<button/g)?.length, 3);
     assert.match(html, /img-src data:/);
     assert.match(html, /connect-src 'none'/);
   } finally {
@@ -196,6 +251,35 @@ test("panel keeps the busy fence until AE's real callback, including after a cal
     f.request("third");
     await nextTick();
     assert.equal(f.calls(), 3);
+  } finally {
+    f.dispose();
+  }
+});
+test("a cancel message or the Cancel button marks only the in-flight plan", async () => {
+  const f = await fixture();
+  try {
+    f.cancelMessage("slow-batch");
+    assert.deepEqual(f.cancelled, []);
+    f.batch("slow-batch");
+    await nextTick();
+    assert.equal(f.cancel.hidden, false);
+    f.cancelMessage("other");
+    f.cancelMessage("slow-batch");
+    assert.deepEqual(f.cancelled, ["slow-batch"]);
+    assert.equal(f.task.textContent, "Cancelling…");
+    assert.equal(f.cancel.disabled, true);
+    f.release();
+    await nextTick();
+    assert.equal(f.cancel.hidden, true);
+    assert.deepEqual(f.cleared, ["slow-batch"]);
+    f.batch("slow-batch-2");
+    await nextTick();
+    f.cancel.click?.();
+    assert.deepEqual(f.cancelled, ["slow-batch", "slow-batch-2"]);
+    f.release();
+    await nextTick();
+    f.cancel.click?.();
+    assert.deepEqual(f.cancelled, ["slow-batch", "slow-batch-2"]);
   } finally {
     f.dispose();
   }

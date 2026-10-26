@@ -339,6 +339,28 @@ for (const label of [
     assert.match(result.error!.hint, /do not replay/);
     assert.ok(result.revision);
   });
+for (const [after, status, index] of [
+  [0, "error", 0],
+  [1, "partial", 1]
+] as const)
+  test("a cancel marker stops the batch before operation " + index + " in one closed group", () => {
+    const f = fixture(),
+      batch = f.batch();
+    // The marker appears after `after` operation boundaries were checked.
+    f.evaluate(
+      "var cancelChecks=0;Object.defineProperty(stubFiles,'/stub/temp/ae-motion-agent-cancel/req',{get:function(){cancelChecks++;return cancelChecks>" +
+        after +
+        "?{length:0}:undefined;}});"
+    );
+    const result = f.apply(batch);
+    assert.equal(result.status, status);
+    assert.equal(result.error?.code, "CANCELLED");
+    assert.equal(result.error?.operationIndex, index);
+    assert.equal(result.error?.partialChanges, index > 0);
+    assert.equal((result.data as { completedOperations: number }).completedOperations, index);
+    assert.equal(f.evaluate("allLayers.length"), 1 + index);
+    assert.equal(f.evaluate("groupDepth"), 0);
+  });
 test("failure opening undo group reports no attempted mutation", () => {
   const f = fixture(),
     batch = f.batch();

@@ -22,6 +22,8 @@ import { checkFrames, checkTargets, structuralWarnings } from "./checks";
 
 export interface PlanHost {
   request(request: HostRequest, hostSessionId?: string): Promise<HostReply>;
+  /** Best-effort stop of the in-flight mutation between operations (Stage 8b). */
+  cancelMutation?(): void;
 }
 function fail(code: AgentError["code"], message: string, partialChanges = false): never {
   throw new MotionAgentError(

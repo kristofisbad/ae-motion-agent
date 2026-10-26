@@ -301,6 +301,18 @@ export async function startBridge(options: BridgeOptions): Promise<BridgeHandle>
         send(target.socket, message);
         return;
       }
+      if (message.kind === "cancel" && peer.role === "client") {
+        // Only the requester may cancel, only its in-flight mutation; anything
+        // else is a no-op because the request already finished or never ran.
+        if (
+          active !== undefined &&
+          active.client === peer &&
+          active.message.id === message.payload.requestId &&
+          HOST_CONTRACT.methods[active.message.payload.request.method].mutates
+        )
+          send(active.panel.socket, message);
+        return;
+      }
       if (message.kind === "response" && peer.role === "panel") {
         const pending = active;
         if (

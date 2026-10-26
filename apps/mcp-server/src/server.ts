@@ -39,6 +39,7 @@ import {
   MISMATCH_HINT,
   MotionAgentError,
   applyPlan,
+  cancellable,
   capturePlanContext,
   captureProjectContext,
   chunks,
@@ -596,12 +597,12 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
       ]
     };
   }
-  async function scene(spec: unknown, dryRun: boolean): Promise<CallToolResult> {
+  async function scene(spec: unknown, dryRun: boolean, target: PlanHost): Promise<CallToolResult> {
     if (dryRun) {
       const compiled = compileScene(spec, await installedFonts(host));
       return text({ dryRun: true, ...compiled });
     }
-    const build = await buildScene(host, spec, randomUUID());
+    const build = await buildScene(target, spec, randomUUID());
     if (build.plansApplied > 0 && build.compId !== null)
       lastPlan = {
         intent: "Build scene: " + (spec as SceneSpec).comp.name,
@@ -638,15 +639,19 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
     const max = (limit as number | undefined) ?? 50;
     return text({ total: names.length, fonts: names.slice(0, max) });
   }
-  async function apply(plan: unknown, dryRun: unknown): Promise<CallToolResult> {
+  async function apply(
+    plan: unknown,
+    dryRun: unknown,
+    planHost: PlanHost
+  ): Promise<CallToolResult> {
     const issue = planProblem(plan);
     if (issue) return refusal(issue);
     const target = (plan as EditPlan).target;
     const context =
       "project" in target
-        ? await captureProjectContext(host)
-        : await capturePlanContext(host, target.compId);
-    const result = await applyPlan(host, plan, context, {
+        ? await captureProjectContext(planHost)
+        : await capturePlanContext(planHost, target.compId);
+    const result = await applyPlan(planHost, plan, context, {
       requestId: randomUUID(),
       ...(dryRun === undefined ? {} : { dryRun: dryRun as boolean })
     });
@@ -712,7 +717,7 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
       messages: [{ role: "user", content: { type: "text", text: found.text } }]
     };
   });
-  server.setRequestHandler(CallToolRequestSchema, (request) =>
+  server.setRequestHandler(CallToolRequestSchema, (request, extra) =>
     serial(async () => {
       const { name, arguments: raw } = request.params;
       const started = Date.now();
@@ -730,7 +735,7 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
         }
       };
       try {
-        const result = await call(name, raw);
+        const result = await call(name, raw, extra.signal);
         const status = auditStatus(result);
         const body = JSON.parse((result.content[0] as { text: string }).text) as {
           error?: { code: string };
@@ -748,7 +753,7 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
       }
     })
   );
-  async function call(name: string, raw: unknown): Promise<CallToolResult> {
+  async function call(name: string, raw: unknown, signal: AbortSignal): Promise<CallToolResult> {
     try {
       if (name === "ae_status") {
         args(raw, []);
@@ -852,7 +857,7 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
             ErrorCode.InvalidParams,
             "Expected scene and optional boolean dryRun."
           );
-        return await scene(input.scene, input.dryRun === true);
+        return await scene(input.scene, input.dryRun === true, cancellable(host, signal));
       }
       if (name === "ae_list_fonts") {
         const input = args(raw, ["query", "limit"]);
@@ -871,7 +876,7 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
         const input = args(raw, ["plan", "dryRun"]);
         if (!("plan" in input) || (input.dryRun !== undefined && typeof input.dryRun !== "boolean"))
           throw new McpError(ErrorCode.InvalidParams, "Expected plan and optional boolean dryRun.");
-        return await apply(input.plan, input.dryRun);
+        return await apply(input.plan, input.dryRun, cancellable(host, signal));
       }
       throw new McpError(ErrorCode.InvalidParams, "Unknown tool: " + name);
     } catch (error) {

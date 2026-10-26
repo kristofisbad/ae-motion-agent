@@ -57,7 +57,8 @@ export const ERROR_CODES = [
   "HOST_EXCEPTION",
   "TIMEOUT",
   "RENDER_FAILED",
-  "UNSUPPORTED"
+  "UNSUPPORTED",
+  "CANCELLED"
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 export type JsonValue =
@@ -181,6 +182,8 @@ export type Envelope =
     >
   | (Frame<"registered", { bridgeId: string; build: string }> & { replyTo: string })
   | Frame<"request", { request: HostRequest; hostSessionId?: string }>
+  // Best-effort stop of the in-flight mutation between host operations.
+  | Frame<"cancel", { requestId: string }>
   | (Frame<"response", HostReply> & { replyTo: string })
   | (Frame<"error", AgentError> & { replyTo?: string })
   | Frame<"ping", Record<string, never>>
@@ -423,6 +426,8 @@ export function validateEnvelope(value: unknown): value is Envelope {
       );
     case "error":
       return validateAgentError(p);
+    case "cancel":
+      return !own(value, "replyTo") && exact(p, ["requestId"]) && isId(p.requestId);
     case "ping":
       return !own(value, "replyTo") && exact(p, []);
     case "pong":

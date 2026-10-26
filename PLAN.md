@@ -1418,12 +1418,15 @@ Tasks:
       operation started). Changes so far stay inside the plan's one undo group.
       Triggers: MCP request cancellation of `ae_apply_plan`/`ae_build_scene`,
       and a Cancel button the panel shows while a plan applies. Best-effort:
-      a cancel after the last operation changes nothing.
+      a cancel after the last operation changes nothing. Code and automatic
+      tests done; the real-AE check (panel stays clickable while AE runs a
+      batch, marker path matches `Folder.temp`) is pending.
 - [ ] **8c Large comps.** Plan context and MCP detail inspection request
       `inspectLayers` in chunks (`LIMITS.inspectChunk` = 100) under one
       revision, so 500–1000-layer comps stay under the 2 MB payload limit.
       Performance budget (real AE, 500 layers): `ae_inspect_comp` ≤ 5 s, a
       10-operation plan ≤ 15 s end to end; measured times go into §9.
+      Chunking done; the 500-layer real-AE measurement is pending.
 - [ ] **8d Logs and temp.** Audit logs: a session file rolls to a new part at
       10 MB; on startup, keep the newest 100 files and drop files older than
       30 days. `npm run logs:clean` deletes all audit logs, render temp files

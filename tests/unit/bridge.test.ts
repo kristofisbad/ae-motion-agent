@@ -467,3 +467,26 @@ test("loopback and reserved-port guards hold at runtime", async () => {
   await assert.rejects(startBridge({ token, port: 38421 }), /reserved/);
   assert.throws(() => new AeBridgeClient({ token: "short" }), /pairing/);
 });
+test("cancel reaches the panel only for the requester's in-flight mutation", async (t) => {
+  const bridge = await setup(t),
+    host = await panel(t, bridge),
+    core = client(t, bridge),
+    other = client(t, bridge);
+  const seen: Envelope[] = [];
+  host.on("message", (raw) => seen.push(parseEnvelope(raw.toString())));
+  const dispatched = receive(host, (item) => item.kind === "request");
+  const pending = core.call("applyBatch", { batch: mutation }, "panel-1");
+  const request = await dispatched;
+  await other.connect();
+  other.cancelMutation(); // nothing in flight for this client
+  core.cancelMutation();
+  const cancel = await receive(host, (item) => item.kind === "cancel");
+  assert.equal(cancel.kind === "cancel" && cancel.payload.requestId, request.id);
+  host.send(
+    JSON.stringify(
+      frame("response", "done", { hostSessionId: "panel-1", result: ok(request.id) }, request.id)
+    )
+  );
+  assert.equal((await pending).result.status, "ok");
+  assert.equal(seen.filter((item) => item.kind === "cancel").length, 1);
+});

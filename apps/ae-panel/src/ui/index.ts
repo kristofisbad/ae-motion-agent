@@ -21,10 +21,12 @@ declare global {
 }
 const statusNode = document.querySelector<HTMLElement>("#status");
 const taskNode = document.querySelector<HTMLElement>("#task");
+const cancelNode = document.querySelector<HTMLButtonElement>("#cancel");
 let bridge: typeof BridgeModule | undefined;
 let socket: WebSocket | undefined;
 let disposed = false;
 let busy = false;
+let applying: string | undefined;
 let attempt = 0;
 let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -48,6 +50,17 @@ function extensionPath(): string {
 function send(target: WebSocket, message: Parameters<typeof JSON.stringify>[0]): void {
   if (!disposed && target === socket && target.readyState === 1)
     target.send(JSON.stringify(message));
+}
+// Best-effort: the host stops before its next operation and reports partial.
+function cancelApply(requestId: string): void {
+  if (applying !== requestId) return;
+  try {
+    bridge?.requestCancel(requestId);
+    if (taskNode !== null) taskNode.textContent = "Cancelling…";
+    if (cancelNode !== null) cancelNode.disabled = true;
+  } catch {
+    if (taskNode !== null) taskNode.textContent = "Cancel failed; the plan continues.";
+  }
 }
 function scheduleReconnect(): void {
   if (disposed || reconnectTimer !== undefined) return;
@@ -84,11 +97,27 @@ async function dispatch(target: WebSocket, sessionId: string, request: HostReque
     return;
   }
   busy = true;
+  if (request.method === "applyBatch") {
+    applying = request.requestId;
+    if (cancelNode !== null) {
+      cancelNode.hidden = false;
+      cancelNode.disabled = false;
+    }
+  }
   if (taskNode !== null)
     taskNode.textContent = request.method === "applyBatch" ? "Applying…" : "Inspecting…";
   const result = await callHost(host, request);
   // The fence is released only by AE's actual callback, not a client timeout.
   busy = false;
+  if (applying === request.requestId) {
+    applying = undefined;
+    if (cancelNode !== null) cancelNode.hidden = true;
+    try {
+      bridge?.clearCancel(request.requestId);
+    } catch {
+      // A leftover marker names a finished request; npm run logs:clean removes it.
+    }
+  }
   send(
     target,
     frame("response", bridge!.instanceId(), { hostSessionId: sessionId, result }, request.requestId)
@@ -153,6 +182,8 @@ async function connect(): Promise<void> {
           status("● Connected · v" + VERSION, "ok", "Build " + BUILD_ID);
         } else if (message.kind === "request") {
           void dispatch(current, sessionId, message.payload.request);
+        } else if (message.kind === "cancel") {
+          cancelApply(message.payload.requestId);
         } else if (message.kind === "error") {
           status("● Error — " + message.payload.message, "error", message.payload.hint);
         }
@@ -186,6 +217,9 @@ window.addEventListener("beforeunload", () => {
   if (reconnectTimer !== undefined) clearTimeout(reconnectTimer);
   socket?.terminate();
   void bridge?.shutdownOwnedBridge();
+});
+cancelNode?.addEventListener("click", () => {
+  if (applying !== undefined) cancelApply(applying);
 });
 void connect();
 try {

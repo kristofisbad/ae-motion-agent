@@ -255,6 +255,13 @@ export class AeBridgeClient {
       hostSessionId
     );
   }
+  /** Asks the panel to stop the in-flight mutation before its next operation. */
+  cancelMutation(): void {
+    const socket = this.socket;
+    if (socket?.readyState !== WebSocket.OPEN) return;
+    for (const [requestId, pending] of this.pending)
+      if (pending.mutates) socket.send(JSON.stringify(frame("cancel", id(), { requestId })));
+  }
   async close(): Promise<void> {
     const socket = this.socket;
     this.socket = undefined;
