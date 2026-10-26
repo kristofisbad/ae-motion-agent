@@ -6,3 +6,4 @@ export function installPanel(options: {
   token: string;
   agent?: { claude: string; mcpConfig: string; workdir: string } | null;
 }): Promise<string>;
+export function uninstallPanel(options: { userCepRoot: string }): Promise<string | null>;

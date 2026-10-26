@@ -36,4 +36,12 @@ export {
   type PlanHost,
   type ApplyPlanOptions
 } from "./plan-executor";
-export { createAuditLog, type AuditEntry, type AuditLog, type AuditSink } from "./audit-log";
+export {
+  AUDIT_RETENTION,
+  createAuditLog,
+  pruneAuditLogs,
+  type AuditEntry,
+  type AuditLog,
+  type AuditRetention,
+  type AuditSink
+} from "./audit-log";

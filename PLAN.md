@@ -1,6 +1,6 @@
 # AE Motion Agent — Plan
 
-Current stage: **Stage 8 — Hardening → v1.0 (next).**
+Current stage: **Stage 8 — Hardening → v1.0 (in progress).**
 **Checkpoints 0–5 and 7 passed** in real AE 2026. Checkpoint 1 (2026-10-05): typed
 engine, CEP mutations/readback, one-step undo, panel sizing, recovery and AE
 restart. Checkpoint 2 (2026-10-08): the EditPlan v1 vocabulary runs safely
@@ -1427,11 +1427,11 @@ Tasks:
       Performance budget (real AE, 500 layers): `ae_inspect_comp` ≤ 5 s, a
       10-operation plan ≤ 15 s end to end; measured times go into §9.
       Chunking done; the 500-layer real-AE measurement is pending.
-- [ ] **8d Logs and temp.** Audit logs: a session file rolls to a new part at
+- [x] **8d Logs and temp.** Audit logs: a session file rolls to a new part at
       10 MB; on startup, keep the newest 100 files and drop files older than
       30 days. `npm run logs:clean` deletes all audit logs, render temp files
       and cancel markers (Windows `%TEMP%` via the session helper).
-- [ ] **8e Uninstaller.** `npm run panel:uninstall` removes only our
+- [x] **8e Uninstaller.** `npm run panel:uninstall` removes only our
       ownership-checked user CEP folder (same checks as install) and prints
       the MCP removal command; the repo token stays.
 - [x] **8f Recovery messages.** Disconnected `ae_status` returns

@@ -127,3 +127,27 @@ export async function installPanel({
       process.stderr.write("Installation backup preserved at " + backup + "\n");
   }
 }
+// Removes only our own user-level extension folder: a real directory whose
+// manifest carries our bundle ID. Returns null when nothing was installed.
+export async function uninstallPanel({ userCepRoot }) {
+  const destination = resolve(userCepRoot, BUNDLE_ID);
+  let stat;
+  try {
+    stat = await lstat(destination);
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+  if (!stat.isDirectory() || stat.isSymbolicLink())
+    throw new Error("Destination is not an owned extension directory; it was not changed.");
+  let xml;
+  try {
+    xml = await readFile(join(destination, "CSXS/manifest.xml"), "utf8");
+  } catch {
+    throw new Error("Destination has no readable ownership manifest; it was not changed.");
+  }
+  if (bundleId(xml) !== BUNDLE_ID)
+    throw new Error("Destination is not our extension; it was not changed.");
+  await rm(destination, { recursive: true });
+  return destination;
+}

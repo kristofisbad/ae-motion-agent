@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { installPanel } from "../../scripts/install-artifacts.mjs";
+import { installPanel, uninstallPanel } from "../../scripts/install-artifacts.mjs";
 import { localToken } from "../../scripts/pairing.mjs";
 
 async function fixture(t: TestContext) {
@@ -129,4 +129,23 @@ test("installer writes the panel agent configuration atomically and validates it
   // Without Claude Code the panel installs with chat disabled (no agent.json).
   const plain = await installPanel({ source: f.source, userCepRoot: f.user, token: f.token });
   await assert.rejects(readFile(join(plain, "agent.json"), "utf8"));
+});
+test("uninstaller removes only our installed extension", async (t) => {
+  const f = await fixture(t);
+  assert.equal(await uninstallPanel({ userCepRoot: f.user }), null);
+  const foreign = join(f.user, "figma-to-ae");
+  await mkdir(foreign, { recursive: true });
+  await writeFile(join(foreign, "keep"), "untouched");
+  const path = await installPanel({ source: f.source, userCepRoot: f.user, token: f.token });
+  assert.equal(await uninstallPanel({ userCepRoot: f.user }), path);
+  await assert.rejects(readFile(join(path, "pairing.json")));
+  assert.equal(await readFile(join(foreign, "keep"), "utf8"), "untouched");
+  const impostor = join(f.user, "local.ae-motion-agent", "CSXS");
+  await mkdir(impostor, { recursive: true });
+  await writeFile(
+    join(impostor, "manifest.xml"),
+    '<ExtensionManifest ExtensionBundleId="foreign" />'
+  );
+  await assert.rejects(uninstallPanel({ userCepRoot: f.user }), /not our extension/);
+  assert.match(await readFile(join(impostor, "manifest.xml"), "utf8"), /foreign/);
 });

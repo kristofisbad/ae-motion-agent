@@ -6,7 +6,7 @@ A local MCP server plus After Effects CEP panel that lets any AI agent control
 After Effects through validated, undoable plans. The AI plans; this project's
 typed code validates and executes. No AI image/video generation.
 
-**Current stage: Stage 8 — Hardening → v1.0 (next).**
+**Current stage: Stage 8 — Hardening → v1.0 (in progress).**
 Checkpoints 0–5 and 7 passed in real AE 2026 (tag `stage-7`). Owner order:
 8 hardening, 9 image recreation, then the chat panel (Stage 10, partly built)
 and templates (Stage 11). The MCP server has eleven tools (including
@@ -76,6 +76,7 @@ Run from the repository root with Node 22+:
 - `npm run build` — `dist/ae-panel`, `dist/query-client.cjs`, `dist/mcp-server.cjs`.
 - `npm run panel:install` — pair and atomically install only our user-level CEP
   folder; refuses foreign/duplicate bundles.
+- `npm run panel:uninstall` — remove only our ownership-checked CEP folder.
 - `npm run mcp` — stdio MCP server (`claude mcp add ae-motion-agent -- node
 <repo>/scripts/mcp-server.mjs`); on WSL it runs `dist/mcp-server.cjs` with
   Windows Node and stdout is protocol only.
@@ -89,6 +90,9 @@ Run from the repository root with Node 22+:
 - `npm run fixture:s4 -- --owner-ready` — builds the 20-layer S4 fixture comp in
   the open project through the MCP server plus a test-only native harness.
 - `npm run clean` — removes only `.build/` and `dist/`.
+- `npm run logs:clean` — deletes all audit logs and render/cancel temp files
+  older than ten minutes. Audit logs also roll at 10 MB and are pruned to the
+  newest 100 files / 30 days at MCP startup.
 
 Pick checks by what changed: `npm run typecheck` plus `npm test` while
 iterating, `npm run lint` when host JSX changed, and `npm run check` before
