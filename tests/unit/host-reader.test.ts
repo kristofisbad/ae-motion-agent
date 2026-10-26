@@ -131,6 +131,16 @@ test("font enumeration filters substitutes, deduplicates and pages PostScript na
     nextOffset: null
   });
 });
+test("effect enumeration returns every installed matchName", () => {
+  const { call, context } = fixture();
+  runInContext(
+    'app.effects = [{ matchName: "ADBE Gaussian Blur 2", displayName: "Gaussian Blur" }, { matchName: "VIDEOCOPILOT OpticalFlares" }];',
+    context
+  );
+  assert.deepEqual(call("listEffects").data, {
+    matchNames: ["ADBE Gaussian Blur 2", "VIDEOCOPILOT OpticalFlares"]
+  });
+});
 for (const [setup, method, params, expected] of [
   ["app.project = null", "inspectComp", {}, "NO_PROJECT"],
   ["app.project.activeItem = null", "inspectComp", {}, "NO_ACTIVE_COMP"],
@@ -138,6 +148,7 @@ for (const [setup, method, params, expected] of [
   ["", "inspectLayers", { layerIds: [999] }, "LAYER_NOT_FOUND"],
   ["layer.containingComp = { id: 99 }", "inspectLayers", { layerIds: [431] }, "LAYER_NOT_FOUND"],
   ["app.fonts = null", "listFonts", {}, "UNSUPPORTED"],
+  ["app.effects = null", "listEffects", {}, "UNSUPPORTED"],
   ["comp.numLayers = 1001", "inspectComp", {}, "LIMIT_EXCEEDED"],
   ["position.numKeys = 2001", "inspectLayers", {}, "LIMIT_EXCEEDED"]
 ] as const)

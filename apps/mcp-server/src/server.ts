@@ -35,6 +35,14 @@ import {
   type JsonValue,
   type SceneSpec
 } from "@ae-motion-agent/contracts";
+import {
+  DESCRIBE_EFFECT_SCHEMA,
+  EFFECT_CATALOG,
+  LIST_EFFECTS_SCHEMA,
+  UNSETTABLE_PARAM_TYPES,
+  findCatalogEffect,
+  offeredEffects
+} from "@ae-motion-agent/contracts/effects";
 import { compareFrames, decodePng, encodePng } from "@ae-motion-agent/visual";
 import {
   MISMATCH_HINT,
@@ -200,6 +208,18 @@ export const TOOLS = [
     }
   },
   {
+    name: "ae_list_effects",
+    description:
+      "List built-in After Effects effects this AE offers (matchName, display name, category), filtered by a case-insensitive query and/or exact category, plus every category with its count. Read-only. Call ae_describe_effect for parameters.",
+    inputSchema: LIST_EFFECTS_SCHEMA
+  },
+  {
+    name: "ae_describe_effect",
+    description:
+      "Describe one built-in effect by matchName (or exact display name): every parameter with matchName, type (number, checkbox, dropdown, point2, point3, color, layer, mask, custom, button), group, units, min/max, dropdown items, default and whether it is keyable. Read-only.",
+    inputSchema: DESCRIBE_EFFECT_SCHEMA
+  },
+  {
     name: "ae_apply_plan",
     description:
       "Validate, compile and apply one EditPlan in After Effects as a single undo step. Refuses stale or unsafe plans before changing anything. dryRun returns the compiled batch only.",
@@ -253,7 +273,7 @@ function capabilities(): JsonValue {
     templates: 0,
     unsupported: [
       "expressions",
-      "effects",
+      "applying effects (ae_list_effects and ae_describe_effect only describe them)",
       "masks",
       "3D layers",
       "cameras and lights",
@@ -741,6 +761,86 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
     const max = (limit as number | undefined) ?? 50;
     return text({ total: names.length, fonts: names.slice(0, max) });
   }
+  async function installedEffects(): Promise<Set<string>> {
+    const data = (await read("listEffects", {})).result.data as { matchNames: string[] };
+    return new Set(data.matchNames);
+  }
+  async function listEffects(
+    query: string | undefined,
+    category: string | undefined,
+    limit: number
+  ): Promise<CallToolResult> {
+    const offered = offeredEffects(await installedEffects());
+    const counts = new Map<string, number>();
+    for (const effect of offered)
+      counts.set(effect.category, (counts.get(effect.category) ?? 0) + 1);
+    const wantedCategory = category?.toLowerCase(),
+      wanted = query?.toLowerCase();
+    const matched = offered.filter(
+      (effect) =>
+        (wantedCategory === undefined || effect.category.toLowerCase() === wantedCategory) &&
+        (wanted === undefined ||
+          (effect.displayName + " " + effect.matchName + " " + effect.category)
+            .toLowerCase()
+            .includes(wanted))
+    );
+    return text({
+      total: offered.length,
+      matched: matched.length,
+      effects: matched
+        .slice(0, limit)
+        .map(({ matchName, displayName, category }) => ({ matchName, displayName, category })),
+      categories: [...counts].map(([name, count]) => ({ name, count }))
+    });
+  }
+  async function describeEffect(name: string): Promise<CallToolResult> {
+    const found = findCatalogEffect(name);
+    if (found === undefined)
+      return refusal(
+        agentError(
+          "UNSUPPORTED",
+          "No built-in catalog effect is named " + JSON.stringify(name) + ".",
+          {
+            hint: "Call ae_list_effects and pass its matchName; third-party plugins are not offered."
+          }
+        )
+      );
+    if ("ambiguous" in found)
+      return refusal(
+        agentError(
+          "VALIDATION_FAILED",
+          "Several effects have that display name: " + found.ambiguous.join(", ") + ".",
+          { hint: "Pass one of the matchNames." }
+        )
+      );
+    const effect = found.effect;
+    if (effect.blocked !== undefined)
+      return refusal(
+        agentError("UNSUPPORTED", effect.displayName + " is not offered: " + effect.blocked, {
+          hint: "Pick another effect from ae_list_effects."
+        })
+      );
+    if (!(await installedEffects()).has(effect.matchName))
+      return refusal(
+        agentError("UNSUPPORTED", effect.displayName + " is not installed in this After Effects.", {
+          hint: "Pick another effect from ae_list_effects."
+        })
+      );
+    return text({
+      matchName: effect.matchName,
+      displayName: effect.displayName,
+      category: effect.category,
+      params: effect.params ?? [],
+      notes: [
+        "Address parameters by matchName. Dropdown values are 1-based item indexes; colors are #RRGGBB; layer parameters take a layer in the same comp.",
+        "Parameters of type " +
+          UNSETTABLE_PARAM_TYPES.join(" or ") +
+          " cannot take plan values. Defaults were captured on a 200×200 solid in AE " +
+          EFFECT_CATALOG.aeVersion +
+          "."
+      ]
+    });
+  }
   async function apply(
     plan: unknown,
     dryRun: unknown,
@@ -1005,6 +1105,36 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
         )
           throw new McpError(ErrorCode.InvalidParams, "Invalid font query or limit.");
         return await fonts(input.query, input.limit);
+      }
+      if (name === "ae_list_effects") {
+        const input = args(raw, ["query", "category", "limit"]);
+        const textArg = (value: unknown) =>
+          value === undefined ||
+          (typeof value === "string" && value.length >= 1 && value.length <= 100);
+        if (
+          !textArg(input.query) ||
+          !textArg(input.category) ||
+          (input.limit !== undefined &&
+            (!Number.isSafeInteger(input.limit) ||
+              (input.limit as number) < 1 ||
+              (input.limit as number) > LIST_EFFECTS_SCHEMA.properties.limit.maximum))
+        )
+          throw new McpError(ErrorCode.InvalidParams, "Invalid effect query, category or limit.");
+        return await listEffects(
+          input.query as string | undefined,
+          input.category as string | undefined,
+          (input.limit as number | undefined) ?? 100
+        );
+      }
+      if (name === "ae_describe_effect") {
+        const input = args(raw, ["effect"]);
+        if (
+          typeof input.effect !== "string" ||
+          input.effect.length < 1 ||
+          input.effect.length > DESCRIBE_EFFECT_SCHEMA.properties.effect.maxLength
+        )
+          throw new McpError(ErrorCode.InvalidParams, "Expected an effect matchName or name.");
+        return await describeEffect(input.effect);
       }
       if (name === "ae_apply_plan") {
         const input = args(raw, ["plan", "dryRun"]);

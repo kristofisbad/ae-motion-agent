@@ -66,6 +66,11 @@
       fonts.indexOf('"status":"ok"') >= 0 && fonts.indexOf('"postScriptName":') >= 0,
       "installed PostScript fonts are enumerated"
     );
+    var effects = call("listEffects");
+    check(
+      effects.indexOf('"status":"ok"') >= 0 && effects.indexOf('"ADBE Gaussian Blur 2"') >= 0,
+      "installed effect matchNames are enumerated"
+    );
     check(
       call("rawScript", '{"code":"app.newProject()"}').indexOf('"code":"VALIDATION_FAILED"') >= 0,
       "raw script is refused"

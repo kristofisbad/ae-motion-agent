@@ -28,6 +28,7 @@ import {
   type PropertyPath,
   type PropertyValue
 } from "@ae-motion-agent/contracts";
+import { EFFECT_CATALOG } from "@ae-motion-agent/contracts/effects";
 import { MotionAgentError, type PlanHost } from "@ae-motion-agent/core";
 
 export interface FakeProperty {
@@ -376,6 +377,11 @@ export class FakeAe implements PlanHost {
   readonly requests: HostRequest[] = [];
   readonly usedIds = new Set<string>();
   fonts = ["ArialMT"];
+  // app.effects matchNames: the whole catalog plus one third-party plugin.
+  effects = new Set([
+    ...EFFECT_CATALOG.effects.map((effect) => effect.matchName),
+    "VIDEOCOPILOT OpticalFlares"
+  ]);
   projectOpen = true;
   activeCompId: number | undefined = 12;
   hostSessionId = "fake_session_1";
@@ -1270,6 +1276,8 @@ export class FakeAe implements PlanHost {
           activeItemId: this.activeCompId ?? null
         };
         revision = this.revision("p");
+      } else if (request.method === "listEffects") {
+        data = { matchNames: [...this.effects] };
       } else if (request.method === "listFonts") {
         const offset = request.params.offset ?? 0,
           limit = request.params.limit ?? 100;

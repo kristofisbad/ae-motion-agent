@@ -34,6 +34,7 @@ var nativeItems = [comp], nextItemId = 1000, solidFolder = null;
 var rootFolder = new FolderItem(); rootFolder.id = 1; rootFolder.comment = 'Owner root';
 var app = { version: "26.5-stub", project: { revision: 1, numItems: 1, rootFolder: rootFolder, dirty: false, file: null, activeItem: comp, renderQueue: { numItems: 0 }, item: function (i) { return nativeItems[i-1]; }, layerByID: function (id) { var every = allLayers.concat(otherLayers); for (var i = 0; i < every.length; i++) if (every[i].id === id) return every[i]; return null; } },
   fonts: { allFonts: [[{ postScriptName: "ArialMT", isSubstitute: false }]] },
+  effects: [{ matchName: "ADBE Gaussian Blur 2", displayName: "Gaussian Blur", category: "Blur & Sharpen" }],
   beginUndoGroup: function () { if (failAt === "begin") throw { description: "Begin failed" }; events.push("begin"); groupDepth++; },
   endUndoGroup: function () { events.push("end"); groupDepth--; if (failAt === "end") throw { description: "End failed" }; }
 };

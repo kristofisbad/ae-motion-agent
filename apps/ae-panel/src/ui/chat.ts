@@ -17,6 +17,8 @@ const TOOL_LABELS: Record<string, string> = {
   ae_explain_comp: "Read how the comp is built",
   ae_inspect_layers: "Inspected layers",
   ae_list_fonts: "Looked up fonts",
+  ae_list_effects: "Looked up effects",
+  ae_describe_effect: "Read an effect's parameters",
   ae_render_frame: "Rendered frames",
   ae_compare_frames: "Compared with the reference",
   ae_undo_last: "Looked up the undo step"

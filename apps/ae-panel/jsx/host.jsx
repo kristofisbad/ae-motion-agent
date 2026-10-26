@@ -936,6 +936,17 @@
       nextOffset: offset + limit < fonts.length ? offset + limit : null
     };
   }
+  // Installed effect matchNames; the server offers only catalog entries listed here.
+  function listEffects() {
+    var effects = app.effects,
+      names = [],
+      i;
+    if (!effects || typeof effects.length !== "number")
+      fail("UNSUPPORTED", "Installed effect enumeration is unavailable.");
+    for (i = 0; i < effects.length; i += 1)
+      if (typeof effects[i].matchName === "string") names[names.length] = effects[i].matchName;
+    return { matchNames: names };
+  }
   /* @BATCH_ENGINE@ */
   function execute(json) {
     var start = new Date().getTime(),
@@ -968,6 +979,7 @@
       else if (request.method === "listFonts") data = listFonts(request.params);
       else if (request.method === "explainLayers") data = explainLayers(request.params);
       else if (request.method === "listComps") data = listComps(request.params);
+      else if (request.method === "listEffects") data = listEffects();
       else if (request.method === "checkLayers") data = checkLayers(request.params);
       else if (request.method === "renderFrame")
         data = renderFrame(request.params, request.requestId);

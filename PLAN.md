@@ -739,24 +739,26 @@ Names use `ae_` prefix. Descriptions are written for the AI and state when to
 use each tool. Keep the set small; prefer one powerful validated tool
 (`ae_apply_plan`) over dozens of micro-tools.
 
-| Tool                | Stage | Mutates | Purpose                                                                                                     |
-| ------------------- | ----- | ------- | ----------------------------------------------------------------------------------------------------------- |
-| `ae_status`         | 3     | no      | Connection, AE version, project open, active comp                                                           |
-| `ae_capabilities`   | 3     | no      | Supported operations, properties, ease classes, limits, templates count                                     |
-| `ae_inspect_comp`   | 3     | no      | Comp settings + layer tree (ids, names, types, parents, in/out, key counts), `revision`                     |
-| `ae_inspect_layers` | 3     | no      | Detailed properties/keyframes/text style for given layer IDs or selection                                   |
-| `ae_apply_plan`     | 3     | yes     | Validate + compile + execute an EditPlan in one undo group; `dryRun` option returns the compiled steps only |
-| `ae_undo_last`      | 3     | no      | Return manual Ctrl+Z instructions (D5); never dispatch generic Undo or claim the plan was undone            |
-| `ae_list_fonts`     | 3     | no      | Installed fonts (PostScript names) for text planning                                                        |
-| `ae_list_comps`     | 4     | no      | Project comps with folder, size, timing, layer count, active flag and top-level (`usedIn`) marker           |
-| `ae_render_frame`   | 5     | no*     | Render one or more frames to PNG and return them as images (*writes temp files only)                        |
-| `ae_explain_comp`   | 4     | no      | Structured summary: hierarchy, animated properties, expressions, effects, unsupported items                 |
-| `ae_list_templates` | 11    | no      | Templates with descriptions and params                                                                      |
-| `ae_apply_template` | 11    | yes     | Expand a template onto layers (sugar over `ae_apply_plan`)                                                  |
-| `ae_save_template`  | 11    | no**    | Capture owned/selected animation as a new draft template (**writes template store)                          |
-| `ae_build_scene`    | 7     | yes     | Validate + compile a SceneSpec into a new comp                                                              |
-| `ae_compare_frames` | 9     | no      | Compare a rendered frame with a reference image; return regions of large difference                         |
-| `ae_raw_script`     | dev   | yes     | **Developer mode only**, disabled by default, never listed to normal clients, fully logged                  |
+| Tool                 | Stage | Mutates | Purpose                                                                                                     |
+| -------------------- | ----- | ------- | ----------------------------------------------------------------------------------------------------------- |
+| `ae_status`          | 3     | no      | Connection, AE version, project open, active comp                                                           |
+| `ae_capabilities`    | 3     | no      | Supported operations, properties, ease classes, limits, templates count                                     |
+| `ae_inspect_comp`    | 3     | no      | Comp settings + layer tree (ids, names, types, parents, in/out, key counts), `revision`                     |
+| `ae_inspect_layers`  | 3     | no      | Detailed properties/keyframes/text style for given layer IDs or selection                                   |
+| `ae_apply_plan`      | 3     | yes     | Validate + compile + execute an EditPlan in one undo group; `dryRun` option returns the compiled steps only |
+| `ae_undo_last`       | 3     | no      | Return manual Ctrl+Z instructions (D5); never dispatch generic Undo or claim the plan was undone            |
+| `ae_list_fonts`      | 3     | no      | Installed fonts (PostScript names) for text planning                                                        |
+| `ae_list_effects`    | 9b    | no      | Built-in catalog effects AE still lists, by query/category, with category counts                            |
+| `ae_describe_effect` | 9b    | no      | One effect's parameters: type, group, units, range, dropdown items, default, keyable                        |
+| `ae_list_comps`      | 4     | no      | Project comps with folder, size, timing, layer count, active flag and top-level (`usedIn`) marker           |
+| `ae_render_frame`    | 5     | no*     | Render one or more frames to PNG and return them as images (*writes temp files only)                        |
+| `ae_explain_comp`    | 4     | no      | Structured summary: hierarchy, animated properties, expressions, effects, unsupported items                 |
+| `ae_list_templates`  | 11    | no      | Templates with descriptions and params                                                                      |
+| `ae_apply_template`  | 11    | yes     | Expand a template onto layers (sugar over `ae_apply_plan`)                                                  |
+| `ae_save_template`   | 11    | no**    | Capture owned/selected animation as a new draft template (**writes template store)                          |
+| `ae_build_scene`     | 7     | yes     | Validate + compile a SceneSpec into a new comp                                                              |
+| `ae_compare_frames`  | 9     | no      | Compare a rendered frame with a reference image; return regions of large difference                         |
+| `ae_raw_script`      | dev   | yes     | **Developer mode only**, disabled by default, never listed to normal clients, fully logged                  |
 
 MCP **prompts/resources** (Stage 3+): the server also exposes short runtime
 guides the AI can read — "how to use this server", "motion basics", "scene
@@ -1541,10 +1543,32 @@ Milestones:
       Evidence: a scratch comp with a group fade, a moving group with parented
       text and a slid text settled at (960.0, 640.0) and y 220.2 for targets
       (960, 640) and 220, with no check warnings.
-- [ ] **9b-2 — Effect catalog.** Capture script with progress logging (a hang
-      names its effect), catalog in `packages/contracts`, and read-only MCP
-      tools `ae_list_effects {query?, category?}` and
-      `ae_describe_effect {effect}` (parameters with types, ranges, items).
+- [x] **9b-2 — Effect catalog** (2026-10-26, real AE 26.5x89). Contract:
+      `npm run capture:effects -- --owner-ready` runs
+      `tests/host/EffectCatalog-Capture.jsx` under the session lease. It
+      lists `app.effects`, then adds only effects in Adobe's menu categories
+      (`scripts/effect-catalog.mjs`; uncategorized preset pseudo-effects,
+      vendor categories and `ISL MochaShapeImporter` are never added) one at a
+      time to a marked scratch solid, logging a `start` line first so a hang
+      names its effect (`--skip` it on rerun; the lease is kept). The loop
+      counter is checked: in the first run Mocha AE's plugin code reset it and
+      the capture repeated forever. Catalog: generated, Prettier-ignored
+      `packages/contracts/src/effect-catalog.json` (`--from` regenerates it
+      without AE), validated on load by `effectCatalogProblem` and exported
+      only from the `@ae-motion-agent/contracts/effects` subpath, so the panel
+      and query client stay small. Parameter types: number (units, bounded
+      min/max, `integer` when set values snap), checkbox, dropdown (1-based
+      items), point2/point3, color (`#RRGGBB` default), layer, mask, custom
+      (CUSTOM_VALUE and runtime-filled popups such as OCIO colour spaces) and
+      button; topic markers become `group` labels. Host method `listEffects`
+      returns installed matchNames; `ae_list_effects` (query, category, limit) and
+      `ae_describe_effect` (effect) offer only unblocked catalog
+      entries that AE still lists, resolving the exact matchName first, then
+      a unique display name. Evidence: 502 listed, 336 captured (333 with
+      parameters, 3 blocked: Basic Text, Path Text and Numbers return no
+      effect), 0 failures, project items unchanged; read-only suite 8/8 with
+      the new `listEffects` check. Audio effects add to a solid and stay in
+      the catalog. The new panel build is not yet installed.
 - [ ] **9b-3 — Effect operations.** `addEffect` (layer, effect, optional
       ref, name and params), `setEffectParams`, `setEffectKeys` (the existing ease model),
       `removeEffect`, `setEffectEnabled`, `setEffectOrder`; effects addressed by
@@ -1769,8 +1793,9 @@ those first, then revisit video. Decision pending the owner.
 
 ## 12. Next action
 
-Stage 9b: 9b-1 is done; next the effect catalog capture (9b-2, needs an
-owner "ready" in AE). Afterwards resume Stage 10: 10b
+Stage 9b: 9b-1 and 9b-2 are done; install the new panel build
+(`npm run panel:install`, reopen the panel, restart the MCP client), then 9b-3
+effect operations. Afterwards resume Stage 10: 10b
 (API-key backend), 10c (settings view, owner's look at the panel), 10d
 checkpoint run. Checkpoint 12 decision (recommended: park) is the owner's.
 Still open: the remaining Stage 9 open items (100-element cap, off-screen

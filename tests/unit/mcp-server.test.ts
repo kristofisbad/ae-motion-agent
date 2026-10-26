@@ -23,6 +23,11 @@ import {
   SELF_CHECK_URI,
   TOOLS
 } from "../../apps/mcp-server/src/server";
+import {
+  DESCRIBE_EFFECT_SCHEMA,
+  EFFECT_CATALOG,
+  LIST_EFFECTS_SCHEMA
+} from "@ae-motion-agent/contracts/effects";
 import { FakeAe } from "../fake-ae/fake-ae";
 import { card, title } from "../fixtures/plans";
 
@@ -68,6 +73,8 @@ test("lists exactly the Stage 3-4 tools with the contracts' EditPlan schema and 
       "ae_render_frame",
       "ae_compare_frames",
       "ae_list_fonts",
+      "ae_list_effects",
+      "ae_describe_effect",
       "ae_apply_plan",
       "ae_build_scene",
       "ae_undo_last"
@@ -245,12 +252,71 @@ test("unknown tools and malformed arguments are protocol errors", async () => {
     ["ae_capabilities", { all: true }],
     ["ae_undo_last", { force: true }],
     ["ae_list_fonts", { limit: 0 }],
+    ["ae_list_effects", { limit: 501 }],
+    ["ae_list_effects", { query: "" }],
+    ["ae_list_effects", { category: 3 }],
+    ["ae_describe_effect", {}],
+    ["ae_describe_effect", { effect: "x".repeat(257) }],
+    ["ae_describe_effect", { effect: "CC Light Sweep", params: true }],
     ["ae_apply_plan", {}],
     ["ae_apply_plan", { plan: {}, dryRun: "yes" }]
   ] as const)
     await assert.rejects(client.callTool({ name, arguments: args }));
 });
 
+test("effect tools list and describe only built-in effects AE still lists", async () => {
+  const ae = new FakeAe();
+  const { client, call } = await connect(ae);
+  const tools = (await client.listTools()).tools;
+  assert.deepEqual(
+    tools.find((tool) => tool.name === "ae_list_effects")!.inputSchema,
+    LIST_EFFECTS_SCHEMA
+  );
+  assert.deepEqual(
+    tools.find((tool) => tool.name === "ae_describe_effect")!.inputSchema,
+    DESCRIBE_EFFECT_SCHEMA
+  );
+  const usable = EFFECT_CATALOG.effects.filter((effect) => effect.blocked === undefined);
+  const all = await call("ae_list_effects", { limit: 500 });
+  assert.equal(all.isError, false);
+  assert.equal(all.data.total, usable.length);
+  assert.ok(!all.data.effects.some((e: { matchName: string }) => /VIDEOCOPILOT/.test(e.matchName)));
+  assert.equal(
+    all.data.categories.reduce((sum: number, c: { count: number }) => sum + c.count, 0),
+    usable.length
+  );
+  ae.effects.delete("CC Light Sweep");
+  const sweep = await call("ae_list_effects", { query: "light sweep" });
+  assert.deepEqual(sweep.data.effects, []);
+  const missing = await call("ae_describe_effect", { effect: "CC Light Sweep" });
+  assert.equal(missing.data.error.code, "UNSUPPORTED");
+  assert.match(missing.data.error.message, /not installed/);
+  ae.effects.add("CC Light Sweep");
+  const generate = await call("ae_list_effects", { category: "generate", query: "LIGHT" });
+  assert.ok(generate.data.effects.length > 0);
+  assert.ok(generate.data.effects.every((e: { category: string }) => e.category === "Generate"));
+  assert.ok(
+    generate.data.effects.some((e: { matchName: string }) => e.matchName === "CC Light Sweep")
+  );
+  for (const name of ["CC Light Sweep", "cc light sweep"]) {
+    const described = await call("ae_describe_effect", { effect: name });
+    assert.equal(described.isError, false);
+    assert.equal(described.data.matchName, "CC Light Sweep");
+    const shape = described.data.params.find((p: { name: string }) => p.name === "Shape");
+    assert.deepEqual(shape.items, ["Linear", "Smooth", "Sharp"]);
+    assert.equal(shape.type, "dropdown");
+    const color = described.data.params.find((p: { type: string }) => p.type === "color");
+    assert.match(color.default, /^#[0-9A-F]{6}$/);
+  }
+  const plugin = await call("ae_describe_effect", { effect: "VIDEOCOPILOT OpticalFlares" });
+  assert.equal(plugin.data.error.code, "UNSUPPORTED");
+  const blocked = EFFECT_CATALOG.effects.find((effect) => effect.blocked !== undefined);
+  if (blocked) {
+    const refused = await call("ae_describe_effect", { effect: blocked.matchName });
+    assert.match(refused.data.error.message, /is not offered/);
+  }
+  assert.equal(mutations(ae), 0);
+});
 test("capabilities come from the contracts and need no AE call", async () => {
   const ae = new FakeAe();
   const { call } = await connect(ae);

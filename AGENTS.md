@@ -11,9 +11,9 @@ Checkpoints 0–5, 7 and 9 passed in real AE 2026 (tag `stage-9`); Checkpoint 8
 was closed by owner decision with its desktop checks waived. Owner order:
 Stage 9b (every built-in effect through a captured catalog, plus trim paths,
 colour keys, mattes and the Stage 12 fixes), then the paused chat panel
-(Stage 10, partly built), then templates (Stage 11). The MCP server has twelve tools (including
+(Stage 10, partly built), then templates (Stage 11). The MCP server has fourteen tools (including
 `ae_build_scene`, `ae_render_frame`, `ae_compare_frames`, `ae_explain_comp`,
-`ae_list_comps`), the usage, self-check, scene-building and
+`ae_list_comps`, `ae_list_effects`, `ae_describe_effect`), the usage, self-check, scene-building and
 recreation-workflow guides, and an audit log. Never automate AE exit.
 
 `PLAN.md` (86 KB) is canonical for scope, architecture, contracts, stages,
@@ -84,14 +84,19 @@ Run from the repository root with Node 22+:
 <repo>/scripts/mcp-server.mjs`); on WSL it runs `dist/mcp-server.cjs` with
   Windows Node and stdout is protocol only.
 - `npm run ae:query -- status` — read-only query; also `inspectProject`,
-  `inspectComp`, `inspectLayers`, `explainLayers`, `listComps`, `listFonts` with a JSON
+  `inspectComp`, `inspectLayers`, `explainLayers`, `listComps`, `listFonts`, `listEffects` with a JSON
   params argument.
-- `npm run test:ae:read-only` — seven read-only checks against the one running AE.
+- `npm run test:ae:read-only` — eight read-only checks against the one running AE.
 - `npm run test:ae:batch -- --owner-ready`, `npm run test:ae:plans -- --owner-ready`
   — native mutation suites in scratch comps. Read the
   `ae-bridge-verification` skill's `references/native-suites.md` first.
 - `npm run fixture:s4 -- --owner-ready` — builds the 20-layer S4 fixture comp in
   the open project through the MCP server plus a test-only native harness.
+- `npm run capture:effects -- --owner-ready [--skip <matchName>]` — dev capture
+  of the built-in effect catalog (`packages/contracts/src/effect-catalog.json`,
+  generated, Prettier-ignored) in a marked scratch comp; a hang names its effect
+  and keeps the lease. `-- --from .local/stage-9b/effects-capture.jsonl`
+  regenerates the catalog without AE.
 - `npm run clean` — removes only `.build/` and `dist/`.
 - `npm run logs:clean` — deletes all audit logs and render/cancel temp files
   older than ten minutes. Audit logs also roll at 10 MB and are pruned to the

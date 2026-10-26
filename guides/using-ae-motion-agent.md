@@ -21,7 +21,9 @@ it as one undo step, and refuses anything stale, unsupported or unsafe.
    `ae_undo_last` repeats those instructions; it never undoes anything itself.
 
 `ae_capabilities` lists every supported operation, property, ease class and
-limit. `ae_list_fonts` returns exact PostScript font names.
+limit. `ae_list_fonts` returns exact PostScript font names. `ae_list_effects`
+and `ae_describe_effect` describe built-in effects and their parameters; plans
+cannot add effects yet.
 
 ## Plan shape
 

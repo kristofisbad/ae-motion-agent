@@ -27,7 +27,8 @@
     "test:ae:plans": "node scripts/run-ae-plans.mjs",
     "clean": "node scripts/clean.mjs",
     "logs:clean": "node scripts/logs-clean.mjs",
-    "fixture:s4": "node scripts/make-s4-fixture.mjs"
+    "fixture:s4": "node scripts/make-s4-fixture.mjs",
+    "capture:effects": "node scripts/capture-effects.mjs"
   },
   "devDependencies": {
     "@types/node": "22.20.5",

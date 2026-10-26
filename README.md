@@ -74,6 +74,7 @@ npm run ae:query -- inspectProject
 npm run ae:query -- inspectComp
 npm run ae:query -- inspectLayers
 npm run ae:query -- listFonts '{"limit":10}'
+npm run ae:query -- listEffects
 ```
 
 `inspectComp` uses the active comp; `inspectLayers` uses its selected layers.
@@ -151,7 +152,9 @@ or folder), `ae_inspect_layers` (including each key's easing),
 with a rendered frame: similarity, difference regions and a side-by-side
 image),
 `ae_build_scene` (a whole new comp from one SceneSpec: styles, layout, rigs,
-images, named motion curves), `ae_list_fonts`, `ae_apply_plan` (with `dryRun`; every applied plan also returns
+images, named motion curves), `ae_list_fonts`, `ae_list_effects` and
+`ae_describe_effect` (built-in effects with parameter types, ranges and dropdown
+items; describing only, applying effects comes later), `ae_apply_plan` (with `dryRun`; every applied plan also returns
 structural `Check:` warnings) and `ae_undo_last` (explains the manual Ctrl+Z;
 it never runs Undo). The server also offers the guides
 [guides/using-ae-motion-agent.md](guides/using-ae-motion-agent.md) and

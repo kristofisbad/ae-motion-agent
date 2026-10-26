@@ -110,6 +110,7 @@ export const HOST_CONTRACT = {
       mutates: false,
       params: { offset: { type: "offset" }, limit: { type: "limit", max: LIMITS.compPage } }
     },
+    listEffects: { mutates: false, params: {} },
     explainLayers: {
       mutates: false,
       params: {
@@ -144,6 +145,7 @@ export interface HostParams {
   listFonts: { offset?: number; limit?: number };
   explainLayers: { compId?: number; offset?: number; limit?: number };
   listComps: { offset?: number; limit?: number };
+  listEffects: Record<string, never>;
   renderFrame: { compId?: number; frames: number[] };
   checkLayers: { compId: number; layerIds: number[]; frames: number[] };
   applyBatch: { batch: HostBatch };
