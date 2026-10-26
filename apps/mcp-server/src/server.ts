@@ -41,6 +41,7 @@ import {
   applyPlan,
   capturePlanContext,
   captureProjectContext,
+  chunks,
   buildScene,
   collectRenders,
   compileScene,
@@ -387,16 +388,19 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
     const data = summary.result.data as { comp: { id: number }; layers: { id: number }[] };
     const ids = layerIds === "all" ? data.layers.map((layer) => layer.id) : layerIds;
     if (ids !== undefined && ids.length === 0) return { summary, comp: data.comp, layers: [] };
-    const detail = await read(
-      "inspectLayers",
-      ids === undefined ? { compId: data.comp.id } : { compId: data.comp.id, layerIds: ids },
-      summary.hostSessionId
-    );
-    if (detail.result.revision !== summary.result.revision)
-      throw new MotionAgentError(
-        agentError("STALE_STATE", "The comp changed during inspection; inspect again.")
+    const layers: Record<string, JsonValue>[] = [];
+    for (const chunk of ids === undefined ? [undefined] : chunks(ids)) {
+      const detail = await read(
+        "inspectLayers",
+        chunk === undefined ? { compId: data.comp.id } : { compId: data.comp.id, layerIds: chunk },
+        summary.hostSessionId
       );
-    const layers = (detail.result.data as { layers: Record<string, JsonValue>[] }).layers;
+      if (detail.result.revision !== summary.result.revision)
+        throw new MotionAgentError(
+          agentError("STALE_STATE", "The comp changed during inspection; inspect again.")
+        );
+      layers.push(...(detail.result.data as { layers: Record<string, JsonValue>[] }).layers);
+    }
     return { summary, comp: data.comp, layers };
   }
   // Large comps page their details; the summary still covers every layer.

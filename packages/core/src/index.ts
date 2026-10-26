@@ -29,6 +29,7 @@ export {
 } from "./render";
 export {
   capturePlanContext,
+  chunks,
   captureProjectContext,
   applyPlan,
   type PlanHost,

@@ -71,9 +71,14 @@ function request(method: string, params: unknown): HostRequest {
   return { schemaVersion: 1, requestId: randomUUID(), method, params } as HostRequest;
 }
 
+export function chunks(ids: number[], size: number = LIMITS.inspectChunk): number[][] {
+  const out: number[][] = [];
+  for (let index = 0; index < ids.length; index += size) out.push(ids.slice(index, index + size));
+  return out;
+}
 // A multi-call read must describe ONE project revision and host session. Full
-// comp details are bounded by the existing inspection/payload limits; no paging
-// or mixed-revision snapshots. Fonts are exact installed PostScript names.
+// comp details are bounded by the inspection limit and read in revision-checked
+// chunks; no mixed-revision snapshots. Fonts are exact installed PostScript names.
 export async function capturePlanContext(host: PlanHost, compId: number): Promise<PlanContext> {
   if (!Number.isSafeInteger(compId) || compId < 1)
     fail("INVALID_VALUE", "Expected a positive comp ID.");
@@ -91,20 +96,27 @@ export async function capturePlanContext(host: PlanHost, compId: number): Promis
     new Set(ids).size !== ids.length
   )
     fail("PROTOCOL_MISMATCH", "Invalid inspected layer IDs.");
-  const details = await read(
-    host,
-    request("inspectLayers", { compId, layerIds: ids as number[] }),
-    first.hostSessionId
-  );
-  if (details.result.revision !== first.result.revision)
-    fail("STALE_STATE", "The comp changed during detailed inspection.");
-  const detailData = record(details.result.data);
-  if (
-    detailData.compId !== compId ||
-    !Array.isArray(detailData.layers) ||
-    detailData.layers.length !== ids.length
-  )
-    fail("PROTOCOL_MISMATCH", "Incomplete detailed inspection.");
+  // Chunks keep large comps under the payload limit; every chunk must report
+  // the summary's revision, so the details still describe one comp state.
+  const detailLayers: JsonValue[] = [];
+  for (const chunk of chunks(ids as number[])) {
+    const details = await read(
+      host,
+      request("inspectLayers", { compId, layerIds: chunk }),
+      first.hostSessionId
+    );
+    if (details.result.revision !== first.result.revision)
+      fail("STALE_STATE", "The comp changed during detailed inspection.");
+    const chunkData = record(details.result.data);
+    if (
+      chunkData.compId !== compId ||
+      !Array.isArray(chunkData.layers) ||
+      chunkData.layers.length !== chunk.length
+    )
+      fail("PROTOCOL_MISMATCH", "Incomplete detailed inspection.");
+    detailLayers.push(...chunkData.layers);
+  }
+  const detailData = { layers: detailLayers };
   const fonts: string[] = [];
   let offset = 0,
     total: number | undefined;

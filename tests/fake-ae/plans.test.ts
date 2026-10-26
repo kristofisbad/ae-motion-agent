@@ -465,3 +465,23 @@ test("executor preserves transport uncertainty details, including disconnect aft
   assert.deepEqual(result.error, detail);
   assert.equal(result.status, "partial");
 });
+test("large comps are inspected in revision-checked chunks", async () => {
+  const ae = new FakeAe();
+  while (ae.comps.get(12)!.layers.length < 250) ae.addLayer("shape");
+  const context = await capturePlanContext(ae, 12);
+  const sizes = ae.requests
+    .filter((request) => request.method === "inspectLayers")
+    .map((request) => (request.params as { layerIds: number[] }).layerIds.length);
+  assert.deepEqual(sizes, [100, 100, 50]);
+  assert.equal(context.layers.length, 250);
+  let calls = 0;
+  const host = intercept(ae, (request, reply) => {
+    if (request.method === "inspectLayers" && ++calls === 2)
+      return { ...reply, result: { ...reply.result, revision: "r1-other" } };
+    return reply;
+  });
+  await assert.rejects(
+    capturePlanContext(host, 12),
+    (error) => error instanceof MotionAgentError && error.detail.code === "STALE_STATE"
+  );
+});
