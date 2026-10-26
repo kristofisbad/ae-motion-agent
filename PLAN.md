@@ -1410,7 +1410,7 @@ Tasks:
       (`PROTOCOL_MISMATCH`, hint: rebuild, `npm run panel:install`, reopen the
       panel, restart the MCP client). `ae_status` reports server and panel
       builds; the panel shows its version. Protocol becomes `ae-motion-agent/3`.
-- [ ] **8b Cancel.** A `cancel` envelope (client → bridge → panel) names the
+- [x] **8b Cancel.** A `cancel` envelope (client → bridge → panel) names the
       in-flight mutating request. The panel writes a marker file
       `%TEMP%/ae-motion-agent-cancel/<requestId>`; the host checks it before
       each operation and stops with the new `CANCELLED` code, reported as
@@ -1418,15 +1418,21 @@ Tasks:
       operation started). Changes so far stay inside the plan's one undo group.
       Triggers: MCP request cancellation of `ae_apply_plan`/`ae_build_scene`,
       and a Cancel button the panel shows while a plan applies. Best-effort:
-      a cancel after the last operation changes nothing. Code and automatic
-      tests done; the real-AE check (panel stays clickable while AE runs a
-      batch, marker path matches `Folder.temp`) is pending.
-- [ ] **8c Large comps.** Plan context and MCP detail inspection request
+      a cancel after the last operation changes nothing. Real AE 26.5
+      (2026-10-26): an MCP-client abort halfway through a 300-operation plan
+      returned `partial`/`CANCELLED` at operation 163, and exactly 163 layers
+      changed, so the panel's Node side handles messages while AE runs a batch
+      and the marker path matches `Folder.temp`. The panel button click itself
+      is still an owner check.
+- [x] **8c Large comps.** Plan context and MCP detail inspection request
       `inspectLayers` in chunks (`LIMITS.inspectChunk` = 100) under one
       revision, so 500–1000-layer comps stay under the 2 MB payload limit.
       Performance budget (real AE, 500 layers): `ae_inspect_comp` ≤ 5 s, a
       10-operation plan ≤ 15 s end to end; measured times go into §9.
-      Chunking done; the 500-layer real-AE measurement is pending.
+      Real AE 26.5 (2026-10-26, 500 shape layers): `ae_inspect_comp` 1.3 s,
+      a 10-operation plan 4.2 s and a 300-operation plan 5.2 s end to end
+      (most of it is the chunked 500-layer plan context); creating 100 layers
+      per plan took 1.7–4.4 s, growing with the layer count.
 - [x] **8d Logs and temp.** Audit logs: a session file rolls to a new part at
       10 MB; on startup, keep the newest 100 files and drop files older than
       30 days. `npm run logs:clean` deletes all audit logs, render temp files
@@ -1621,9 +1627,8 @@ stage plan), park, or drop.
 
 ## 12. Next action
 
-Stage 8 code (8a–8g) is implemented with automatic tests. Next: reinstall the
-panel (protocol `ae-motion-agent/3` refuses the old build), then the real-AE
-checks with owner "ready": cancel mid-plan from the panel and from the MCP
-client, the 500-layer budget, panel restart and bridge loss, then the owner's
-AE kill/restart and the 1-hour, 50-plan session; then the owner week and
-`v1.0`. Still open: an S3/S4 run from a second MCP client and S7 motion polish.
+Stage 8 code (8a–8g) is implemented. The new build is installed; read-only,
+batch and plan native suites pass on it, and cancel plus the 500-layer budget
+passed in real AE (2026-10-26). Next: panel restart and bridge loss, the
+owner's AE kill/restart, the Cancel button click and the 1-hour, 50-plan
+session; then the owner week and `v1.0`. Still open: an S3/S4 run from a second MCP client and S7 motion polish.
