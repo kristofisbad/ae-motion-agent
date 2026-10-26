@@ -54,20 +54,29 @@ export async function installedFonts(host: PlanHost): Promise<string[]> {
 function plan(target: EditPlan["target"], intent: string, operations: PlanOperation[]): EditPlan {
   return { schemaVersion: 1, target, intent: intent.slice(0, 200), assumptions: [], operations };
 }
-// Frame where a text has settled: its last key, else frame 0.
+// Frame where a text has settled: the last key of it or its ancestors (a
+// group's fade or move), else frame 0.
 function settledFrame(spec: SceneSpec, id: string): number {
+  const chain = new Set<string>();
+  for (let at: string | undefined = id; at !== undefined && !chain.has(at);) {
+    chain.add(at);
+    at = spec.elements.find((element) => element.id === at)?.parent;
+  }
   const frames = spec.animations
-    .filter((animation) => animation.target === id)
+    .filter((animation) => chain.has(animation.target))
     .flatMap((animation) => animation.keys.map((key) => key.frame));
   return frames.length ? Math.min(Math.max(...frames), spec.comp.durationFrames - 1) : 0;
 }
-// Measured box -> size and (static, unparented) position corrections.
+// Measured box -> size and (static) position corrections. `bounds` is the
+// comp-space box at the settled frame; parented text also needs `rect`, its
+// layer-space box, because its parent may have moved by then.
 export function fitText(
   text: SceneTextFit,
   bounds: number[],
   position: Pair,
   safe: CompiledScene["safe"],
-  compSize: Pair
+  compSize: Pair,
+  rect?: number[]
 ): { size?: number; position?: Pair } {
   const [left, top, right, bottom] = bounds as [number, number, number, number];
   const width = right - left;
@@ -78,13 +87,20 @@ export function fitText(
     k = size / text.size;
     fix.size = size;
   }
-  if (text.parent !== null || text.positionKeyed) return fix;
-  // Text scales around its origin (the baseline point at `position`).
+  if (text.positionKeyed || (text.parent !== null && !rect)) return fix;
+  // Text scales around its origin (the baseline point). A parented text is
+  // aligned relative to its own origin, as if placed where it was created.
+  const origin = text.parent === null ? position : text.origin;
+  const [l, t, r, b] = (
+    text.parent === null
+      ? [left, top, right, bottom]
+      : rect!.map((value, index) => value + origin[index % 2]!)
+  ) as [number, number, number, number];
   const box = [
-    position[0] + (left - position[0]) * k,
-    position[1] + (top - position[1]) * k,
-    position[0] + (right - position[0]) * k,
-    position[1] + (bottom - position[1]) * k
+    origin[0] + (l - origin[0]) * k,
+    origin[1] + (t - origin[1]) * k,
+    origin[0] + (r - origin[0]) * k,
+    origin[1] + (b - origin[1]) * k
   ] as [number, number, number, number];
   const w = box[2] - box[0],
     h = box[3] - box[1];
@@ -203,7 +219,21 @@ export async function buildScene(
       const created = compiled.operations.find(
         (op) => op.op === "createText" && op.ref === text.id
       ) as { position: Pair } | undefined;
-      const fix = fitText(text, bounds, created!.position, compiled.safe, scene.comp.size);
+      let rect: number[] | undefined;
+      if (text.parent !== null && !text.positionKeyed) {
+        const detail = await hostRead(host, "inspectLayers", {
+          compId: result.compId,
+          layerIds: [id]
+        });
+        const source = (
+          detail.result.data as {
+            layers: { sourceRect?: { left: number; top: number; width: number; height: number } }[];
+          }
+        ).layers[0]?.sourceRect;
+        if (source)
+          rect = [source.left, source.top, source.left + source.width, source.top + source.height];
+      }
+      const fix = fitText(text, bounds, created!.position, compiled.safe, scene.comp.size, rect);
       if (fix.size !== undefined)
         fixes.push({ op: "setTextStyle", layer: { id }, style: { size: fix.size } });
       if (fix.position)

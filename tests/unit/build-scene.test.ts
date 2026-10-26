@@ -149,13 +149,14 @@ test("dry run compiles without changing AE; a failing layer plan names its eleme
   assert.equal(invalid.data.error.code, "VALIDATION_FAILED");
 });
 
-test("fitText keeps keyed or parented text in place and only shrinks it", () => {
+test("fitText keeps keyed text in place and aligns parented text from its layer box", () => {
   const safe = safeArea([1920, 1080], 0.05);
   const base = {
     id: "t",
     maxWidth: 500,
     align: { h: "center" as const, v: "center" as const },
     center: [960, 540] as [number, number],
+    origin: [960, 560] as [number, number],
     offset: [0, 0] as [number, number],
     size: 100,
     parent: null,
@@ -174,16 +175,64 @@ test("fitText keeps keyed or parented text in place and only shrinks it", () => 
     ),
     { size: 49 }
   );
+  const parented = { ...base, parent: "g", maxWidth: 2000 };
+  // Without its layer box a parented text cannot be aligned; with it, the
+  // parent's movement by the settled frame does not matter.
+  assert.deepEqual(fitText(parented, [0, 0, 10, 10], [40, 20], safe, [1920, 1080]), {});
   assert.deepEqual(
-    fitText(
-      { ...base, parent: "g", maxWidth: 2000 },
-      [460, 480, 1460, 560],
-      [960, 560],
-      safe,
-      [1920, 1080]
-    ),
-    {}
+    fitText(parented, [0, 0, 10, 10], [40, 20], safe, [1920, 1080], [-500, -90, 500, -10]),
+    { position: [40, 50] }
   );
+});
+
+test("the fit pass re-aligns parented text even after its group moved", async () => {
+  const ae = fake();
+  const build = await buildScene(
+    ae,
+    scene(
+      [
+        { id: "logo", type: "group", layout: { position: [960, 540] } },
+        {
+          id: "word",
+          type: "text",
+          text: "COEH",
+          size: 100,
+          parent: "logo",
+          layout: { position: [960, 600] }
+        }
+      ],
+      [
+        {
+          target: "logo",
+          property: "position",
+          keys: [
+            { frame: 0, value: [960, 540], ease: "linear" },
+            { frame: 30, value: [700, 300], ease: "linear" }
+          ]
+        },
+        {
+          target: "logo",
+          property: "opacity",
+          keys: [
+            { frame: 0, value: 0, ease: "linear" },
+            { frame: 30, value: 100, ease: "linear" }
+          ]
+        }
+      ]
+    ),
+    "parented-fit"
+  );
+  assert.equal(build.status, "ok", JSON.stringify(build.error));
+  assert.deepEqual(build.fitted, [{ id: "word", moved: true }]);
+  // Re-checked once its group has settled, not mid-fade at frame 0.
+  assert.deepEqual(build.warnings, []);
+  const layer = [...ae.comps.values()].at(-1)!.layers.find((entry) => entry.text)!;
+  const position = layer.properties.find((property) => property.path[1] === "ADBE Position")!;
+  // The fake text box is centered on its origin, so the fit undoes the
+  // baseline offset: 60 px below the group, in parent space.
+  assert.deepEqual(position.value, [0, 60]);
+  const opacity = layer.properties.find((property) => property.path[1] === "ADBE Opacity")!;
+  assert.equal(opacity.keys.length, 2);
 });
 
 test("recreation confidence and fallback are validated and echoed in the build result", async () => {

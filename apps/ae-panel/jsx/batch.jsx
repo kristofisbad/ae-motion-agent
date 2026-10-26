@@ -49,10 +49,14 @@ function stateRevision(comp) {
     layer;
   if (comp.numLayers > contract.limits.inspectLayers)
     fail("LIMIT_EXCEEDED", "Comp exceeds the current state-fencing limit.");
-  signature = stringify(compSummary(comp));
+  // D8: comp time and layer selection stay out, so scrubbing or clicking
+  // layers never makes a plan stale. Execution captures the live selection.
+  signature = compSummary(comp);
+  signature.timeSeconds = null;
+  signature = stringify(signature);
   for (i = 1; i <= comp.numLayers; i += 1) {
     layer = comp.layer(i);
-    signature += "|" + layer.id + ":" + layer.index + ":" + !!layer.selected;
+    signature += "|" + layer.id + ":" + layer.index;
   }
   return (
     "r1-" +

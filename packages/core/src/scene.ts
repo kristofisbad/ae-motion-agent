@@ -3,7 +3,9 @@ import {
   sceneProblem,
   type ColorRole,
   type Pair,
+  type PlanKey,
   type PlanOperation,
+  type SceneAnimation,
   type SceneColor,
   type SceneElement,
   type SceneSpec,
@@ -107,6 +109,8 @@ export interface SceneTextFit {
   maxWidth: number;
   align: { h: "left" | "center" | "right"; v: "top" | "center" | "bottom" } | null;
   center: Pair;
+  // Comp-space point the layer was created at (its baseline point).
+  origin: Pair;
   offset: Pair;
   size: number;
   parent: string | null;
@@ -179,6 +183,53 @@ function center(element: SceneElement, compSize: Pair, safe: SafeArea): Pair {
   return [x + offset[0], y + offset[1]];
 }
 const round = (value: number) => Math.round(value * 100) / 100;
+// AE null opacity never reaches children, so a group or null fade is keyed on
+// every visible descendant instead. Two opacity tracks cannot stack on one
+// layer, so a fade that would meet another one is refused.
+function sceneTracks(
+  scene: SceneSpec,
+  elements: Map<string, SceneElement>
+): { animation: SceneAnimation; owner: string }[] {
+  const invisible = (element: SceneElement) => element.type === "null" || element.type === "group";
+  const children = new Map<string, string[]>();
+  for (const element of scene.elements)
+    if (element.parent)
+      children.set(element.parent, [...(children.get(element.parent) ?? []), element.id]);
+  const visible = (id: string): string[] =>
+    (children.get(id) ?? []).flatMap((child) =>
+      invisible(elements.get(child)!) ? visible(child) : [child]
+    );
+  const tracks: { animation: SceneAnimation; owner: string }[] = [];
+  const fades = new Map<string, string>();
+  for (const animation of scene.animations) {
+    const element = elements.get(animation.target)!;
+    if (animation.property !== "opacity" || !invisible(element)) {
+      tracks.push({ animation, owner: animation.target });
+      continue;
+    }
+    const targets = visible(element.id);
+    if (targets.length === 0)
+      fail("Opacity on " + element.type + " " + element.id + " has no visible children to fade.");
+    for (const target of targets)
+      tracks.push({ animation: { ...animation, target }, owner: element.id });
+  }
+  for (const { animation, owner } of tracks) {
+    if (animation.property !== "opacity") continue;
+    const other = fades.get(animation.target);
+    if (other !== undefined && (other !== animation.target || owner !== animation.target))
+      fail(
+        "Element " +
+          animation.target +
+          " would get opacity keys from both " +
+          other +
+          " and " +
+          owner +
+          "; AE cannot stack them. Key opacity on the group or on its children, not both."
+      );
+    fades.set(animation.target, owner);
+  }
+  return tracks;
+}
 // Deterministic SceneSpec -> plans. `fonts` are the installed PostScript names.
 export function compileScene(spec: unknown, fonts: string[]): CompiledScene {
   const issue = sceneProblem(spec);
@@ -258,6 +309,7 @@ export function compileScene(spec: unknown, fonts: string[]): CompiledScene {
         maxWidth: Math.min(element.maxWidth ?? Infinity, safe.right - safe.left),
         align: element.layout?.align ?? null,
         center: centers.get(element.id)!,
+        origin: placed.get(element.id)!,
         offset: element.layout?.offset ?? [0, 0],
         size: element.size,
         parent: element.parent ?? null,
@@ -342,13 +394,25 @@ export function compileScene(spec: unknown, fonts: string[]): CompiledScene {
         layer: { ref: element.id },
         parent: { ref: element.parent }
       });
-  for (const animation of scene.animations)
-    add(animation.target, {
+  for (const { animation, owner } of sceneTracks(scene, elements)) {
+    const element = elements.get(animation.target)!;
+    let keys = curveKeys(animation);
+    // Text is created at its baseline point; keys name the visual middle.
+    if (element.type === "text" && animation.property === "position") {
+      const shift = estimateTextBox(element.text, element.size).baseline;
+      keys = keys.map((key) => {
+        const value = [...(key.value as number[])];
+        value[1] = round(value[1]! + shift);
+        return { ...key, value };
+      }) as PlanKey[];
+    }
+    add(owner, {
       op: "setKeyframes",
       layer: { ref: animation.target },
       property: animation.property,
-      keys: curveKeys(animation)
+      keys
     });
+  }
   return {
     style,
     comp: {

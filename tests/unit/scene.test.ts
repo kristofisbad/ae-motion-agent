@@ -255,14 +255,12 @@ test("rigs expand into ordinary parented elements with valid keys", () => {
         (op.parent as { ref: string }).ref === "bike_rig"
     )
   );
-  assert.ok(
-    compiled.operations.some(
-      (op) =>
-        op.op === "setKeyframes" &&
-        (op.layer as { ref: string }).ref === "bike_rig" &&
-        op.property === "opacity"
-    )
-  );
+  // Opacity on the rig reaches its visible parts and the parented label.
+  const faded = compiled.operations
+    .filter((op) => op.op === "setKeyframes" && op.property === "opacity")
+    .map((op) => (op as { layer: { ref: string } }).layer.ref);
+  assert.ok(faded.includes("bike_wheel_back") && faded.includes("label"), faded.join());
+  assert.ok(!faded.includes("bike_rig"));
   // Rings: transparent fill plus an added stroke on the shape's group.
   assert.ok(
     compiled.operations.some(
@@ -499,4 +497,104 @@ test("image elements compile to createImage with an optional fit box", () => {
       ),
     /absolute local PNG\/JPEG path/
   );
+});
+
+test("opacity on a group or null is keyed on every visible descendant", () => {
+  const fade = [
+    { frame: 0, value: 0, ease: "linear" as const },
+    { frame: 15, value: 100, ease: "easeOut" as const }
+  ];
+  const compiled = compileScene(
+    spec({
+      elements: [
+        { id: "logo", type: "group" },
+        { id: "inner", type: "null", parent: "logo" },
+        { id: "mark", type: "shape", shape: "rect", size: [40, 40], parent: "inner" },
+        { id: "word", type: "text", text: "Coeh", size: 60, parent: "logo" },
+        { id: "empty", type: "group" }
+      ],
+      animations: [{ target: "logo", property: "opacity", keys: fade }]
+    }),
+    fonts
+  );
+  const fades = compiled.operations.filter((op) => op.op === "setKeyframes") as {
+    layer: { ref: string };
+    property: string;
+    keys: unknown[];
+  }[];
+  assert.deepEqual(
+    fades.map((op) => [op.layer.ref, op.property]),
+    [
+      ["mark", "opacity"],
+      ["word", "opacity"]
+    ]
+  );
+  assert.deepEqual(fades[0]!.keys, fade);
+  assert.deepEqual(compiled.owners.slice(-2), ["logo", "logo"]);
+  const refused = (animations: SceneSpec["animations"], message: RegExp) =>
+    assert.throws(
+      () =>
+        compileScene(
+          spec({
+            elements: [
+              { id: "logo", type: "group" },
+              { id: "mark", type: "shape", shape: "rect", size: [40, 40], parent: "logo" },
+              { id: "empty", type: "null" }
+            ],
+            animations
+          }),
+          fonts
+        ),
+      (error: unknown) =>
+        error instanceof MotionAgentError &&
+        error.detail.code === "VALIDATION_FAILED" &&
+        message.test(error.message)
+    );
+  refused(
+    [
+      { target: "logo", property: "opacity", keys: fade },
+      { target: "mark", property: "opacity", keys: fade }
+    ],
+    /mark would get opacity keys from both logo and mark/
+  );
+  refused(
+    [{ target: "empty", property: "opacity", keys: fade }],
+    /null empty has no visible children/
+  );
+});
+
+test("text position keys name the visual middle like layout.position", () => {
+  const compiled = compileScene(
+    spec({
+      elements: [
+        { id: "title", type: "text", text: "SLIDE", size: 100, layout: { position: [960, 540] } },
+        { id: "box", type: "shape", shape: "rect", size: [40, 40] }
+      ],
+      animations: [
+        {
+          target: "title",
+          property: "position",
+          curve: "outStrong",
+          keys: [
+            { frame: 0, value: [960, 640] },
+            { frame: 15, value: [960, 540] }
+          ]
+        },
+        {
+          target: "box",
+          property: "position",
+          keys: [{ frame: 0, value: [960, 540], ease: "linear" }]
+        }
+      ]
+    }),
+    fonts
+  );
+  const created = compiled.operations[0] as { position: number[] };
+  const keyed = compiled.operations.filter((op) => op.op === "setKeyframes") as {
+    keys: { value: number[] }[];
+  }[];
+  // The settled key lands exactly where the static layout puts the baseline.
+  assert.deepEqual(keyed[0]!.keys.at(-1)!.value, created.position);
+  assert.deepEqual(keyed[0]!.keys[0]!.value, [960, 676]);
+  assert.deepEqual(keyed[1]!.keys[0]!.value, [960, 540]);
 });

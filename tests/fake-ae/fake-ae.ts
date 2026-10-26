@@ -582,6 +582,17 @@ export class FakeAe implements PlanHost {
               }))
             })),
             ...(layer.text ? { text: layer.text } : {}),
+            // Same centered text box as checkFrame, in layer space.
+            ...(layer.text
+              ? {
+                  sourceRect: {
+                    left: -(Math.max(1, layer.text.text.length) * layer.text.size * 0.3),
+                    top: -layer.text.size / 2,
+                    width: Math.max(1, layer.text.text.length) * layer.text.size * 0.6,
+                    height: layer.text.size
+                  }
+                }
+              : {}),
             vectors:
               layer.type !== "shape"
                 ? null

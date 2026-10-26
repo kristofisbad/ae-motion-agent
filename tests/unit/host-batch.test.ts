@@ -278,8 +278,6 @@ for (const [setup, operation, code] of [
   });
 for (const setup of [
   "app.project.revision++",
-  "comp.time=0.5",
-  "user.selected=false",
   "comp.frameDuration=1/60",
   "app.project=Object.assign({},app.project)"
 ])
@@ -290,6 +288,14 @@ for (const setup of [
     assert.equal(f.apply(batch).error?.code, "STALE_STATE");
     assert.deepEqual(f.events(), []);
   });
+test("D8: scrubbing or selecting after inspection keeps the plan fresh and the live selection", () => {
+  const f = fixture(),
+    batch = f.batch();
+  f.evaluate("comp.time=0.5; user.selected=false");
+  assert.equal(f.apply(batch).status, "ok");
+  assert.equal(f.evaluate("user.selected"), false);
+  assert.equal(f.evaluate("comp.time"), 0.5);
+});
 test("revision is stable across repeated read-only inspection, changes on mutation and host reload", () => {
   const f = fixture(),
     before = f.revision();

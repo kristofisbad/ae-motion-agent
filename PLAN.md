@@ -239,6 +239,7 @@ reason recorded in §1.1; evidence defines their verification boundaries.
 | D5  | "Undo last" tool feasibility | Manual Ctrl+Z only for now. `ae_undo_last` returns instructions, never executes a generic Undo or claims it undid a plan.                                                                               | Live CEP lookup resolved generic `Undo` to 2371 but the task-specific Undo name to 0. A safe task-bound undo mechanism was not established; no command was executed. Balanced grouping passed instrumented tests. Owner confirmed one Ctrl+Z removed the fixture; live readback verified zero project and render-queue items. |
 | D6  | Code reused from figma-to-ae | Adapt the verified CEP/bridge/envelope/runner patterns and PNG decoder; copy production code only after Checkpoint 0. Rewrite Figma-specific routing, operations, ownership and validation.             | Source `747a56d6236d2aa8498859fc7c8324dc44772c29`: 442 Node tests, 7 core/18 bridge smoke checks, 12/12 AE host harnesses, live CEP startup/authentication, native-operation readback and three complete PNGs passed. Use the no-eval host entry pattern, not an unchecked verbatim JSON parser.                              |
 | D7  | Panel agent backend          | Claude Code headless (`-p`, stream-json, `--tools ""`, `--strict-mcp-config`, `--allowedTools mcp__ae-motion-agent__*`, `dontAsk`, `--resume`) started from Windows via `wsl.exe -e`; API key optional. | 2026-10-25 spike on the owner's subscription: only the 10 ae-motion-agent tools were available, `ae_status` answered correctly, a resumed turn kept context, a shell request was refused, and Windows started WSL Claude Code 2.1.310 directly.                                                                               |
+| D8  | Revision vs. time/selection  | Comp time and layer selection leave the comp revision; native project revision, layer IDs/order and comp settings still fence plans.                                                                    | 2026-10-26, AE 26.5x89: native `Project.revision` stayed 2132 while the owner scrubbed and selected; only our signature changed. After the change a plan inspected before an owner scrub/selection applied; read-only 7/7, batch 46/46 and all eight plan harnesses passed.                                                   |
 
 ---
 
@@ -691,7 +692,9 @@ MCP tools.
   reach `endUndoGroup` through `finally`, including failure paths.
 - Inspections return opaque `r1-` tokens combining host-load nonce, conservative
   project identity epoch, native `Project.revision`, host mutation serial and
-  comp/ID/selection/timing signature. Missing native revision fails closed; no
+  comp/ID/order/settings signature (D8: comp time and layer selection are
+  excluded; execution captures the live selection and restores the surviving
+  IDs). Missing native revision fails closed; no
   weak fingerprint-only fallback. AE 26.5 verification confirms stable repeated
   project-wrapper access, unchanged inspect tokens, and invalidation by native
   project edits or host reload. A new host load/session invalidates old
@@ -1525,12 +1528,19 @@ Approach:
 
 Milestones:
 
-- [ ] **9b-1 — Fixes from Stage 12.** Opacity on a SceneSpec `group` reaches
-      its children (compiled per child) instead of doing nothing; text
-      `position` keys are offset from the baseline anchor to the visual
-      middle `layout.position` uses; the build's text fit includes parented
-      text; decide (D8) whether the comp's current time leaves the revision
-      so scrubbing no longer causes `STALE_STATE`.
+- [x] **9b-1 — Fixes from Stage 12** (2026-10-26, real AE 26.5). Contract:
+      opacity keyed on a SceneSpec `group`/`null` is compiled as the same keys
+      on every visible descendant (nested groups pass through) and the null
+      gets none; a descendant that would also get other opacity keys, or a
+      group with no visible descendant, is refused `VALIDATION_FAILED`. Text
+      `position` keys name the visual middle like `layout.position` and are
+      shifted by the estimated baseline offset. The build's text fit aligns
+      parented text from its layer-space `sourceRect` (independent of the
+      parent's motion) and measures every text at the last key of it or its
+      ancestors. D8 (§3.6): comp time and layer selection left the revision.
+      Evidence: a scratch comp with a group fade, a moving group with parented
+      text and a slid text settled at (960.0, 640.0) and y 220.2 for targets
+      (960, 640) and 220, with no check warnings.
 - [ ] **9b-2 — Effect catalog.** Capture script with progress logging (a hang
       names its effect), catalog in `packages/contracts`, and read-only MCP
       tools `ae_list_effects {query?, category?}` and
@@ -1557,8 +1567,9 @@ Milestones:
 Tests:
 
 - 🤖 Catalog schema; parameter validation per value type and range;
-  unsupported parameter refusal; layer-reference resolution; group opacity
-  compilation; text key offset; fake-AE runs of every new operation.
+  unsupported parameter refusal; layer-reference resolution; fake-AE runs of
+  every new operation. (Group opacity, text key offset, parented fit and the
+  D8 fence have tests since 9b-1.)
 - 🎬 Native suite in scratch comps: add/set/key/reorder/remove effects of each
   value type, Displacement Map with a hidden map layer, Colorama preset on an
   adjustment layer, track mattes, trim paths, colour keys, roundness,
@@ -1708,6 +1719,7 @@ Findings:
 - The build's text fit skipped parented text (Clip3 `fitted: []`).
 - While the owner scrubbed or selected layers, `ae_apply_plan` failed with
   `STALE_STATE` three times: comp time and selection are part of the revision.
+- The four fixes above shipped in Stage 9b-1.
 
 Recommendation: **park.** The keyframe-landmark workflow works, but more
 fidelity needs general features (draw-on, colour keys, gradients/blur, group
@@ -1757,8 +1769,8 @@ those first, then revisit video. Decision pending the owner.
 
 ## 12. Next action
 
-Stage 9b: start with 9b-1 (Stage 12 fixes), then the effect catalog capture
-(9b-2, needs an owner "ready" in AE). Afterwards resume Stage 10: 10b
+Stage 9b: 9b-1 is done; next the effect catalog capture (9b-2, needs an
+owner "ready" in AE). Afterwards resume Stage 10: 10b
 (API-key backend), 10c (settings view, owner's look at the panel), 10d
 checkpoint run. Checkpoint 12 decision (recommended: park) is the owner's.
 Still open: the remaining Stage 9 open items (100-element cap, off-screen

@@ -66,6 +66,9 @@ existing comp, use `ae_apply_plan` instead.
   `C:\Users\Name\Desktop\logo.png`), optional `size` fit box. Never invent a
   path; ask the user for it.
 - `group` / `null`: an invisible parent; children set `parent` to its id.
+  Opacity keys on a group are copied to each visible child (AE itself never
+  fades children through a null), so do not also key opacity on those
+  children; that is refused.
 - Any element may carry `confidence` (`high`, `medium`, `low`) and `fallback`
   (`native`, `approximation`, `image`, `placeholder`) when recreating a
   reference image; see the recreation-workflow guide.
@@ -87,9 +90,11 @@ existing comp, use `ae_apply_plan` instead.
   it). `offset` nudges either form.
 - Text sizes are estimated at first. After building, the tool measures every
   text and shrinks any that exceeds its `maxWidth` or the safe width, and
-  re-aligns static text to its intended spot. Set `maxWidth` for headlines.
+  re-aligns static text (parented text too) to its intended spot. Set
+  `maxWidth` for headlines.
 - Children of a group are placed in comp pixels like everything else, but
   **position keys of a parented element are relative to its parent**.
+- Text position keys, like `layout.position`, name the text's visual middle.
 
 ## Animation
 
