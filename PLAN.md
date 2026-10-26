@@ -1473,8 +1473,14 @@ Tasks:
       `confidence` `high`/`medium`/`low`; both are validated and echoed in the
       build result's `recreation` list, never compiled.
 - [x] Guide resource and prompt `recreation-workflow`.
-- [ ] Real AE: `ae_compare_frames` against a built scene, then the five
-      reference tests with the owner.
+- [x] Real AE 26.5 (2026-10-26, fresh stdio MCP client on the new build): a
+      SceneSpec built with a deliberately narrow card and a misplaced,
+      miscoloured circle echoed its `recreation` list; `ae_compare_frames`
+      against a 1920×1080 synthetic reference took 0.8 s, scored 94.7 and
+      returned a `color` region over the circle and a `missing` strip at the
+      card's left edge (the card's right strip merges into the circle region
+      when their cells touch); a missing file refused with `INVALID_VALUE`.
+- [ ] The five reference tests with the owner's style frames.
 
 Test references: typography-only frame, shape-heavy frame, frame with a logo,
 frame using a missing font, frame with an effect we cannot make natively.
@@ -1630,8 +1636,8 @@ stage plan), park, or drop.
 ## 12. Next action
 
 Stage 9: `ae_compare_frames`, recreation fields and the guide are built and
-pass automatic tests. Next: restart the MCP client on the new build, check
-`ae_compare_frames` in real AE, then run the five reference tests with the
-owner's style frames and decide on helpers. Still open:
+pass automatic tests. `ae_compare_frames` passed its real-AE check. Next: the five
+reference tests with the owner's style frames (restart the MCP client first so
+it loads the new build), then decide on helpers. Still open:
 an S3/S4 run from a second MCP client, S7 motion polish and the waived
 Stage 8 desktop checks.
