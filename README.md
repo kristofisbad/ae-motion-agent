@@ -37,9 +37,10 @@ seconds). Precomposing moves the chosen layers into a new comp and gives them ne
 internal IDs; a layer can be precomposed only together with its parent and
 children, and layers using track mattes are refused.
 The MCP server is usable from Claude Code. Checkpoints 0–5 and 7 (scenes from
-a prompt) passed in real After Effects; Stage 8 (hardening toward v1.0) is in
-progress: build check, cancel, large-comp inspection, log retention and the
-uninstaller are implemented and await their real-AE checks.
+a prompt) passed in real After Effects; Stage 8 (hardening:
+build check, cancel, large-comp inspection, log retention and the
+uninstaller) is done, and Stage 9 (recreating a scene from an image) is in
+progress.
 See [PLAN.md](PLAN.md) for scope and checkpoints.
 
 ## Requirements

@@ -1,7 +1,8 @@
 # AE Motion Agent — Plan
 
-Current stage: **Stage 8 — Hardening → v1.0 (in progress).**
-**Checkpoints 0–5 and 7 passed** in real AE 2026. Checkpoint 1 (2026-10-05): typed
+Current stage: **Stage 9 — Recreate from an image (in progress).**
+**Checkpoints 0–5 and 7 passed** in real AE 2026; Checkpoint 8 was closed by
+owner decision with its desktop resilience checks waived. Checkpoint 1 (2026-10-05): typed
 engine, CEP mutations/readback, one-step undo, panel sizing, recovery and AE
 restart. Checkpoint 2 (2026-10-08): the EditPlan v1 vocabulary runs safely
 without any AI. Checkpoint 3 (2026-10-25): the MCP server passed S3 from Claude
@@ -1392,68 +1393,52 @@ Prompt suite S7 (rerun after scene changes):
 Open items: motion polish (the owner will refine later; the bicycle rider's
 pedalling is the weakest part), an optional owner "house style" curve set.
 
-### Stage 8 — Hardening → v1.0 (M)
+### Stage 8 — Hardening contract
 
-Goal: safe for daily use.
+**Checkpoint 8 closed — 2026-10-26, AE 26.5x89, by owner decision.** The
+native suites, cancel and the 500-layer budget passed on the installed build.
+The owner waived the remaining desktop checks (panel restart and bridge loss,
+AE kill mid-plan, the panel Cancel click, the 1-hour 50-plan session, the
+owner week) and moved on to Stage 9. They stay unverified; run them if a
+failure points there. `v1.0` is not tagged.
 
-Already in place before Stage 8: panel reconnect with backoff, new host
-session per panel load (old IDs fail `STALE_STATE`), client reconnect only
-before a new request, no replay, stale render cleanup after one hour, MCP-level
-paging of `ae_inspect_comp`.
+#### Runtime and interfaces
 
-Tasks:
-
-- [x] **8a Version check.** `VERSION` (= root `package.json`, test-enforced)
-      and `BUILD_ID` = version + FNV-1a digest of `PROTOCOL` and
-      `HOST_CONTRACT`, computed browser-safe in contracts. `register` and
-      `registered` carry `build`; the bridge refuses a peer whose build differs
-      (`PROTOCOL_MISMATCH`, hint: rebuild, `npm run panel:install`, reopen the
-      panel, restart the MCP client). `ae_status` reports server and panel
-      builds; the panel shows its version. Protocol becomes `ae-motion-agent/3`.
-- [x] **8b Cancel.** A `cancel` envelope (client → bridge → panel) names the
-      in-flight mutating request. The panel writes a marker file
-      `%TEMP%/ae-motion-agent-cancel/<requestId>`; the host checks it before
-      each operation and stops with the new `CANCELLED` code, reported as
-      `partial` with `operationIndex` and `partialChanges` (false when no
-      operation started). Changes so far stay inside the plan's one undo group.
-      Triggers: MCP request cancellation of `ae_apply_plan`/`ae_build_scene`,
-      and a Cancel button the panel shows while a plan applies. Best-effort:
-      a cancel after the last operation changes nothing. Real AE 26.5
-      (2026-10-26): an MCP-client abort halfway through a 300-operation plan
-      returned `partial`/`CANCELLED` at operation 163, and exactly 163 layers
-      changed, so the panel's Node side handles messages while AE runs a batch
-      and the marker path matches `Folder.temp`. The panel button click itself
-      is still an owner check.
-- [x] **8c Large comps.** Plan context and MCP detail inspection request
-      `inspectLayers` in chunks (`LIMITS.inspectChunk` = 100) under one
-      revision, so 500–1000-layer comps stay under the 2 MB payload limit.
-      Performance budget (real AE, 500 layers): `ae_inspect_comp` ≤ 5 s, a
-      10-operation plan ≤ 15 s end to end; measured times go into §9.
-      Real AE 26.5 (2026-10-26, 500 shape layers): `ae_inspect_comp` 1.3 s,
-      a 10-operation plan 4.2 s and a 300-operation plan 5.2 s end to end
-      (most of it is the chunked 500-layer plan context); creating 100 layers
-      per plan took 1.7–4.4 s, growing with the layer count.
-- [x] **8d Logs and temp.** Audit logs: a session file rolls to a new part at
-      10 MB; on startup, keep the newest 100 files and drop files older than
-      30 days. `npm run logs:clean` deletes all audit logs, render temp files
-      and cancel markers (Windows `%TEMP%` via the session helper).
-- [x] **8e Uninstaller.** `npm run panel:uninstall` removes only our
-      ownership-checked user CEP folder (same checks as install) and prints
-      the MCP removal command; the repo token stays.
-- [x] **8f Recovery messages.** Disconnected `ae_status` returns
-      `connected: false` with numbered recovery steps instead of an error;
-      `AE_NOT_CONNECTED`/`STALE_STATE` hints say what to do (open the panel,
-      inspect again).
-- [x] **8g README.** Install, MCP setup per client (Claude Code, Codex,
-      Gemini CLI, Cursor), usage, limits, uninstall, troubleshooting table.
-
-Tests:
-
-- 🎬 Kill AE mid-plan; kill bridge; restart panel; 500-layer project; 1-hour
-  session with 50+ plans.
-- 👀 Owner uses it for real work for one week without a broken project.
-
-✅ **Checkpoint 8:** all pass. **Version 1.0.** Tag `v1.0`.
+- **Version check.** `VERSION` (= root `package.json`, test-enforced) and
+  `BUILD_ID` = version + FNV-1a digest of `PROTOCOL` and `HOST_CONTRACT`,
+  computed browser-safe in contracts. `register`/`registered` carry `build`;
+  the bridge refuses a peer whose build differs (`PROTOCOL_MISMATCH`, hint:
+  rebuild, `npm run panel:install`, reopen the panel, restart the MCP
+  client). `ae_status` reports server and panel builds; the panel shows its
+  version. Protocol `ae-motion-agent/3`.
+- **Cancel.** A `cancel` envelope (client → bridge → panel) names the
+  in-flight mutating request. The panel writes
+  `%TEMP%/ae-motion-agent-cancel/<requestId>`; the host checks it before each
+  operation and stops with `CANCELLED`, reported as `partial` with
+  `operationIndex` and `partialChanges` (false when no operation started).
+  Changes so far stay inside the plan's one undo group. Triggers: MCP request
+  cancellation of `ae_apply_plan`/`ae_build_scene` and the panel's Cancel
+  button. Best-effort: a cancel after the last operation changes nothing.
+  Real AE: an MCP abort of a 300-operation plan stopped at operation 163 with
+  exactly 163 layers changed.
+- **Large comps.** Plan context and MCP detail inspection read
+  `inspectLayers` in chunks (`LIMITS.inspectChunk` = 100) under one revision,
+  keeping 500–1000-layer comps under the 2 MB payload limit. Budget (500
+  layers): `ae_inspect_comp` ≤ 5 s, a 10-operation plan ≤ 15 s. Measured:
+  1.3 s, 4.2 s; a 300-operation plan 5.2 s; 100 created layers per plan
+  1.7–4.4 s.
+- **Logs and temp.** An audit session file rolls at 10 MB; startup keeps the
+  newest 100 files and drops files older than 30 days. `npm run logs:clean`
+  deletes audit logs, render temp files and cancel markers.
+- **Uninstall.** `npm run panel:uninstall` removes only our ownership-checked
+  user CEP folder and prints the MCP removal command; the repo token stays.
+- **Recovery.** Disconnected `ae_status` returns `connected: false` with
+  numbered recovery steps; `AE_NOT_CONNECTED`/`STALE_STATE` hints say what to
+  do. Already earlier: panel reconnect with backoff, a new host session per
+  panel load, client reconnect only before a new request, no replay, stale
+  render cleanup after one hour.
+- README covers install, MCP setup per client, usage, limits, uninstall and
+  troubleshooting.
 
 ### Stage 9 — Recreate from an image (L)
 
@@ -1627,8 +1612,8 @@ stage plan), park, or drop.
 
 ## 12. Next action
 
-Stage 8 code (8a–8g) is implemented. The new build is installed; read-only,
-batch and plan native suites pass on it, and cancel plus the 500-layer budget
-passed in real AE (2026-10-26). Next: panel restart and bridge loss, the
-owner's AE kill/restart, the Cancel button click and the 1-hour, 50-plan
-session; then the owner week and `v1.0`. Still open: an S3/S4 run from a second MCP client and S7 motion polish.
+Stage 9: build `ae_compare_frames` (reference image vs. rendered frame:
+aligned sizes, scores and difference regions) and the "recreation workflow"
+guide, then run the five reference tests and decide on helpers. Still open:
+an S3/S4 run from a second MCP client, S7 motion polish and the waived
+Stage 8 desktop checks.
