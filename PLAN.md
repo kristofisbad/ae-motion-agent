@@ -1857,6 +1857,40 @@ fidelity needs general features (draw-on, colour keys, gradients/blur, group
 opacity) that would help image recreation and templates just as much; build
 those first, then revisit video. Decision pending the owner.
 
+#### Rerun with effects and mattes — 2026-10-27, AE 26.5 (after 9b-4)
+
+Owner-requested rerun, again without product code changes: the same clips
+and stills, each built with one `ae_build_scene` plus one effects plan and at
+most two correction plans (comps "S12b Clip1 Title", "S12b Clip2 Explainer",
+"S12b Clip3 Coeh").
+
+| Clip                | Landmark similarity (earlier build)                          |
+| ------------------- | ------------------------------------------------------------ |
+| Title entrance      | 98.8 / 98.5 / 98.8 (98.6 / 98.1 / 98.6)                      |
+| Two-scene explainer | 98.9 / 98.8 / 96.7 / 98.8 / 98.9 (98.5 / 98.8 / 96.4 / 98.5) |
+| Logo reveal         | 99.1 / 99.4 / 97.6 / 99.2 (99.1 / 99.0 / 95.7 / 97.7)        |
+
+Findings:
+
+- Every landmark is equal or better; the logo reveal gained most and needs 13
+  layers instead of 26. Hold-keyed Fill effect colours replace one layer set
+  per colour state; Linear/Radial Wipe stand in for draw-on and the erase;
+  Gradient Ramp solids with alpha track mattes give gradient words; Glow plus
+  Directional Blur give the smeared glowing words; Drop Shadow lifts the UI
+  button.
+- Wipes are directional, not along the stroke, so the logo draw-on is still
+  approximate: true trim paths, keyed stroke colour and shape roundness (the
+  button was a hand-traced Bezier path) are 9b-5.
+- Text layers are comp-sized, so Linear Wipe completion maps to comp x, not
+  to the word: a 0→100 key barely touches a word until late. The 9b-6 effects
+  guide should say so.
+- `ae_build_scene` text estimates ran ~25% large at 125–165 px for Google
+  Sans; one `setTextStyle` pass fixed them. Cursors/hand icons still need
+  an image or a traced path.
+
+The Checkpoint 12 decision remains the owner's; this rerun suggests the
+landmark workflow is worth continuing once 9b-5 lands.
+
 ### Later (not scheduled)
 
 - Reference adaptation: reuse a reference's structure with the owner's text,
