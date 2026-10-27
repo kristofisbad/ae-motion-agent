@@ -1762,7 +1762,7 @@ Milestones:
       resume, installer configuration and fake-spawn tests are done; the
       API-key backend (Messages API tool loop over the same tools, key in a
       user-level file) follows the chat UI.
-- [ ] **10c — Panel chat UI (redesign, owner 2026-10-27).** Already done and
+- [x] **10c — Panel chat UI (redesign, owner 2026-10-27).** Already done and
       kept: streamed replies, tool and plan results (intent, applied or not,
       `Check:` warnings, Ctrl+Z hint), render thumbnails, Enter to send,
       Shift+Enter for a new line, Stop, busy states, a "chat is off" note, all
@@ -1812,10 +1812,12 @@ Milestones:
     read-only host method `panelContext` (active comp ID and name, current
     frame, selected layer IDs and names in click order), called by the panel
     only while no bridge request is in flight.
-  - **Status (2026-10-27).** 10c-1 to 10c-3 are built; `npm run check`
-    passes and a browser preview of the bundle matches the mock-ups.
-    Pending: install the panel, a live `panelContext` read in AE 26.5 and the
-    owner's look.
+  - **Evidence (2026-10-27, AE 26.5).** `npm run check` passed (commit
+    330a8af); the installed panel connected; live `panelContext` read the
+    active "Comp 1" at frame 121 with two selected layers (IDs 13, 14) in
+    click order, the same with an explicit `compId`, and refused an unknown
+    comp with `COMP_NOT_FOUND`; the owner confirmed the intro, comp headline
+    and the **+** chips in AE.
   - **Milestones and tests.** **10c-1** look, logo, intro, top bar, start screen, composer,
     Tools and conversation; **10c-2** model menu; **10c-3** **+** menu with
     `panelContext` (ES3 host, contract, fake and native read-only checks).
@@ -1988,9 +1990,9 @@ landmark workflow is worth continuing once 9b-5 lands.
 
 ## 12. Next action
 
-Stage 10 (owner, 2026-10-27): build the 10c panel redesign (10c-1 look and
-conversation, 10c-2 model menu, 10c-3 **+** menu with `panelContext`), install
-it for the owner's look, then 10b (API-key backend) and the 10d checkpoint run.
+Stage 10: the 10c panel redesign shipped and passed in AE 26.5 (2026-10-27).
+Next: 10b (API-key backend behind the model menu's "API key" entry), then the
+10d checkpoint run from the panel.
 Afterwards Stage 9b resumes with 9b-5 shape and text features and 9b-6.
 Checkpoint 12 decision (recommended: park) is the owner's.
 Still open: the remaining Stage 9 open items (100-element cap, off-screen
