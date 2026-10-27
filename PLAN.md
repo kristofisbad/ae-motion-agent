@@ -1955,6 +1955,19 @@ landmark workflow is worth continuing once 9b-5 lands.
 
 - Reference adaptation: reuse a reference's structure with the owner's text,
   logo, and colors.
+- **AI-written expressions (owner choice, 2026-10-27: "b, but later").** So the
+  AI can build rigs from a description ("a carousel with X/Y tilt") without
+  an owner script: an opt-in `setExpression` operation whose text the AI
+  writes. AE expressions cannot reach files or the system, but they are
+  still code, so this needs a recorded decision that narrows §1.1/§6 ("the
+  AI never sends executable code" stays true for host ExtendScript) and
+  guards: length limit, blocked identifiers, controller nulls with
+  Expression Controls created by typed operations, readback of AE's
+  expression error with removal on failure, one Ctrl+Z, fake and real-AE
+  tests. Off by default. Alternatives discussed and not chosen yet: typed
+  rig recipes (`createCarouselRig` etc., our code writes the expressions)
+  and owner actions (§4.9; AutoCarousel's `cepCreateCarousel` is the
+  natural first one).
 - Restricted expressions (wiggle, loopOut, time-based rotation).
 - More rigs, more templates.
 - Specialized agents (Director, Designer, Reviewer) on the same core. Only one
