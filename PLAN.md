@@ -615,8 +615,8 @@ pass; installed-panel MCP check 2026-10-27):
 - Bundling: `packages/core` and `packages/contracts` are `sideEffects: false`,
   so the panel bridge, UI and query client do not bundle the catalog.
 
-Layer switch operations (Stage 9b-4; automatic, ES3-stub and native AE 26.5
-suites pass; installed-panel MCP check pending):
+Layer switch operations (Stage 9b-4; automatic, ES3-stub, native AE 26.5 and
+installed-panel MCP checks pass):
 
 - `createAdjustment {ref, name?}` adds a comp-size white solid with Adjustment
   Layer on, centered and spanning the comp; its solid source is recorded like
@@ -1669,15 +1669,22 @@ Milestones:
       `ae_inspect_layers` read back both effects, every set value and both
       keys; renders at frames 0 and 30 show the glow growing over the blur.
       The plan took 8 s in AE; the scratch layer was deleted by plan.
-- [ ] **9b-4 — Layer features effects depend on.** Built 2026-10-27 to the
+- [x] **9b-4 — Layer features effects depend on.** Built 2026-10-27 to the
       §4.3 "Layer switch operations" contract; `npm run check` passes. Native
       run 2026-10-27, AE 26.5x89: all ten plan harnesses passed (switches
       62/62: adjustment layer, every blend mode and matte type round-trip,
-      hidden Displacement Map layer, matte refusals, remove-then-delete). The
-      first run's switches summary had extra text, so the coordinator kept the
-      lease; the owner released it and the clean rerun passed all ten
-      harnesses. Panel installed; remaining: reopen the panel, restart the MCP
-      client and apply one switch plan through MCP.
+      hidden Displacement Map layer, matte refusals, remove-then-delete) on a
+      clean rerun. Installed-panel MCP check 2026-10-27 (server and panel
+      0.8.0+984d5118): in a new scratch comp one 11-operation plan created
+      four shapes, linked an ellipse as the luma matte of a rectangle set to
+      Screen, hid one shape, hid and re-showed another, and added an
+      adjustment layer with Tint; `ae_inspect_layers` read back
+      `trackMatte {layerId, luma}`, `blendMode: screen`, the matte and hidden
+      shape `enabled: false`, `adjustment: true` and every Tint value; the
+      frame 0 render shows the screened rectangle only inside the ellipse,
+      tinted, with neither hidden layer drawn. The plan took 8.5 s in AE; a
+      second plan removed the matte link and deleted the layers, returning
+      the comp revision to its empty state.
 - [ ] **9b-5 — Shape and text features.** Trim paths (start/end/offset keys)
       for draw-on, keyed fill/stroke colour on shapes, rectangle roundness
       (corner radius), text tracking and left/center/right justification.
@@ -1893,10 +1900,9 @@ those first, then revisit video. Decision pending the owner.
 
 ## 12. Next action
 
-Stage 9b: 9b-1 to 9b-3 are done (effect operations passed the automatic,
-native AE 26.5 and installed-panel MCP checks). 9b-4 layer switches are built
-and passed natively; the panel is installed. Next: reopen the panel, restart
-the MCP client and run one switch plan through MCP, then 9b-5. Afterwards resume Stage 10: 10b
+Stage 9b: 9b-1 to 9b-4 are done (effect operations and layer switches passed
+the automatic, native AE 26.5 and installed-panel MCP checks). Next: 9b-5
+shape and text features. Afterwards resume Stage 10: 10b
 (API-key backend), 10c (settings view, owner's look at the panel), 10d
 checkpoint run. Checkpoint 12 decision (recommended: park) is the owner's.
 Still open: the remaining Stage 9 open items (100-element cap, off-screen
