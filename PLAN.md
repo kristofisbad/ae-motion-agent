@@ -1,7 +1,8 @@
 # AE Motion Agent — Plan
 
-Current stage: **Stage 9b — Effects and motion features** (inserted by the
-owner; Stage 10 chat panel paused until Checkpoint 9b).
+Current stage: **Stage 10 — Chat panel inside AE** (resumed by the owner on
+2026-10-27 with a new panel design; Stage 9b 9b-1–9b-4 are done and 9b-5/9b-6
+follow Checkpoint 10).
 **Checkpoints 0–5, 7 and 9 passed** in real AE 2026; Checkpoint 8 was closed by
 owner decision with its desktop resilience checks waived. Checkpoint 1 (2026-10-05): typed
 engine, CEP mutations/readback, one-step undo, panel sizing, recovery and AE
@@ -1586,7 +1587,8 @@ website (1440×900, 89 layers) 96.1.
 Goal: the AI can use every built-in AE effect (displacement maps, Colorama,
 glows, blurs, gradients, distortions, …) plus the motion features the Stage 9
 references and the Stage 12 experiment missed. Inserted before the rest of
-Stage 10 by the owner (2026-10-26); Stage 10 resumes after Checkpoint 9b.
+Stage 10 by the owner (2026-10-26). On 2026-10-27, after 9b-4, the owner moved
+Stage 10 ahead: 9b-5 and 9b-6 (and Checkpoint 9b) follow Checkpoint 10.
 
 Approach:
 
@@ -1713,8 +1715,9 @@ rates the rebuilt clips better than the Stage 12 builds. Tag `stage-9b`.
 
 ### Stage 10 — Chat panel inside AE (M–L)
 
-**Paused** after 10a and part of 10b/10c until Checkpoint 9b (owner,
-2026-10-26).
+**Current stage.** Paused on 2026-10-26 after 10a and part of 10b/10c, resumed
+by the owner on 2026-10-27 ahead of 9b-5/9b-6 with a new panel design (10c
+below; mock-ups were approved step by step in the owner's Downloads folder).
 
 Goal: the owner types requests in an AE panel and the AI plans, applies,
 renders and self-checks there, with the same safety as any MCP client.
@@ -1759,15 +1762,62 @@ Milestones:
       resume, installer configuration and fake-spawn tests are done; the
       API-key backend (Messages API tool loop over the same tools, key in a
       user-level file) follows the chat UI.
-- [ ] **10c — Panel chat UI.** Done: chat view (Chromium 99) under the status
-      line, streamed replies, cards per tool and per plan (intent, applied or
-      not, `Check:` warnings, Ctrl+Z hint), render thumbnails, Enter to send,
+- [ ] **10c — Panel chat UI (redesign, owner 2026-10-27).** Already done and
+      kept: streamed replies, tool and plan results (intent, applied or not,
+      `Check:` warnings, Ctrl+Z hint), render thumbnails, Enter to send,
       Shift+Enter for a new line, Stop, busy states, a "chat is off" note, all
-      text via `textContent`, CSP `img-src data:` only; default panel size
-      360×540. The installed runner answered a real request from Windows
-      through WSL Claude Code, the MCP server and the panel bridge. Pending:
-      the owner's look at the panel, and the settings view with the API-key
-      backend.
+      model and AE text via `textContent`, CSP `img-src data:` only, default
+      panel size 360×540; the installed runner answered a real request.
+      Design contract (approved mock-ups):
+  - **Look.** Flat and dark, no gradients or glows except the logo tile:
+    background `#0e0f12`, cards `#17181c`, fields `rgba(255,255,255,.05)`,
+    hairlines `rgba(255,255,255,.08)`, text `#e9ebef`/`#8d93a0`, deep blue
+    accent `#2458c6`, green `#8ccb7a`, yellow `#ecc653`, red `#e5676c`;
+    Segoe UI 12 px; pills and 16 px rounded cards in the style of the
+    owner's Dribbble reference (shot 26918673).
+  - **Icons.** Regular Phosphor (MIT) everywhere except Material Symbols
+    Rounded (Apache-2.0) for the comp pill and "Animate in"; vendored as
+    constant inline SVG strings with their licences, never fetched.
+  - **Logo.** One-colour "Classic" jester cap (three tapered drooping horns
+    with round bells over a band, thin gaps between parts), white on a
+    superellipse tile with a diagonal `#1c3a9c` → `#b3283a` gradient. The
+    tile morphs squircle ↔ circle every 4 s (SMIL, no script per frame)
+    and only on the start screen.
+  - **Intro.** On open: the tile fades in from 92 %, three bell dots (blue,
+    purple, red) hop 3 px for at least 1.6 s and until the first connection
+    result; then headline, details line and composer slide up 8 px over
+    0.95 s, staggered 0/160/340 ms, and the top bar fades in. Only
+    `transform` and `opacity` animate; `prefers-reduced-motion` turns
+    animation off.
+  - **Top bar.** Comp pill (Active comp or a comp from `listComps`; a chosen
+    comp is named in the request text with its ID), connection dot with the
+    status as its accessible label and tooltip, ⋯ menu (New conversation).
+  - **Start screen.** Logo tile, "What should move in <comp>?" and
+    `W×H · fps · s · layers`; it gives way to the conversation on the first
+    request and returns with New conversation.
+  - **Composer card.** Text field; a row with **+**, **Tools**, the model
+    pill and a round white send button that turns into Stop while working.
+    Tools inserts a starter phrase (Animate in, Add an effect, Build a scene,
+    Recreate an image, Render a frame). The model menu picks Opus 5.5,
+    Sonnet 5.5 or Haiku 5.5 for the subscription backend; the change applies
+    from the next message and resumes the same session. **+** attaches a
+    reference image (CEP file dialog; its Windows path is named for
+    `ae_compare_frames`), the current frame or the selected layers (named by
+    ID and name). Menus open inside the card above the field, the active row
+    marked by a white bar; Escape and outside clicks close them.
+  - **Conversation.** User messages as right-aligned bubbles; per AI turn a
+    row of step chips (running, done, failed), plan results with warnings as
+    yellow notes, render images, the reply and the Ctrl+Z note.
+  - **Host read.** Current frame and selected layers come from a new
+    read-only host method `panelContext` (active comp ID and name, current
+    frame, selected layer IDs and names in click order), called by the panel
+    only while no bridge request is in flight.
+  - **Milestones and tests.** **10c-1** look, logo, intro, top bar, start screen, composer,
+    Tools and conversation; **10c-2** model menu; **10c-3** **+** menu with
+    `panelContext` (ES3 host, contract, fake and native read-only checks).
+    Tests: DOM-stub tests for sending, events, chips, menus, attachments,
+    comp context, model switch and chat-off; runner test for the model
+    switch; `npm run check`; installed panel in AE 26.5; the owner's look.
 - [ ] **10d — Checkpoint run.** S3 prompts and the Stage 5 self-check cases
       typed into the panel in real AE; owner runs 3–5 real requests from the
       panel.
@@ -1934,11 +1984,11 @@ landmark workflow is worth continuing once 9b-5 lands.
 
 ## 12. Next action
 
-Stage 9b: 9b-1 to 9b-4 are done (effect operations and layer switches passed
-the automatic, native AE 26.5 and installed-panel MCP checks). Next: 9b-5
-shape and text features. Afterwards resume Stage 10: 10b
-(API-key backend), 10c (settings view, owner's look at the panel), 10d
-checkpoint run. Checkpoint 12 decision (recommended: park) is the owner's.
+Stage 10 (owner, 2026-10-27): build the 10c panel redesign (10c-1 look and
+conversation, 10c-2 model menu, 10c-3 **+** menu with `panelContext`), install
+it for the owner's look, then 10b (API-key backend) and the 10d checkpoint run.
+Afterwards Stage 9b resumes with 9b-5 shape and text features and 9b-6.
+Checkpoint 12 decision (recommended: park) is the owner's.
 Still open: the remaining Stage 9 open items (100-element cap, off-screen
 check on rescaled images), an S3/S4 run from a second MCP client, S7 motion
 polish and the waived Stage 8 desktop checks.
