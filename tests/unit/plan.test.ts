@@ -257,6 +257,7 @@ const invalid: {
     operations: [existing],
     context: (c) => {
       c.layers[0]!.type = "camera";
+      c.layers[0]!.effects = null;
     }
   },
   {

@@ -77,6 +77,7 @@ Workflow: find the comp with ae_list_comps when the user names one, call ae_insp
 - Frames are integers at the comp's real frame rate; colors are "#RRGGBB"; text fonts must be exact PostScript names from ae_list_fonts.
 - Properties: anchorPoint, position, scale, rotation, opacity. Remove keys before setting a static value. Ease: linear, hold, ease, easeIn, easeOut, custom.
 - Fill/stroke address shape contents by the vectors paths from ae_inspect_layers; precompose returns movedLayerIds (old -> new ids).
+- Effects: addEffect with a matchName from ae_list_effects and params checked with ae_describe_effect (native units and ranges); later operations name it by effectRef, or an inspected effect by {"index", "matchName"}. setEffectParams writes static values (replacing keys); setEffectKeys replaces a parameter's keys.
 - Every applied plan is one undo step: tell the user one Ctrl+Z in After Effects reverts it. If a result says partialChanges or the outcome is unknown, inspect again and never repeat the same plan blindly.
 - Stagger = one plan with setTiming per layer. Only delete layers this tool created unless the user explicitly asked.`;
 
@@ -143,7 +144,7 @@ export const TOOLS = [
   {
     name: "ae_inspect_layers",
     description:
-      "Detailed state of layers in a comp (the active comp when compId is omitted): transform values and keyframes, text style, shape vector paths and fills/strokes, source rect. Pass layerIds from ae_inspect_comp, or omit them for the selected layers. Read-only.",
+      "Detailed state of layers in a comp (the active comp when compId is omitted): transform values and keyframes, text style, shape vector paths and fills/strokes, effects (index, matchName, enabled, parameter values and keys), source rect. Pass layerIds from ae_inspect_comp, or omit them for the selected layers. Read-only.",
     inputSchema: {
       type: "object",
       properties: {
@@ -273,7 +274,7 @@ function capabilities(): JsonValue {
     templates: 0,
     unsupported: [
       "expressions",
-      "applying effects (ae_list_effects and ae_describe_effect only describe them)",
+      "third-party effects (remove, enable or reorder only) and mask, custom or button effect parameters",
       "masks",
       "3D layers",
       "cameras and lights",

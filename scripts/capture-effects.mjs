@@ -12,12 +12,15 @@ import { withAeSession } from "./ae-session.mjs";
 import {
   BUILT_IN_CATEGORIES,
   EXCLUDED_MATCH_NAMES,
-  buildEffectCatalog
+  buildEffectCatalog,
+  effectMatchNames
 } from "./effect-catalog.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const local = resolve(root, ".local/stage-9b");
 const target = resolve(root, "packages/contracts/src/effect-catalog.json");
+// The ES3 host's allowlist: only these effect matchNames are ever added (§6.12).
+const namesTarget = resolve(root, "packages/contracts/src/effect-names.json");
 
 function readLines(file) {
   try {
@@ -32,6 +35,7 @@ function readLines(file) {
 async function writeCatalog(lines) {
   const catalog = buildEffectCatalog(lines);
   await writeFile(target, JSON.stringify(catalog) + "\n");
+  await writeFile(namesTarget, JSON.stringify(effectMatchNames(catalog)) + "\n");
   const blocked = catalog.effects.filter((effect) => effect.blocked).length;
   process.stdout.write(
     "Wrote " +

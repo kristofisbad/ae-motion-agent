@@ -31,7 +31,10 @@ test("ae_explain_comp reports hierarchy, keys, expressions, effects and limits",
     control = ae.addLayer("null"),
     title = ae.addLayer("text");
   icon.parentId = control.id;
-  icon.effects = [{ matchName: "ADBE Gaussian Blur 2", name: "Gaussian Blur", enabled: true }];
+  icon.effects = [
+    { matchName: "ADBE Gaussian Blur 2", name: "Gaussian Blur", enabled: true },
+    { matchName: "VIDEOCOPILOT OpticalFlares", name: "Optical Flares", enabled: true }
+  ];
   title.expressions = { "ADBE Opacity": "wiggle(2, 20)" };
   title.threeD = true;
   const context = await capturePlanContext(ae, 12);
@@ -61,9 +64,11 @@ test("ae_explain_comp reports hierarchy, keys, expressions, effects and limits",
   assert.ok(!data.hierarchy.roots.includes(icon.id));
   assert.equal(data.totals.keyedLayers, 1);
   assert.equal(data.totals.expressions, 1);
-  assert.equal(data.totals.effects, 1);
+  assert.equal(data.totals.effects, 2);
   const byId = Object.fromEntries(data.layers.map((layer: { id: number }) => [layer.id, layer]));
-  assert.deepEqual(byId[icon.id].unsupported, ["effects (read-only)"]);
+  assert.deepEqual(byId[icon.id].unsupported, [
+    "effects outside the catalog (remove, enable or reorder only)"
+  ]);
   assert.deepEqual(byId[title.id].unsupported, [
     "3D layer (not writable)",
     "expressions (read-only)"

@@ -198,6 +198,32 @@ export async function capturePlanContext(host: PlanHost, compId: number): Promis
                 })
               : entry.vectors.items
           },
+      // Effects keep identity and writability only; values and names are for the AI.
+      effects: !isRecord(entry.effects)
+        ? entry.effects === undefined
+          ? fail("PROTOCOL_MISMATCH", "Missing effect inspection.")
+          : entry.effects
+        : {
+            complete: entry.effects.complete,
+            items: Array.isArray(entry.effects.items)
+              ? entry.effects.items.map((value) => {
+                  const item = record(value);
+                  return {
+                    matchName: item.matchName,
+                    params: Array.isArray(item.params)
+                      ? item.params.map((param) => {
+                          const entry = record(param);
+                          return {
+                            matchName: entry.matchName,
+                            keyed: Array.isArray(entry.keys) ? entry.keys.length > 0 : entry.keys,
+                            expressionEnabled: entry.expressionEnabled
+                          };
+                        })
+                      : item.params
+                  };
+                })
+              : entry.effects.items
+          },
       properties: entry.properties.map((item) => {
         const property = record(item);
         if (!Array.isArray(property.keys)) fail("PROTOCOL_MISMATCH", "Missing key inspection.");

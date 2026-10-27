@@ -13,7 +13,9 @@ passed their real-After-Effects checkpoints. Plans can create and animate text,
 shapes, nulls and solids, edit existing layers (text/style, order, names,
 parenting, timing, easing, fill/stroke), duplicate and remove owned layers, create
 new comps, precompose layers, stagger layers in time and shift or rescale every
-keyframe of a layer, each as one validated, undoable step. They are
+keyframe of a layer, each as one validated, undoable step. Built-in effects
+(add, set, key, reorder, toggle, remove) are being added in Stage 9b; their
+real-AE suite is still pending. They are
 verified in real AE through native test suites and the installed panel.
 Native nulls/solids create backing footage in the Project panel. Removing their
 layers does not delete that footage; it may be shared elsewhere. Polygons and
@@ -146,7 +148,8 @@ defaults it used.
 Tools: `ae_status`, `ae_capabilities`, `ae_inspect_comp` (pages comps above 200
 layers), `ae_explain_comp` (hierarchy, keyed properties, expressions, effects,
 masks, mattes and what plans cannot edit), `ae_list_comps` (find comps by name
-or folder), `ae_inspect_layers` (including each key's easing),
+or folder), `ae_inspect_layers` (including each key's easing and each effect's
+parameter values and keys),
 `ae_render_frame` (returns frames as images so the AI can check its work),
 `ae_compare_frames` (compares a reference PNG/JPEG, given as a Windows path,
 with a rendered frame: similarity, difference regions and a side-by-side
@@ -154,7 +157,7 @@ image),
 `ae_build_scene` (a whole new comp from one SceneSpec: styles, layout, rigs,
 images, named motion curves), `ae_list_fonts`, `ae_list_effects` and
 `ae_describe_effect` (built-in effects with parameter types, ranges and dropdown
-items; describing only, applying effects comes later), `ae_apply_plan` (with `dryRun`; every applied plan also returns
+items for the plan effect operations), `ae_apply_plan` (with `dryRun`; every applied plan also returns
 structural `Check:` warnings) and `ae_undo_last` (explains the manual Ctrl+Z;
 it never runs Undo). The server also offers the guides
 [guides/using-ae-motion-agent.md](guides/using-ae-motion-agent.md) and
@@ -181,9 +184,11 @@ A plan that finishes before the cancel arrives is not changed.
 One plan holds up to 300 operations and creates up to 100 layers; comps up to
 1000 layers can be inspected (larger ones are refused); requests time out after
 30 s (renders 120 s) with the outcome reported as unknown, never retried. Only
-2D layers and the five transform properties, text, timing, order, parenting
-and shape paint are editable; 3D layers, expression-driven properties,
-effects and gradients are reported but refused. The full table is in
+2D layers and the five transform properties, text, timing, order, parenting,
+shape paint and built-in effects (at most 16 per layer, 64 effect operations
+per plan) are editable; 3D layers, expression-driven properties, third-party
+effect parameters, mask/custom effect parameters and gradients are reported
+but refused. The full table is in
 [PLAN.md §4.7](PLAN.md).
 
 ## Updating and uninstalling

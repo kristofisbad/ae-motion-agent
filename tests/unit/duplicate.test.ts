@@ -128,7 +128,11 @@ for (const [field, value, code] of [
 ] as const)
   test("semantic/native duplication refuses unsupported source " + field + "=" + value, () => {
     const context = planContext();
-    Object.assign(context.layers[0]!, { [field]: value });
+    Object.assign(
+      context.layers[0]!,
+      { [field]: value },
+      field === "type" ? { effects: null } : {}
+    );
     const issue = validatePlan(editPlan(context, [card, copy]), context);
     assert.equal(issue?.code, code);
     assert.equal(issue?.operationIndex, 1);

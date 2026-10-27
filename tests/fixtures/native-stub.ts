@@ -24,7 +24,7 @@ function CameraLayer() {}
 function LightLayer() {}
 var KeyframeInterpolationType = { LINEAR: "linear", HOLD: "hold", BEZIER: "bezier" };
 var PropertyType = { PROPERTY: "property", INDEXED_GROUP: "indexed", NAMED_GROUP: "named" };
-var PropertyValueType = { OneD: "1d", TwoD: "2d", TwoD_SPATIAL: "2ds", ThreeD: "3d", ThreeD_SPATIAL: "3ds", COLOR: "color", SHAPE: "shape", TEXT_DOCUMENT: "text", CUSTOM_VALUE: "custom", NO_VALUE: "none" };
+var PropertyValueType = { OneD: "1d", TwoD: "2d", TwoD_SPATIAL: "2ds", ThreeD: "3d", ThreeD_SPATIAL: "3ds", COLOR: "color", SHAPE: "shape", TEXT_DOCUMENT: "text", CUSTOM_VALUE: "custom", NO_VALUE: "none", LAYER_INDEX: "layer", MASK_INDEX: "mask" };
 function KeyframeEase(speed, influence) { this.speed = speed; this.influence = influence; }
 var comp = new CompItem();
 comp.id = 12; comp.name = "Test comp"; comp.width = 3840; comp.height = 2160;
@@ -34,7 +34,7 @@ var nativeItems = [comp], nextItemId = 1000, solidFolder = null;
 var rootFolder = new FolderItem(); rootFolder.id = 1; rootFolder.comment = 'Owner root';
 var app = { version: "26.5-stub", project: { revision: 1, numItems: 1, rootFolder: rootFolder, dirty: false, file: null, activeItem: comp, renderQueue: { numItems: 0 }, item: function (i) { return nativeItems[i-1]; }, layerByID: function (id) { var every = allLayers.concat(otherLayers); for (var i = 0; i < every.length; i++) if (every[i].id === id) return every[i]; return null; } },
   fonts: { allFonts: [[{ postScriptName: "ArialMT", isSubstitute: false }]] },
-  effects: [{ matchName: "ADBE Gaussian Blur 2", displayName: "Gaussian Blur", category: "Blur & Sharpen" }],
+  effects: [{ matchName: "ADBE Gaussian Blur 2", displayName: "Gaussian Blur", category: "Blur & Sharpen" }, { matchName: "ADBE Ramp", displayName: "Gradient Ramp", category: "Generate" }, { matchName: "ADBE Displacement Map", displayName: "Displacement Map", category: "Distort" }],
   beginUndoGroup: function () { if (failAt === "begin") throw { description: "Begin failed" }; events.push("begin"); groupDepth++; },
   endUndoGroup: function () { events.push("end"); groupDepth--; if (failAt === "end") throw { description: "End failed" }; }
 };
@@ -151,6 +151,48 @@ function copyVectorNodes(nodes) {
     return copy;
   });
 }
+// Effects: a few catalog effects with typed params. Effect wrappers go stale
+// when the parade changes (add/remove/move), like vector items; the parade
+// root stays usable.
+var stubEffectParams = {
+  "ADBE Gaussian Blur 2": [["ADBE Gaussian Blur 2-0001", "Blurriness", "OneD", 0, 0, 30000], ["ADBE Gaussian Blur 2-0003", "Repeat Edge Pixels", "OneD", 0, 0, 1]],
+  "ADBE Ramp": [["ADBE Ramp-0001", "Start of Ramp", "TwoD_SPATIAL", [0, 0]], ["ADBE Ramp-0002", "Start Color", "COLOR", [0, 0, 0, 1]], ["ADBE Ramp-0004", "End Color", "COLOR", [1, 1, 1, 1]]],
+  "ADBE Displacement Map": [["ADBE Displacement Map-0001", "Displacement Map Layer", "LAYER_INDEX", 0], ["ADBE Displacement Map-0002", "Use For Horizontal Displacement", "dropdown", 1, 1, 11]]
+};
+function effectNode(matchName) {
+  var node = {matchName: matchName, name: matchName.replace("ADBE ", ""), enabled: true, params: []};
+  (stubEffectParams[matchName] || []).forEach(function (spec) {
+    var p = nativeProperty(JSON.parse(JSON.stringify(spec[3])), "effect:" + spec[1]);
+    p.matchName = spec[0]; p.name = spec[1];
+    p.propertyValueType = spec[2] === "dropdown" ? PropertyValueType.OneD : PropertyValueType[spec[2]];
+    p.isDropdownEffect = spec[2] === "dropdown"; p.isSpatial = spec[2] === "TwoD_SPATIAL";
+    if (spec[2] === "LAYER_INDEX") p.canVaryOverTime = false;
+    if (spec.length > 4) { p.hasMin = true; p.minValue = spec[4]; p.hasMax = true; p.maxValue = spec[5]; }
+    node.params.push(p);
+  });
+  return node;
+}
+function effectParade(layer) {
+  var owner = {generation: 0}, list = [];
+  function wrap(node) {
+    var captured = owner.generation, w;
+    function live() { if (captured !== owner.generation) throw {description: "Stale effect wrapper"}; }
+    w = {matchName: node.matchName, propertyType: PropertyType.NAMED_GROUP,
+      property: function (key) { live(); if (typeof key === "number") return node.params[key - 1] || null; for (var i = 0; i < node.params.length; i++) if (node.params[i].matchName === key) return node.params[i]; return null; },
+      remove: function () { live(); write("effect:remove"); owner.generation++; list.splice(list.indexOf(node), 1); },
+      moveTo: function (index) { live(); if (index < 1 || index > list.length) throw {description: "Move outside parade"}; write("effect:move"); owner.generation++; list.splice(list.indexOf(node), 1); list.splice(index - 1, 0, node); }};
+    Object.defineProperty(w, "numProperties", {get: function () { live(); return node.params.length; }});
+    Object.defineProperty(w, "name", {get: function () { return node.name; }, set: function (value) { live(); write("effect:name"); node.name = value; }});
+    Object.defineProperty(w, "enabled", {get: function () { return node.enabled; }, set: function (value) { live(); write("effect:enabled"); node.enabled = value; }});
+    return w;
+  }
+  var parade = {nodes: list, matchName: "ADBE Effect Parade",
+    property: function (index) { return list[index - 1] ? wrap(list[index - 1]) : null; },
+    canAddProperty: function (name) { return !!stubEffectParams[name]; },
+    addProperty: function (name) { if (!stubEffectParams[name]) throw {description: "Unverified effect matchName"}; write("effect:add"); owner.generation++; var node = effectNode(name); list.push(node); return wrap(node); }};
+  Object.defineProperty(parade, "numProperties", {get: function () { return list.length; }});
+  return parade;
+}
 var allLayers = [], otherLayers = [];
 function nativeComp(name, width, height, pixelAspect, duration, frameRate) {
   if (width < 4 || width > 30000 || height < 4 || height > 30000 || pixelAspect < 0.01 || pixelAspect > 100 || !(duration > 0) || duration > 10800 || frameRate < 1 || frameRate > 999) throw {description: "Native addComp range"};
@@ -179,7 +221,7 @@ function makeLayer(type) {
   layer.transforms = { "ADBE Anchor Point": nativeProperty([0,0,0], "anchor"), "ADBE Position": nativeProperty([0,0,0], "position"), "ADBE Scale": nativeProperty([100,100,100], "scale"), "ADBE Rotate Z": nativeProperty(0, "rotation"), "ADBE Opacity": nativeProperty(100, "opacity") };
   var doc = {text: "", font: "ArialMT", fontSize: 12, applyFill: true, fillColor: [1,1,1]};
   Object.defineProperty(doc, "fontObject", {get: function () {return {postScriptName: doc.font};}, set: function(font) {doc.font = font.postScriptName;}});
-  layer.sourceText = nativeProperty(doc, "text"); layer.root = shapeRoot(layer);
+  layer.sourceText = nativeProperty(doc, "text"); layer.root = shapeRoot(layer); layer.effects = effectParade(layer);
   // Generic enumeration for key retiming: Marker, Transform, Text. Shape
   // contents enumerate as an empty group here; native suites cover them.
   function group(type, members, name) { var g = {propertyType: type, name: name, numProperties: members.length, property: function(i) { return members[i-1]; }}; return g; }
@@ -187,7 +229,7 @@ function makeLayer(type) {
   function topLevel() { var list = [marker, group(PropertyType.NAMED_GROUP, Object.values(layer.transforms), "Transform")]; if (layer instanceof TextLayer) list.push(group(PropertyType.NAMED_GROUP, [layer.sourceText], "Text")); list.push(group(PropertyType.INDEXED_GROUP, [], "Contents")); return list; }
   Object.defineProperty(layer, "numProperties", {get: function() { return topLevel().length; }});
   layer.marker = marker;
-  layer.property = function(name) { if (typeof name === "number") return topLevel()[name-1] || null; if (name === "ADBE Transform Group") return {property: function(key) {return layer.transforms[key] || null;}}; if (name === "ADBE Text Properties") return {property: function(key) {return key === "ADBE Text Document" ? layer.sourceText : null;}}; if (name === "ADBE Root Vectors Group") return layer.root; return null; };
+  layer.property = function(name) { if (typeof name === "number") return topLevel()[name-1] || null; if (name === "ADBE Transform Group") return {property: function(key) {return layer.transforms[key] || null;}}; if (name === "ADBE Text Properties") return {property: function(key) {return key === "ADBE Text Document" ? layer.sourceText : null;}}; if (name === "ADBE Root Vectors Group") return layer.root; if (name === "ADBE Effect Parade") return layer.effects; return null; };
   layer.sourceRectAtTime = function () { return {left:0, top:0, width:100, height:100}; };
   layer.setParentWithJump = function (parent) { write("parent"); layer.parent = parent; };
   layer.remove = function () { write("delete"); allLayers.splice(allLayers.indexOf(layer), 1); };

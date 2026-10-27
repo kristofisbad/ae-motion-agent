@@ -22,8 +22,8 @@ it as one undo step, and refuses anything stale, unsupported or unsafe.
 
 `ae_capabilities` lists every supported operation, property, ease class and
 limit. `ae_list_fonts` returns exact PostScript font names. `ae_list_effects`
-and `ae_describe_effect` describe built-in effects and their parameters; plans
-cannot add effects yet.
+and `ae_describe_effect` describe built-in effects and their parameters
+(matchName, type, native range, dropdown items, keyable).
 
 ## Plan shape
 
@@ -108,6 +108,22 @@ cannot add effects yet.
   takes no other key, start-time, duplicate or delete edit in the same plan.
 - Recolor a shape: `setFill`/`setStroke` with the `vector` path from the
   layer's inspected `vectors`.
+- Add an effect: `{"op": "addEffect", "layer": {"ref": "card"}, "effect":
+"ADBE Glo2", "effectRef": "glow", "params": {"Glow Radius": 40, "Glow Colors":
+"A & B Colors", "Color A": "#FF8800"}}`. Name parameters by matchName or exact
+  name; values use the native units and ranges from `ae_describe_effect`
+  (numbers, `true`/`false` checkboxes, dropdown item names or 1-based indexes,
+  `"#RRGGBB"`, `[x, y]` layer-space points, `{"id"}`/`{"ref"}`/`null` for layer
+  parameters such as Displacement Map Layer). Params are written in the given
+  order. At most 16 effects per layer and 64 effect operations per plan.
+- Edit an effect: address it by `{"ref": "glow"}` (created earlier in the
+  plan) or by `{"index": 2, "matchName": "ADBE Glo2"}` from the layer's
+  inspected `effects`. Inspected indices name the effect as inspected even
+  after earlier removes or moves in the same plan. `setEffectParams` writes
+  static values and removes that parameter's keys; `setEffectKeys` replaces
+  all keys of one parameter (`ease`: linear, hold, ease, easeIn, easeOut;
+  checkboxes and dropdowns use hold); `setEffectEnabled`, `setEffectOrder`
+  (final 1-based index) and `removeEffect` do what they say.
 - Background: `createSolid` at comp size centered in the comp, then
   `setOrder` with `index` equal to the comp's layer count after the creation
   (one-based, bottom of the stack). The comp background color itself is not
@@ -147,5 +163,5 @@ cannot add effects yet.
   are marked `owned: true`.
 - Never claim the project was saved; this tool never saves, closes or replaces
   the user's project.
-- If a request needs something not in `ae_capabilities` (expressions, effects,
-  masks, 3D), say so instead of approximating it.
+- If a request needs something not in `ae_capabilities` (expressions,
+  third-party effects, masks, 3D), say so instead of approximating it.

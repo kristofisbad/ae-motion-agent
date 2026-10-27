@@ -562,6 +562,59 @@ Key retiming (Stage 4; real-AE verified 2026-10-25):
   precompose or retime it again (`VALIDATION_FAILED`). Trim-only `setTiming`,
   rename, parenting, order and paint edits may accompany it.
 
+Effect operations (Stage 9b-3; automatic and ES3-stub checks pass, real-AE
+suite pending):
+
+- `addEffect {layer, effect, effectRef?, name?, params?}`, `setEffectParams
+{layer, effect, params}`, `setEffectKeys {layer, effect, param, keys}`,
+  `removeEffect`, `setEffectEnabled {enabled}` and `setEffectOrder {index}`
+  (final one-based index among the layer's effects at that operation).
+  `effectRef` is a separate namespace from layer refs, bound to its layer.
+- Effects are addressed by `{ref}` from an earlier `addEffect` on the same
+  layer, or by `{index, matchName}` from the layer's inspected `effects`
+  (inspected layer IDs only). Inspected indices are identities at plan start:
+  earlier removes/moves in the plan do not renumber them; a removed effect or
+  a matchName mismatch refuses `PROPERTY_NOT_FOUND`. Effects copied by
+  `duplicate` are not addressable in the same plan.
+- The core resolves `effect` (catalog matchName, else a unique display name)
+  and parameter names (matchName, else a unique name) against the captured
+  catalog before validation, and checks values by captured type: number within
+  min/max (whole when `integer`), checkbox `true`/`false`/0/1, dropdown 1-based
+  index or item name, `[x, y]`/`[x, y, z]`, `#RRGGBB`, and `{id}`/`{ref}`/`null`
+  for layer parameters (a live layer of the comp at that operation, locked
+  allowed). Non-catalog or blocked effects refuse `UNSUPPORTED`; ambiguous
+  names, out-of-range values and unknown dropdown items `INVALID_VALUE`;
+  unknown parameters `PROPERTY_NOT_FOUND`; mask, custom and button parameters
+  `UNSUPPORTED`. Params are written in the given object order (a dropdown can
+  enable later parameters).
+- Batches carry matchNames and self-describing values (number, boolean,
+  `#RRGGBB`, point, layer target or null). The ES3 host adds only matchNames in
+  `BATCH_CONTRACT.effects.matchNames` (generated `effect-names.json`, the
+  unblocked catalog, §6.12) that `app.effects` still lists and
+  `canAddProperty` accepts. For inspected effects its preflight checks the
+  native parameter type, `hasMin`/`hasMax` range, dropdown integrality,
+  expressions and `canVaryOverTime`; parameters of effects added in the same
+  batch rely on the catalog, so a native mismatch there is an indexed partial
+  failure. Wrappers are reacquired from the layer after every add, rename,
+  remove and move.
+- `setEffectParams` writes static values and removes that parameter's keys;
+  `setEffectKeys` replaces all keys of one keyable parameter with 1–60 keys
+  (named eases only: linear, hold, ease, easeIn, easeOut; checkboxes and
+  dropdowns require hold). Eased keys use zero speed and 1/3 influence with
+  AE's own ease-array length per key; new spatial keys get straight tangents.
+  Expression-driven parameters refuse `UNSUPPORTED`. A key-retimed layer
+  takes no `setEffectParams`/`setEffectKeys` in the same plan.
+- Inspection: `ae_inspect_layers` lists every non-camera/light layer's
+  `effects: {complete, items}` with `index`, `matchName`, `name`, `enabled` and,
+  for catalog effects, settable parameters (matchName, name, plan-form value,
+  `{timeSeconds, frame, value}` keys, `expressionEnabled`); third-party effects
+  report `params: null` and can only be removed, toggled or moved. More than 32
+  effects inspect as incomplete with no items and refuse every effect edit
+  (`LIMIT_EXCEEDED`). The plan context keeps only matchNames and per-parameter
+  keyed/expression flags. `ae_explain_comp` effect entries carry `index`.
+- Bundling: `packages/core` and `packages/contracts` are `sideEffects: false`,
+  so the panel bridge, UI and query client do not bundle the catalog.
+
 Macro operations (Stage 4; real-AE verified 2026-10-25):
 
 - Macros exist only in submitted plans. `expandPlan` in core rewrites them from
@@ -657,6 +710,8 @@ mismatched build. Errors name the operation index that failed.
 | Inspected shape-content items per layer               | 256                               |
 | Inspected shape-content nesting depth                 | 16                                |
 | Stroke width written by a plan                        | 0–16000 px                        |
+| Effects per layer after an add / effect ops per plan  | 16 / 64                           |
+| Inspected effects per layer / parameters per effect   | 32 / 128                          |
 
 ---
 
@@ -1574,12 +1629,12 @@ Milestones:
       Gaussian Blur (by display name) describe with correct types and
       dropdown items, Colorama Output Cycle is `custom`; `mochaAECC` is
       refused (`UNSUPPORTED`).
-- [ ] **9b-3 — Effect operations.** `addEffect` (layer, effect, optional
-      ref, name and params), `setEffectParams`, `setEffectKeys` (the existing ease model),
-      `removeEffect`, `setEffectEnabled`, `setEffectOrder`; effects addressed by
-      plan ref or the index/matchName from inspection. `ae_inspect_layers` and
-      `ae_explain_comp` list effects with parameter values and keys. Node and
-      ES3 validation, fake-AE model.
+- [ ] **9b-3 — Effect operations.** Built 2026-10-27 to the §4.3 "Effect
+      operations" contract: Node and ES3 validation, fake-AE model, ES3 stub
+      tests, inspection and guide text; `npm run check` passes. Remaining:
+      `npm run test:ae:plans -- --owner-ready` with the new
+      `tests/host/Effects-SelfTest.jsx` harness, then panel install and an
+      installed-panel MCP check.
 - [ ] **9b-4 — Layer features effects depend on.** Adjustment layers
       (`createAdjustment`), blending modes, layer enabled/visible (hidden map
       layers), track mattes (alpha/luma, inverted).
@@ -1798,8 +1853,9 @@ those first, then revisit video. Decision pending the owner.
 
 ## 12. Next action
 
-Stage 9b: 9b-1 and 9b-2 are done and panel 0.8.0+07dca033 is installed;
-next is 9b-3 effect operations. Afterwards resume Stage 10: 10b
+Stage 9b: 9b-1 and 9b-2 are done; 9b-3 effect operations are built and pass
+the automatic checks. Next: the native plan suite in AE 26.5 (owner ready),
+`npm run panel:install` and an installed-panel effect plan, then 9b-4. Afterwards resume Stage 10: 10b
 (API-key backend), 10c (settings view, owner's look at the panel), 10d
 checkpoint run. Checkpoint 12 decision (recommended: park) is the owner's.
 Still open: the remaining Stage 9 open items (100-element cap, off-screen

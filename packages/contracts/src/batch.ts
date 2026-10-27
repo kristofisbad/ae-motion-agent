@@ -1,4 +1,5 @@
 import type { AgentError } from "./index";
+import effectNames from "./effect-names.json";
 
 export const TEXT_DOCUMENT_PATH = ["ADBE Text Properties", "ADBE Text Document"] as const;
 export const BATCH_CONTRACT = {
@@ -14,7 +15,21 @@ export const BATCH_CONTRACT = {
     // Inspected shape contents per layer (pre-order items) and nesting depth.
     // Larger layers inspect as incomplete; their vector paint edits refuse.
     vectorItems: 256,
-    vectorDepth: 16
+    vectorDepth: 16,
+    // Stage 9b effects: per layer after an add, per batch, per inspected layer.
+    effectsPerLayer: 16,
+    effectOperations: 64,
+    inspectEffects: 32,
+    effectParams: 128
+  },
+  // Stage 9b: the only effect matchNames the host ever adds, generated with the
+  // catalog captured in real AE (effect-names.json, §6.12). Third-party plugins
+  // and blocked entries are absent.
+  effects: {
+    parade: "ADBE Effect Parade",
+    skippedGroups: ["ADBE Effect Built In Params", "ADBE Effect Mask Parade"],
+    matchNames: effectNames as string[],
+    valueBound: 1000000000
   },
   layerTypes: {
     createText: "text",
@@ -159,8 +174,36 @@ export const BATCH_CONTRACT = {
     precompose: { layers: "layers", ref: "ref", name: "name" },
     // Retime every keyed property of one inspected layer in place (Stage 4).
     offsetKeys: { layer: "layer", frames: "frameOffset" },
-    scaleKeyTiming: { layer: "layer", factor: "timeFactor", anchorFrame: "signedFrame" }
+    scaleKeyTiming: { layer: "layer", factor: "timeFactor", anchorFrame: "signedFrame" },
+    // Stage 9b effects. Targets are an effect ref from an earlier addEffect on
+    // the same layer, or {index, matchName} of the layer's inspected effects
+    // (identity at plan start; later adds/removes/moves do not renumber it).
+    addEffect: {
+      layer: "layer",
+      effect: "effectMatchName",
+      effectRef: "effectRef",
+      name: "effectName",
+      params: "effectParams"
+    },
+    setEffectParams: { layer: "layer", effect: "effectTarget", params: "effectParamPatch" },
+    setEffectKeys: {
+      layer: "layer",
+      effect: "effectTarget",
+      param: "paramMatchName",
+      keys: "effectKeys"
+    },
+    removeEffect: { layer: "layer", effect: "effectTarget" },
+    setEffectEnabled: { layer: "layer", effect: "effectTarget", enabled: "boolean" },
+    setEffectOrder: { layer: "layer", effect: "effectTarget", index: "index" }
   },
+  effectOperations: [
+    "addEffect",
+    "setEffectParams",
+    "setEffectKeys",
+    "removeEffect",
+    "setEffectEnabled",
+    "setEffectOrder"
+  ],
   // A retimed layer is exclusive to its key operation within one batch (trim-only
   // setTiming excepted), so neither preflight models key/timing interactions.
   keyRetimeOperations: ["offsetKeys", "scaleKeyTiming"],
@@ -173,7 +216,10 @@ export const BATCH_CONTRACT = {
     "delete",
     "precompose",
     "offsetKeys",
-    "scaleKeyTiming"
+    "scaleKeyTiming",
+    // Static effect values replace keys; effect keys are replaced wholesale.
+    "setEffectParams",
+    "setEffectKeys"
   ],
   timeFactor: { min: 0.01, max: 100 }
 } as const;
@@ -195,6 +241,20 @@ export type ShapeGeometry =
 // One-based native indices from the root vector group, descending through the
 // Contents of each intermediate vector group. Paths are fenced by the revision.
 export type VectorPath = number[];
+export type EffectTarget = { ref: string } | { index: number; matchName: string };
+// Self-describing values: number (slider, angle, 1-based dropdown index),
+// boolean (checkbox), "#RRGGBB" (color), [x, y] / [x, y, z] (points) and a
+// same-comp layer or null (layer parameters). The host checks the native type.
+export type EffectValue = number | boolean | string | number[] | LayerTarget | null;
+export interface EffectParamValue {
+  param: string;
+  value: EffectValue;
+}
+export interface EffectKey {
+  frame: number;
+  value: EffectValue;
+  ease: "linear" | "hold" | "ease" | "easeIn" | "easeOut";
+}
 export interface FillPatch {
   color?: Rgb;
   opacity?: number;
@@ -287,7 +347,28 @@ export type BatchOperation =
     }
   | { op: "precompose"; layers: LayerTarget[]; ref: string; name: string }
   | { op: "offsetKeys"; layer: { id: number }; frames: number }
-  | { op: "scaleKeyTiming"; layer: { id: number }; factor: number; anchorFrame: number };
+  | { op: "scaleKeyTiming"; layer: { id: number }; factor: number; anchorFrame: number }
+  | {
+      op: "addEffect";
+      layer: LayerTarget;
+      effect: string;
+      effectRef: string | null;
+      name: string | null;
+      params: EffectParamValue[];
+    }
+  | { op: "setEffectParams"; layer: LayerTarget; effect: EffectTarget; params: EffectParamValue[] }
+  // Replaces every key of the parameter with exactly these keys.
+  | {
+      op: "setEffectKeys";
+      layer: LayerTarget;
+      effect: EffectTarget;
+      param: string;
+      keys: EffectKey[];
+    }
+  | { op: "removeEffect"; layer: LayerTarget; effect: EffectTarget }
+  | { op: "setEffectEnabled"; layer: LayerTarget; effect: EffectTarget; enabled: boolean }
+  // Final one-based index among the layer's effects at that operation.
+  | { op: "setEffectOrder"; layer: LayerTarget; effect: EffectTarget; index: number };
 export interface HostBatch {
   schemaVersion: 1;
   taskId: string;
@@ -528,6 +609,57 @@ function field(value: unknown, kind: string): boolean {
       return (
         number(value, BATCH_CONTRACT.timeFactor.min, BATCH_CONTRACT.timeFactor.max) && value !== 1
       );
+    case "boolean":
+      return typeof value === "boolean";
+    case "effectMatchName":
+      return typeof value === "string" && BATCH_CONTRACT.effects.matchNames.includes(value);
+    case "effectRef":
+      return value === null || ref(value);
+    case "effectName":
+      return value === null || text(value, 256);
+    case "paramMatchName":
+      return text(value, 256);
+    case "effectTarget":
+      return (
+        record(value) &&
+        ((exact(value, ["ref"]) && ref(value.ref)) ||
+          (exact(value, ["index", "matchName"]) &&
+            integer(value.index, 1) &&
+            value.index <= BATCH_CONTRACT.limits.inspectEffects &&
+            text(value.matchName, 256)))
+      );
+    case "effectParams":
+    case "effectParamPatch":
+      return (
+        Array.isArray(value) &&
+        value.length >= (kind === "effectParams" ? 0 : 1) &&
+        value.length <= BATCH_CONTRACT.limits.effectParams &&
+        Array.from(value).every(
+          (entry) =>
+            record(entry) &&
+            exact(entry, ["param", "value"]) &&
+            text(entry.param, 256) &&
+            effectValue(entry.value)
+        ) &&
+        new Set(Array.from(value).map((entry) => entry.param)).size === value.length
+      );
+    case "effectKeys":
+      return (
+        Array.isArray(value) &&
+        value.length >= 1 &&
+        value.length <= BATCH_CONTRACT.limits.keys &&
+        Array.from(value).every(
+          (key, i) =>
+            record(key) &&
+            exact(key, ["frame", "value", "ease"]) &&
+            integer(key.frame, 0) &&
+            effectValue(key.value) &&
+            key.value !== null &&
+            !(record(key.value) && !Array.isArray(key.value)) &&
+            ["linear", "hold", "ease", "easeIn", "easeOut"].includes(key.ease as string) &&
+            (i === 0 || key.frame > value[i - 1].frame)
+        )
+      );
     case "frames":
       return (
         Array.isArray(value) &&
@@ -540,6 +672,19 @@ function field(value: unknown, kind: string): boolean {
     default:
       return false;
   }
+}
+export function effectValue(value: unknown): value is EffectValue {
+  const bound = BATCH_CONTRACT.effects.valueBound;
+  return (
+    value === null ||
+    typeof value === "boolean" ||
+    number(value, -bound, bound) ||
+    (typeof value === "string" && /^#[0-9A-Fa-f]{6}$/.test(value)) ||
+    (Array.isArray(value) &&
+      (value.length === 2 || value.length === 3) &&
+      vector(value, value.length, -bound, bound)) ||
+    field(value, "layer")
+  );
 }
 function paint(value: unknown, kind: string): boolean {
   const stroke = kind === "strokePatch" || kind === "strokeStyle";
@@ -603,7 +748,10 @@ export function batchProblem(batch: unknown): AgentError | undefined {
     return problem("LIMIT_EXCEEDED", "Too many batch operations.");
   const refs = new Set<string>();
   const budgets = new Map<string, number>();
-  let created = 0;
+  // Effect ref -> owning layer identity; effect refs have their own namespace.
+  const effectRefs = new Map<string, string>();
+  let created = 0,
+    effectOperations = 0;
   for (const [index, op] of batch.operations.entries()) {
     if (!record(op) || typeof op.op !== "string" || !own(BATCH_CONTRACT.operations, op.op))
       return problem("VALIDATION_FAILED", "Unwhitelisted batch operation.", index);
@@ -673,6 +821,13 @@ export function batchProblem(batch: unknown): AgentError | undefined {
           );
         continue;
       }
+      if ((BATCH_CONTRACT.effectOperations as readonly string[]).includes(op.op)) {
+        const issue = effectProblem(op, layer, refs, effectRefs, index);
+        if (issue) return issue;
+        if (++effectOperations > BATCH_CONTRACT.limits.effectOperations)
+          return problem("LIMIT_EXCEEDED", "Too many effect operations in one batch.", index);
+        continue;
+      }
       if ((BATCH_CONTRACT.keyRetimeOperations as readonly string[]).includes(op.op)) {
         if (!("id" in layer))
           return problem("VALIDATION_FAILED", "Key retiming targets an inspected layer ID.", index);
@@ -731,6 +886,46 @@ export function batchProblem(batch: unknown): AgentError | undefined {
     }
   }
   return keyRetimeConflict(batch.operations as BatchOperation[]);
+}
+function effectProblem(
+  op: Record<string, unknown>,
+  layer: LayerTarget,
+  refs: Set<string>,
+  effectRefs: Map<string, string>,
+  index: number
+): AgentError | undefined {
+  const identity = "id" in layer ? "id:" + layer.id : "ref:" + layer.ref;
+  const values =
+    op.op === "setEffectKeys"
+      ? (op.keys as EffectKey[]).map((key) => key.value)
+      : op.op === "addEffect" || op.op === "setEffectParams"
+        ? (op.params as EffectParamValue[]).map((entry) => entry.value)
+        : [];
+  for (const value of values)
+    if (record(value) && "ref" in value && !refs.has(value.ref as string))
+      return problem("VALIDATION_FAILED", "Layer reference must be created before use.", index);
+  if (op.op === "addEffect") {
+    if (op.effectRef === null) return undefined;
+    if (effectRefs.has(op.effectRef as string))
+      return problem("VALIDATION_FAILED", "Duplicate effect reference.", index);
+    effectRefs.set(op.effectRef as string, identity);
+    return undefined;
+  }
+  const target = op.effect as EffectTarget;
+  if ("ref" in target) {
+    if (effectRefs.get(target.ref) !== identity)
+      return problem(
+        "VALIDATION_FAILED",
+        "Effect references must name an earlier addEffect on the same layer.",
+        index
+      );
+  } else if (!("id" in layer))
+    return problem(
+      "VALIDATION_FAILED",
+      "Inspected effect indices address inspected layer IDs; use effect refs on created layers.",
+      index
+    );
+  return undefined;
 }
 function keyRetimeConflict(operations: BatchOperation[]): AgentError | undefined {
   const retimed = new Set<number>();

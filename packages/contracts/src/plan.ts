@@ -14,7 +14,9 @@ import {
   type Rgb,
   type PropertyValue,
   type PropertyPath,
-  type VectorPath
+  type VectorPath,
+  type EffectTarget,
+  type EffectValue
 } from "./batch";
 import { LIMITS, type AgentError } from "./index";
 
@@ -54,6 +56,14 @@ export interface PlanFillPatch {
 }
 export interface PlanStrokePatch extends PlanFillPatch {
   width?: number;
+}
+// Effect parameters by matchName or exact name (ae_describe_effect); values as
+// in EffectValue, plus dropdown item names. The core resolves names first.
+export type PlanEffectParams = Record<string, EffectValue>;
+export interface PlanEffectKey {
+  frame: number;
+  value: EffectValue;
+  ease: NamedEaseClass;
 }
 export interface PlanTextStylePatch {
   font?: string;
@@ -128,7 +138,27 @@ export type PlanOperation =
   | { op: "scaleKeyTiming"; layer: { id: number }; factor: number; anchorFrame: number }
   // Macro: the first layer in order keeps its visible in-point; each next one
   // moves whole (keys included) to start stepFrames after the previous one.
-  | { op: "stagger"; layers: { id: number }[]; stepFrames: number; order: StaggerOrder };
+  | { op: "stagger"; layers: { id: number }[]; stepFrames: number; order: StaggerOrder }
+  // Stage 9b effects (§4.3). effect: catalog matchName or exact display name.
+  | {
+      op: "addEffect";
+      layer: LayerTarget;
+      effect: string;
+      effectRef?: string;
+      name?: string;
+      params?: PlanEffectParams;
+    }
+  | { op: "setEffectParams"; layer: LayerTarget; effect: EffectTarget; params: PlanEffectParams }
+  | {
+      op: "setEffectKeys";
+      layer: LayerTarget;
+      effect: EffectTarget;
+      param: string;
+      keys: PlanEffectKey[];
+    }
+  | { op: "removeEffect"; layer: LayerTarget; effect: EffectTarget }
+  | { op: "setEffectEnabled"; layer: LayerTarget; effect: EffectTarget; enabled: boolean }
+  | { op: "setEffectOrder"; layer: LayerTarget; effect: EffectTarget; index: number };
 export type PlanTarget =
   { compId: number; expectRevision: string } | { project: true; expectRevision: string };
 export interface EditPlan {
@@ -230,11 +260,33 @@ export function temporalKey(key: PlanKey, path: PropertyPath): BatchKey {
     outgoing: Array.from({ length: dimensions }, () => ({ speed: 0, influence: outgoing }))
   };
 }
+// Object key order is the write order (a dropdown can enable later parameters).
+function effectParams(params: PlanEffectParams) {
+  return Object.entries(params).map(([param, value]) => ({ param, value }));
+}
 // Pure normalization shared by structural validation and the deterministic compiler.
 // Call only after planProblem succeeds; no native data or side effects here.
 export function planOperations(plan: EditPlan): BatchOperation[] {
   return plan.operations.map((op): BatchOperation => {
     if (op.op === "stagger") throw new Error("Expand macro operations before compiling.");
+    if (op.op === "addEffect")
+      return {
+        op: op.op,
+        layer: op.layer,
+        effect: op.effect,
+        effectRef: op.effectRef ?? null,
+        name: op.name ?? null,
+        params: effectParams(op.params ?? {})
+      };
+    if (op.op === "setEffectParams")
+      return { op: op.op, layer: op.layer, effect: op.effect, params: effectParams(op.params) };
+    if (
+      op.op === "setEffectKeys" ||
+      op.op === "removeEffect" ||
+      op.op === "setEffectEnabled" ||
+      op.op === "setEffectOrder"
+    )
+      return { ...op } as BatchOperation;
     if (op.op === "createText")
       return {
         ...op,
@@ -369,7 +421,13 @@ export function planProblem(value: unknown): AgentError | undefined {
       setFill: own(op, "group") ? ["layer", "group", "index", "fill"] : ["layer", "vector", "fill"],
       setStroke: own(op, "group")
         ? ["layer", "group", "index", "stroke"]
-        : ["layer", "vector", "stroke"]
+        : ["layer", "vector", "stroke"],
+      addEffect: ["layer", "effect"],
+      setEffectParams: ["layer", "effect", "params"],
+      setEffectKeys: ["layer", "effect", "param", "keys"],
+      removeEffect: ["layer", "effect"],
+      setEffectEnabled: ["layer", "effect", "enabled"],
+      setEffectOrder: ["layer", "effect", "index"]
     };
     if (op.op === "createShape") {
       if (typeof op.shape !== "string" || !own(BATCH_CONTRACT.shapeFields, op.shape))
@@ -385,9 +443,24 @@ export function planProblem(value: unknown): AgentError | undefined {
         ? ["name", "pixelAspect", "background"]
         : op.op === "createImage"
           ? ["name", "size"]
-          : ["name"];
-    if (!own(fields, op.op) || !exact(op, ["op", ...fields[op.op]!], creation ? optional : []))
+          : op.op === "addEffect"
+            ? ["effectRef", "name", "params"]
+            : ["name"];
+    if (
+      !own(fields, op.op) ||
+      !exact(op, ["op", ...fields[op.op]!], creation || op.op === "addEffect" ? optional : [])
+    )
       return issue("VALIDATION_FAILED", "Missing, unknown or executable plan fields.", index);
+    if (
+      (op.op === "addEffect" || op.op === "setEffectParams") &&
+      own(op, "params") &&
+      (!record(op.params) ||
+        Object.keys(op.params).length > PLAN_LIMITS.effectParams ||
+        (op.op === "setEffectParams" && Object.keys(op.params).length === 0))
+    )
+      return issue("INVALID_VALUE", "Effect params must be an object of parameter values.", index);
+    if (op.op === "addEffect" && typeof op.effect !== "string")
+      return issue("INVALID_VALUE", "addEffect names one effect by matchName.", index);
     if (creation && own(op, "name") && !text(op.name, 256))
       return issue("INVALID_VALUE", "Invalid layer name.", index);
     if (
@@ -613,6 +686,40 @@ const pointArraySchema = {
   minItems: 2,
   maxItems: PLAN_LIMITS.pathVertices,
   items: vectorSchema(2, -BATCH_CONTRACT.geometryCoordinate, BATCH_CONTRACT.geometryCoordinate)
+};
+const effectTargetSchema = {
+  oneOf: [
+    objectSchema({ ref: refSchema }),
+    objectSchema({
+      index: { type: "integer", minimum: 1, maximum: BATCH_CONTRACT.limits.inspectEffects },
+      matchName: stringSchema(256)
+    })
+  ],
+  description:
+    "{ref} from an earlier addEffect on this layer, or {index, matchName} from inspection."
+};
+const effectBound = BATCH_CONTRACT.effects.valueBound;
+const effectValueSchema = {
+  oneOf: [
+    { type: "number", minimum: -effectBound, maximum: effectBound },
+    { type: "boolean" },
+    { type: "string", minLength: 1, maxLength: 256, description: "#RRGGBB or a dropdown item" },
+    {
+      type: "array",
+      minItems: 2,
+      maxItems: 3,
+      items: { type: "number", minimum: -effectBound, maximum: effectBound }
+    },
+    targetSchema.oneOf[0],
+    targetSchema.oneOf[1],
+    { type: "null" }
+  ]
+};
+const effectParamsSchema = {
+  type: "object",
+  maxProperties: BATCH_CONTRACT.limits.effectParams,
+  additionalProperties: effectValueSchema,
+  description: "Parameter matchName or exact name -> value, written in this order."
 };
 const operationSchemas = [
   objectSchema(
@@ -871,6 +978,52 @@ const operationSchemas = [
       minimum: -Number.MAX_SAFE_INTEGER,
       maximum: Number.MAX_SAFE_INTEGER
     }
+  }),
+  objectSchema(
+    {
+      op: { const: "addEffect" },
+      layer: targetSchema,
+      effect: stringSchema(256),
+      effectRef: refSchema,
+      name: nameSchema,
+      params: effectParamsSchema
+    },
+    ["effectRef", "name", "params"]
+  ),
+  objectSchema({
+    op: { const: "setEffectParams" },
+    layer: targetSchema,
+    effect: effectTargetSchema,
+    params: { ...effectParamsSchema, minProperties: 1 }
+  }),
+  objectSchema({
+    op: { const: "setEffectKeys" },
+    layer: targetSchema,
+    effect: effectTargetSchema,
+    param: stringSchema(256),
+    keys: {
+      type: "array",
+      minItems: 1,
+      maxItems: PLAN_LIMITS.keys,
+      items: objectSchema({
+        frame: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+        value: { oneOf: effectValueSchema.oneOf.slice(0, 4) },
+        ease: { enum: NAMED_EASE_CLASSES }
+      })
+    }
+  }),
+  objectSchema({ op: { const: "removeEffect" }, layer: targetSchema, effect: effectTargetSchema }),
+  objectSchema({
+    op: { const: "setEffectEnabled" },
+    layer: targetSchema,
+    effect: effectTargetSchema,
+    enabled: { type: "boolean" }
+  }),
+  objectSchema({
+    op: { const: "setEffectOrder" },
+    layer: targetSchema,
+    effect: effectTargetSchema,
+    index: { type: "integer", minimum: 1, maximum: BATCH_CONTRACT.limits.inspectEffects }
   }),
   objectSchema({
     op: { const: "stagger" },

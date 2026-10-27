@@ -62,6 +62,10 @@ test("fixture preparation uses the real compiler and writes only ignored trusted
       "tests/host/Retime-SelfTest.jsx",
       resolve(directory, "tests/host/Retime-SelfTest.jsx")
     );
+    await cp(
+      "tests/host/Effects-SelfTest.jsx",
+      resolve(directory, "tests/host/Effects-SelfTest.jsx")
+    );
     await mkdir(resolve(directory, "dist/ae-panel/jsx"), { recursive: true });
     await writeFile(resolve(directory, "dist/ae-panel/jsx/host.jsx"), hostSource());
     await build({
@@ -195,6 +199,14 @@ test("fixture preparation uses the real compiler and writes only ignored trusted
       assert.ok(retime.includes('"name":"' + name + '"'));
     assert.match(retime, /"op":"offsetKeys"/);
     assert.match(retime, /"op":"scaleKeyTiming"/);
+    const effects = await readFile(
+      resolve(directory, ".local/stage-2/CompiledEffects-SelfTest.jsx"),
+      "utf8"
+    );
+    assert.ok(!effects.includes("/* @EFFECT_PLANS@ */ []"));
+    for (const name of ["effectEdits", "effectLinks"])
+      assert.ok(effects.includes('"name":"' + name + '"'));
+    assert.match(effects, /"effect":"ADBE Glo2"/);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

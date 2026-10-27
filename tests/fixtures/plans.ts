@@ -52,7 +52,8 @@ export function planContext(fps = 30): PlanContext {
             rovingKeys: false
           }
         ],
-        vectors: null
+        vectors: null,
+        effects: { complete: true, items: [] }
       }
     ]
   };
@@ -662,6 +663,109 @@ export function handwrittenPlans(context: PlanContext): Record<string, EditPlan>
           { frame: 0, value: [0, 0], ease: "ease" },
           { frame: 15, value: [10, 20], ease: "ease" }
         ]
+      }
+    ])
+  };
+}
+// Stage 9b effect operations on created layers (fake AE and the native suite).
+export function effectPlans(context: PlanContext): Record<string, EditPlan> {
+  const layer = { ref: "card" };
+  const bg = { ref: "bg" };
+  return {
+    effectEdits: editPlan(context, [
+      card,
+      {
+        op: "addEffect",
+        layer,
+        effect: "Glow",
+        effectRef: "glow",
+        params: {
+          "Glow Colors": "A & B Colors",
+          "Glow Radius": 40,
+          "Composite Original": "Behind",
+          "Color A": "#ff8800"
+        }
+      },
+      {
+        op: "addEffect",
+        layer,
+        effect: "ADBE Gaussian Blur 2",
+        effectRef: "blur",
+        name: "Soft",
+        params: { Blurriness: 12, "Repeat Edge Pixels": true }
+      },
+      {
+        op: "setEffectKeys",
+        layer,
+        effect: { ref: "glow" },
+        param: "Glow Radius",
+        keys: [
+          { frame: 0, value: 10, ease: "easeOut" },
+          { frame: 20, value: 60, ease: "ease" }
+        ]
+      },
+      {
+        op: "setEffectKeys",
+        layer,
+        effect: { ref: "blur" },
+        param: "Repeat Edge Pixels",
+        keys: [
+          { frame: 0, value: true, ease: "hold" },
+          { frame: 10, value: false, ease: "hold" }
+        ]
+      },
+      { op: "setEffectOrder", layer, effect: { ref: "blur" }, index: 1 },
+      { op: "setEffectEnabled", layer, effect: { ref: "glow" }, enabled: false },
+      { op: "setEffectParams", layer, effect: { ref: "blur" }, params: { Blurriness: 4 } },
+      { op: "addEffect", layer, effect: "Drop Shadow", effectRef: "shadow" },
+      { op: "removeEffect", layer, effect: { ref: "shadow" } }
+    ]),
+    effectLinks: editPlan(context, [
+      { ...card, ref: "map", size: [200, 200], fill: "#808080", position: [100, 100] },
+      { ...card, ref: "bg", size: [400, 300], fill: "#203040", position: [480, 270] },
+      {
+        op: "addEffect",
+        layer: bg,
+        effect: "Displacement Map",
+        effectRef: "displace",
+        params: {
+          "Displacement Map Layer": { ref: "map" },
+          "Use For Horizontal Displacement": "Luminance",
+          "Max Horizontal Displacement": 30
+        }
+      },
+      {
+        op: "addEffect",
+        layer: bg,
+        effect: "ADBE Ramp",
+        effectRef: "ramp",
+        params: { "Start Color": "#112233", "End Color": "#AABBCC" }
+      },
+      {
+        op: "setEffectKeys",
+        layer: bg,
+        effect: { ref: "ramp" },
+        param: "Start of Ramp",
+        keys: [
+          { frame: 0, value: [0, 0], ease: "linear" },
+          { frame: 20, value: [200, 150], ease: "easeIn" }
+        ]
+      },
+      {
+        op: "setEffectKeys",
+        layer: bg,
+        effect: { ref: "ramp" },
+        param: "End Color",
+        keys: [
+          { frame: 0, value: "#000000", ease: "linear" },
+          { frame: 10, value: "#FFFFFF", ease: "ease" }
+        ]
+      },
+      {
+        op: "setEffectParams",
+        layer: bg,
+        effect: { ref: "displace" },
+        params: { "Displacement Map Layer": null }
       }
     ])
   };

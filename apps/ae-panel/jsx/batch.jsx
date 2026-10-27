@@ -124,8 +124,97 @@ function writeValueMatches(value, spec) {
   if (spec.dimensions === 1) return boundedNumber(value, spec.min, spec.max);
   return vectorMatches(value, spec.dimensions, spec.min, spec.max);
 }
+// Stage 9b effect values: number, checkbox boolean, "#RRGGBB", 2D/3D point,
+// same-comp layer target or null. The native parameter type is checked in AE.
+function effectValue(value) {
+  var bound = contract.batch.effects.valueBound;
+  return (
+    value === null ||
+    typeof value === "boolean" ||
+    boundedNumber(value, -bound, bound) ||
+    (typeof value === "string" && /^#[0-9A-Fa-f]{6}$/.test(value)) ||
+    (value instanceof Array &&
+      (value.length === 2 || value.length === 3) &&
+      vectorMatches(value, value.length, -bound, bound)) ||
+    batchField(value, "layer")
+  );
+}
+function effectEase(value) {
+  return (
+    value === "linear" ||
+    value === "hold" ||
+    value === "ease" ||
+    value === "easeIn" ||
+    value === "easeOut"
+  );
+}
+function effectField(value, type) {
+  var i, seen;
+  if (type === "boolean") return typeof value === "boolean";
+  if (type === "effectMatchName")
+    return typeof value === "string" && listed(contract.batch.effects.matchNames, value);
+  if (type === "effectRef") return value === null || batchRef(value);
+  if (type === "effectName") return value === null || boundedText(value, 256);
+  if (type === "paramMatchName") return boundedText(value, 256);
+  if (type === "effectTarget")
+    return (
+      (exactFields(value, ["ref"]) && batchRef(value.ref)) ||
+      (exactFields(value, ["index", "matchName"]) &&
+        integer(value.index, 1, contract.batch.limits.inspectEffects) &&
+        boundedText(value.matchName, 256))
+    );
+  if (type === "effectParams" || type === "effectParamPatch") {
+    if (
+      !(value instanceof Array) ||
+      value.length > contract.batch.limits.effectParams ||
+      (type === "effectParamPatch" && value.length < 1)
+    )
+      return false;
+    seen = {};
+    for (i = 0; i < value.length; i += 1) {
+      if (
+        !exactFields(value[i], ["param", "value"]) ||
+        !boundedText(value[i].param, 256) ||
+        !effectValue(value[i].value) ||
+        own(seen, "$" + value[i].param)
+      )
+        return false;
+      seen["$" + value[i].param] = true;
+    }
+    return true;
+  }
+  if (type === "effectKeys") {
+    if (!(value instanceof Array) || value.length < 1 || value.length > contract.batch.limits.keys)
+      return false;
+    for (i = 0; i < value.length; i += 1)
+      if (
+        !exactFields(value[i], ["frame", "value", "ease"]) ||
+        !integer(value[i].frame, 0) ||
+        !effectValue(value[i].value) ||
+        value[i].value === null ||
+        record(value[i].value) ||
+        !effectEase(value[i].ease) ||
+        (i > 0 && value[i].frame <= value[i - 1].frame)
+      )
+        return false;
+    return true;
+  }
+  return false;
+}
 function batchField(value, type) {
   var i, key;
+  if (
+    type === "boolean" ||
+    type === "effectMatchName" ||
+    type === "effectRef" ||
+    type === "effectName" ||
+    type === "paramMatchName" ||
+    type === "effectTarget" ||
+    type === "effectParams" ||
+    type === "effectParamPatch" ||
+    type === "effectKeys"
+  )
+    return effectField(value, type);
   if (type === "ref") return batchRef(value);
   if (type === "name") return boundedText(value, 256);
   if (type === "text") return boundedText(value, contract.batch.limits.textLength);
@@ -403,8 +492,44 @@ function validBatchKeyFields(key) {
     );
   return exactFields(key, ["frame", "value", "interpolation"]);
 }
+// Effect refs name an earlier addEffect on the same layer; inspected indices
+// address inspected layer IDs only. Layer parameter refs must already exist.
+function validateEffectOperation(op, refs, effectRefs, index) {
+  var identity = targetIdentity(op.layer),
+    values = [],
+    i;
+  if (op.op === "setEffectKeys")
+    for (i = 0; i < op.keys.length; i += 1) values[values.length] = op.keys[i].value;
+  if (op.op === "addEffect" || op.op === "setEffectParams")
+    for (i = 0; i < op.params.length; i += 1) values[values.length] = op.params[i].value;
+  for (i = 0; i < values.length; i += 1)
+    if (record(values[i]) && own(values[i], "ref") && !own(refs, "$" + values[i].ref))
+      batchFail("VALIDATION_FAILED", "Layer reference must be created before use.", index);
+  if (op.op === "addEffect") {
+    if (op.effectRef === null) return;
+    if (own(effectRefs, "$" + op.effectRef))
+      batchFail("VALIDATION_FAILED", "Duplicate effect reference.", index);
+    effectRefs["$" + op.effectRef] = identity;
+    return;
+  }
+  if (own(op.effect, "ref")) {
+    if (!own(effectRefs, "$" + op.effect.ref) || effectRefs["$" + op.effect.ref] !== identity)
+      batchFail(
+        "VALIDATION_FAILED",
+        "Effect references must name an earlier addEffect on the same layer.",
+        index
+      );
+  } else if (!own(op.layer, "id"))
+    batchFail(
+      "VALIDATION_FAILED",
+      "Inspected effect indices address inspected layer IDs; use effect refs on created layers.",
+      index
+    );
+}
 function validateBatch(batch) {
   var refs = {},
+    effectRefs = {},
+    effectOperations = 0,
     budgets = {},
     created = 0,
     i,
@@ -499,6 +624,13 @@ function validateBatch(batch) {
       if (op.op === "setParent") {
         if (op.parent !== null && own(op.parent, "ref") && !own(refs, "$" + op.parent.ref))
           batchFail("VALIDATION_FAILED", "Parent reference must be created before use.", i);
+        continue;
+      }
+      if (listed(contract.batch.effectOperations, op.op)) {
+        validateEffectOperation(op, refs, effectRefs, i);
+        effectOperations += 1;
+        if (effectOperations > contract.batch.limits.effectOperations)
+          batchFail("LIMIT_EXCEEDED", "Too many effect operations in one batch.", i);
         continue;
       }
       if (op.op === "offsetKeys" || op.op === "scaleKeyTiming") {
@@ -1269,6 +1401,8 @@ function preflightBatch(batch) {
     keyStates = {},
     timingModels = {},
     vectorModels = {},
+    effectModels = {},
+    installed = null,
     graph = {},
     deleted = {},
     selections = [],
@@ -1360,6 +1494,7 @@ function preflightBatch(batch) {
         graph["$ref:" + op.ref] = null;
         createdTypes["$ref:" + op.ref] = op.op;
         vectorModels["$ref:" + op.ref] = createdVectorNodes(op);
+        effectModels["$ref:" + op.ref] = [];
         timingModels["$ref:" + op.ref] = {
           startTime: 0,
           inPoint: 0,
@@ -1398,6 +1533,7 @@ function preflightBatch(batch) {
         graph["$ref:" + op.ref] = null;
         createdTypes["$ref:" + op.ref] = "precompose";
         vectorModels["$ref:" + op.ref] = null;
+        effectModels["$ref:" + op.ref] = [];
         timingModels["$ref:" + op.ref] = {
           startTime: 0,
           inPoint: 0,
@@ -1410,6 +1546,28 @@ function preflightBatch(batch) {
       layer = resolve(op.layer);
       if (op.op === "offsetKeys" || op.op === "scaleKeyTiming") {
         retimeTargets(layer, op, comp);
+        continue;
+      }
+      if (listed(contract.batch.effectOperations, op.op)) {
+        if (!own(effectModels, identity)) {
+          if (!layer) fail("UNSUPPORTED", "This layer type cannot hold effects.");
+          effectModels[identity] = nativeEffectSlots(layer);
+          if (own(op.layer, "ref"))
+            for (j = 0; j < effectModels[identity].length; j += 1) {
+              effectModels[identity][j].token = "-";
+              effectModels[identity][j].nativeIndex = 0;
+            }
+        }
+        if (installed === null && op.op === "addEffect") installed = installedEffects();
+        preflightEffect(
+          op,
+          effectModels[identity],
+          layer,
+          comp,
+          { targets: targets },
+          deleted,
+          installed
+        );
         continue;
       }
       if (op.op === "duplicate") {
@@ -1427,6 +1585,16 @@ function preflightBatch(batch) {
         // Without an ordered model, the clone reads its unchanged native origin.
         if (own(vectorModels, identity))
           vectorModels[cloneIdentity] = copyVectorNodes(vectorModels[identity]);
+        // Copied effects are addressable by later addEffect refs only.
+        if (own(effectModels, identity)) {
+          effectModels[cloneIdentity] = [];
+          for (j = 0; j < effectModels[identity].length; j += 1)
+            effectModels[cloneIdentity][j] = {
+              token: "-",
+              matchName: effectModels[identity][j].matchName,
+              nativeIndex: 0
+            };
+        }
         timing = timingModels[identity];
         if (!timing)
           timing = {
@@ -1934,6 +2102,287 @@ function restoreBatchSelection(comp, ids) {
     layer.selected = true;
   }
 }
+// Stage 9b effects. Effects have no native IDs: a batch tracks each layer's
+// effects as ordered tokens ("i:<n>" inspected index, "r:<ref>" addEffect
+// ref, "-" otherwise) and reacquires wrappers by index after every change.
+function effectParade(layer) {
+  var parade = layer.property(contract.batch.effects.parade);
+  if (!parade || typeof parade.addProperty !== "function")
+    fail("UNSUPPORTED", "This layer type cannot hold effects.");
+  return parade;
+}
+function effectToken(target) {
+  if (own(target, "ref")) return "r:" + target.ref;
+  return "i:" + target.index;
+}
+// Parameters can sit inside native property groups; built-in params and the
+// effect's mask list are never parameters.
+function findEffectParam(group, matchName) {
+  var i, property, found;
+  for (i = 1; i <= group.numProperties; i += 1) {
+    property = group.property(i);
+    if (listed(contract.batch.effects.skippedGroups, property.matchName)) continue;
+    if (property.propertyType === PropertyType.PROPERTY) {
+      if (property.matchName === matchName) return property;
+    } else {
+      found = findEffectParam(property, matchName);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+function installedEffects() {
+  var names = {},
+    i;
+  if (!app.effects || typeof app.effects.length !== "number")
+    fail("UNSUPPORTED", "Installed effect enumeration is unavailable.");
+  for (i = 0; i < app.effects.length; i += 1) names["$" + app.effects[i].matchName] = true;
+  return names;
+}
+function nativeEffectSlots(layer) {
+  var parade = effectParade(layer),
+    slots = [],
+    i;
+  for (i = 1; i <= parade.numProperties; i += 1)
+    slots[slots.length] = {
+      token: "i:" + i,
+      matchName: parade.property(i).matchName,
+      nativeIndex: i
+    };
+  return slots;
+}
+function effectSlotIndex(slots, op) {
+  var token = effectToken(op.effect),
+    i;
+  for (i = 0; i < slots.length; i += 1)
+    if (slots[i].token === token) {
+      if (own(op.effect, "matchName") && slots[i].matchName !== op.effect.matchName)
+        fail("PROPERTY_NOT_FOUND", "The inspected effect index names another effect.");
+      return i;
+    }
+  fail("PROPERTY_NOT_FOUND", "The effect does not exist or was removed earlier in this batch.");
+}
+// Native authority over parameter type and range for a self-describing value.
+function checkEffectValue(property, value, keyed) {
+  var type = property.propertyValueType,
+    wanted = null;
+  if (property.expressionEnabled)
+    fail("UNSUPPORTED", "Expression-driven effect parameters are not writable.");
+  if (typeof property.setValue !== "function")
+    fail("PROPERTY_NOT_FOUND", "The effect parameter is not writable.");
+  if (keyed && !property.canVaryOverTime)
+    fail("PROPERTY_NOT_ANIMATABLE", "The effect parameter cannot be animated.");
+  if (typeof value === "boolean" || typeof value === "number") wanted = PropertyValueType.OneD;
+  else if (typeof value === "string") wanted = PropertyValueType.COLOR;
+  else if (value === null || record(value)) wanted = PropertyValueType.LAYER_INDEX;
+  else if (value.length === 2) {
+    wanted = PropertyValueType.TwoD;
+    if (type === PropertyValueType.TwoD_SPATIAL) wanted = type;
+  } else {
+    wanted = PropertyValueType.ThreeD;
+    if (type === PropertyValueType.ThreeD_SPATIAL) wanted = type;
+  }
+  if (type !== wanted) fail("INVALID_VALUE", "The value does not match the effect parameter type.");
+  if (typeof value === "number") {
+    if (
+      (property.hasMin && value < property.minValue) ||
+      (property.hasMax && value > property.maxValue)
+    )
+      fail("INVALID_VALUE", "The value is outside the effect parameter's native range.");
+    if (property.isDropdownEffect && Math.floor(value) !== value)
+      fail("INVALID_VALUE", "Dropdown values are 1-based item indexes.");
+  }
+}
+function nativeEffectValue(value, comp, context) {
+  var layer;
+  if (typeof value === "boolean") return value ? 1 : 0;
+  if (typeof value === "string")
+    return [
+      parseInt(value.substr(1, 2), 16) / 255,
+      parseInt(value.substr(3, 2), 16) / 255,
+      parseInt(value.substr(5, 2), 16) / 255,
+      1
+    ];
+  if (value === null) return 0;
+  if (record(value)) {
+    layer = context.targets[targetIdentity(value)];
+    if (!layer || !layer.containingComp || layer.containingComp.id !== comp.id)
+      fail("LAYER_NOT_FOUND", "A layer parameter names a missing layer.");
+    return layer.index;
+  }
+  return value;
+}
+// Layer parameters may name any live layer of the comp, locked or not.
+function preflightEffectLink(value, comp, context, deleted) {
+  var identity, layer;
+  if (!record(value)) return;
+  identity = targetIdentity(value);
+  if (own(deleted, identity))
+    fail("LAYER_NOT_FOUND", "A layer parameter names a deleted or precomposed layer.");
+  if (own(value, "ref")) {
+    if (!own(context.targets, identity))
+      fail("LAYER_NOT_FOUND", "A layer parameter names an unknown layer reference.");
+    return;
+  }
+  layer = project().layerByID(value.id);
+  if (!layer || !layer.containingComp || layer.containingComp.id !== comp.id)
+    fail("LAYER_NOT_FOUND", "A layer parameter names a layer outside the comp.");
+  context.targets[identity] = layer;
+}
+function preflightEffect(op, slots, layer, comp, context, deleted, installed) {
+  var i, index, slot, values, property, effect, keyed;
+  if (op.op === "addEffect") {
+    if (!own(installed, "$" + op.effect))
+      fail("UNSUPPORTED", "After Effects no longer lists this effect.");
+    if (layer && !effectParade(layer).canAddProperty(op.effect))
+      fail("UNSUPPORTED", "This layer cannot hold the requested effect.");
+    if (slots.length >= contract.batch.limits.effectsPerLayer)
+      fail("LIMIT_EXCEEDED", "A layer holds at most 16 effects after an add.");
+    for (i = 0; i < op.params.length; i += 1)
+      preflightEffectLink(op.params[i].value, comp, context, deleted);
+    slot = { token: "-", matchName: op.effect, nativeIndex: 0 };
+    if (op.effectRef !== null) slot.token = "r:" + op.effectRef;
+    slots[slots.length] = slot;
+    return;
+  }
+  index = effectSlotIndex(slots, op);
+  slot = slots[index];
+  if (op.op === "removeEffect") slots.splice(index, 1);
+  else if (op.op === "setEffectOrder") {
+    if (op.index > slots.length)
+      fail("INVALID_VALUE", "Effect index exceeds the layer's effect count at this operation.");
+    slots.splice(index, 1);
+    slots.splice(op.index - 1, 0, slot);
+  } else if (op.op === "setEffectParams" || op.op === "setEffectKeys") {
+    if (!listed(contract.batch.effects.matchNames, slot.matchName))
+      fail("UNSUPPORTED", "Parameters of effects outside the catalog are not writable.");
+    values = [];
+    keyed = op.op === "setEffectKeys";
+    if (keyed)
+      for (i = 0; i < op.keys.length; i += 1) {
+        frameTime(comp, op.keys[i].frame);
+        values[values.length] = { param: op.param, value: op.keys[i].value };
+      }
+    else values = op.params;
+    for (i = 0; i < values.length; i += 1) {
+      preflightEffectLink(values[i].value, comp, context, deleted);
+      // Native checks need the unchanged native effect; added effects are
+      // checked by the core against the catalog captured in real AE.
+      if (slot.nativeIndex > 0 && layer) {
+        effect = effectParade(layer).property(slot.nativeIndex);
+        property = findEffectParam(effect, values[i].param);
+        if (!property) fail("PROPERTY_NOT_FOUND", "The effect has no such parameter.");
+        checkEffectValue(property, values[i].value, keyed);
+      }
+    }
+  }
+}
+function clearEffectKeys(property) {
+  var i;
+  for (i = property.numKeys; i >= 1; i -= 1) property.removeKey(i);
+}
+// Named easing as in setKeyframes; ease arrays take AE's own length per key.
+function easeEffectKey(property, index, ease) {
+  var count, eases, i, incoming, outgoing;
+  if (ease === "hold") {
+    property.setInterpolationTypeAtKey(
+      index,
+      KeyframeInterpolationType.HOLD,
+      KeyframeInterpolationType.HOLD
+    );
+    return;
+  }
+  if (ease === "linear") {
+    property.setInterpolationTypeAtKey(
+      index,
+      KeyframeInterpolationType.LINEAR,
+      KeyframeInterpolationType.LINEAR
+    );
+    return;
+  }
+  property.setInterpolationTypeAtKey(
+    index,
+    KeyframeInterpolationType.BEZIER,
+    KeyframeInterpolationType.BEZIER
+  );
+  property.setTemporalAutoBezierAtKey(index, false);
+  property.setTemporalContinuousAtKey(index, false);
+  count = property.keyInTemporalEase(index).length;
+  eases = [];
+  for (i = 0; i < count; i += 1) eases[eases.length] = new KeyframeEase(0, 100 / 3);
+  property.setTemporalEaseAtKey(index, eases, eases);
+  incoming = KeyframeInterpolationType.BEZIER;
+  outgoing = KeyframeInterpolationType.BEZIER;
+  if (ease === "easeOut") incoming = KeyframeInterpolationType.LINEAR;
+  if (ease === "easeIn") outgoing = KeyframeInterpolationType.LINEAR;
+  property.setInterpolationTypeAtKey(index, incoming, outgoing);
+}
+function applyEffect(op, layer, tokens, comp, context) {
+  var parade = effectParade(layer),
+    index,
+    effect,
+    property,
+    i,
+    key,
+    time;
+  if (op.op === "addEffect") {
+    parade.addProperty(op.effect);
+    index = effectParade(layer).numProperties;
+    if (op.name !== null) effectParade(layer).property(index).name = op.name;
+    effect = effectParade(layer).property(index);
+    for (i = 0; i < op.params.length; i += 1) {
+      property = findEffectParam(effect, op.params[i].param);
+      if (!property) fail("PROPERTY_NOT_FOUND", "The added effect has no such parameter.");
+      checkEffectValue(property, op.params[i].value, false);
+      property.setValue(nativeEffectValue(op.params[i].value, comp, context));
+    }
+    tokens[tokens.length] = "-";
+    if (op.effectRef !== null) tokens[tokens.length - 1] = "r:" + op.effectRef;
+    return;
+  }
+  key = effectToken(op.effect);
+  index = -1;
+  for (i = 0; i < tokens.length; i += 1) if (tokens[i] === key) index = i;
+  if (index < 0) fail("PROPERTY_NOT_FOUND", "The effect changed after preflight.");
+  effect = parade.property(index + 1);
+  if (own(op.effect, "matchName") && effect.matchName !== op.effect.matchName)
+    fail("PROPERTY_NOT_FOUND", "The effect changed after preflight.");
+  if (op.op === "removeEffect") {
+    effect.remove();
+    tokens.splice(index, 1);
+  } else if (op.op === "setEffectEnabled") effect.enabled = op.enabled;
+  else if (op.op === "setEffectOrder") {
+    effect.moveTo(op.index);
+    tokens.splice(index, 1);
+    tokens.splice(op.index - 1, 0, key);
+  } else if (op.op === "setEffectParams")
+    for (i = 0; i < op.params.length; i += 1) {
+      property = findEffectParam(effectParade(layer).property(index + 1), op.params[i].param);
+      if (!property) fail("PROPERTY_NOT_FOUND", "The effect has no such parameter.");
+      checkEffectValue(property, op.params[i].value, false);
+      // A static value replaces the parameter's keys (§4.3).
+      clearEffectKeys(property);
+      property.setValue(nativeEffectValue(op.params[i].value, comp, context));
+    }
+  else {
+    property = findEffectParam(effect, op.param);
+    if (!property) fail("PROPERTY_NOT_FOUND", "The effect has no such parameter.");
+    for (i = 0; i < op.keys.length; i += 1) checkEffectValue(property, op.keys[i].value, true);
+    // The key list replaces every existing key; values first, then easing.
+    clearEffectKeys(property);
+    for (i = 0; i < op.keys.length; i += 1)
+      property.setValueAtTime(
+        frameTime(comp, op.keys[i].frame),
+        nativeEffectValue(op.keys[i].value, comp, context)
+      );
+    for (i = 0; i < op.keys.length; i += 1) {
+      time = frameTime(comp, op.keys[i].frame);
+      key = property.nearestKeyIndex(time);
+      easeEffectKey(property, key, op.keys[i].ease);
+      if (property.isSpatial) linearSpatialKey(property, key);
+    }
+  }
+}
 function nativeEase(descriptors) {
   var result = [],
     i;
@@ -1968,6 +2417,7 @@ function applyBatch(batch, result) {
     untouched,
     originalTimes,
     caught = null,
+    effectTokens = {},
     completed = 0;
   if (batch.compId === null) context = preflightProject(batch);
   else context = preflightBatch(batch);
@@ -2033,7 +2483,15 @@ function applyBatch(batch, result) {
         else if (op.op === "offsetKeys" || op.op === "scaleKeyTiming")
           retimeLayerKeys(layer, op, comp);
         else if (op.op === "rename") layer.name = op.name;
-        else if (
+        else if (listed(contract.batch.effectOperations, op.op)) {
+          property = targetIdentity(op.layer);
+          if (!own(effectTokens, property)) {
+            effectTokens[property] = [];
+            for (j = 1; j <= effectParade(layer).numProperties; j += 1)
+              effectTokens[property][j - 1] = own(op.layer, "id") ? "i:" + j : "-";
+          }
+          applyEffect(op, layer, effectTokens[property], comp, context);
+        } else if (
           op.op === "setFill" ||
           op.op === "addFill" ||
           op.op === "setStroke" ||

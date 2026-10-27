@@ -1,4 +1,4 @@
-import { PROPERTY_ALIASES, type JsonValue } from "@ae-motion-agent/contracts";
+import { BATCH_CONTRACT, PROPERTY_ALIASES, type JsonValue } from "@ae-motion-agent/contracts";
 
 interface SummaryLayer {
   id: number;
@@ -28,12 +28,21 @@ function unsupported(layer: ExplainedLayer): string[] {
   if (layer.threeD) notes.push("3D layer (not writable)");
   if (layer.locked) notes.push("locked");
   if (layer.expressions.length > 0) notes.push("expressions (read-only)");
-  if (layer.effects.length > 0) notes.push("effects (read-only)");
+  // Catalog effects are editable (Stage 9b); others can only be removed, toggled or moved.
+  if (
+    layer.effects.some(
+      (effect) =>
+        !BATCH_CONTRACT.effects.matchNames.includes((effect as { matchName: string }).matchName)
+    )
+  )
+    notes.push("effects outside the catalog (remove, enable or reorder only)");
   if (layer.masks > 0) notes.push("masks (read-only)");
   if (layer.trackMatte !== null) notes.push("track matte");
   if (layer.flags.stretch !== 100) notes.push("time stretch (key retiming refused)");
   if (layer.keyed.some((entry) => !transformMatchNames.has(entry.matchName)))
-    notes.push("keys beyond transform (only offsetKeys/scaleKeyTiming move them)");
+    notes.push(
+      "keys beyond transform (offsetKeys/scaleKeyTiming move them; setEffectKeys replaces effect keys)"
+    );
   if (layer.truncated || layer.incomplete) notes.push("structure listing truncated");
   return notes;
 }

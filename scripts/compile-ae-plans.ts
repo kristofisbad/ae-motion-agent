@@ -12,6 +12,7 @@ import {
   timingPlans,
   retimePlans,
   vectorStylePlans,
+  effectPlans,
   compositionPlans,
   projectContext,
   projectPlans
@@ -97,6 +98,20 @@ if (vectorSource.split(vectorMarker).length !== 2)
 writeFileSync(
   ".local/stage-2/CompiledVectorStyle-SelfTest.jsx",
   vectorSource.replace(vectorMarker, () => JSON.stringify(vectorStyles)),
+  "utf8"
+);
+// Stage 9b effect operations on created layers.
+const effects = Object.entries(effectPlans(context)).map(([name, plan]) => ({
+  name,
+  batch: compilePlan(plan, context).batch
+}));
+const effectSource = readFileSync("tests/host/Effects-SelfTest.jsx", "utf8"),
+  effectMarker = "/* @EFFECT_PLANS@ */ []";
+if (effectSource.split(effectMarker).length !== 2)
+  throw new Error("Expected one effect fixture marker.");
+writeFileSync(
+  ".local/stage-2/CompiledEffects-SelfTest.jsx",
+  effectSource.replace(effectMarker, () => JSON.stringify(effects)),
   "utf8"
 );
 // Project-scoped comp creation first, then comp-scoped precompose fixtures.
@@ -187,5 +202,5 @@ writeFileSync(
   "utf8"
 );
 process.stdout.write(
-  "Prepared seven baseline, three resource, three geometry, three timing, three duplication, three vector style and six composition compiler fixtures. No AE requests sent.\n"
+  "Prepared seven baseline, three resource, three geometry, three timing, three duplication, three vector style, two effect and six composition compiler fixtures. No AE requests sent.\n"
 );

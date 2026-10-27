@@ -155,3 +155,7 @@ export function buildEffectCatalog(lines) {
     );
   return { schemaVersion: 1, aeVersion: begin.aeVersion, effects };
 }
+/** Unblocked catalog matchNames: the host's add allowlist (effect-names.json). */
+export function effectMatchNames(catalog) {
+  return catalog.effects.filter((effect) => !effect.blocked).map((effect) => effect.matchName);
+}

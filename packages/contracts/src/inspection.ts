@@ -31,6 +31,24 @@ export interface VectorState {
   complete: boolean;
   items: VectorItemState[];
 }
+// Stage 9b. Inspected effects in native order (index = position + 1). Params
+// are null for effects outside the host allowlist (they can still be removed,
+// enabled or moved); only settable catalog-typed params are listed.
+export interface EffectParamState {
+  matchName: string;
+  keyed: boolean;
+  expressionEnabled: boolean;
+}
+export interface EffectState {
+  matchName: string;
+  params: EffectParamState[] | null;
+}
+// More than limits.inspectEffects effects inspect as incomplete with no items;
+// effect edits on such a layer refuse rather than guess.
+export interface EffectsState {
+  complete: boolean;
+  items: EffectState[];
+}
 export interface LayerState {
   id: number;
   parentId: number | null;
@@ -42,6 +60,8 @@ export interface LayerState {
   properties: PropertyState[];
   // Shape layers only; null for every other type. Older builds omit it and fail.
   vectors: VectorState | null;
+  // Every 2D-capable layer; null for cameras and lights. Older builds omit it and fail.
+  effects: EffectsState | null;
 }
 export interface PlanContext {
   schemaVersion: 1;
@@ -112,6 +132,42 @@ function paintState(value: unknown, color: boolean): boolean {
         value.value.length === 3 &&
         value.value.every((part) => typeof part === "number" && Number.isFinite(part))
       : typeof value.value === "number" && Number.isFinite(value.value))
+  );
+}
+export function effectsProblem(type: unknown, value: unknown): boolean {
+  if (type === "camera" || type === "light") return value !== null;
+  const { limits } = BATCH_CONTRACT;
+  if (
+    !object(value) ||
+    Object.keys(value).length !== 2 ||
+    typeof value.complete !== "boolean" ||
+    !Array.isArray(value.items) ||
+    value.items.length > limits.inspectEffects ||
+    (!value.complete && value.items.length > 0)
+  )
+    return true;
+  return !value.items.every(
+    (item) =>
+      object(item) &&
+      Object.keys(item).length === 2 &&
+      typeof item.matchName === "string" &&
+      item.matchName.length >= 1 &&
+      item.matchName.length <= 256 &&
+      (item.params === null ||
+        (Array.isArray(item.params) &&
+          item.params.length <= limits.effectParams &&
+          new Set(item.params.map((param) => object(param) && param.matchName)).size ===
+            item.params.length &&
+          item.params.every(
+            (param) =>
+              object(param) &&
+              Object.keys(param).length === 3 &&
+              typeof param.matchName === "string" &&
+              param.matchName.length >= 1 &&
+              param.matchName.length <= 256 &&
+              typeof param.keyed === "boolean" &&
+              typeof param.expressionEnabled === "boolean"
+          )))
   );
 }
 export function vectorsProblem(type: unknown, value: unknown): boolean {
@@ -215,7 +271,8 @@ export function contextProblem(value: unknown): AgentError | undefined {
         (time) => typeof time === "number" && Number.isFinite(time)
       ) ||
       !Array.isArray(layer.properties) ||
-      vectorsProblem(layer.type, layer.vectors)
+      vectorsProblem(layer.type, layer.vectors) ||
+      effectsProblem(layer.type, layer.effects)
     )
       return invalid();
     seen.add(layer.id);

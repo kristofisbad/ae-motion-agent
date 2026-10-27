@@ -81,6 +81,151 @@ export function fakePaint(
     ...(kind === "stroke" ? { width: paint(options.width ?? 2) } : {})
   };
 }
+export interface FakeEffectParam {
+  matchName: string;
+  name: string;
+  value: JsonValue;
+  keys: { time: number; value: JsonValue; ease: string }[];
+  expressionEnabled: boolean;
+}
+export interface FakeEffect {
+  matchName: string;
+  name: string;
+  enabled: boolean;
+  params?: FakeEffectParam[] | null;
+}
+type EffectOperation = Extract<
+  BatchOperation,
+  { op: (typeof BATCH_CONTRACT.effectOperations)[number] }
+>;
+function isEffectOp(op: BatchOperation): op is EffectOperation {
+  return (BATCH_CONTRACT.effectOperations as readonly string[]).includes(op.op);
+}
+/** A catalog effect as AE adds it: default values, no keys. */
+export function fakeEffect(matchName: string, name?: string): FakeEffect {
+  const effect = EFFECT_CATALOG.effects.find((entry) => entry.matchName === matchName)!;
+  return {
+    matchName,
+    name: name ?? effect.displayName,
+    enabled: true,
+    params: (effect.params ?? [])
+      .filter((param) => !["custom", "button", "mask"].includes(param.type))
+      .map((param) => ({
+        matchName: param.matchName,
+        name: param.name,
+        value:
+          param.type === "layer"
+            ? null
+            : param.type === "point2"
+              ? [100, 100]
+              : param.type === "point3"
+                ? [100, 100, 0]
+                : (param.default ?? 0),
+        keys: [],
+        expressionEnabled: false
+      }))
+  };
+}
+// Batch-time identity of effects: "i:<n>" inspected, "r:<ref>" added by ref.
+type EffectTokens = WeakMap<FakeEffect, string>;
+function tokenEffects(layers: FakeLayer[], tokens: EffectTokens) {
+  for (const layer of layers)
+    (layer.effects ?? []).forEach((effect, index) => tokens.set(effect, "i:" + (index + 1)));
+}
+function editEffects(
+  layer: FakeLayer,
+  op: EffectOperation,
+  tokens: EffectTokens,
+  installed: Set<string>,
+  layerId: (target: LayerTarget) => number,
+  frameDuration: number
+) {
+  if (layer.type === "camera" || layer.type === "light")
+    reject("UNSUPPORTED", "No effects on cameras or lights.");
+  const effects = (layer.effects ??= []);
+  const write = (effect: FakeEffect, name: string, value: JsonValue) => {
+    const param = effect.params?.find((entry) => entry.matchName === name);
+    if (!param) reject("PROPERTY_NOT_FOUND", "Missing effect parameter.");
+    if (param.expressionEnabled) reject("UNSUPPORTED", "Expression-driven parameter.");
+    return {
+      param,
+      value:
+        value !== null && typeof value === "object" && !Array.isArray(value)
+          ? layerId(value as LayerTarget)
+          : value
+    };
+  };
+  if (op.op === "addEffect") {
+    if (!installed.has(op.effect)) reject("UNSUPPORTED", "Effect not installed.");
+    if (effects.length >= BATCH_CONTRACT.limits.effectsPerLayer)
+      reject("LIMIT_EXCEEDED", "Too many effects.");
+    const effect = fakeEffect(op.effect, op.name ?? undefined);
+    for (const entry of op.params) {
+      const { param, value } = write(effect, entry.param, entry.value);
+      param.value = value;
+    }
+    effects.push(effect);
+    if (op.effectRef !== null) tokens.set(effect, "r:" + op.effectRef);
+    return;
+  }
+  const token = "ref" in op.effect ? "r:" + op.effect.ref : "i:" + op.effect.index;
+  const position = effects.findIndex((effect) => tokens.get(effect) === token);
+  if (position < 0) reject("PROPERTY_NOT_FOUND", "Effect missing or removed.");
+  const effect = effects[position]!;
+  if ("matchName" in op.effect && effect.matchName !== op.effect.matchName)
+    reject("PROPERTY_NOT_FOUND", "Effect index names another effect.");
+  if (op.op === "removeEffect") effects.splice(position, 1);
+  else if (op.op === "setEffectEnabled") effect.enabled = op.enabled;
+  else if (op.op === "setEffectOrder") {
+    if (op.index > effects.length) reject("INVALID_VALUE", "Effect index out of range.");
+    effects.splice(position, 1);
+    effects.splice(op.index - 1, 0, effect);
+  } else if (op.op === "setEffectParams") {
+    if (!effect.params) reject("UNSUPPORTED", "Not a catalog effect.");
+    for (const entry of op.params) {
+      const { param, value } = write(effect, entry.param, entry.value);
+      param.keys = [];
+      param.value = value;
+    }
+  } else {
+    if (!effect.params) reject("UNSUPPORTED", "Not a catalog effect.");
+    const { param } = write(effect, op.param, null);
+    param.keys = op.keys.map((key) => ({
+      time: key.frame * frameDuration,
+      value: structuredClone(key.value),
+      ease: key.ease
+    }));
+    param.value = structuredClone(op.keys[0]!.value);
+  }
+}
+function effectsData(layer: FakeLayer, frameDuration: number): JsonValue {
+  if (layer.type === "camera" || layer.type === "light") return null;
+  const effects = layer.effects ?? [];
+  if (effects.length > BATCH_CONTRACT.limits.inspectEffects) return { complete: false, items: [] };
+  return {
+    complete: true,
+    items: effects.map((effect, index) => ({
+      index: index + 1,
+      matchName: effect.matchName,
+      name: effect.name,
+      enabled: effect.enabled,
+      params:
+        effect.params === undefined || effect.params === null
+          ? null
+          : effect.params.map((param) => ({
+              matchName: param.matchName,
+              name: param.name,
+              value: structuredClone(param.value),
+              expressionEnabled: param.expressionEnabled,
+              keys: param.keys.map((key) => ({
+                timeSeconds: key.time,
+                frame: key.time / frameDuration,
+                value: structuredClone(key.value)
+              }))
+            }))
+    }))
+  };
+}
 export interface FakeLayer {
   id: number;
   name: string;
@@ -99,8 +244,9 @@ export interface FakeLayer {
   vectors?: FakeVectorNode[] | "incomplete";
   // Native track matte link (not part of the normalized inspection).
   trackMatte?: boolean;
-  // Read-only structure only explainLayers reports (effects, masks, expressions).
-  effects?: { matchName: string; name: string; enabled: boolean }[];
+  // Effects in native order. params null: outside the catalog (read-only values).
+  effects?: FakeEffect[];
+  // Read-only structure only explainLayers reports (masks, expressions).
   masks?: number;
   expressions?: Record<string, string>;
 }
@@ -538,7 +684,12 @@ export class FakeAe implements PlanHost {
         layer.sourceId === undefined
           ? null
           : { id: layer.sourceId, name: "Source " + layer.sourceId, kind: "solid" },
-      effects: structuredClone(layer.effects ?? []),
+      effects: (layer.effects ?? []).map((effect, index) => ({
+        index: index + 1,
+        matchName: effect.matchName,
+        name: effect.name,
+        enabled: effect.enabled
+      })),
       masks: layer.masks ?? 0,
       markers: 0,
       keyed: layer.properties
@@ -599,6 +750,7 @@ export class FakeAe implements PlanHost {
                   }
                 }
               : {}),
+            effects: effectsData(layer, comp.frameDuration),
             vectors:
               layer.type !== "shape"
                 ? null
@@ -623,6 +775,11 @@ export class FakeAe implements PlanHost {
       ])
     );
     let layerCount = comp.layers.length;
+    const tokens: EffectTokens = new WeakMap();
+    tokenEffects(
+      [...models.values()].map((model) => model.layer),
+      tokens
+    );
     function target(target: LayerTarget): Shadow {
       const model = models.get(identity(target));
       if (!model?.alive) reject("LAYER_NOT_FOUND", "Target missing or deleted.");
@@ -697,6 +854,22 @@ export class FakeAe implements PlanHost {
           continue;
         }
         const model = target(op.layer);
+        if (isEffectOp(op)) {
+          editEffects(
+            model.layer,
+            op,
+            tokens,
+            this.effects,
+            (linked) => {
+              const entry = models.get(identity(linked));
+              if (!entry?.alive) reject("LAYER_NOT_FOUND", "Layer parameter target missing.");
+              return entry.layer.id;
+            },
+            comp.frameDuration
+          );
+          if (op.op === "setEffectKeys") for (const key of op.keys) time(key.frame);
+          continue;
+        }
         if (
           op.op === "setFill" ||
           op.op === "addFill" ||
@@ -930,6 +1103,8 @@ export class FakeAe implements PlanHost {
       created: number[] = [],
       changed: number[] = [];
     let completed = 0;
+    const tokens: EffectTokens = new WeakMap();
+    tokenEffects(comp.layers, tokens);
     const layer = (target: LayerTarget): FakeLayer => {
       const id = "id" in target ? target.id : refs[target.ref];
       const layer = comp.layers.find((layer) => layer.id === id);
@@ -1137,7 +1312,16 @@ export class FakeAe implements PlanHost {
         } else {
           const target = layer(op.layer);
           if (!changed.includes(target.id)) changed.push(target.id);
-          if (op.op === "setParent")
+          if (isEffectOp(op))
+            editEffects(
+              target,
+              op,
+              tokens,
+              this.effects,
+              (linked) => layer(linked).id,
+              comp.frameDuration
+            );
+          else if (op.op === "setParent")
             target.parentId = op.parent === null ? null : layer(op.parent).id;
           else if (op.op === "delete") comp.layers.splice(comp.layers.indexOf(target), 1);
           else if (op.op === "setTiming") retime(target, op.timing, comp.frameDuration);

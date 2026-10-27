@@ -491,6 +491,105 @@
     if (!complete) items = [];
     return { complete: complete, items: items };
   }
+  function hexColor(value) {
+    var text = "#",
+      i,
+      part;
+    for (i = 0; i < 3; i += 1) {
+      part = Math.round(Math.max(0, Math.min(1, value[i])) * 255)
+        .toString(16)
+        .toUpperCase();
+      if (part.length < 2) part = "0" + part;
+      text += part;
+    }
+    return text;
+  }
+  // Effect values in their plan form (#RRGGBB, points, {id} or null for layers).
+  function effectParamValue(property, value, comp) {
+    var type = property.propertyValueType;
+    if (type === PropertyValueType.COLOR) return hexColor(value);
+    if (type === PropertyValueType.LAYER_INDEX) {
+      if (!value || value < 1 || value > comp.numLayers) return null;
+      return { id: comp.layer(value).id };
+    }
+    return propertyValue(value, 0);
+  }
+  function settableEffectParam(property) {
+    var type = property.propertyValueType;
+    return (
+      type === PropertyValueType.OneD ||
+      type === PropertyValueType.TwoD ||
+      type === PropertyValueType.TwoD_SPATIAL ||
+      type === PropertyValueType.ThreeD ||
+      type === PropertyValueType.ThreeD_SPATIAL ||
+      type === PropertyValueType.COLOR ||
+      type === PropertyValueType.LAYER_INDEX
+    );
+  }
+  function effectParams(group, comp, out) {
+    var i, j, property, entry;
+    for (i = 1; i <= group.numProperties; i += 1) {
+      property = group.property(i);
+      if (listed(contract.batch.effects.skippedGroups, property.matchName)) continue;
+      if (property.propertyType !== PropertyType.PROPERTY) {
+        effectParams(property, comp, out);
+        continue;
+      }
+      if (!settableEffectParam(property)) continue;
+      if (out.length >= contract.batch.limits.effectParams)
+        fail("LIMIT_EXCEEDED", "An effect has too many parameters for inspection.");
+      if (property.numKeys > contract.limits.inspectKeys)
+        fail("LIMIT_EXCEEDED", "An effect parameter has too many keys for inspection.");
+      entry = {
+        matchName: property.matchName,
+        name: property.name,
+        value: null,
+        expressionEnabled: !!property.expressionEnabled,
+        keys: []
+      };
+      try {
+        entry.value = effectParamValue(property, property.value, comp);
+      } catch (readError) {
+        entry.value = null;
+      }
+      for (j = 1; j <= property.numKeys; j += 1)
+        entry.keys[entry.keys.length] = {
+          timeSeconds: property.keyTime(j),
+          frame: property.keyTime(j) / comp.frameDuration,
+          value: effectParamValue(property, property.keyValue(j), comp)
+        };
+      out[out.length] = entry;
+    }
+  }
+  // Effects in native order; params only for allowlisted (catalog) effects.
+  function effectSnapshot(layer, comp) {
+    var parade,
+      items = [],
+      i,
+      effect,
+      params;
+    if (layer instanceof CameraLayer || layer instanceof LightLayer) return null;
+    parade = layer.property(contract.batch.effects.parade);
+    if (!parade) return { complete: true, items: [] };
+    if (parade.numProperties > contract.batch.limits.inspectEffects)
+      return { complete: false, items: [] };
+    for (i = 1; i <= parade.numProperties; i += 1) {
+      effect = parade.property(i);
+      params = null;
+      if (listed(contract.batch.effects.matchNames, effect.matchName)) {
+        params = [];
+        effectParams(effect, comp, params);
+      }
+      items[items.length] = {
+        index: i,
+        matchName: effect.matchName,
+        name: effect.name,
+        enabled: !!effect.enabled,
+        params: params
+      };
+    }
+    return { complete: true, items: items };
+  }
   function layerDetail(layer, comp) {
     var result = layerSummary(layer),
       properties = [],
@@ -521,6 +620,7 @@
     result.properties = properties;
     result.vectors = null;
     if (layer instanceof ShapeLayer) result.vectors = vectorSnapshot(layer);
+    result.effects = effectSnapshot(layer, comp);
     if (layer instanceof TextLayer || layer instanceof ShapeLayer) {
       try {
         bounds = layer.sourceRectAtTime(comp.time, false);
@@ -671,6 +771,7 @@
     if (group)
       for (i = 1; i <= group.numProperties; i += 1)
         effects[effects.length] = {
+          index: i,
           matchName: group.property(i).matchName,
           name: group.property(i).name,
           enabled: !!group.property(i).enabled

@@ -15,10 +15,14 @@ import {
   type PlanKey,
   type ProjectContext,
   type PropertyState,
-  type VectorState
+  type VectorState,
+  type EffectsState,
+  type EffectTarget
 } from "@ae-motion-agent/contracts";
+import { EFFECT_CATALOG } from "@ae-motion-agent/contracts/effects";
 import { MotionAgentError } from "./errors";
 import { expandPlan } from "./plan-expander";
+import { resolvePlanEffects } from "./plan-effects";
 
 export function layerIdentity(target: LayerTarget): string {
   return "id" in target ? "id:" + target.id : "ref:" + target.ref;
@@ -29,6 +33,48 @@ interface Model {
   alive: boolean;
   // Root shape contents in native order; "incomplete" refuses paint edits.
   vectors: VectorNode[] | "incomplete" | null;
+  // Effects in native order; "incomplete" refuses effect edits, null: none possible.
+  effects: EffectSlot[] | "incomplete" | null;
+}
+// token: "i:<n>" for the n-th inspected effect, "r:<ref>" for addEffect refs.
+// params: settable params by matchName, null outside the catalog.
+interface EffectSlot {
+  token: string;
+  matchName: string;
+  params: Map<string, { keyed: boolean; expressionEnabled: boolean }> | null;
+}
+export function effectSlots(state: EffectsState | null): Model["effects"] {
+  if (state === null) return null;
+  if (!state.complete) return "incomplete";
+  return state.items.map((item, index) => ({
+    token: "i:" + (index + 1),
+    matchName: item.matchName,
+    params:
+      item.params === null
+        ? null
+        : new Map(
+            item.params.map((param) => [
+              param.matchName,
+              { keyed: param.keyed, expressionEnabled: param.expressionEnabled }
+            ])
+          )
+  }));
+}
+function addedEffect(matchName: string, token: string): EffectSlot {
+  const effect = EFFECT_CATALOG.effects.find((entry) => entry.matchName === matchName);
+  return {
+    token,
+    matchName,
+    params: new Map(
+      (effect?.params ?? []).map((param) => [
+        param.matchName,
+        { keyed: false, expressionEnabled: false }
+      ])
+    )
+  };
+}
+function effectToken(target: EffectTarget): string {
+  return "ref" in target ? "r:" + target.ref : "i:" + target.index;
 }
 type PaintField = "color" | "opacity" | "width";
 interface VectorNode {
@@ -93,6 +139,12 @@ export function validatePlan(
   plan: unknown,
   inspection: PlanContext | ProjectContext
 ): AgentError | undefined {
+  try {
+    plan = resolvePlanEffects(plan);
+  } catch (error) {
+    if (!(error instanceof MotionAgentError)) throw error;
+    return error.detail;
+  }
   const issue = planProblem(plan);
   if (issue) return issue;
   const typed = plan as EditPlan;
@@ -134,7 +186,8 @@ export function validatePlan(
         state: structuredClone(state),
         parent: state.parentId === null ? null : "id:" + state.parentId,
         alive: true,
-        vectors: vectorTree(state.vectors)
+        vectors: vectorTree(state.vectors),
+        effects: effectSlots(state.effects)
       }
     ])
   );
@@ -206,6 +259,7 @@ export function validatePlan(
           alive: true,
           parent: null,
           vectors: null,
+          effects: [],
           state: {
             id: 0,
             parentId: null,
@@ -215,7 +269,8 @@ export function validatePlan(
             owned: true,
             timing: { startSeconds: 0, inSeconds: 0, outSeconds: context.comp.durationSeconds },
             properties: defaultProperties(center, center),
-            vectors: null
+            vectors: null,
+            effects: { complete: true, items: [] }
           }
         });
         continue;
@@ -235,6 +290,7 @@ export function validatePlan(
         models.set("ref:" + op.ref, {
           alive: true,
           parent: null,
+          effects: [],
           // Created shapes: one root group holding geometry, then its solid fill.
           vectors:
             op.op === "createShape"
@@ -283,7 +339,8 @@ export function validatePlan(
                   ]
                 : [])
             ],
-            vectors: null
+            vectors: null,
+            effects: { complete: true, items: [] }
           }
         });
         continue;
@@ -304,7 +361,15 @@ export function validatePlan(
           state: clone,
           parent: model.parent,
           alive: true,
-          vectors: structuredClone(model.vectors)
+          vectors: structuredClone(model.vectors),
+          effects:
+            model.effects === null || model.effects === "incomplete"
+              ? model.effects
+              : model.effects.map((slot) => ({
+                  ...slot,
+                  token: "copy",
+                  params: structuredClone(slot.params)
+                }))
         });
         continue;
       }
@@ -442,6 +507,87 @@ export function validatePlan(
         if (op.op === "setText") source.value = op.text;
         else if (op.style.font !== undefined && !context.fonts.includes(op.style.font))
           reject("FONT_MISSING", "The exact PostScript font is not installed.");
+        continue;
+      }
+      if (
+        op.op === "addEffect" ||
+        op.op === "setEffectParams" ||
+        op.op === "setEffectKeys" ||
+        op.op === "removeEffect" ||
+        op.op === "setEffectEnabled" ||
+        op.op === "setEffectOrder"
+      ) {
+        if (model.effects === null) reject("UNSUPPORTED", "This layer type cannot hold effects.");
+        if (model.effects === "incomplete")
+          reject("LIMIT_EXCEEDED", "The layer has more effects than the inspected bound.");
+        const slots = model.effects;
+        const values =
+          op.op === "addEffect"
+            ? Object.values(op.params ?? {})
+            : op.op === "setEffectParams"
+              ? Object.values(op.params)
+              : [];
+        // Layer parameters name a live layer of this comp at this operation.
+        for (const value of values)
+          if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+            const linked = models.get(layerIdentity(value));
+            if (!linked?.alive)
+              reject("LAYER_NOT_FOUND", "A layer parameter names a missing or deleted layer.");
+          }
+        if (op.op === "addEffect") {
+          if (slots.length >= BATCH_CONTRACT.limits.effectsPerLayer)
+            reject(
+              "LIMIT_EXCEEDED",
+              "A layer holds at most " +
+                BATCH_CONTRACT.limits.effectsPerLayer +
+                " effects after an add."
+            );
+          slots.push(
+            addedEffect(op.effect, op.effectRef === undefined ? "added" : "r:" + op.effectRef)
+          );
+          continue;
+        }
+        const position = slots.findIndex((slot) => slot.token === effectToken(op.effect));
+        if (position < 0)
+          reject(
+            "PROPERTY_NOT_FOUND",
+            "The effect does not exist or was removed earlier in the plan."
+          );
+        const slot = slots[position]!;
+        if ("matchName" in op.effect && slot.matchName !== op.effect.matchName)
+          reject(
+            "PROPERTY_NOT_FOUND",
+            "Inspected effect " +
+              op.effect.index +
+              " is " +
+              slot.matchName +
+              ", not " +
+              op.effect.matchName +
+              "."
+          );
+        if (op.op === "removeEffect") slots.splice(position, 1);
+        else if (op.op === "setEffectOrder") {
+          if (op.index > slots.length)
+            reject(
+              "INVALID_VALUE",
+              "Effect index exceeds the layer's effect count at this operation."
+            );
+          slots.splice(position, 1);
+          slots.splice(op.index - 1, 0, slot);
+        } else if (op.op === "setEffectParams" || op.op === "setEffectKeys") {
+          if (slot.params === null)
+            reject("UNSUPPORTED", "Parameters of effects outside the catalog are not writable.");
+          const names = op.op === "setEffectKeys" ? [op.param] : Object.keys(op.params);
+          for (const name of names) {
+            const param = slot.params.get(name);
+            if (!param)
+              reject("PROPERTY_NOT_FOUND", "The effect has no settable parameter " + name + ".");
+            if (param.expressionEnabled)
+              reject("UNSUPPORTED", "Expression-driven effect parameters are not writable.");
+            param.keyed = op.op === "setEffectKeys";
+          }
+          if (op.op === "setEffectKeys") for (const key of op.keys) time(key.frame);
+        }
         continue;
       }
       const path = PROPERTY_ALIASES[op.property];

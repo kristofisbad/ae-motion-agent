@@ -9,6 +9,7 @@ import {
 } from "@ae-motion-agent/contracts";
 import { validatePlan } from "./plan-validator";
 import { expandPlan } from "./plan-expander";
+import { resolvePlanEffects } from "./plan-effects";
 import { MotionAgentError } from "./errors";
 export interface CompiledPlan {
   schemaVersion: 1;
@@ -31,6 +32,8 @@ function canonical(value: JsonValue): JsonValue {
 export function compilePlan(plan: unknown, context: PlanContext | ProjectContext): CompiledPlan {
   const issue = validatePlan(plan, context);
   if (issue) throw new MotionAgentError(issue);
+  // Effect names resolve to catalog matchNames; validation already passed.
+  plan = resolvePlanEffects(plan);
   // Macros expand from the inspection; the batch and its identity use the
   // expanded plan so result indices match the operations AE ran.
   const { plan: typed, notes } =
