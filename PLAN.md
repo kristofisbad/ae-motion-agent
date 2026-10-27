@@ -562,8 +562,8 @@ Key retiming (Stage 4; real-AE verified 2026-10-25):
   precompose or retime it again (`VALIDATION_FAILED`). Trim-only `setTiming`,
   rename, parenting, order and paint edits may accompany it.
 
-Effect operations (Stage 9b-3; automatic and ES3-stub checks pass, real-AE
-suite pending):
+Effect operations (Stage 9b-3; automatic, ES3-stub and native AE 26.5 suites
+pass; installed-panel MCP check pending):
 
 - `addEffect {layer, effect, effectRef?, name?, params?}`, `setEffectParams
 {layer, effect, params}`, `setEffectKeys {layer, effect, param, keys}`,
@@ -1631,10 +1631,15 @@ Milestones:
       refused (`UNSUPPORTED`).
 - [ ] **9b-3 — Effect operations.** Built 2026-10-27 to the §4.3 "Effect
       operations" contract: Node and ES3 validation, fake-AE model, ES3 stub
-      tests, inspection and guide text; `npm run check` passes. Remaining:
-      `npm run test:ae:plans -- --owner-ready` with the new
-      `tests/host/Effects-SelfTest.jsx` harness, then panel install and an
-      installed-panel MCP check.
+      tests, inspection and guide text; `npm run check` passes. Native suite
+      2026-10-27, AE 26.5x89: all nine plan harnesses pass, effects 35/35
+      (add/name/enable/order/remove, number/checkbox/dropdown/colour/point
+      values and keys, named eases, layer links by ID, inspected-index
+      identity, six pre-mutation refusals, the 16-effect bound). The first run
+      found that Gradient Ramp's Start of Ramp reports `isSpatial` with a
+      `TwoD` value type; spatial tangents are now set only for spatial value
+      types. Panel installed; remaining: reopen the panel, restart the MCP
+      client and apply one effect plan through MCP.
 - [ ] **9b-4 — Layer features effects depend on.** Adjustment layers
       (`createAdjustment`), blending modes, layer enabled/visible (hidden map
       layers), track mattes (alpha/luma, inverted).
@@ -1854,8 +1859,8 @@ those first, then revisit video. Decision pending the owner.
 ## 12. Next action
 
 Stage 9b: 9b-1 and 9b-2 are done; 9b-3 effect operations are built and pass
-the automatic checks. Next: the native plan suite in AE 26.5 (owner ready),
-`npm run panel:install` and an installed-panel effect plan, then 9b-4. Afterwards resume Stage 10: 10b
+the automatic and native AE 26.5 suites; the panel is installed. Next: reopen
+the panel, restart the MCP client, apply one effect plan through MCP, then 9b-4. Afterwards resume Stage 10: 10b
 (API-key backend), 10c (settings view, owner's look at the panel), 10d
 checkpoint run. Checkpoint 12 decision (recommended: park) is the owner's.
 Still open: the remaining Stage 9 open items (100-element cap, off-screen

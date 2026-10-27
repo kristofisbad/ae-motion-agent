@@ -156,7 +156,7 @@ function copyVectorNodes(nodes) {
 // root stays usable.
 var stubEffectParams = {
   "ADBE Gaussian Blur 2": [["ADBE Gaussian Blur 2-0001", "Blurriness", "OneD", 0, 0, 30000], ["ADBE Gaussian Blur 2-0003", "Repeat Edge Pixels", "OneD", 0, 0, 1]],
-  "ADBE Ramp": [["ADBE Ramp-0001", "Start of Ramp", "TwoD_SPATIAL", [0, 0]], ["ADBE Ramp-0002", "Start Color", "COLOR", [0, 0, 0, 1]], ["ADBE Ramp-0004", "End Color", "COLOR", [1, 1, 1, 1]]],
+  "ADBE Ramp": [["ADBE Ramp-0001", "Start of Ramp", "TwoD", [0, 0]], ["ADBE Ramp-0002", "Start Color", "COLOR", [0, 0, 0, 1]], ["ADBE Ramp-0004", "End Color", "COLOR", [1, 1, 1, 1]]],
   "ADBE Displacement Map": [["ADBE Displacement Map-0001", "Displacement Map Layer", "LAYER_INDEX", 0], ["ADBE Displacement Map-0002", "Use For Horizontal Displacement", "dropdown", 1, 1, 11]]
 };
 function effectNode(matchName) {
@@ -165,7 +165,8 @@ function effectNode(matchName) {
     var p = nativeProperty(JSON.parse(JSON.stringify(spec[3])), "effect:" + spec[1]);
     p.matchName = spec[0]; p.name = spec[1];
     p.propertyValueType = spec[2] === "dropdown" ? PropertyValueType.OneD : PropertyValueType[spec[2]];
-    p.isDropdownEffect = spec[2] === "dropdown"; p.isSpatial = spec[2] === "TwoD_SPATIAL";
+    p.isDropdownEffect = spec[2] === "dropdown"; p.isSpatial = /^TwoD/.test(spec[2]);
+    if (spec[2] === "TwoD") p.setSpatialTangentsAtKey = p.setSpatialAutoBezierAtKey = p.setSpatialContinuousAtKey = function () { throw {description: "This property does not have a spatial PropertyValueType"}; };
     if (spec[2] === "LAYER_INDEX") p.canVaryOverTime = false;
     if (spec.length > 4) { p.hasMin = true; p.minValue = spec[4]; p.hasMax = true; p.maxValue = spec[5]; }
     node.params.push(p);

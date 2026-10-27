@@ -2379,7 +2379,13 @@ function applyEffect(op, layer, tokens, comp, context) {
       time = frameTime(comp, op.keys[i].frame);
       key = property.nearestKeyIndex(time);
       easeEffectKey(property, key, op.keys[i].ease);
-      if (property.isSpatial) linearSpatialKey(property, key);
+      // Effect points can report isSpatial with a non-spatial TwoD value type
+      // (Gradient Ramp, AE 26.5); only spatial value types take tangents.
+      if (
+        property.propertyValueType === PropertyValueType.TwoD_SPATIAL ||
+        property.propertyValueType === PropertyValueType.ThreeD_SPATIAL
+      )
+        linearSpatialKey(property, key);
     }
   }
 }
