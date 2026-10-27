@@ -1629,7 +1629,7 @@ Milestones:
       Gaussian Blur (by display name) describe with correct types and
       dropdown items, Colorama Output Cycle is `custom`; `mochaAECC` is
       refused (`UNSUPPORTED`).
-- [ ] **9b-3 — Effect operations.** Built 2026-10-27 to the §4.3 "Effect
+- [x] **9b-3 — Effect operations.** Built 2026-10-27 to the §4.3 "Effect
       operations" contract: Node and ES3 validation, fake-AE model, ES3 stub
       tests, inspection and guide text; `npm run check` passes. Native suite
       2026-10-27, AE 26.5x89: all nine plan harnesses pass, effects 35/35
@@ -1638,8 +1638,13 @@ Milestones:
       identity, six pre-mutation refusals, the 16-effect bound). The first run
       found that Gradient Ramp's Start of Ramp reports `isSpatial` with a
       `TwoD` value type; spatial tangents are now set only for spatial value
-      types. Panel installed; remaining: reopen the panel, restart the MCP
-      client and apply one effect plan through MCP.
+      types. Installed-panel MCP check 2026-10-27 (server and panel
+      0.8.0+3ba99084): in a new scratch comp one plan created an ellipse,
+      added Glow (threshold, intensity) and Gaussian Blur (blurriness, Repeat
+      Edge Pixels off) and keyed Glow Radius 10→80 over frames 0–30;
+      `ae_inspect_layers` read back both effects, every set value and both
+      keys; renders at frames 0 and 30 show the glow growing over the blur.
+      The plan took 8 s in AE; the scratch layer was deleted by plan.
 - [ ] **9b-4 — Layer features effects depend on.** Adjustment layers
       (`createAdjustment`), blending modes, layer enabled/visible (hidden map
       layers), track mattes (alpha/luma, inverted).
@@ -1858,9 +1863,9 @@ those first, then revisit video. Decision pending the owner.
 
 ## 12. Next action
 
-Stage 9b: 9b-1 and 9b-2 are done; 9b-3 effect operations are built and pass
-the automatic and native AE 26.5 suites; the panel is installed. Next: reopen
-the panel, restart the MCP client, apply one effect plan through MCP, then 9b-4. Afterwards resume Stage 10: 10b
+Stage 9b: 9b-1 to 9b-3 are done (effect operations passed the automatic,
+native AE 26.5 and installed-panel MCP checks). Next: 9b-4 (adjustment
+layers, blending modes, layer visibility, track mattes). Afterwards resume Stage 10: 10b
 (API-key backend), 10c (settings view, owner's look at the panel), 10d
 checkpoint run. Checkpoint 12 decision (recommended: park) is the owner's.
 Still open: the remaining Stage 9 open items (100-element cap, off-screen
