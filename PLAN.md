@@ -615,8 +615,8 @@ pass; installed-panel MCP check 2026-10-27):
 - Bundling: `packages/core` and `packages/contracts` are `sideEffects: false`,
   so the panel bridge, UI and query client do not bundle the catalog.
 
-Layer switch operations (Stage 9b-4; automatic and ES3-stub suites pass; a
-native AE 26.5 run passed every check, rerun with the strict report pending):
+Layer switch operations (Stage 9b-4; automatic, ES3-stub and native AE 26.5
+suites pass; installed-panel MCP check pending):
 
 - `createAdjustment {ref, name?}` adds a comp-size white solid with Adjustment
   Layer on, centered and spanning the comp; its solid source is recorded like
@@ -1674,11 +1674,10 @@ Milestones:
       run 2026-10-27, AE 26.5x89: all ten plan harnesses passed (switches
       62/62: adjustment layer, every blend mode and matte type round-trip,
       hidden Displacement Map layer, matte refusals, remove-then-delete). The
-      switches report carried extra text the coordinator does not accept, so
-      the run ended "uncertain" and kept the shared session lease; the report
-      format is fixed. Remaining: owner releases the lease, rerun
-      `test:ae:plans`, reinstall the panel and apply one switch plan through
-      MCP.
+      first run's switches summary had extra text, so the coordinator kept the
+      lease; the owner released it and the clean rerun passed all ten
+      harnesses. Panel installed; remaining: reopen the panel, restart the MCP
+      client and apply one switch plan through MCP.
 - [ ] **9b-5 — Shape and text features.** Trim paths (start/end/offset keys)
       for draw-on, keyed fill/stroke colour on shapes, rectangle roundness
       (corner radius), text tracking and left/center/right justification.
@@ -1896,8 +1895,8 @@ those first, then revisit video. Decision pending the owner.
 
 Stage 9b: 9b-1 to 9b-3 are done (effect operations passed the automatic,
 native AE 26.5 and installed-panel MCP checks). 9b-4 layer switches are built
-and passed natively; the retained session lease needs the owner, then rerun
-`test:ae:plans`, reinstall the panel and run one MCP switch plan. Afterwards resume Stage 10: 10b
+and passed natively; the panel is installed. Next: reopen the panel, restart
+the MCP client and run one switch plan through MCP, then 9b-5. Afterwards resume Stage 10: 10b
 (API-key backend), 10c (settings view, owner's look at the panel), 10d
 checkpoint run. Checkpoint 12 decision (recommended: park) is the owner's.
 Still open: the remaining Stage 9 open items (100-element cap, off-screen
