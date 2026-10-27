@@ -229,6 +229,19 @@ test("a model change applies from the next message and resumes the session", asy
   children[1]!.emitLines([{ type: "result", subtype: "success", is_error: false, result: "ok" }]);
   await tick();
   assert.throws(() => agent.setModel("gpt"), /Unknown model/);
+  // Thinking effort follows the same rule and adds --effort.
+  agent.setEffort("high");
+  assert.equal(agent.effort, "high");
+  assert.throws(() => agent.setEffort("huge"), /Unknown effort/);
+  agent.send("third");
+  assert.deepEqual(calls.at(-1)!.args.slice(-6), [
+    "--model",
+    "claude-sonnet-5-5",
+    "--effort",
+    "high",
+    "--resume",
+    "s7"
+  ]);
 });
 
 test("a failed turn and a spawn error both end the turn with a message", async () => {

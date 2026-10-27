@@ -1799,8 +1799,12 @@ Milestones:
     pill and a round white send button that turns into Stop while working.
     Tools inserts a starter phrase (Animate in, Add an effect, Build a scene,
     Recreate an image, Render a frame). The model menu picks Opus 5.5,
-    Sonnet 5.5 or Haiku 5.5 for the subscription backend; the change applies
-    from the next message and resumes the same session. **+** attaches a
+    Sonnet 5.5, Haiku 5.5 or Fable 5.1 for the subscription backend and a
+    Thinking level (Claude Code `--effort`: low, medium, high, xhigh, max;
+    picking the chosen level again returns to the default); both apply from
+    the next message and resume the same session, and without a chosen
+    model the pill names the model Claude Code reports. Composer menus float
+    above the card so opening one never moves the layout. **+** attaches a
     reference image (CEP file dialog; its Windows path is named for
     `ae_compare_frames`), the current frame or the selected layers (named by
     ID and name). Menus open inside the card above the field, the active row

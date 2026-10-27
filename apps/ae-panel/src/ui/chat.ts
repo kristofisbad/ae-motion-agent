@@ -67,11 +67,20 @@ const TOOLS: [IconName, string, string][] = [
   ["render", "Render a frame", "Render frame "]
 ];
 const MODELS: [string, string][] = [
+  ["claude-fable-5-1", "Fable 5.1"],
   ["claude-opus-5-5", "Opus 5.5"],
   ["claude-sonnet-5-5", "Sonnet 5.5"],
   ["claude-haiku-5-5", "Haiku 5.5"]
 ];
+const EFFORTS: [string, string][] = [
+  ["low", "Low"],
+  ["medium", "Medium"],
+  ["high", "High"],
+  ["xhigh", "Extra high"],
+  ["max", "Max"]
+];
 const MODEL_KEY = "ae-motion-agent.model";
+const EFFORT_KEY = "ae-motion-agent.effort";
 const MIN_INTRO_MS = 1600;
 const MAX_INTRO_MS = 6000;
 
@@ -327,6 +336,22 @@ export function startChat(
         (node as HTMLButtonElement).disabled = !agent || agent.busy;
         choose(panel, node, () => setModel(id));
       }
+      panel.appendChild(make("p", "section", "Thinking"));
+      const efforts = make("div", "segmented");
+      for (const [id, label] of EFFORTS) {
+        const node = make("button", agent?.effort === id ? "on" : "", label) as HTMLButtonElement;
+        node.type = "button";
+        node.setAttribute("role", "menuitemradio");
+        node.setAttribute("aria-checked", String(agent?.effort === id));
+        node.disabled = !agent || agent.busy;
+        node.addEventListener("click", (event) => {
+          event.stopPropagation();
+          closeMenu();
+          setEffort(agent?.effort === id ? null : id);
+        });
+        efforts.appendChild(node);
+      }
+      panel.appendChild(efforts);
       panel.appendChild(make("p", "section", "Other"));
       const key = item(null, "API key", "coming later") as HTMLButtonElement;
       key.disabled = true;
@@ -515,33 +540,62 @@ export function startChat(
   let runner: typeof RunnerModule | null = null;
   let agent: RunnerModule.Agent | null = null;
   let chatOff = false;
-  function storedModel(): string | null {
+  let reported: string | null = null;
+  function stored(key: string, allowed: [string, string][]): string | null {
     try {
-      const value = options.storage?.getItem(MODEL_KEY) ?? null;
-      return MODELS.some(([id]) => id === value) ? value : null;
+      const value = options.storage?.getItem(key) ?? null;
+      return allowed.some(([id]) => id === value) ? value : null;
     } catch {
       return null;
     }
   }
+  function remember(key: string, value: string | null): void {
+    try {
+      options.storage?.setItem(key, value ?? "");
+    } catch {
+      // Not remembered for the next panel session.
+    }
+  }
+  // The chosen model, else the one Claude Code reported for the session.
   function showModel(): void {
-    const model = agent?.model ?? null;
-    el["model-label"].textContent = MODELS.find(([id]) => id === model)?.[1] ?? "Default";
+    const model = agent?.model ?? reported;
+    const name =
+      MODELS.find(([id]) => model !== null && model.startsWith(id))?.[1] ?? model ?? "Default";
+    const effort = EFFORTS.find(([id]) => id === agent?.effort)?.[1];
+    el["model-label"].textContent = effort ? name + " · " + effort : name;
   }
   function createAgent(): void {
     const mine = ++generation;
     const config = runner!.readAgentConfig(extensionPath);
-    const model = storedModel();
-    agent = runner!.createAgent(model === null ? config : { ...config, model }, (event) => {
-      if (mine === generation) onEvent(event);
-    });
+    const model = stored(MODEL_KEY, MODELS),
+      effort = stored(EFFORT_KEY, EFFORTS);
+    agent = runner!.createAgent(
+      { ...config, ...(model === null ? {} : { model }), ...(effort === null ? {} : { effort }) },
+      (event) => {
+        if (mine !== generation) return;
+        if (event.type === "started") {
+          reported = event.model;
+          showModel();
+        } else onEvent(event);
+      }
+    );
     showModel();
   }
   function setModel(model: string): void {
     try {
       agent?.setModel(model);
-      options.storage?.setItem(MODEL_KEY, model);
+      remember(MODEL_KEY, model);
     } catch (error) {
       flash(error instanceof Error ? error.message : "Could not change the model.");
+    }
+    showModel();
+  }
+  function setEffort(effort: string | null): void {
+    try {
+      agent?.setEffort(effort);
+      remember(EFFORT_KEY, effort);
+    } catch (error) {
+      flash(error instanceof Error ? error.message : "Could not change thinking.");
     }
     showModel();
   }

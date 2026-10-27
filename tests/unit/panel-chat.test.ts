@@ -126,8 +126,9 @@ function setup() {
 function fakeRunner() {
   const state = {
     sent: [] as string[],
-    configs: [] as { model: string | null }[],
+    configs: [] as { model: string | null; effort?: string | null }[],
     models: [] as (string | null)[],
+    efforts: [] as (string | null)[],
     cancelled: 0,
     disposed: 0,
     busy: false,
@@ -135,16 +136,27 @@ function fakeRunner() {
   };
   const module = {
     readAgentConfig: () => ({ schemaVersion: 1, model: null }),
-    createAgent: (config: { model: string | null }, onEvent: (event: AgentEvent) => void) => {
+    createAgent: (
+      config: { model: string | null; effort?: string | null },
+      onEvent: (event: AgentEvent) => void
+    ) => {
       state.configs.push(config);
       state.emit = onEvent;
-      let model = config.model;
+      let model = config.model,
+        effort = config.effort ?? null;
       return {
         get busy() {
           return state.busy;
         },
         get model() {
           return model;
+        },
+        get effort() {
+          return effort;
+        },
+        setEffort(next: string | null) {
+          effort = next;
+          state.efforts.push(next);
         },
         send(text: string) {
           state.sent.push(text);
@@ -362,22 +374,48 @@ test("tools insert a starter phrase and the model menu switches the model", asyn
     popup.children.map((item) => item.className + ": " + item.textContent),
     [
       "section: Claude subscription",
+      "item: Fable 5.1",
       "item: Opus 5.5",
       "item on: Sonnet 5.5✓",
       "item: Haiku 5.5",
+      "section: Thinking",
+      "segmented: LowMediumHighExtra highMax",
       "section: Other",
       "item: API keycoming later"
     ]
   );
-  assert.equal(popup.children[5]!.disabled, true);
-  popup.children[1]!.click();
+  assert.equal(popup.children[8]!.disabled, true);
+  popup.children[2]!.click();
   assert.deepEqual(state.models, ["claude-opus-5-5"]);
   assert.equal(storage.get("ae-motion-agent.model"), "claude-opus-5-5");
+  assert.equal(elements["model-label"]!.textContent, "Opus 5.5");
+  // Thinking: pick High, then pick it again to return to Claude Code's default.
+  elements["model-button"]!.click();
+  popup.children[6]!.children[2]!.click();
+  assert.deepEqual(state.efforts, ["high"]);
+  assert.equal(storage.get("ae-motion-agent.effort"), "high");
+  assert.equal(elements["model-label"]!.textContent, "Opus 5.5 · High");
+  elements["model-button"]!.click();
+  assert.equal(popup.children[6]!.children[2]!.className, "on");
+  popup.children[6]!.children[2]!.click();
+  assert.deepEqual(state.efforts, ["high", null]);
   assert.equal(elements["model-label"]!.textContent, "Opus 5.5");
   // While a reply is running the models are disabled.
   elements.composer!.listeners.get("submit")!({ preventDefault() {} });
   elements["model-button"]!.click();
   assert.equal(popup.children[1]!.disabled, true);
+});
+
+test("without a chosen model the pill names the model Claude Code reports", async () => {
+  const { module, state } = fakeRunner();
+  const { elements } = setup();
+  const { startChat } = await import("../../apps/ae-panel/src/ui/chat");
+  startChat(() => module, "C:/ext", { host: fakeHost().host, introMs: 0, introMaxMs: 20 });
+  assert.equal(elements["model-label"]!.textContent, "Default");
+  state.emit({ type: "started", sessionId: "s1", model: "claude-opus-5-5[1m]" });
+  assert.equal(elements["model-label"]!.textContent, "Opus 5.5");
+  state.emit({ type: "started", sessionId: "s1", model: "some-new-model" });
+  assert.equal(elements["model-label"]!.textContent, "some-new-model");
 });
 
 test("+ attaches a reference, the current frame and selected layers as context", async () => {

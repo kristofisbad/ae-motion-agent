@@ -12,9 +12,12 @@ export interface AgentConfig {
   mcpConfig: string;
   workdir: string;
   model: string | null;
+  // Claude Code --effort (thinking); absent in older agent.json files.
+  effort?: string | null;
 }
 export type AgentEvent =
-  | { type: "started"; sessionId: string }
+  // model: the model Claude Code reports for the session, when it does.
+  | { type: "started"; sessionId: string; model: string | null }
   | { type: "text-delta"; text: string }
   | { type: "assistant-text"; text: string }
   | { type: "tool-start"; id: string; name: string; intent: string | null }
@@ -53,7 +56,15 @@ export function readAgentConfig(extensionPath: string): AgentConfig {
     !path(raw.claude) ||
     !path(raw.mcpConfig) ||
     !path(raw.workdir) ||
-    !(raw.model === null || (typeof raw.model === "string" && /^[a-z0-9.-]{1,64}$/.test(raw.model)))
+    !(
+      raw.model === null ||
+      (typeof raw.model === "string" && /^[a-z0-9.-]{1,64}$/.test(raw.model))
+    ) ||
+    !(
+      raw.effort === undefined ||
+      raw.effort === null ||
+      PANEL_EFFORTS.includes(raw.effort as string)
+    )
   )
     throw new Error("The panel agent is not configured. Reinstall the panel from WSL.");
   return raw as unknown as AgentConfig;
@@ -84,6 +95,7 @@ export function claudeArgs(config: AgentConfig, sessionId: string | null): strin
     "--append-system-prompt",
     PANEL_PROMPT,
     ...(config.model === null ? [] : ["--model", config.model]),
+    ...(config.effort ? ["--effort", config.effort] : []),
     ...(sessionId === null ? [] : ["--resume", sessionId])
   ];
 }
@@ -131,14 +143,22 @@ export interface Agent {
   readonly busy: boolean;
   readonly sessionId: string | null;
   readonly model: string | null;
+  readonly effort: string | null;
   send(text: string): void;
-  // Applies from the next message: the idle process ends and the next one
-  // resumes the same session with the new model.
+  // Both apply from the next message: the idle process ends and the next one
+  // resumes the same session with the new model or effort.
   setModel(model: string | null): void;
+  setEffort(effort: string | null): void;
   cancel(): void;
   dispose(): void;
 }
-export const PANEL_MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"];
+export const PANEL_MODELS = [
+  "claude-fable-5-1",
+  "claude-opus-5-5",
+  "claude-sonnet-5-5",
+  "claude-haiku-5-5"
+];
+export const PANEL_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 export function createAgent(
   initial: AgentConfig,
   onEvent: (event: AgentEvent) => void,
@@ -164,7 +184,11 @@ export function createAgent(
       typeof event.session_id === "string"
     ) {
       sessionId = event.session_id;
-      onEvent({ type: "started", sessionId });
+      onEvent({
+        type: "started",
+        sessionId,
+        model: typeof event.model === "string" ? event.model.slice(0, 64) : null
+      });
       return;
     }
     if (event.type === "stream_event") {
@@ -211,6 +235,14 @@ export function createAgent(
         error: ok ? null : typeof event.result === "string" ? event.result : "The turn failed."
       });
     }
+  }
+  function restartWith(next: AgentConfig): void {
+    if (busy) throw new Error("Change this after the current reply.");
+    config = next;
+    const current = child;
+    child = null;
+    current?.stdin.end();
+    current?.kill();
   }
   function start(): ChildProcessWithoutNullStreams {
     const process = spawn("wsl.exe", claudeArgs(config, sessionId), { windowsHide: true });
@@ -262,6 +294,9 @@ export function createAgent(
     get model() {
       return config.model;
     },
+    get effort() {
+      return config.effort ?? null;
+    },
     send(text: string) {
       const message = text.trim();
       if (busy) throw new Error("The assistant is still working on the last message.");
@@ -277,13 +312,13 @@ export function createAgent(
     },
     setModel(model: string | null) {
       if (model === config.model) return;
-      if (busy) throw new Error("Change the model after the current reply.");
       if (model !== null && !PANEL_MODELS.includes(model)) throw new Error("Unknown model.");
-      config = { ...config, model };
-      const current = child;
-      child = null;
-      current?.stdin.end();
-      current?.kill();
+      restartWith({ ...config, model });
+    },
+    setEffort(effort: string | null) {
+      if (effort === (config.effort ?? null)) return;
+      if (effort !== null && !PANEL_EFFORTS.includes(effort)) throw new Error("Unknown effort.");
+      restartWith({ ...config, effort });
     },
     // Stops the current turn; a plan already sent to AE still completes there.
     cancel() {
