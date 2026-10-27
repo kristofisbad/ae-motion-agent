@@ -124,6 +124,19 @@ and `ae_describe_effect` describe built-in effects and their parameters
   all keys of one parameter (`ease`: linear, hold, ease, easeIn, easeOut;
   checkboxes and dropdowns use hold); `setEffectEnabled`, `setEffectOrder`
   (final 1-based index) and `removeEffect` do what they say.
+- Adjustment layer: `{"op": "createAdjustment", "ref": "grade"}` makes a
+  comp-size adjustment layer covering the whole comp; its effects apply to
+  every layer below it.
+- Layer switches: `setBlendMode` (`mode` in camelCase, e.g. `screen`, `add`,
+  `multiply`, `overlay`, `softLight`, `colorDodge`, `stencilAlpha`);
+  `setLayerEnabled` turns a layer's video on or off. A hidden layer still works
+  as a matte or as an effect layer input such as Displacement Map Layer.
+- Track matte: `{"op": "setTrackMatte", "layer": {"ref": "art"}, "matte":
+{"ref": "map"}, "type": "alpha"}` (`alpha`, `alphaInverted`, `luma`,
+  `lumaInverted`; the matte can sit anywhere in the stack). Linking turns the
+  matte layer's video off, as in AE. `"matte": null` (no type) removes the link.
+  A layer used as a matte cannot be deleted or precomposed until the link is
+  removed; inspected layers show `adjustment`, `blendMode` and `trackMatte`.
 - Background: `createSolid` at comp size centered in the comp, then
   `setOrder` with `index` equal to the comp's layer count after the creation
   (one-based, bottom of the stack). The comp background color itself is not

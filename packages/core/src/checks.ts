@@ -6,6 +6,7 @@ const VISUAL = new Set<string>([
   "createShape",
   "createNull",
   "createSolid",
+  "createAdjustment",
   "setProperty",
   "setKeyframes",
   "removeKeyframes",

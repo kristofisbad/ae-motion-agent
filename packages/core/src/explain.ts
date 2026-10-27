@@ -37,7 +37,7 @@ function unsupported(layer: ExplainedLayer): string[] {
   )
     notes.push("effects outside the catalog (remove, enable or reorder only)");
   if (layer.masks > 0) notes.push("masks (read-only)");
-  if (layer.trackMatte !== null) notes.push("track matte");
+  if (layer.trackMatte !== null) notes.push("track matte (precompose refused)");
   if (layer.flags.stretch !== 100) notes.push("time stretch (key retiming refused)");
   if (layer.keyed.some((entry) => !transformMatchNames.has(entry.matchName)))
     notes.push(

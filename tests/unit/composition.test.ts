@@ -443,7 +443,7 @@ for (const [label, setup, operations, code, index] of [
   ],
   [
     "matte source",
-    "lone.isTrackMatte = true;",
+    "lone.isTrackMatte = true; var user = app.project.layerByID(431); user.hasTrackMatte = true; user.trackMatteLayer = lone;",
     [{ op: "precompose", layers: [{ id: 502 }], ref: "g", name: "g" }],
     "UNSUPPORTED",
     0

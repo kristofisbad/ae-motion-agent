@@ -1,5 +1,12 @@
+import { BATCH_CONTRACT } from "@ae-motion-agent/contracts";
+
+// Native enums keyed like AE's (Stage 9b-4); numeric values are arbitrary.
+const nativeEnum = (keys: string[]) =>
+  JSON.stringify(Object.fromEntries(keys.map((key, index) => [key, 5000 + index])));
 // Native-API boundary stub for ES3 host unit tests, not the Stage 2 fake-AE engine.
 export const nativeStub = `
+var BlendingMode = ${nativeEnum(Object.values(BATCH_CONTRACT.blendModes))};
+var TrackMatteType = ${nativeEnum([...Object.values(BATCH_CONTRACT.matteTypes), "NO_TRACK_MATTE"])};
 var events = [], groupDepth = 0, nextLayerId = 100, failAt = "";
 function CompItem() {}
 function TextLayer() {}
@@ -219,6 +226,12 @@ function makeLayer(type) {
   Object.defineProperty(layer, 'inPoint', {get: function() {return inPoint;}, set: function(value) {write('timing:in'); inPoint=value; if(outPoint<inPoint)outPoint=inPoint;}});
   Object.defineProperty(layer, 'outPoint', {get: function() {return outPoint;}, set: function(value) {write('timing:out'); if(value<inPoint){outPoint=inPoint;inPoint=value;}else outPoint=value;}});
   layer.locked = false; layer.enabled = true; layer.selected = true; layer.parent = null; layer.threeDLayer = false; layer.stretch = 100;
+  var blending = BlendingMode.NORMAL, adjustment = false;
+  Object.defineProperty(layer, "blendingMode", {get: function () { return blending; }, set: function (value) { write("blend"); blending = value; }});
+  Object.defineProperty(layer, "adjustmentLayer", {get: function () { return adjustment; }, set: function (value) { write("adjustment"); adjustment = value; }});
+  layer.hasTrackMatte = false; layer.isTrackMatte = false; layer.trackMatteLayer = null; layer.trackMatteType = TrackMatteType.NO_TRACK_MATTE;
+  layer.setTrackMatte = function (matte, type) { write("matte:set"); layer.hasTrackMatte = true; layer.trackMatteLayer = matte; layer.trackMatteType = type; matte.isTrackMatte = true; matte.enabled = false; };
+  layer.removeTrackMatte = function () { write("matte:remove"); layer.hasTrackMatte = false; layer.trackMatteLayer = null; layer.trackMatteType = TrackMatteType.NO_TRACK_MATTE; };
   layer.transforms = { "ADBE Anchor Point": nativeProperty([0,0,0], "anchor"), "ADBE Position": nativeProperty([0,0,0], "position"), "ADBE Scale": nativeProperty([100,100,100], "scale"), "ADBE Rotate Z": nativeProperty(0, "rotation"), "ADBE Opacity": nativeProperty(100, "opacity") };
   var doc = {text: "", font: "ArialMT", fontSize: 12, applyFill: true, fillColor: [1,1,1]};
   Object.defineProperty(doc, "fontObject", {get: function () {return {postScriptName: doc.font};}, set: function(font) {doc.font = font.postScriptName;}});

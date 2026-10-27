@@ -14,8 +14,9 @@ shapes, nulls and solids, edit existing layers (text/style, order, names,
 parenting, timing, easing, fill/stroke), duplicate and remove owned layers, create
 new comps, precompose layers, stagger layers in time and shift or rescale every
 keyframe of a layer, each as one validated, undoable step. Built-in effects
-(add, set, key, reorder, toggle, remove) are being added in Stage 9b; their
-real-AE suite is still pending. They are
+(add, set, key, reorder, toggle, remove) passed their real-AE checks in Stage 9b;
+adjustment layers, blend modes, layer visibility and track mattes are being
+added. They are
 verified in real AE through native test suites and the installed panel.
 Native nulls/solids create backing footage in the Project panel. Removing their
 layers does not delete that footage; it may be shared elsewhere. Polygons and
@@ -185,8 +186,9 @@ One plan holds up to 300 operations and creates up to 100 layers; comps up to
 1000 layers can be inspected (larger ones are refused); requests time out after
 30 s (renders 120 s) with the outcome reported as unknown, never retried. Only
 2D layers and the five transform properties, text, timing, order, parenting,
-shape paint and built-in effects (at most 16 per layer, 64 effect operations
-per plan) are editable; 3D layers, expression-driven properties, third-party
+shape paint, built-in effects (at most 16 per layer, 64 effect operations
+per plan), adjustment layers, blend modes, visibility and track mattes are
+editable; 3D layers, expression-driven properties, third-party
 effect parameters, mask/custom effect parameters and gradients are reported
 but refused. The full table is in
 [PLAN.md §4.7](PLAN.md).

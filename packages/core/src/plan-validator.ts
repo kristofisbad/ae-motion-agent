@@ -30,6 +30,8 @@ export function layerIdentity(target: LayerTarget): string {
 interface Model {
   state: LayerState;
   parent: string | null;
+  // Identity of this layer's track matte layer.
+  matte: string | null;
   alive: boolean;
   // Root shape contents in native order; "incomplete" refuses paint edits.
   vectors: VectorNode[] | "incomplete" | null;
@@ -185,6 +187,7 @@ export function validatePlan(
       {
         state: structuredClone(state),
         parent: state.parentId === null ? null : "id:" + state.parentId,
+        matte: state.trackMatte === null ? null : "id:" + state.trackMatte.layerId,
         alive: true,
         vectors: vectorTree(state.vectors),
         effects: effectSlots(state.effects)
@@ -240,6 +243,17 @@ export function validatePlan(
       if (op.op === "precompose") {
         const moved = new Set(op.layers.map(layerIdentity));
         const targets = op.layers.map(resolve);
+        // Like crossing parent links, matte links would be rewritten by AE: move none.
+        for (const [identity, model] of models)
+          if (
+            model.alive &&
+            model.matte !== null &&
+            (moved.has(identity) || moved.has(model.matte))
+          )
+            reject(
+              "UNSUPPORTED",
+              "Precompose refuses layers with track matte links; remove the matte first."
+            );
         // AE silently rewrites links crossing the moved set (probe-verified jump
         // and re-parenting), so require the hierarchy to move together.
         for (const [identity, model] of models)
@@ -258,11 +272,13 @@ export function validatePlan(
         models.set("ref:" + op.ref, {
           alive: true,
           parent: null,
+          matte: null,
           vectors: null,
           effects: [],
           state: {
             id: 0,
             parentId: null,
+            trackMatte: null,
             type: "precomp",
             locked: false,
             threeD: false,
@@ -279,7 +295,7 @@ export function validatePlan(
         reject("VALIDATION_FAILED", "Comps are created only by project-targeted plans.");
       if ("ref" in op && op.op !== "duplicate") {
         if (
-          (op.op === "createNull" || op.op === "createSolid") &&
+          (op.op === "createNull" || op.op === "createSolid" || op.op === "createAdjustment") &&
           (context.comp.durationSeconds < 0.000001 || context.comp.durationSeconds > 10800)
         )
           reject("INVALID_VALUE", "Comp duration exceeds native null/solid timing bounds.");
@@ -287,9 +303,11 @@ export function validatePlan(
           reject("LIMIT_EXCEEDED", "Created layers would exceed the comp inspection limit.");
         if (op.op === "createText" && !context.fonts.includes(op.style.font))
           reject("FONT_MISSING", "The exact PostScript font is not installed.");
+        const center: [number, number] = [context.comp.width / 2, context.comp.height / 2];
         models.set("ref:" + op.ref, {
           alive: true,
           parent: null,
+          matte: null,
           effects: [],
           // Created shapes: one root group holding geometry, then its solid fill.
           vectors:
@@ -314,17 +332,20 @@ export function validatePlan(
           state: {
             id: 0,
             parentId: null,
+            trackMatte: null,
             type: BATCH_CONTRACT.layerTypes[op.op],
             locked: false,
             threeD: false,
             owned: true,
             timing: { startSeconds: 0, inSeconds: 0, outSeconds: context.comp.durationSeconds },
             properties: [
-              ...defaultProperties(
-                op.position,
-                op.op === "createSolid" ? [op.size[0] / 2, op.size[1] / 2] : [0, 0],
-                op.op === "createNull" ? 0 : 100
-              ),
+              ...(op.op === "createAdjustment"
+                ? defaultProperties(center, center)
+                : defaultProperties(
+                    op.position,
+                    op.op === "createSolid" ? [op.size[0] / 2, op.size[1] / 2] : [0, 0],
+                    op.op === "createNull" ? 0 : 100
+                  )),
               ...(op.op === "createText"
                 ? [
                     {
@@ -360,6 +381,7 @@ export function validatePlan(
         models.set("ref:" + op.ref, {
           state: clone,
           parent: model.parent,
+          matte: model.matte,
           alive: true,
           vectors: structuredClone(model.vectors),
           effects:
@@ -419,6 +441,11 @@ export function validatePlan(
           reject("UNSUPPORTED", "Delete is restricted to current-version owned layers.");
         if ([...models.values()].some((entry) => entry.alive && entry.parent === identity))
           reject("INVALID_VALUE", "Explicitly detach or delete children before deleting a parent.");
+        if ([...models.values()].some((entry) => entry.alive && entry.matte === identity))
+          reject(
+            "INVALID_VALUE",
+            "Remove the track matte from layers using this one before deleting it."
+          );
         model.alive = false;
         layerCount--;
         continue;
@@ -486,7 +513,24 @@ export function validatePlan(
         }
         continue;
       }
-      if (op.op === "rename") continue;
+      if (op.op === "rename" || op.op === "setBlendMode" || op.op === "setLayerEnabled") continue;
+      if (op.op === "setTrackMatte") {
+        if (op.matte === null) {
+          model.matte = null;
+          continue;
+        }
+        resolve(op.matte);
+        const matte = layerIdentity(op.matte);
+        if (matte === identity) reject("INVALID_VALUE", "A layer cannot be its own track matte.");
+        let link: string | null = matte;
+        for (let depth = 0; link !== null; depth++) {
+          if (link === identity || depth > LIMITS.inspectLayers)
+            reject("INVALID_VALUE", "Track mattes would form a cycle.");
+          link = models.get(link)?.matte ?? null;
+        }
+        model.matte = matte;
+        continue;
+      }
       if (op.op === "setOrder") {
         if (op.index > layerCount)
           reject("INVALID_VALUE", "Order index exceeds the live layer count at this operation.");

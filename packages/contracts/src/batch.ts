@@ -36,7 +36,57 @@ export const BATCH_CONTRACT = {
     createShape: "shape",
     createNull: "null",
     createSolid: "footage",
-    createImage: "footage"
+    createImage: "footage",
+    createAdjustment: "footage"
+  },
+  // Stage 9b-4: plan blend mode name -> native BlendingMode enum key (AE's own
+  // spelling, including SILHOUETE_ALPHA). The host refuses a key AE lacks.
+  blendModes: {
+    normal: "NORMAL",
+    dissolve: "DISSOLVE",
+    dancingDissolve: "DANCING_DISSOLVE",
+    darken: "DARKEN",
+    multiply: "MULTIPLY",
+    colorBurn: "COLOR_BURN",
+    classicColorBurn: "CLASSIC_COLOR_BURN",
+    linearBurn: "LINEAR_BURN",
+    darkerColor: "DARKER_COLOR",
+    add: "ADD",
+    lighten: "LIGHTEN",
+    screen: "SCREEN",
+    colorDodge: "COLOR_DODGE",
+    classicColorDodge: "CLASSIC_COLOR_DODGE",
+    linearDodge: "LINEAR_DODGE",
+    lighterColor: "LIGHTER_COLOR",
+    overlay: "OVERLAY",
+    softLight: "SOFT_LIGHT",
+    hardLight: "HARD_LIGHT",
+    linearLight: "LINEAR_LIGHT",
+    vividLight: "VIVID_LIGHT",
+    pinLight: "PIN_LIGHT",
+    hardMix: "HARD_MIX",
+    difference: "DIFFERENCE",
+    classicDifference: "CLASSIC_DIFFERENCE",
+    exclusion: "EXCLUSION",
+    subtract: "SUBTRACT",
+    divide: "DIVIDE",
+    hue: "HUE",
+    saturation: "SATURATION",
+    color: "COLOR",
+    luminosity: "LUMINOSITY",
+    stencilAlpha: "STENCIL_ALPHA",
+    stencilLuma: "STENCIL_LUMA",
+    silhouetteAlpha: "SILHOUETE_ALPHA",
+    silhouetteLuma: "SILHOUETTE_LUMA",
+    alphaAdd: "ALPHA_ADD",
+    luminescentPremul: "LUMINESCENT_PREMUL"
+  },
+  // Plan track matte type -> native TrackMatteType enum key (AE 23+ setTrackMatte).
+  matteTypes: {
+    alpha: "ALPHA",
+    alphaInverted: "ALPHA_INVERTED",
+    luma: "LUMA",
+    lumaInverted: "LUMA_INVERTED"
   },
   // createImage: an absolute local drive path the user gave (no UNC or device
   // paths, no "..", PNG/JPEG only); the host also checks existence and size.
@@ -143,6 +193,8 @@ export const BATCH_CONTRACT = {
     createSolid: { ref: "ref", name: "name", size: "solidSize", fill: "rgb", position: "pair" },
     // fit [0, 0] keeps the natural size; otherwise scale uniformly into the box.
     createImage: { ref: "ref", name: "name", file: "imageFile", position: "pair", fit: "fitSize" },
+    // A comp-size white solid with Adjustment Layer on, centered and spanning the comp.
+    createAdjustment: { ref: "ref", name: "name" },
     setProperty: { layer: "layer", path: "path", value: "value" },
     setKeyframes: { layer: "layer", path: "path", keys: "keys" },
     removeKeyframes: { layer: "layer", path: "path", frames: "frames" },
@@ -194,7 +246,11 @@ export const BATCH_CONTRACT = {
     },
     removeEffect: { layer: "layer", effect: "effectTarget" },
     setEffectEnabled: { layer: "layer", effect: "effectTarget", enabled: "boolean" },
-    setEffectOrder: { layer: "layer", effect: "effectTarget", index: "index" }
+    setEffectOrder: { layer: "layer", effect: "effectTarget", index: "index" },
+    // Stage 9b-4 layer switches. matte null removes the link (type null with it).
+    setBlendMode: { layer: "layer", mode: "blendMode" },
+    setLayerEnabled: { layer: "layer", enabled: "boolean" },
+    setTrackMatte: { layer: "layer", matte: "parent", type: "matteType" }
   },
   effectOperations: [
     "addEffect",
@@ -304,6 +360,7 @@ export type BatchOperation =
   | { op: "createNull"; ref: string; name: string; position: Pair }
   | { op: "createImage"; ref: string; name: string; file: string; position: Pair; fit: Pair }
   | { op: "createSolid"; ref: string; name: string; size: Pair; fill: Rgb; position: Pair }
+  | { op: "createAdjustment"; ref: string; name: string }
   | { op: "setProperty"; layer: LayerTarget; path: PropertyPath; value: PropertyValue }
   | { op: "setKeyframes"; layer: LayerTarget; path: PropertyPath; keys: BatchKey[] }
   | { op: "removeKeyframes"; layer: LayerTarget; path: PropertyPath; frames: number[] }
@@ -368,7 +425,14 @@ export type BatchOperation =
   | { op: "removeEffect"; layer: LayerTarget; effect: EffectTarget }
   | { op: "setEffectEnabled"; layer: LayerTarget; effect: EffectTarget; enabled: boolean }
   // Final one-based index among the layer's effects at that operation.
-  | { op: "setEffectOrder"; layer: LayerTarget; effect: EffectTarget; index: number };
+  | { op: "setEffectOrder"; layer: LayerTarget; effect: EffectTarget; index: number }
+  | { op: "setBlendMode"; layer: LayerTarget; mode: BlendMode }
+  // The video switch; hidden layers still serve as mattes and effect layer inputs.
+  | { op: "setLayerEnabled"; layer: LayerTarget; enabled: boolean }
+  | { op: "setTrackMatte"; layer: LayerTarget; matte: LayerTarget; type: MatteType }
+  | { op: "setTrackMatte"; layer: LayerTarget; matte: null; type: null };
+export type BlendMode = keyof typeof BATCH_CONTRACT.blendModes;
+export type MatteType = keyof typeof BATCH_CONTRACT.matteTypes;
 export interface HostBatch {
   schemaVersion: 1;
   taskId: string;
@@ -556,6 +620,10 @@ function field(value: unknown, kind: string): boolean {
       );
     case "parent":
       return value === null || field(value, "layer");
+    case "blendMode":
+      return typeof value === "string" && own(BATCH_CONTRACT.blendModes, value);
+    case "matteType":
+      return value === null || (typeof value === "string" && own(BATCH_CONTRACT.matteTypes, value));
     case "path":
       return propertySpec(value) !== undefined;
     case "value":
@@ -821,6 +889,18 @@ export function batchProblem(batch: unknown): AgentError | undefined {
           );
         continue;
       }
+      if (op.op === "setTrackMatte") {
+        const matte = op.matte as LayerTarget | null;
+        if ((matte === null) !== (op.type === null))
+          return problem(
+            "INVALID_VALUE",
+            "A track matte needs a type; removing one (matte null) takes none.",
+            index
+          );
+        if (matte !== null && "ref" in matte && !refs.has(matte.ref))
+          return problem("VALIDATION_FAILED", "Matte reference must be created before use.", index);
+        continue;
+      }
       if ((BATCH_CONTRACT.effectOperations as readonly string[]).includes(op.op)) {
         const issue = effectProblem(op, layer, refs, effectRefs, index);
         if (issue) return issue;
@@ -844,7 +924,9 @@ export function batchProblem(batch: unknown): AgentError | undefined {
           "setFill",
           "addFill",
           "setStroke",
-          "addStroke"
+          "addStroke",
+          "setBlendMode",
+          "setLayerEnabled"
         ].includes(op.op)
       )
         continue;

@@ -123,7 +123,8 @@ only after its required real-AE and owner evidence passes.
   matchName paths and time by integer frames at the comp's real frame rate.
 - Operation semantics (keys and easing, text and style, timing, duplicate,
   shape geometry and paint, project plans and `createComp`, precompose,
-  parenting, deletion, created sources, effects) are contracts in `PLAN.md` §4.3.
+  parenting, deletion, created sources, effects, layer switches and track
+  mattes) are contracts in `PLAN.md` §4.3.
   The host adds only effect matchNames from the generated
   `packages/contracts/src/effect-names.json` allowlist.
   Read the operation's section before changing it. Refuse unsupported native

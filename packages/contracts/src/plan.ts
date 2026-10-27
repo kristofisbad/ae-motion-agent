@@ -16,7 +16,9 @@ import {
   type PropertyPath,
   type VectorPath,
   type EffectTarget,
-  type EffectValue
+  type EffectValue,
+  type BlendMode,
+  type MatteType
 } from "./batch";
 import { LIMITS, type AgentError } from "./index";
 
@@ -90,6 +92,8 @@ export type PlanOperation =
   | { op: "createSolid"; ref: string; name?: string; size: Pair; fill: string; position: Pair }
   // A PNG/JPEG the user named by absolute local path; size fits it into a box.
   | { op: "createImage"; ref: string; name?: string; file: string; position: Pair; size?: Pair }
+  // Comp-size adjustment layer, centered and spanning the comp (Stage 9b-4).
+  | { op: "createAdjustment"; ref: string; name?: string }
   | { op: "setProperty"; layer: LayerTarget; property: PropertyAlias; value: PropertyValue }
   | { op: "setKeyframes"; layer: LayerTarget; property: PropertyAlias; keys: PlanKey[] }
   | { op: "removeKeyframes"; layer: LayerTarget; property: PropertyAlias; frames: number[] }
@@ -158,7 +162,12 @@ export type PlanOperation =
     }
   | { op: "removeEffect"; layer: LayerTarget; effect: EffectTarget }
   | { op: "setEffectEnabled"; layer: LayerTarget; effect: EffectTarget; enabled: boolean }
-  | { op: "setEffectOrder"; layer: LayerTarget; effect: EffectTarget; index: number };
+  | { op: "setEffectOrder"; layer: LayerTarget; effect: EffectTarget; index: number }
+  // Stage 9b-4 layer switches (§4.3). matte null removes the layer's track matte.
+  | { op: "setBlendMode"; layer: LayerTarget; mode: BlendMode }
+  | { op: "setLayerEnabled"; layer: LayerTarget; enabled: boolean }
+  | { op: "setTrackMatte"; layer: LayerTarget; matte: LayerTarget; type: MatteType }
+  | { op: "setTrackMatte"; layer: LayerTarget; matte: null };
 export type PlanTarget =
   { compId: number; expectRevision: string } | { project: true; expectRevision: string };
 export interface EditPlan {
@@ -295,8 +304,17 @@ export function planOperations(plan: EditPlan): BatchOperation[] {
       };
     if (op.op === "createShape" || op.op === "createSolid")
       return { ...op, name: op.name ?? op.ref, fill: colorRgb(op.fill) };
-    if (op.op === "createNull" || op.op === "duplicate" || op.op === "precompose")
+    if (
+      op.op === "createNull" ||
+      op.op === "createAdjustment" ||
+      op.op === "duplicate" ||
+      op.op === "precompose"
+    )
       return { ...op, name: op.name ?? op.ref };
+    if (op.op === "setTrackMatte")
+      return op.matte === null
+        ? { op: op.op, layer: op.layer, matte: null, type: null }
+        : { op: op.op, layer: op.layer, matte: op.matte, type: op.type };
     if (op.op === "createImage")
       return {
         op: op.op,
@@ -360,7 +378,9 @@ export function planOperations(plan: EditPlan): BatchOperation[] {
       op.op === "setOrder" ||
       op.op === "setTiming" ||
       op.op === "offsetKeys" ||
-      op.op === "scaleKeyTiming"
+      op.op === "scaleKeyTiming" ||
+      op.op === "setBlendMode" ||
+      op.op === "setLayerEnabled"
     )
       return { ...op };
     const path = PROPERTY_ALIASES[op.property];
@@ -402,6 +422,7 @@ export function planProblem(value: unknown): AgentError | undefined {
       createNull: ["ref", "position"],
       createSolid: ["ref", "size", "fill", "position"],
       createImage: ["ref", "file", "position"],
+      createAdjustment: ["ref"],
       setProperty: ["layer", "property", "value"],
       setKeyframes: ["layer", "property", "keys"],
       removeKeyframes: ["layer", "property", "frames"],
@@ -427,7 +448,10 @@ export function planProblem(value: unknown): AgentError | undefined {
       setEffectKeys: ["layer", "effect", "param", "keys"],
       removeEffect: ["layer", "effect"],
       setEffectEnabled: ["layer", "effect", "enabled"],
-      setEffectOrder: ["layer", "effect", "index"]
+      setEffectOrder: ["layer", "effect", "index"],
+      setBlendMode: ["layer", "mode"],
+      setLayerEnabled: ["layer", "enabled"],
+      setTrackMatte: op.matte === null ? ["layer", "matte"] : ["layer", "matte", "type"]
     };
     if (op.op === "createShape") {
       if (typeof op.shape !== "string" || !own(BATCH_CONTRACT.shapeFields, op.shape))
@@ -450,7 +474,13 @@ export function planProblem(value: unknown): AgentError | undefined {
       !own(fields, op.op) ||
       !exact(op, ["op", ...fields[op.op]!], creation || op.op === "addEffect" ? optional : [])
     )
-      return issue("VALIDATION_FAILED", "Missing, unknown or executable plan fields.", index);
+      return issue(
+        "VALIDATION_FAILED",
+        op.op === "setTrackMatte"
+          ? "setTrackMatte needs a matte layer and type, or matte null alone to remove it."
+          : "Missing, unknown or executable plan fields.",
+        index
+      );
     if (
       (op.op === "addEffect" || op.op === "setEffectParams") &&
       own(op, "params") &&
@@ -473,6 +503,7 @@ export function planProblem(value: unknown): AgentError | undefined {
       own(BATCH_CONTRACT.layerTypes, op.op) &&
       op.op !== "createNull" &&
       op.op !== "createImage" &&
+      op.op !== "createAdjustment" &&
       (typeof color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(color))
     )
       return issue("INVALID_VALUE", "Colors must be #RRGGBB.", index);
@@ -827,6 +858,7 @@ const operationSchemas = [
     },
     ["name", "size"]
   ),
+  objectSchema({ op: { const: "createAdjustment" }, ref: refSchema, name: nameSchema }, ["name"]),
   objectSchema({
     op: { const: "setProperty" },
     layer: targetSchema,
@@ -1025,6 +1057,23 @@ const operationSchemas = [
     effect: effectTargetSchema,
     index: { type: "integer", minimum: 1, maximum: BATCH_CONTRACT.limits.inspectEffects }
   }),
+  objectSchema({
+    op: { const: "setBlendMode" },
+    layer: targetSchema,
+    mode: { type: "string", enum: Object.keys(BATCH_CONTRACT.blendModes) }
+  }),
+  objectSchema({
+    op: { const: "setLayerEnabled" },
+    layer: targetSchema,
+    enabled: { type: "boolean" }
+  }),
+  objectSchema({
+    op: { const: "setTrackMatte" },
+    layer: targetSchema,
+    matte: targetSchema,
+    type: { type: "string", enum: Object.keys(BATCH_CONTRACT.matteTypes) }
+  }),
+  objectSchema({ op: { const: "setTrackMatte" }, layer: targetSchema, matte: { type: "null" } }),
   objectSchema({
     op: { const: "stagger" },
     layers: {

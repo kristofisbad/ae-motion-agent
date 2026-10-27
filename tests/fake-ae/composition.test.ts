@@ -140,19 +140,24 @@ test("existing-ID precompose moves explicit user layers and reports their new ID
   assert.equal(ae.comps.get(12)!.layers.length, 2);
   assert.ok(ae.comps.get(12)!.layers.includes(lone));
 });
-test("fake native preflight refuses track mattes the inspection cannot show", async () => {
+test("precompose refuses either end of a track matte link before dispatch", async () => {
   const ae = new FakeAe(),
-    matte = ae.addLayer("shape");
-  ae.edit(matte, (layer) => (layer.trackMatte = true));
+    matte = ae.addLayer("shape"),
+    matted = ae.addLayer("shape");
+  ae.edit(matted, (layer) => (layer.trackMatte = { layerId: matte.id, type: "alpha" }));
   const context = await capturePlanContext(ae, 12),
-    result = await applyPlan(
+    requests = ae.requests.length;
+  for (const id of [matte.id, matted.id]) {
+    const result = await applyPlan(
       ae,
-      editPlan(context, [{ op: "precompose", layers: [{ id: matte.id }], ref: "group" }]),
+      editPlan(context, [{ op: "precompose", layers: [{ id }], ref: "group" }]),
       context,
-      { requestId: "pre_matte" }
+      { requestId: "pre_matte_" + id }
     );
-  assert.equal(result.error?.code, "UNSUPPORTED");
-  assert.equal(result.error?.partialChanges, false);
+    assert.equal(result.error?.code, "UNSUPPORTED");
+    assert.equal(result.error?.partialChanges, false);
+  }
+  assert.equal(ae.requests.length, requests);
   assert.equal(ae.comps.size, 1);
 });
 test("core refuses crossing links before any fake dispatch", async () => {

@@ -31,6 +31,7 @@ export function planContext(fps = 30): PlanContext {
         locked: false,
         threeD: false,
         owned: false,
+        trackMatte: null,
         timing: { startSeconds: 0, inSeconds: 0, outSeconds: 2 },
         properties: [
           ...BATCH_CONTRACT.properties.map((spec) => ({
@@ -767,6 +768,28 @@ export function effectPlans(context: PlanContext): Record<string, EditPlan> {
         effect: { ref: "displace" },
         params: { "Displacement Map Layer": null }
       }
+    ])
+  };
+}
+// Stage 9b-4: an adjustment layer, blend mode, a hidden displacement map layer
+// that is also a luma matte, all on created layers.
+export function layerSwitchPlans(context: PlanContext): Record<string, EditPlan> {
+  const art = { ref: "art" },
+    map = { ref: "map" };
+  return {
+    layerSwitches: editPlan(context, [
+      { ...card, ref: "map", name: "Map" },
+      { ...card, ref: "art", name: "Art", fill: "#33c2ff" },
+      { op: "createAdjustment", ref: "grade", name: "Grade" },
+      { op: "setBlendMode", layer: art, mode: "screen" },
+      { op: "setLayerEnabled", layer: map, enabled: false },
+      {
+        op: "addEffect",
+        layer: art,
+        effect: "ADBE Displacement Map",
+        params: { "Displacement Map Layer": map }
+      },
+      { op: "setTrackMatte", layer: art, matte: map, type: "luma" }
     ])
   };
 }

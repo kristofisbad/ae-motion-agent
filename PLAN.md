@@ -563,7 +563,7 @@ Key retiming (Stage 4; real-AE verified 2026-10-25):
   rename, parenting, order and paint edits may accompany it.
 
 Effect operations (Stage 9b-3; automatic, ES3-stub and native AE 26.5 suites
-pass; installed-panel MCP check pending):
+pass; installed-panel MCP check 2026-10-27):
 
 - `addEffect {layer, effect, effectRef?, name?, params?}`, `setEffectParams
 {layer, effect, params}`, `setEffectKeys {layer, effect, param, keys}`,
@@ -614,6 +614,30 @@ pass; installed-panel MCP check pending):
   keyed/expression flags. `ae_explain_comp` effect entries carry `index`.
 - Bundling: `packages/core` and `packages/contracts` are `sideEffects: false`,
   so the panel bridge, UI and query client do not bundle the catalog.
+
+Layer switch operations (Stage 9b-4; automatic and ES3-stub suites pass; a
+native AE 26.5 run passed every check, rerun with the strict report pending):
+
+- `createAdjustment {ref, name?}` adds a comp-size white solid with Adjustment
+  Layer on, centered and spanning the comp; its solid source is recorded like
+  `createSolid`'s (`createdSourceRefs`).
+- `setBlendMode {layer, mode}`: 38 camelCase modes mapped in
+  `BATCH_CONTRACT.blendModes` to AE's `BlendingMode` keys (AE's own spelling,
+  e.g. `SILHOUETE_ALPHA`); a key the running AE lacks refuses `UNSUPPORTED`.
+- `setLayerEnabled {layer, enabled}` is the video switch. Hidden layers still
+  serve as mattes and effect layer inputs (Displacement Map Layer).
+- `setTrackMatte {layer, matte, type}` uses AE 23+ `setTrackMatte` (`alpha`,
+  `alphaInverted`, `luma`, `lumaInverted`; the matte may sit anywhere in the
+  stack); `{matte: null}` without a type uses `removeTrackMatte`. The matte is a
+  live, unlocked 2D layer of the comp, never the layer itself, and links may
+  not form a cycle (`INVALID_VALUE`). AE 26.5 turns the matte layer's video off
+  when linking (native-verified); the matte layer is then reported in
+  `changedLayerIds`.
+- Matte links are inspected (`trackMatte: {layerId, type} | null` in the plan
+  context and layer summaries, with `adjustment` and `blendMode`). Deleting a
+  layer that another live layer uses as its matte refuses `INVALID_VALUE`;
+  precompose refuses either end of a link (`UNSUPPORTED`), now in core as well
+  as the native preflight. `duplicate` copies keep the source's matte link.
 
 Macro operations (Stage 4; real-AE verified 2026-10-25):
 
@@ -1645,9 +1669,16 @@ Milestones:
       `ae_inspect_layers` read back both effects, every set value and both
       keys; renders at frames 0 and 30 show the glow growing over the blur.
       The plan took 8 s in AE; the scratch layer was deleted by plan.
-- [ ] **9b-4 — Layer features effects depend on.** Adjustment layers
-      (`createAdjustment`), blending modes, layer enabled/visible (hidden map
-      layers), track mattes (alpha/luma, inverted).
+- [ ] **9b-4 — Layer features effects depend on.** Built 2026-10-27 to the
+      §4.3 "Layer switch operations" contract; `npm run check` passes. Native
+      run 2026-10-27, AE 26.5x89: all ten plan harnesses passed (switches
+      62/62: adjustment layer, every blend mode and matte type round-trip,
+      hidden Displacement Map layer, matte refusals, remove-then-delete). The
+      switches report carried extra text the coordinator does not accept, so
+      the run ended "uncertain" and kept the shared session lease; the report
+      format is fixed. Remaining: owner releases the lease, rerun
+      `test:ae:plans`, reinstall the panel and apply one switch plan through
+      MCP.
 - [ ] **9b-5 — Shape and text features.** Trim paths (start/end/offset keys)
       for draw-on, keyed fill/stroke colour on shapes, rectangle roundness
       (corner radius), text tracking and left/center/right justification.
@@ -1864,8 +1895,9 @@ those first, then revisit video. Decision pending the owner.
 ## 12. Next action
 
 Stage 9b: 9b-1 to 9b-3 are done (effect operations passed the automatic,
-native AE 26.5 and installed-panel MCP checks). Next: 9b-4 (adjustment
-layers, blending modes, layer visibility, track mattes). Afterwards resume Stage 10: 10b
+native AE 26.5 and installed-panel MCP checks). 9b-4 layer switches are built
+and passed natively; the retained session lease needs the owner, then rerun
+`test:ae:plans`, reinstall the panel and run one MCP switch plan. Afterwards resume Stage 10: 10b
 (API-key backend), 10c (settings view, owner's look at the panel), 10d
 checkpoint run. Checkpoint 12 decision (recommended: park) is the owner's.
 Still open: the remaining Stage 9 open items (100-element cap, off-screen

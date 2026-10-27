@@ -287,7 +287,24 @@
     if (layer.source instanceof CompItem) return "precomp";
     return "footage";
   }
+  // Plan name for a native enum value (BlendingMode, TrackMatteType), else null.
+  function enumName(names, values, value) {
+    var key;
+    for (key in names) if (own(names, key) && values[names[key]] === value) return key;
+    return null;
+  }
+  function trackMatteState(layer) {
+    if (!layer.hasTrackMatte || !layer.trackMatteLayer || typeof TrackMatteType === "undefined")
+      return null;
+    return {
+      layerId: layer.trackMatteLayer.id,
+      type: enumName(contract.batch.matteTypes, TrackMatteType, layer.trackMatteType)
+    };
+  }
   function layerSummary(layer) {
+    var blendMode = null;
+    if (typeof layer.blendingMode !== "undefined" && typeof BlendingMode !== "undefined")
+      blendMode = enumName(contract.batch.blendModes, BlendingMode, layer.blendingMode);
     return {
       id: layer.id,
       index: layer.index,
@@ -301,7 +318,10 @@
       inPoint: layer.inPoint,
       outPoint: layer.outPoint,
       startTime: layer.startTime,
-      owned: ownedLayer(layer)
+      owned: ownedLayer(layer),
+      adjustment: !!layer.adjustmentLayer,
+      blendMode: blendMode,
+      trackMatte: trackMatteState(layer)
     };
   }
   function compSummary(comp) {
@@ -743,7 +763,6 @@
     result.outFrame = layer.outPoint / comp.frameDuration;
     result.startFrame = layer.startTime / comp.frameDuration;
     result.flags = {
-      adjustment: !!layer.adjustmentLayer,
       guide: !!layer.guideLayer,
       shy: !!layer.shy,
       solo: !!layer.solo,
@@ -752,12 +771,6 @@
       collapse: !!layer.collapseTransformation,
       motionBlur: !!layer.motionBlur
     };
-    result.trackMatte = null;
-    if (layer.hasTrackMatte)
-      result.trackMatte = {
-        type: layer.trackMatteType,
-        layerId: layer.trackMatteLayer ? layer.trackMatteLayer.id : null
-      };
     result.source = null;
     source = layer.source;
     if (source) {

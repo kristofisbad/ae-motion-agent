@@ -1,6 +1,6 @@
 import { LIMITS, type AgentError, type JsonValue } from "./index";
 import { PLAN_LIMITS, isPlainJson } from "./plan";
-import { BATCH_CONTRACT } from "./batch";
+import { BATCH_CONTRACT, type MatteType } from "./batch";
 
 export interface PropertyState {
   path: string[];
@@ -62,6 +62,8 @@ export interface LayerState {
   vectors: VectorState | null;
   // Every 2D-capable layer; null for cameras and lights. Older builds omit it and fail.
   effects: EffectsState | null;
+  // Stage 9b-4: this layer's track matte (a layer of the same comp). Older builds omit it and fail.
+  trackMatte: { layerId: number; type: MatteType } | null;
 }
 export interface PlanContext {
   schemaVersion: 1;
@@ -272,7 +274,16 @@ export function contextProblem(value: unknown): AgentError | undefined {
       ) ||
       !Array.isArray(layer.properties) ||
       vectorsProblem(layer.type, layer.vectors) ||
-      effectsProblem(layer.type, layer.effects)
+      effectsProblem(layer.type, layer.effects) ||
+      !(
+        layer.trackMatte === null ||
+        (object(layer.trackMatte) &&
+          Object.keys(layer.trackMatte).length === 2 &&
+          id(layer.trackMatte.layerId) &&
+          layer.trackMatte.layerId !== layer.id &&
+          typeof layer.trackMatte.type === "string" &&
+          Object.prototype.hasOwnProperty.call(BATCH_CONTRACT.matteTypes, layer.trackMatte.type))
+      )
     )
       return invalid();
     seen.add(layer.id);
@@ -310,8 +321,9 @@ export function contextProblem(value: unknown): AgentError | undefined {
       }
     }
   }
-  // A missing parent in the complete comp inspection indicates inconsistent data.
+  // A missing parent or matte in the complete comp inspection indicates inconsistent data.
   for (const layer of value.layers as LayerState[]) {
+    if (layer.trackMatte !== null && !seen.has(layer.trackMatte.layerId)) return invalid();
     const visited = new Set<number>([layer.id]);
     let parent = layer.parentId;
     while (parent !== null) {

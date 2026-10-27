@@ -66,6 +66,10 @@ test("fixture preparation uses the real compiler and writes only ignored trusted
       "tests/host/Effects-SelfTest.jsx",
       resolve(directory, "tests/host/Effects-SelfTest.jsx")
     );
+    await cp(
+      "tests/host/Switches-SelfTest.jsx",
+      resolve(directory, "tests/host/Switches-SelfTest.jsx")
+    );
     await mkdir(resolve(directory, "dist/ae-panel/jsx"), { recursive: true });
     await writeFile(resolve(directory, "dist/ae-panel/jsx/host.jsx"), hostSource());
     await build({
@@ -207,6 +211,15 @@ test("fixture preparation uses the real compiler and writes only ignored trusted
     for (const name of ["effectEdits", "effectLinks"])
       assert.ok(effects.includes('"name":"' + name + '"'));
     assert.match(effects, /"effect":"ADBE Glo2"/);
+    const switches = await readFile(
+      resolve(directory, ".local/stage-2/CompiledSwitches-SelfTest.jsx"),
+      "utf8"
+    );
+    for (const marker of ["SWITCH_PLANS", "BLEND_MODES", "MATTE_TYPES"])
+      assert.ok(!switches.includes("/* @" + marker + "@ */"));
+    assert.match(switches, /"name":"layerSwitches"/);
+    assert.match(switches, /"op":"setTrackMatte"/);
+    assert.match(switches, /"silhouetteAlpha":"SILHOUETE_ALPHA"/);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

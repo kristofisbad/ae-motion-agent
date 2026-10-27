@@ -1,6 +1,7 @@
 // Trusted test-fixture generation, never an AI/raw-script interface. Only the
 // compiler's whitelisted batch DATA is inserted into the maintained ES3 harness.
 import { readFileSync, writeFileSync } from "node:fs";
+import { BATCH_CONTRACT } from "@ae-motion-agent/contracts";
 import { compilePlan } from "@ae-motion-agent/core";
 import {
   editingPlans,
@@ -13,6 +14,7 @@ import {
   retimePlans,
   vectorStylePlans,
   effectPlans,
+  layerSwitchPlans,
   compositionPlans,
   projectContext,
   projectPlans
@@ -112,6 +114,23 @@ if (effectSource.split(effectMarker).length !== 2)
 writeFileSync(
   ".local/stage-2/CompiledEffects-SelfTest.jsx",
   effectSource.replace(effectMarker, () => JSON.stringify(effects)),
+  "utf8"
+);
+// Stage 9b-4 layer switches on created layers.
+const switches = Object.entries(layerSwitchPlans(context)).map(([name, plan]) => ({
+  name,
+  batch: compilePlan(plan, context).batch
+}));
+const switchSource = readFileSync("tests/host/Switches-SelfTest.jsx", "utf8"),
+  switchMarker = "/* @SWITCH_PLANS@ */ []";
+if (switchSource.split(switchMarker).length !== 2)
+  throw new Error("Expected one layer switch fixture marker.");
+writeFileSync(
+  ".local/stage-2/CompiledSwitches-SelfTest.jsx",
+  switchSource
+    .replace(switchMarker, () => JSON.stringify(switches))
+    .replace("/* @BLEND_MODES@ */ {}", () => JSON.stringify(BATCH_CONTRACT.blendModes))
+    .replace("/* @MATTE_TYPES@ */ {}", () => JSON.stringify(BATCH_CONTRACT.matteTypes)),
   "utf8"
 );
 // Project-scoped comp creation first, then comp-scoped precompose fixtures.

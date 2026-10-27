@@ -26,7 +26,9 @@ import {
   type TimingPatch,
   type Pair,
   type PropertyPath,
-  type PropertyValue
+  type PropertyValue,
+  type BlendMode,
+  type MatteType
 } from "@ae-motion-agent/contracts";
 import { EFFECT_CATALOG } from "@ae-motion-agent/contracts/effects";
 import { MotionAgentError, type PlanHost } from "@ae-motion-agent/core";
@@ -242,8 +244,11 @@ export interface FakeLayer {
   geometry?: ShapeGeometry & { fill: number[] };
   // Shape contents; "incomplete" models a layer beyond the inspected bound.
   vectors?: FakeVectorNode[] | "incomplete";
-  // Native track matte link (not part of the normalized inspection).
-  trackMatte?: boolean;
+  // Layer switches (Stage 9b-4); absent means AE's defaults.
+  enabled?: boolean;
+  adjustment?: boolean;
+  blendMode?: BlendMode;
+  trackMatte?: { layerId: number; type: MatteType };
   // Effects in native order. params null: outside the catalog (read-only values).
   effects?: FakeEffect[];
   // Read-only structure only explainLayers reports (masks, expressions).
@@ -279,6 +284,7 @@ export interface FakeComp {
 interface Shadow {
   layer: FakeLayer;
   parent: string | null;
+  matte?: string | null;
   alive: boolean;
 }
 const ownership = /(^|\r?\n)AEMotionAgent:v1 task=[A-Za-z0-9_-]+( tpl=[A-Za-z0-9_-]+)?(\r?\n|$)/;
@@ -670,7 +676,6 @@ export class FakeAe implements PlanHost {
       outFrame: layer.timing.outPoint / comp.frameDuration,
       startFrame: layer.timing.startTime / comp.frameDuration,
       flags: {
-        adjustment: false,
         guide: false,
         shy: false,
         solo: false,
@@ -679,7 +684,6 @@ export class FakeAe implements PlanHost {
         collapse: false,
         motionBlur: false
       },
-      trackMatte: layer.trackMatte ? { type: 1, layerId: null } : null,
       source:
         layer.sourceId === undefined
           ? null
@@ -719,8 +723,12 @@ export class FakeAe implements PlanHost {
       locked: layer.locked,
       threeD: layer.threeD,
       selected: layer.selected,
-      enabled: true,
+      enabled: layer.enabled ?? true,
       owned: ownership.test(layer.comment),
+      adjustment: layer.adjustment ?? false,
+      blendMode:
+        layer.type === "camera" || layer.type === "light" ? null : (layer.blendMode ?? "normal"),
+      trackMatte: layer.trackMatte ? { ...layer.trackMatte } : null,
       ...layer.timing,
       ...(detail
         ? {
@@ -770,6 +778,7 @@ export class FakeAe implements PlanHost {
         {
           layer: structuredClone(layer),
           parent: layer.parentId === null ? null : "id:" + layer.parentId,
+          matte: layer.trackMatte ? "id:" + layer.trackMatte.layerId : null,
           alive: true
         }
       ])
@@ -798,8 +807,10 @@ export class FakeAe implements PlanHost {
       try {
         if (op.op === "precompose") {
           const ids = new Set(op.layers.map(identity));
-          for (const entry of op.layers.map(target))
-            if (entry.layer.trackMatte) reject("UNSUPPORTED", "Track matte link.");
+          op.layers.forEach(target);
+          for (const [key, entry] of models)
+            if (entry.alive && entry.matte && (ids.has(key) || ids.has(entry.matte)))
+              reject("UNSUPPORTED", "Track matte link.");
           for (const [key, entry] of models)
             if (entry.alive && entry.parent !== null && ids.has(key) !== ids.has(entry.parent))
               reject("UNSUPPORTED", "Crossing parent link.");
@@ -814,7 +825,7 @@ export class FakeAe implements PlanHost {
           reject("VALIDATION_FAILED", "Comp batches cannot create comps.");
         if ("ref" in op && op.op !== "duplicate") {
           if (
-            (op.op === "createNull" || op.op === "createSolid") &&
+            (op.op === "createNull" || op.op === "createSolid" || op.op === "createAdjustment") &&
             (!Number.isFinite(comp.pixelAspect) ||
               comp.pixelAspect < 0.01 ||
               comp.pixelAspect > 100 ||
@@ -824,7 +835,7 @@ export class FakeAe implements PlanHost {
           )
             reject("INVALID_VALUE", "Invalid native source timing or pixel aspect.");
           if (
-            (op.op === "createNull" || op.op === "createSolid") &&
+            (op.op === "createNull" || op.op === "createSolid" || op.op === "createAdjustment") &&
             this.items.size + this.comps.size > BATCH_CONTRACT.limits.sourceInventory
           )
             reject("LIMIT_EXCEEDED", "Project source inventory exceeds the creation limit.");
@@ -835,12 +846,16 @@ export class FakeAe implements PlanHost {
             reject("INVALID_VALUE", "The image file does not exist.");
           if (op.op === "createText" && !this.fonts.includes(op.style.font))
             reject("FONT_MISSING", "Exact font missing.");
+          const center: Pair = [comp.width / 2, comp.height / 2];
           const layer = newLayer(
             0,
             BATCH_CONTRACT.layerTypes[op.op],
-            op.position,
+            op.op === "createAdjustment" ? center : op.position,
             comp.durationSeconds
           );
+          if (op.op === "createAdjustment")
+            layer.properties.find((property) => property.path[1] === "ADBE Anchor Point")!.value =
+              center;
           if (op.op === "createNull")
             layer.properties.find((property) => property.path[1] === "ADBE Opacity")!.value = 0;
           if (op.op === "createSolid")
@@ -885,7 +900,12 @@ export class FakeAe implements PlanHost {
           const clone = structuredClone(model.layer);
           clone.id = 0;
           clone.comment = "AEMotionAgent:v1 task=" + batch.taskId;
-          models.set("ref:" + op.ref, { layer: clone, parent: model.parent, alive: true });
+          models.set("ref:" + op.ref, {
+            layer: clone,
+            parent: model.parent,
+            matte: model.matte ?? null,
+            alive: true
+          });
           continue;
         }
         if (op.op === "setParent") {
@@ -908,6 +928,10 @@ export class FakeAe implements PlanHost {
             [...models.values()].some((entry) => entry.alive && entry.parent === identity(op.layer))
           )
             reject("INVALID_VALUE", "Detach children first.");
+          if (
+            [...models.values()].some((entry) => entry.alive && entry.matte === identity(op.layer))
+          )
+            reject("INVALID_VALUE", "Remove matte links to this layer first.");
           model.alive = false;
           layerCount--;
           continue;
@@ -920,7 +944,18 @@ export class FakeAe implements PlanHost {
           retimeKeys(model.layer, op, comp.frameDuration);
           continue;
         }
-        if (op.op === "rename") continue;
+        if (op.op === "rename" || op.op === "setBlendMode" || op.op === "setLayerEnabled") continue;
+        if (op.op === "setTrackMatte") {
+          let link = op.matte === null ? null : identity(op.matte);
+          if (op.matte !== null) target(op.matte);
+          for (let depth = 0; link !== null; depth++) {
+            if (link === identity(op.layer) || depth > LIMITS.inspectLayers)
+              reject("INVALID_VALUE", "Matte cycle.");
+            link = models.get(link)?.matte ?? null;
+          }
+          model.matte = op.matte === null ? null : identity(op.matte);
+          continue;
+        }
         if (op.op === "setOrder") {
           if (op.index > layerCount) reject("INVALID_VALUE", "Index outside live layer stack.");
           continue;
@@ -1197,7 +1232,9 @@ export class FakeAe implements PlanHost {
           const createdLayer = newLayer(
             this.nextId++,
             BATCH_CONTRACT.layerTypes[op.op],
-            structuredClone(op.position),
+            op.op === "createAdjustment"
+              ? [comp.width / 2, comp.height / 2]
+              : structuredClone(op.position),
             comp.durationSeconds
           );
           created.push(createdLayer.id);
@@ -1283,7 +1320,12 @@ export class FakeAe implements PlanHost {
               itemIds.push(folderId);
               folderIds.push(folderId);
             }
-            const size: Pair = op.op === "createNull" ? [100, 100] : [...op.size];
+            const size: Pair =
+              op.op === "createNull"
+                ? [100, 100]
+                : op.op === "createAdjustment"
+                  ? [comp.width, comp.height]
+                  : [...op.size];
             const sourceId = this.nextItemId++;
             this.items.set(sourceId, {
               kind: "footage",
@@ -1292,7 +1334,12 @@ export class FakeAe implements PlanHost {
               parentId: this.solidsFolderId,
               comment: "AEMotionAgent:v1 task=" + batch.taskId,
               size,
-              fill: op.op === "createNull" ? null : [...op.fill],
+              fill:
+                op.op === "createNull"
+                  ? null
+                  : op.op === "createAdjustment"
+                    ? [1, 1, 1]
+                    : [...op.fill],
               pixelAspect: comp.pixelAspect,
               durationSeconds: 0
             });
@@ -1307,6 +1354,7 @@ export class FakeAe implements PlanHost {
               createdLayer.properties.find(
                 (property) => property.path[1] === "ADBE Anchor Point"
               )!.value = [size[0] / 2, size[1] / 2];
+            if (op.op === "createAdjustment") createdLayer.adjustment = true;
           }
           comp.layers.unshift(createdLayer);
         } else {
@@ -1328,7 +1376,18 @@ export class FakeAe implements PlanHost {
           else if (op.op === "offsetKeys" || op.op === "scaleKeyTiming")
             retimeKeys(target, op, comp.frameDuration);
           else if (op.op === "rename") target.name = op.name;
-          else if (
+          else if (op.op === "setBlendMode") target.blendMode = op.mode;
+          else if (op.op === "setLayerEnabled") target.enabled = op.enabled;
+          else if (op.op === "setTrackMatte") {
+            if (op.matte === null) delete target.trackMatte;
+            else {
+              // Like AE 26.5, linking turns the matte layer's video off.
+              const matte = layer(op.matte);
+              matte.enabled = false;
+              if (!changed.includes(matte.id)) changed.push(matte.id);
+              target.trackMatte = { layerId: matte.id, type: op.type };
+            }
+          } else if (
             op.op === "setFill" ||
             op.op === "addFill" ||
             op.op === "setStroke" ||

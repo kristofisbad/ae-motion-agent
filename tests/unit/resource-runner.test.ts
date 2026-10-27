@@ -17,6 +17,7 @@ const vectorReport = "PASS CompiledVectorStyle-SelfTest.jsx: 80 passed, 0 failed
 const compositionReport = "PASS CompiledComposition-SelfTest.jsx: 90 passed, 0 failed; AE 26.5\n";
 const retimeReport = "PASS CompiledRetime-SelfTest.jsx: 1298 passed, 0 failed; AE 26.5\n";
 const effectReport = "PASS CompiledEffects-SelfTest.jsx: 40 passed, 0 failed; AE 26.5\n";
+const switchReport = "PASS CompiledSwitches-SelfTest.jsx: 60 passed, 0 failed; AE 26.5\n";
 const allReports =
   planReport +
   resourceReport +
@@ -26,7 +27,8 @@ const allReports =
   vectorReport +
   compositionReport +
   retimeReport +
-  effectReport;
+  effectReport +
+  switchReport;
 for (const [label, output, complete, failed] of [
   ["all complete", allReports, true, false],
   ["only baseline", planReport, false, true],
@@ -41,6 +43,8 @@ for (const [label, output, complete, failed] of [
   ["missing retime", allReports.replace(retimeReport, ""), false, true],
   ["only effects", effectReport, false, true],
   ["missing effects", allReports.replace(effectReport, ""), false, true],
+  ["only switches", switchReport, false, true],
+  ["missing switches", allReports.replace(switchReport, ""), false, true],
   [
     "trusted effects FAIL",
     allReports.replace("PASS CompiledEffects", "FAIL CompiledEffects"),
@@ -174,7 +178,7 @@ for (const [label, output, complete, failed] of [
     assert.equal(released, complete);
     assert.equal(launched, true);
     assert.equal(dispatched.length, 1);
-    assert.equal(dispatched[0]!.filter((arg) => arg.endsWith("-SelfTest.jsx")).length, 9);
+    assert.equal(dispatched[0]!.filter((arg) => arg.endsWith("-SelfTest.jsx")).length, 10);
     assert.deepEqual(JSON.parse(writes.get("/fixture/.local/stage-2/selftest-owner.json")!), owner);
     const review = JSON.parse(writes.get("/fixture/.local/stage-2/native-session.json")!) as {
       knownHostCompletion: boolean;

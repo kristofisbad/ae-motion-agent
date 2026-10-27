@@ -175,6 +175,10 @@ export async function capturePlanContext(host: PlanHost, compId: number): Promis
       locked: entry.locked,
       threeD: entry.threeD,
       owned: entry.owned,
+      trackMatte:
+        entry.trackMatte === undefined
+          ? fail("PROTOCOL_MISMATCH", "Missing track matte inspection.")
+          : entry.trackMatte,
       timing: {
         startSeconds: entry.startTime,
         inSeconds: entry.inPoint,
@@ -387,7 +391,11 @@ export async function applyPlan(
         fail("PROTOCOL_MISMATCH", "Created references did not match the compiled plan.", true);
       const sourceRefs = compiled.batch.operations
         .filter(
-          (op) => op.op === "createNull" || op.op === "createSolid" || op.op === "createImage"
+          (op) =>
+            op.op === "createNull" ||
+            op.op === "createSolid" ||
+            op.op === "createAdjustment" ||
+            op.op === "createImage"
         )
         .map((op) => op.ref);
       if (
@@ -456,6 +464,9 @@ export async function applyPlan(
           allowedChanges.add(op.layer.id);
         if (op.op === "precompose")
           for (const target of op.layers) if ("id" in target) allowedChanges.add(target.id);
+        // Linking a matte also turns the matte layer's video off.
+        if (op.op === "setTrackMatte" && op.matte !== null && "id" in op.matte)
+          allowedChanges.add(op.matte.id);
       }
       if (
         result.changedLayerIds.length !== allowedChanges.size ||

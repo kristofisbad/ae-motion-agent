@@ -217,6 +217,10 @@ function batchField(value, type) {
     return effectField(value, type);
   if (type === "ref") return batchRef(value);
   if (type === "name") return boundedText(value, 256);
+  if (type === "blendMode")
+    return typeof value === "string" && own(contract.batch.blendModes, value);
+  if (type === "matteType")
+    return value === null || (typeof value === "string" && own(contract.batch.matteTypes, value));
   if (type === "text") return boundedText(value, contract.batch.limits.textLength);
   if (type === "replacementText")
     return (
@@ -626,6 +630,17 @@ function validateBatch(batch) {
           batchFail("VALIDATION_FAILED", "Parent reference must be created before use.", i);
         continue;
       }
+      if (op.op === "setTrackMatte") {
+        if ((op.matte === null) !== (op.type === null))
+          batchFail(
+            "INVALID_VALUE",
+            "A track matte needs a type; removing one (matte null) takes none.",
+            i
+          );
+        if (op.matte !== null && own(op.matte, "ref") && !own(refs, "$" + op.matte.ref))
+          batchFail("VALIDATION_FAILED", "Matte reference must be created before use.", i);
+        continue;
+      }
       if (listed(contract.batch.effectOperations, op.op)) {
         validateEffectOperation(op, refs, effectRefs, i);
         effectOperations += 1;
@@ -648,7 +663,9 @@ function validateBatch(batch) {
         op.op === "setFill" ||
         op.op === "addFill" ||
         op.op === "setStroke" ||
-        op.op === "addStroke"
+        op.op === "addStroke" ||
+        op.op === "setBlendMode" ||
+        op.op === "setLayerEnabled"
       )
         continue;
       spec = writeSpec(op.path);
@@ -1404,6 +1421,7 @@ function preflightBatch(batch) {
     effectModels = {},
     installed = null,
     graph = {},
+    mattes = {},
     deleted = {},
     selections = [],
     originalItems = null,
@@ -1439,6 +1457,11 @@ function preflightBatch(batch) {
     layer = comp.layer(i);
     originalLayers["$" + layer.id] = true;
     graph["$id:" + layer.id] = layer.parent ? "$id:" + layer.parent.id : null;
+    // Track matte links: layer -> its matte layer ("$native" when AE names none).
+    if (layer.hasTrackMatte)
+      mattes["$id:" + layer.id] = layer.trackMatteLayer
+        ? "$id:" + layer.trackMatteLayer.id
+        : "$native";
   }
   function resolve(target) {
     var identity = targetIdentity(target),
@@ -1467,7 +1490,12 @@ function preflightBatch(batch) {
         )
           fail("UNSUPPORTED", "Native shape creation is unavailable.");
         if (op.op === "createImage") preflightImage(op);
-        if (op.op === "createNull" || op.op === "createSolid" || op.op === "createImage") {
+        if (
+          op.op === "createNull" ||
+          op.op === "createSolid" ||
+          op.op === "createAdjustment" ||
+          op.op === "createImage"
+        ) {
           if (
             !boundedNumber(comp.pixelAspect, 0.01, 100) ||
             !boundedNumber(comp.duration, 0.000001, 10800)
@@ -1475,7 +1503,8 @@ function preflightBatch(batch) {
             fail("INVALID_VALUE", "Invalid native null/solid timing or pixel aspect.");
           if (
             (op.op === "createNull" && typeof comp.layers.addNull !== "function") ||
-            (op.op === "createSolid" && typeof comp.layers.addSolid !== "function")
+            ((op.op === "createSolid" || op.op === "createAdjustment") &&
+              typeof comp.layers.addSolid !== "function")
           )
             fail("UNSUPPORTED", "Native null/solid creation is unavailable.");
           if (!originalItems) {
@@ -1509,12 +1538,20 @@ function preflightBatch(batch) {
           fail("UNSUPPORTED", "Native precompose is unavailable.");
         moved = {};
         for (j = 0; j < op.layers.length; j += 1) {
-          layer = resolve(op.layers[j]);
-          // Track mattes are not in the normalized inspection; refuse any link.
-          if (layer && (layer.hasTrackMatte || layer.isTrackMatte))
-            fail("UNSUPPORTED", "Precompose refuses layers with track matte links.");
+          resolve(op.layers[j]);
           moved[targetIdentity(op.layers[j])] = true;
         }
+        for (key in mattes)
+          if (
+            own(mattes, key) &&
+            !own(deleted, key) &&
+            mattes[key] !== null &&
+            (own(moved, key) || own(moved, mattes[key]))
+          )
+            fail(
+              "UNSUPPORTED",
+              "Precompose refuses layers with track matte links; remove the matte first."
+            );
         // AE rewrites parent links crossing the moved set; require them to move together.
         for (key in graph)
           if (
@@ -1580,6 +1617,7 @@ function preflightBatch(batch) {
         targets[cloneIdentity] = null;
         origins[cloneIdentity] = layer;
         graph[cloneIdentity] = graph[identity];
+        if (own(mattes, identity)) mattes[cloneIdentity] = mattes[identity];
         createdTypes[cloneIdentity] = createdTypes[identity];
         if (layer instanceof TextLayer) createdTypes[cloneIdentity] = "createText";
         // Without an ordered model, the clone reads its unchanged native origin.
@@ -1647,6 +1685,12 @@ function preflightBatch(batch) {
               "INVALID_VALUE",
               "Explicitly detach or delete children before deleting their parent."
             );
+        for (key in mattes)
+          if (own(mattes, key) && !own(deleted, key) && mattes[key] === identity)
+            fail(
+              "INVALID_VALUE",
+              "Remove the track matte from layers using this one before deleting it."
+            );
         deleted[identity] = true;
         layerCount -= 1;
         continue;
@@ -1671,7 +1715,40 @@ function preflightBatch(batch) {
           }
         continue;
       }
-      if (op.op === "rename") continue;
+      if (op.op === "rename" || op.op === "setLayerEnabled") continue;
+      if (op.op === "setBlendMode") {
+        if (
+          typeof BlendingMode === "undefined" ||
+          typeof BlendingMode[contract.batch.blendModes[op.mode]] === "undefined" ||
+          (layer && typeof layer.blendingMode === "undefined")
+        )
+          fail("UNSUPPORTED", "This After Effects build lacks the requested blending mode.");
+        continue;
+      }
+      if (op.op === "setTrackMatte") {
+        if (
+          typeof TrackMatteType === "undefined" ||
+          (layer &&
+            (typeof layer.setTrackMatte !== "function" ||
+              typeof layer.removeTrackMatte !== "function"))
+        )
+          fail("UNSUPPORTED", "Native track matte links are unavailable.");
+        parent = null;
+        if (op.matte !== null) {
+          if (typeof TrackMatteType[contract.batch.matteTypes[op.type]] === "undefined")
+            fail("UNSUPPORTED", "This After Effects build lacks the requested matte type.");
+          resolve(op.matte);
+          parent = targetIdentity(op.matte);
+          ancestor = parent;
+          for (j = 0; ancestor !== null; j += 1) {
+            if (ancestor === identity || j > contract.limits.inspectLayers)
+              fail("INVALID_VALUE", "Track mattes would form a cycle.");
+            ancestor = own(mattes, ancestor) ? mattes[ancestor] : null;
+          }
+        }
+        mattes[identity] = parent;
+        continue;
+      }
       if (
         op.op === "setFill" ||
         op.op === "addFill" ||
@@ -1991,12 +2068,19 @@ function configureBatchLayer(layer, op, font) {
         Math.min(op.fit[0] / layer.source.width, op.fit[1] / layer.source.height) * 100,
         Math.min(op.fit[0] / layer.source.width, op.fit[1] / layer.source.height) * 100
       ]);
-  if (op.op === "createNull" || op.op === "createSolid" || op.op === "createImage") {
+  if (
+    op.op === "createNull" ||
+    op.op === "createSolid" ||
+    op.op === "createAdjustment" ||
+    op.op === "createImage"
+  ) {
     layer.startTime = 0;
     layer.inPoint = 0;
     layer.outPoint = layer.containingComp.duration;
   }
-  layer.property("ADBE Transform Group").property("ADBE Position").setValue(op.position);
+  // addSolid centers the comp-size adjustment solid; it has no plan position.
+  if (op.op === "createAdjustment") layer.adjustmentLayer = true;
+  else layer.property("ADBE Transform Group").property("ADBE Position").setValue(op.position);
 }
 function editBatchText(layer, op, font) {
   var source = targetText(layer),
@@ -2453,6 +2537,15 @@ function applyBatch(batch, result) {
         else if (op.op === "createNull") layer = comp.layers.addNull(comp.duration);
         else if (op.op === "createImage")
           layer = importBatchImage(comp, op, batch.taskId, context, sourceRefs, itemIds, folderIds);
+        else if (op.op === "createAdjustment")
+          layer = comp.layers.addSolid(
+            [1, 1, 1],
+            op.name,
+            comp.width,
+            comp.height,
+            comp.pixelAspect,
+            comp.duration
+          );
         else
           layer = comp.layers.addSolid(
             op.fill,
@@ -2466,7 +2559,7 @@ function applyBatch(batch, result) {
         uniqueId(result.changedLayerIds, layer.id);
         refs[op.ref] = layer.id;
         context.targets["$ref:" + op.ref] = layer;
-        if (op.op === "createNull" || op.op === "createSolid")
+        if (op.op === "createNull" || op.op === "createSolid" || op.op === "createAdjustment")
           recordBatchSource(layer, op, batch.taskId, context, sourceRefs, itemIds, folderIds);
         markCreated(layer, batch.taskId);
         configureBatchLayer(layer, op, context.fonts["$" + op.ref]);
@@ -2489,7 +2582,18 @@ function applyBatch(batch, result) {
         else if (op.op === "offsetKeys" || op.op === "scaleKeyTiming")
           retimeLayerKeys(layer, op, comp);
         else if (op.op === "rename") layer.name = op.name;
-        else if (listed(contract.batch.effectOperations, op.op)) {
+        else if (op.op === "setBlendMode")
+          layer.blendingMode = BlendingMode[contract.batch.blendModes[op.mode]];
+        else if (op.op === "setLayerEnabled") layer.enabled = op.enabled;
+        else if (op.op === "setTrackMatte") {
+          if (op.matte === null) layer.removeTrackMatte();
+          else {
+            // AE 26.5 turns the matte layer's video off when linking it.
+            property = context.targets[targetIdentity(op.matte)];
+            uniqueId(result.changedLayerIds, property.id);
+            layer.setTrackMatte(property, TrackMatteType[contract.batch.matteTypes[op.type]]);
+          }
+        } else if (listed(contract.batch.effectOperations, op.op)) {
           property = targetIdentity(op.layer);
           if (!own(effectTokens, property)) {
             effectTokens[property] = [];
