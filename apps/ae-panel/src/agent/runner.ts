@@ -130,15 +130,21 @@ function toolResult(block: ToolResultBlock, name: string): AgentEvent {
 export interface Agent {
   readonly busy: boolean;
   readonly sessionId: string | null;
+  readonly model: string | null;
   send(text: string): void;
+  // Applies from the next message: the idle process ends and the next one
+  // resumes the same session with the new model.
+  setModel(model: string | null): void;
   cancel(): void;
   dispose(): void;
 }
+export const PANEL_MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"];
 export function createAgent(
-  config: AgentConfig,
+  initial: AgentConfig,
   onEvent: (event: AgentEvent) => void,
   spawn: Spawn = nodeSpawn as unknown as Spawn
 ): Agent {
+  let config = initial;
   let child: ChildProcessWithoutNullStreams | null = null;
   let sessionId: string | null = null;
   let busy = false;
@@ -253,6 +259,9 @@ export function createAgent(
     get sessionId() {
       return sessionId;
     },
+    get model() {
+      return config.model;
+    },
     send(text: string) {
       const message = text.trim();
       if (busy) throw new Error("The assistant is still working on the last message.");
@@ -265,6 +274,16 @@ export function createAgent(
           message: { role: "user", content: [{ type: "text", text: message }] }
         }) + "\n"
       );
+    },
+    setModel(model: string | null) {
+      if (model === config.model) return;
+      if (busy) throw new Error("Change the model after the current reply.");
+      if (model !== null && !PANEL_MODELS.includes(model)) throw new Error("Unknown model.");
+      config = { ...config, model };
+      const current = child;
+      child = null;
+      current?.stdin.end();
+      current?.kill();
     },
     // Stops the current turn; a plan already sent to AE still completes there.
     cancel() {

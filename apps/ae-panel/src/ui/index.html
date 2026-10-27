@@ -10,28 +10,90 @@
     <title>AE Motion Agent</title>
     <link rel="stylesheet" href="panel.css" />
   </head>
-  <body>
-    <header aria-label="Connection status">
+  <body class="loading">
+    <header class="top fade" aria-label="Panel toolbar">
+      <div class="anchor">
+        <button
+          id="comp-button"
+          class="pill"
+          type="button"
+          aria-haspopup="true"
+          aria-expanded="false"
+          title="Comp the requests target"
+        >
+          <span id="comp-label">Active comp</span>
+        </button>
+        <div id="comp-menu" class="popover" role="menu" hidden></div>
+      </div>
+      <span class="spacer"></span>
+      <p id="task" class="visually-hidden" aria-live="polite">No tasks yet.</p>
+      <button id="cancel" class="pill danger" type="button" hidden>Cancel plan</button>
       <p id="status" role="status" aria-live="polite" data-kind="idle">Connecting…</p>
-      <p id="task">No tasks yet.</p>
-      <button id="cancel" type="button" hidden>Cancel plan</button>
-    </header>
-    <main aria-label="Chat">
-      <p id="chat-note" hidden></p>
-      <ol id="messages" aria-live="polite"></ol>
-      <form id="composer">
-        <label for="prompt" class="visually-hidden">Message</label>
-        <textarea
-          id="prompt"
-          rows="2"
-          placeholder="Ask for a change, e.g. “fade in the title”"
-        ></textarea>
-        <div class="actions">
-          <button id="stop" type="button" hidden>Stop</button>
-          <button id="send" type="submit">Send</button>
+      <div class="anchor">
+        <button
+          id="menu-button"
+          class="pill icon-only"
+          type="button"
+          aria-label="Panel menu"
+          aria-haspopup="true"
+          aria-expanded="false"
+        ></button>
+        <div id="panel-menu" class="popover right" role="menu" hidden>
+          <button id="new-chat" class="item" type="button" role="menuitem">New conversation</button>
         </div>
-      </form>
+      </div>
+    </header>
+    <main id="main" aria-label="Conversation">
+      <section id="start" class="start" aria-label="Start">
+        <div class="stage">
+          <div id="tile" class="tile"></div>
+          <div class="dots" aria-hidden="true"><i></i><i></i><i></i></div>
+        </div>
+        <h1 id="headline" class="up">What should move?</h1>
+        <p id="details" class="up"></p>
+      </section>
+      <ol id="thread" class="thread" aria-live="polite" hidden></ol>
     </main>
+    <form id="composer" class="composer up" aria-label="Request">
+      <div id="popup" class="menu" role="menu" hidden></div>
+      <p id="chat-note" class="note" hidden></p>
+      <div id="attachments" class="attachments" hidden></div>
+      <label for="prompt" class="visually-hidden">Request</label>
+      <textarea id="prompt" rows="2" placeholder="Describe a change…"></textarea>
+      <div class="row">
+        <button
+          id="plus-button"
+          class="pill icon-only"
+          type="button"
+          aria-label="Attach"
+          aria-haspopup="true"
+          aria-expanded="false"
+        ></button>
+        <button
+          id="tools-button"
+          class="pill"
+          type="button"
+          aria-haspopup="true"
+          aria-expanded="false"
+        >
+          Tools
+        </button>
+        <button
+          id="model-button"
+          class="pill"
+          type="button"
+          aria-haspopup="true"
+          aria-expanded="false"
+        >
+          <span id="model-label">Default</span>
+        </button>
+        <span class="spacer"></span>
+        <button id="stop" class="round" type="button" aria-label="Stop" hidden>
+          <i class="square"></i>
+        </button>
+        <button id="send" class="round" type="submit" aria-label="Send"></button>
+      </div>
+    </form>
     <script src="ui.js"></script>
   </body>
 </html>

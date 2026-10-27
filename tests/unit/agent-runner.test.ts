@@ -200,6 +200,37 @@ test("cancel ends the turn and the next message resumes the session", async () =
   assert.deepEqual(calls[1]!.args.slice(-2), ["--resume", "s9"]);
 });
 
+test("a model change applies from the next message and resumes the session", async () => {
+  const { agent, children, calls, events } = harness();
+  assert.equal(agent.model, null);
+  agent.send("first");
+  children[0]!.emitLines([
+    { type: "system", subtype: "init", session_id: "s7" },
+    { type: "result", subtype: "success", is_error: false, result: "ok" }
+  ]);
+  await tick();
+  assert.equal(agent.busy, false);
+  agent.setModel("claude-sonnet-5-5");
+  assert.equal(agent.model, "claude-sonnet-5-5");
+  assert.equal(children[0]!.killed, true);
+  await tick();
+  assert.equal(
+    events.filter((event) => event.type === "turn-end").length,
+    1,
+    "ending the idle process is not a failed turn"
+  );
+  agent.send("second");
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1]!.args.slice(-4), ["--model", "claude-sonnet-5-5", "--resume", "s7"]);
+  // The same model is a no-op; unknown models and changes mid-turn are refused.
+  agent.setModel("claude-sonnet-5-5");
+  assert.equal(children[1]!.killed, false);
+  assert.throws(() => agent.setModel("claude-opus-5-5"), /after the current reply/);
+  children[1]!.emitLines([{ type: "result", subtype: "success", is_error: false, result: "ok" }]);
+  await tick();
+  assert.throws(() => agent.setModel("gpt"), /Unknown model/);
+});
+
 test("a failed turn and a spawn error both end the turn with a message", async () => {
   const { agent, children, events } = harness();
   agent.send("go");

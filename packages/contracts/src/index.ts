@@ -111,6 +111,8 @@ export const HOST_CONTRACT = {
       params: { offset: { type: "offset" }, limit: { type: "limit", max: LIMITS.compPage } }
     },
     listEffects: { mutates: false, params: {} },
+    // Stage 10c: the chat panel's + menu (current frame, selected layers).
+    panelContext: { mutates: false, params: { compId: { type: "id" } } },
     explainLayers: {
       mutates: false,
       params: {
@@ -146,6 +148,7 @@ export interface HostParams {
   explainLayers: { compId?: number; offset?: number; limit?: number };
   listComps: { offset?: number; limit?: number };
   listEffects: Record<string, never>;
+  panelContext: { compId?: number };
   renderFrame: { compId?: number; frames: number[] };
   checkLayers: { compId: number; layerIds: number[]; frames: number[] };
   applyBatch: { batch: HostBatch };

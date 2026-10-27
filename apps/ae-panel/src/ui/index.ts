@@ -10,13 +10,24 @@ import {
   type HostRequest
 } from "@ae-motion-agent/contracts";
 import type * as BridgeModule from "../bridge/embedded";
-import { startChat } from "./chat";
+import { startChat, type Chat, type CompEntry, type PanelContext } from "./chat";
 
 declare global {
   interface Window {
     __adobe_cep__?: CepHost & { getSystemPath(name: string): string };
     require?: (name: string) => unknown;
     cep_node?: { require(name: string): unknown };
+    cep?: {
+      fs?: {
+        showOpenDialogEx(
+          multiple: boolean,
+          folders: boolean,
+          title: string,
+          initial: string,
+          types: string[]
+        ): { err: number; data: string[] };
+      };
+    };
   }
 }
 const statusNode = document.querySelector<HTMLElement>("#status");
@@ -29,6 +40,8 @@ let busy = false;
 let applying: string | undefined;
 let attempt = 0;
 let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+let chat: Chat | undefined;
+let reads = 0;
 
 function status(text: string, kind = "idle", detail = text): void {
   if (statusNode !== null) {
@@ -36,6 +49,22 @@ function status(text: string, kind = "idle", detail = text): void {
     statusNode.dataset.kind = kind;
     statusNode.title = detail;
   }
+  chat?.connection(kind);
+}
+// The chat's own read-only host calls, skipped while a bridge request is in flight.
+async function readHost(
+  method: "listComps" | "panelContext",
+  params: { compId?: number; limit?: number }
+): Promise<unknown> {
+  const host = window.__adobe_cep__;
+  if (busy || host === undefined) return null;
+  const result = await callHost(host, {
+    schemaVersion: 1,
+    requestId: "panel_read_" + Date.now().toString(36) + "_" + reads++,
+    method,
+    params
+  } as HostRequest);
+  return result.status === "ok" ? result.data : null;
 }
 function requireNode(name: string): unknown {
   const require = window.cep_node?.require ?? window.require;
@@ -221,9 +250,40 @@ window.addEventListener("beforeunload", () => {
 cancelNode?.addEventListener("click", () => {
   if (applying !== undefined) cancelApply(applying);
 });
-void connect();
 try {
-  startChat(requireNode, extensionPath());
+  let storage: Storage | undefined;
+  try {
+    storage = window.localStorage;
+  } catch {
+    // The model choice is then not remembered.
+  }
+  chat = startChat(requireNode, extensionPath(), {
+    storage,
+    host: {
+      async listComps() {
+        const data = (await readHost("listComps", { limit: LIMITS.compPage })) as {
+          comps: CompEntry[];
+        } | null;
+        return data?.comps ?? null;
+      },
+      async panelContext(compId) {
+        return (await readHost(
+          "panelContext",
+          compId === null ? {} : { compId }
+        )) as PanelContext | null;
+      },
+      pickImage() {
+        const result = window.cep?.fs?.showOpenDialogEx(false, false, "Reference image", "", [
+          "png",
+          "jpg",
+          "jpeg"
+        ]);
+        const path = result && result.err === 0 ? result.data[0] : undefined;
+        return path ? path.replace(/\//g, "\\") : null;
+      }
+    }
+  });
 } catch {
-  // The connection status above still works without the chat.
+  // The connection status still works without the chat.
 }
+void connect();

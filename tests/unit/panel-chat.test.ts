@@ -1,30 +1,70 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AgentEvent } from "../../apps/ae-panel/src/agent/runner";
+import type { ChatHost, CompEntry, PanelContext } from "../../apps/ae-panel/src/ui/chat";
 
-// Minimal DOM: enough for chat.ts (elements, text, classes, events).
+// Minimal DOM: enough for chat.ts (elements, text, classes, attributes, events).
 class Node {
   children: Node[] = [];
-  textContent = "";
+  parentNode: Node | null = null;
+  ownText = "";
+  html: string[] = [];
   className = "";
   hidden = false;
   disabled = false;
   value = "";
+  type = "";
   src = "";
   alt = "";
   scrollTop = 0;
   scrollHeight = 100;
-  listeners = new Map<string, (event: unknown) => void>();
   focused = 0;
+  attributes = new Map<string, string>();
+  listeners = new Map<string, (event: unknown) => void>();
   constructor(public tag: string) {}
+  get textContent(): string {
+    return this.ownText + this.children.map((child) => child.textContent).join("");
+  }
+  set textContent(text: string) {
+    this.ownText = text;
+    this.children = [];
+  }
   classList = {
     add: (name: string) => {
-      this.className = (this.className + " " + name).trim();
-    }
+      if (!this.classList.contains(name)) this.className = (this.className + " " + name).trim();
+    },
+    remove: (name: string) => {
+      this.className = this.className
+        .split(" ")
+        .filter((part) => part !== name)
+        .join(" ");
+    },
+    contains: (name: string) => this.className.split(" ").includes(name)
   };
+  get firstElementChild(): Node | null {
+    return null;
+  }
   appendChild(node: Node) {
+    node.parentNode = this;
     this.children.push(node);
     return node;
+  }
+  replaceChildren(...nodes: Node[]) {
+    this.children = [];
+    this.ownText = "";
+    nodes.forEach((node) => this.appendChild(node));
+  }
+  insertAdjacentHTML(_where: string, html: string) {
+    this.html.push(html);
+  }
+  contains(node: Node | null): boolean {
+    return node === this || this.children.some((child) => child.contains(node));
+  }
+  setAttribute(name: string, value: string) {
+    this.attributes.set(name, value);
+  }
+  getAttribute(name: string) {
+    return this.attributes.get(name) ?? null;
   }
   addEventListener(name: string, listener: (event: unknown) => void) {
     this.listeners.set(name, listener);
@@ -32,46 +72,87 @@ class Node {
   focus() {
     this.focused++;
   }
+  setSelectionRange() {}
+  click() {
+    this.listeners.get("click")!({ stopPropagation() {}, target: this });
+  }
 }
+const IDS = [
+  "comp-button",
+  "comp-label",
+  "comp-menu",
+  "menu-button",
+  "panel-menu",
+  "new-chat",
+  "start",
+  "tile",
+  "headline",
+  "details",
+  "thread",
+  "composer",
+  "popup",
+  "chat-note",
+  "attachments",
+  "prompt",
+  "plus-button",
+  "tools-button",
+  "model-button",
+  "model-label",
+  "stop",
+  "send"
+];
 function setup() {
-  const elements: Record<string, Node> = {
-    "#messages": new Node("ol"),
-    "#composer": new Node("form"),
-    "#prompt": new Node("textarea"),
-    "#send": new Node("button"),
-    "#stop": new Node("button"),
-    "#chat-note": new Node("p")
-  };
-  elements["#stop"]!.hidden = true;
+  const elements: Record<string, Node> = {};
+  for (const id of IDS) elements[id] = new Node(id);
+  elements.stop!.hidden = true;
+  elements.thread!.hidden = true;
+  elements.popup!.hidden = true;
+  const body = new Node("body");
+  body.className = "loading";
   const unload: (() => void)[] = [];
+  const documentListeners = new Map<string, (event: unknown) => void>();
   Object.assign(globalThis, {
     document: {
-      querySelector: (selector: string) => elements[selector] ?? null,
-      createElement: (tag: string) => new Node(tag)
+      body,
+      querySelector: (selector: string) => elements[selector.slice(1)] ?? null,
+      createElement: (tag: string) => new Node(tag),
+      addEventListener: (name: string, listener: (event: unknown) => void) =>
+        documentListeners.set(name, listener)
     },
     window: { addEventListener: (_: string, listener: () => void) => unload.push(listener) }
   });
-  return { elements, unload };
+  return { elements, body, unload, documentListeners };
 }
 function fakeRunner() {
   const state = {
     sent: [] as string[],
+    configs: [] as { model: string | null }[],
+    models: [] as (string | null)[],
     cancelled: 0,
     disposed: 0,
     busy: false,
     emit: (_event: AgentEvent) => {}
   };
   const module = {
-    readAgentConfig: () => ({ schemaVersion: 1 }),
-    createAgent: (_config: unknown, onEvent: (event: AgentEvent) => void) => {
+    readAgentConfig: () => ({ schemaVersion: 1, model: null }),
+    createAgent: (config: { model: string | null }, onEvent: (event: AgentEvent) => void) => {
+      state.configs.push(config);
       state.emit = onEvent;
+      let model = config.model;
       return {
         get busy() {
           return state.busy;
         },
+        get model() {
+          return model;
+        },
         send(text: string) {
           state.sent.push(text);
           state.busy = true;
+        },
+        setModel(next: string) {
+          model = next;
+          state.models.push(next);
         },
         cancel() {
           state.cancelled++;
@@ -84,21 +165,49 @@ function fakeRunner() {
   };
   return { module, state };
 }
+const INTRO: CompEntry = {
+  id: 12,
+  name: "Intro",
+  width: 1920,
+  height: 1080,
+  frameRate: 30,
+  durationFrames: 180,
+  layerCount: 5,
+  active: true
+};
+function fakeHost(context: PanelContext | null = null) {
+  const calls: string[] = [];
+  const host: ChatHost = {
+    listComps: async () => {
+      calls.push("listComps");
+      return [INTRO, { ...INTRO, id: 40, name: "Outro", active: false }];
+    },
+    panelContext: async (compId) => {
+      calls.push("panelContext:" + compId);
+      return context;
+    },
+    pickImage: () => "C:\\Users\\me\\frame.png"
+  };
+  return { host, calls };
+}
 const texts = (node: Node) =>
   node.children.map((child) => child.className + ": " + child.textContent);
+const tick = () => new Promise((resolve) => setImmediate(resolve));
 
-test("chat sends messages and renders replies, plan cards, warnings and renders", async () => {
+test("chat sends requests and renders steps, plan results, warnings, renders and undo", async () => {
   const { module, state } = fakeRunner();
   const { elements, unload } = setup();
   const { startChat } = await import("../../apps/ae-panel/src/ui/chat");
-  startChat(() => module, "C:/ext");
-  const prompt = elements["#prompt"]!;
+  startChat(() => module, "C:/ext", { host: fakeHost().host, introMs: 0, introMaxMs: 20 });
+  const prompt = elements.prompt!;
   prompt.value = "  <b>fade in</b> the title ";
-  elements["#composer"]!.listeners.get("submit")!({ preventDefault() {} });
+  elements.composer!.listeners.get("submit")!({ preventDefault() {} });
   assert.deepEqual(state.sent, ["<b>fade in</b> the title"]);
   assert.equal(prompt.value, "");
-  assert.equal(elements["#send"]!.disabled, true);
-  assert.equal(elements["#stop"]!.hidden, false);
+  assert.equal(elements.start!.hidden, true);
+  assert.equal(elements.thread!.hidden, false);
+  assert.equal(elements.send!.hidden, true);
+  assert.equal(elements.stop!.hidden, false);
   state.emit({ type: "text-delta", text: "Fading " });
   state.emit({ type: "text-delta", text: "in." });
   state.emit({ type: "assistant-text", text: "Fading in." });
@@ -138,44 +247,32 @@ test("chat sends messages and renders replies, plan cards, warnings and renders"
   });
   state.busy = false;
   state.emit({ type: "turn-end", ok: true, error: null });
-  const list = elements["#messages"]!;
-  assert.deepEqual(texts(list), [
-    "msg user: <b>fade in</b> the title",
-    "msg assistant: Fading in.",
-    "msg tool: Inspected the comp",
-    "msg plan applied: Applied: Fade in the title",
-    "msg tool: Rendered frames"
+  const thread = elements.thread!;
+  assert.deepEqual(texts(thread), [
+    "me: <b>fade in</b> the title",
+    "ai: Inspected the compApplied · Fade in the titleRendered framesFading in." +
+      'layer "T" (5) is mostly off-screenOne Ctrl+Z in After Effects reverts this plan.'
   ]);
-  const plan = list.children[3]!;
+  const [chips, body] = thread.children[1]!.children;
   assert.deepEqual(
-    plan.children[0]!.children.map((li) => li.className + ": " + li.textContent),
-    [
-      'warn: layer "T" (5) is mostly off-screen',
-      "hint: One Ctrl+Z in After Effects reverts this plan."
-    ]
+    chips!.children.map((chip) => chip.className),
+    ["chip done", "chip done", "chip done"]
   );
-  assert.equal(list.children[4]!.children[0]!.src, "data:image/png;base64,iVBOR");
-  assert.equal(elements["#send"]!.disabled, false);
-  assert.equal(elements["#stop"]!.hidden, true);
+  assert.deepEqual(
+    body!.children.map((node) => node.className || node.tag),
+    ["reply", "warn", "img", "undo"]
+  );
+  assert.equal(body!.children[2]!.src, "data:image/png;base64,iVBOR");
+  assert.equal(elements.send!.hidden, false);
+  assert.equal(elements.stop!.hidden, true);
   // Enter sends, Shift+Enter does not.
   prompt.value = "next";
-  let prevented = 0;
-  prompt.listeners.get("keydown")!({
-    key: "Enter",
-    shiftKey: true,
-    preventDefault: () => prevented++
-  });
+  prompt.listeners.get("keydown")!({ key: "Enter", shiftKey: true, preventDefault() {} });
   assert.equal(state.sent.length, 1);
-  prompt.listeners.get("keydown")!({
-    key: "Enter",
-    shiftKey: false,
-    preventDefault: () => prevented++
-  });
+  prompt.listeners.get("keydown")!({ key: "Enter", shiftKey: false, preventDefault() {} });
   assert.equal(state.sent.length, 2);
-  elements["#stop"]!.listeners.get("click")!({});
+  elements.stop!.click();
   assert.equal(state.cancelled, 1);
-  state.busy = false;
-  state.emit({ type: "turn-end", ok: false, error: "Claude Code stopped before finishing." });
   state.emit({ type: "tool-start", id: "d", name: "ae_apply_plan", intent: "Bad plan" });
   state.emit({
     type: "tool-result",
@@ -186,27 +283,196 @@ test("chat sends messages and renders replies, plan cards, warnings and renders"
     warnings: [],
     images: []
   });
-  assert.deepEqual(texts(list).slice(-4), [
-    "msg user: next",
-    "msg note: Stopped. A plan already sent to After Effects still completes there.",
-    "msg error: Claude Code stopped before finishing.",
-    "msg plan failed: Not applied (error): Bad plan"
-  ]);
+  state.busy = false;
+  state.emit({ type: "turn-end", ok: false, error: "Claude Code stopped before finishing." });
+  const last = thread.children.at(-1)!;
+  assert.equal(last.children[0]!.children[0]!.className, "chip failed");
+  assert.equal(last.children[0]!.textContent, "Not applied (error) · Bad plan");
+  assert.deepEqual(
+    last.children[1]!.children.map((node) => node.className + ": " + node.textContent),
+    [
+      "undo: Stopped. A plan already sent to After Effects still completes there.",
+      "error: Claude Code stopped before finishing."
+    ]
+  );
   unload.forEach((listener) => listener());
   assert.equal(state.disposed, 1);
+});
+
+test("comp pill, start screen and target comp context come from listComps", async () => {
+  const { module, state } = fakeRunner();
+  const { elements, body } = setup();
+  const { startChat } = await import("../../apps/ae-panel/src/ui/chat");
+  const { host, calls } = fakeHost();
+  const chat = startChat(() => module, "C:/ext", { host, introMs: 0, introMaxMs: 20 });
+  assert.equal(elements.headline!.textContent, "What should move?");
+  chat.connection("idle");
+  assert.ok(body.classList.contains("loading"));
+  chat.connection("ok");
+  assert.ok(body.classList.contains("ready"));
+  await tick();
+  assert.deepEqual(calls, ["listComps"]);
+  assert.equal(elements["comp-label"]!.textContent, "Intro");
+  assert.equal(elements.headline!.textContent, "What should move in Intro?");
+  assert.equal(elements.details!.textContent, "1920×1080 · 30 fps · 6 s · 5 layers");
+  elements["comp-button"]!.click();
+  const menu = elements["comp-menu"]!;
+  assert.equal(menu.hidden, false);
+  assert.deepEqual(
+    menu.children.map((item) => item.className + ": " + item.textContent),
+    ["item on: Active compIntro", "item: Intro1920×1080", "item: Outro1920×1080"]
+  );
+  menu.children[2]!.click();
+  assert.equal(menu.hidden, true);
+  assert.equal(elements.headline!.textContent, "What should move in Outro?");
+  elements.prompt!.value = "fade out";
+  elements.composer!.listeners.get("submit")!({ preventDefault() {} });
+  assert.deepEqual(state.sent, ['fade out\n\nTarget comp: "Outro" (id 40).']);
+  assert.equal(elements.thread!.children[0]!.textContent, "fade out");
+});
+
+test("tools insert a starter phrase and the model menu switches the model", async () => {
+  const { module, state } = fakeRunner();
+  const { elements } = setup();
+  const { startChat } = await import("../../apps/ae-panel/src/ui/chat");
+  const storage = new Map<string, string>([["ae-motion-agent.model", "claude-sonnet-5-5"]]);
+  startChat(() => module, "C:/ext", {
+    host: fakeHost().host,
+    introMs: 0,
+    introMaxMs: 20,
+    storage: {
+      getItem: (key) => storage.get(key) ?? null,
+      setItem: (key, value) => void storage.set(key, value)
+    }
+  });
+  assert.equal(state.configs[0]!.model, "claude-sonnet-5-5");
+  assert.equal(elements["model-label"]!.textContent, "Sonnet 5.5");
+  elements.prompt!.value = "the logo";
+  elements["tools-button"]!.click();
+  const popup = elements.popup!;
+  assert.deepEqual(
+    popup.children.map((item) => item.textContent),
+    ["Animate in", "Add an effect", "Build a scene", "Recreate an image", "Render a frame"]
+  );
+  popup.children[0]!.click();
+  assert.equal(elements.prompt!.value, "Animate in the logo");
+  assert.equal(popup.hidden, true);
+  elements["model-button"]!.click();
+  assert.deepEqual(
+    popup.children.map((item) => item.className + ": " + item.textContent),
+    [
+      "section: Claude subscription",
+      "item: Opus 5.5",
+      "item on: Sonnet 5.5✓",
+      "item: Haiku 5.5",
+      "section: Other",
+      "item: API keycoming later"
+    ]
+  );
+  assert.equal(popup.children[5]!.disabled, true);
+  popup.children[1]!.click();
+  assert.deepEqual(state.models, ["claude-opus-5-5"]);
+  assert.equal(storage.get("ae-motion-agent.model"), "claude-opus-5-5");
+  assert.equal(elements["model-label"]!.textContent, "Opus 5.5");
+  // While a reply is running the models are disabled.
+  elements.composer!.listeners.get("submit")!({ preventDefault() {} });
+  elements["model-button"]!.click();
+  assert.equal(popup.children[1]!.disabled, true);
+});
+
+test("+ attaches a reference, the current frame and selected layers as context", async () => {
+  const { module, state } = fakeRunner();
+  const { elements } = setup();
+  const { startChat } = await import("../../apps/ae-panel/src/ui/chat");
+  const { host, calls } = fakeHost({
+    comp: {
+      id: 12,
+      name: "Intro",
+      currentFrame: 42,
+      selectedLayers: [
+        { id: 431, name: "Logo" },
+        { id: 432, name: 'Title "A"' }
+      ],
+      selectedCount: 2
+    }
+  });
+  startChat(() => module, "C:/ext", { host, introMs: 0, introMaxMs: 20 });
+  const popup = elements.popup!;
+  const plus = (index: number) => {
+    elements["plus-button"]!.click();
+    popup.children[index]!.click();
+  };
+  plus(0);
+  plus(1);
+  plus(2);
+  await tick();
+  assert.deepEqual(calls, ["panelContext:null", "panelContext:null"]);
+  const chips = elements.attachments!;
+  assert.equal(chips.hidden, false);
+  assert.deepEqual(
+    chips.children.map((chip) => chip.textContent),
+    ["Reference · frame.png", "Frame 42", "2 layers"]
+  );
+  chips.children[1]!.children[1]!.click();
+  assert.deepEqual(
+    chips.children.map((chip) => chip.textContent),
+    ["Reference · frame.png", "2 layers"]
+  );
+  elements.prompt!.value = "match this";
+  elements.composer!.listeners.get("submit")!({ preventDefault() {} });
+  assert.deepEqual(state.sent, [
+    "match this\n\n" +
+      "Reference image (Windows path for ae_compare_frames): C:\\Users\\me\\frame.png\n" +
+      'Selected layers in comp "Intro" (id 12), in click order: "Logo" (id 431), "Title \\"A\\"" (id 432).'
+  ]);
+  assert.equal(chips.hidden, true);
+  assert.equal(
+    elements.thread!.children[0]!.textContent,
+    "match thisReference · frame.png2 layers"
+  );
+});
+
+test("+ explains when AE is busy or has no comp, and new conversation starts over", async () => {
+  const { module, state } = fakeRunner();
+  const { elements } = setup();
+  const { startChat } = await import("../../apps/ae-panel/src/ui/chat");
+  startChat(() => module, "C:/ext", { host: fakeHost(null).host, introMs: 0, introMaxMs: 20 });
+  elements["plus-button"]!.click();
+  elements.popup!.children[1]!.click();
+  await tick();
+  assert.equal(elements["chat-note"]!.hidden, false);
+  assert.match(elements["chat-note"]!.textContent, /busy/);
+  elements.prompt!.value = "hello";
+  elements.composer!.listeners.get("submit")!({ preventDefault() {} });
+  assert.equal(elements.start!.hidden, true);
+  const stale = state.emit;
+  elements["new-chat"]!.click();
+  assert.equal(state.disposed, 1);
+  assert.equal(state.configs.length, 2);
+  assert.equal(elements.start!.hidden, false);
+  assert.equal(elements.thread!.hidden, true);
+  assert.equal(elements.thread!.children.length, 0);
+  // Events from the old conversation no longer render.
+  stale({ type: "assistant-text", text: "late" });
+  assert.equal(elements.thread!.children.length, 0);
 });
 
 test("chat stays off with a clear note when the agent is not configured", async () => {
   const { elements } = setup();
   const { startChat } = await import("../../apps/ae-panel/src/ui/chat");
-  startChat(() => {
-    throw new Error("The panel agent is not configured. Reinstall the panel from WSL.");
-  }, "C:/ext");
-  assert.equal(elements["#chat-note"]!.hidden, false);
+  startChat(
+    () => {
+      throw new Error("The panel agent is not configured. Reinstall the panel from WSL.");
+    },
+    "C:/ext",
+    { host: fakeHost().host, introMs: 0, introMaxMs: 20 }
+  );
+  assert.equal(elements["chat-note"]!.hidden, false);
   assert.match(
-    elements["#chat-note"]!.textContent,
+    elements["chat-note"]!.textContent,
     /Chat is off: The panel agent is not configured/
   );
-  assert.equal(elements["#send"]!.disabled, true);
-  assert.equal(elements["#prompt"]!.disabled, true);
+  assert.equal(elements.send!.disabled, true);
+  assert.equal(elements.prompt!.disabled, true);
+  assert.equal(elements["tools-button"]!.disabled, true);
 });

@@ -1812,6 +1812,10 @@ Milestones:
     read-only host method `panelContext` (active comp ID and name, current
     frame, selected layer IDs and names in click order), called by the panel
     only while no bridge request is in flight.
+  - **Status (2026-10-27).** 10c-1 to 10c-3 are built; `npm run check`
+    passes and a browser preview of the bundle matches the mock-ups.
+    Pending: install the panel, a live `panelContext` read in AE 26.5 and the
+    owner's look.
   - **Milestones and tests.** **10c-1** look, logo, intro, top bar, start screen, composer,
     Tools and conversation; **10c-2** model menu; **10c-3** **+** menu with
     `panelContext` (ES3 host, contract, fake and native read-only checks).

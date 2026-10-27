@@ -279,6 +279,8 @@ export interface FakeComp {
   frameRate: number;
   frameDuration: number;
   durationSeconds: number;
+  // Comp time indicator in seconds (panelContext); 0 when unset.
+  time?: number;
   layers: FakeLayer[];
 }
 interface Shadow {
@@ -1521,6 +1523,24 @@ export class FakeAe implements PlanHost {
         revision = this.revision("p");
       } else if (request.method === "listEffects") {
         data = { matchNames: [...this.effects] };
+      } else if (request.method === "panelContext") {
+        if (request.params.compId === undefined && this.activeCompId === undefined)
+          data = { comp: null };
+        else {
+          const comp = this.comp(request.params.compId);
+          const selected = comp.layers.filter((layer) => layer.selected);
+          data = {
+            comp: {
+              id: comp.id,
+              name: comp.name ?? "Fake comp",
+              currentFrame: Math.round((comp.time ?? 0) / comp.frameDuration),
+              selectedLayers: selected
+                .slice(0, LIMITS.inspectLayers)
+                .map((layer) => ({ id: layer.id, name: layer.name.slice(0, 200) })),
+              selectedCount: selected.length
+            }
+          };
+        }
       } else if (request.method === "listFonts") {
         const offset = request.params.offset ?? 0,
           limit = request.params.limit ?? 100;

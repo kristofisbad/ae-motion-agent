@@ -256,6 +256,53 @@ test("ae_list_comps lists, filters and marks top-level comps", async () => {
   await assert.rejects(call("ae_list_comps", { limit: 501 }));
 });
 
+test("ES3 panelContext reads the current frame and selected layers without a revision", () => {
+  const context = createContext({});
+  runInContext(nativeStub, context);
+  runInContext(hostSource(), context);
+  const run = (params: unknown) =>
+    JSON.parse(
+      runInContext(
+        "$.global.AEMotionAgent.execute(" +
+          JSON.stringify(
+            JSON.stringify({
+              schemaVersion: 1,
+              requestId: "panel_ctx",
+              method: "panelContext",
+              params
+            })
+          ) +
+          ")",
+        context
+      ) as string
+    ) as HostResult;
+  runInContext("comp.time = 1.5;", context);
+  const selected = JSON.parse(
+    runInContext(
+      "JSON.stringify(comp.selectedLayers.map(function (l) { return { id: l.id, name: l.name }; }))",
+      context
+    ) as string
+  ) as { id: number; name: string }[];
+  assert.ok(selected.length > 0);
+  const result = run({});
+  assert.equal(result.status, "ok", result.error?.message);
+  assert.ok(validateHostResult(result));
+  assert.equal(result.revision, undefined);
+  assert.deepEqual(result.data, {
+    comp: {
+      id: 12,
+      name: "Test comp",
+      currentFrame: 45,
+      selectedLayers: selected,
+      selectedCount: selected.length
+    }
+  });
+  assert.deepEqual(run({ compId: 12 }).data, result.data);
+  assert.equal(run({ compId: 99 }).error?.code, "COMP_NOT_FOUND");
+  runInContext("app.project.activeItem = null;", context);
+  assert.deepEqual(run({}).data, { comp: null });
+});
+
 test("ES3 listComps pages comps in project order with folder and use counts", () => {
   const context = createContext({});
   runInContext(nativeStub, context);

@@ -84,7 +84,7 @@ Run from the repository root with Node 22+:
 <repo>/scripts/mcp-server.mjs`); on WSL it runs `dist/mcp-server.cjs` with
   Windows Node and stdout is protocol only.
 - `npm run ae:query -- status` — read-only query; also `inspectProject`,
-  `inspectComp`, `inspectLayers`, `explainLayers`, `listComps`, `listFonts`, `listEffects` with a JSON
+  `inspectComp`, `inspectLayers`, `explainLayers`, `listComps`, `listFonts`, `listEffects`, `panelContext` with a JSON
   params argument.
 - `npm run test:ae:read-only` — eight read-only checks against the one running AE.
 - `npm run test:ae:batch -- --owner-ready`, `npm run test:ae:plans -- --owner-ready`

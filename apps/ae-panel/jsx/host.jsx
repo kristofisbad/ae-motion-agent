@@ -1012,6 +1012,31 @@
     }
     return { total: total, offset: offset, comps: comps };
   }
+  // Read-only context for the chat panel: the comp's current frame and its
+  // selected layers in click order (names are bounded display hints).
+  function panelContext(params) {
+    var p = project(),
+      comp,
+      selected,
+      layers = [],
+      i;
+    if (typeof params.compId === "undefined") {
+      if (!(p.activeItem instanceof CompItem)) return { comp: null };
+      comp = p.activeItem;
+    } else comp = getComp(params.compId);
+    selected = comp.selectedLayers;
+    for (i = 0; i < selected.length && i < contract.limits.inspectLayers; i += 1)
+      layers[layers.length] = { id: selected[i].id, name: String(selected[i].name).substr(0, 200) };
+    return {
+      comp: {
+        id: comp.id,
+        name: String(comp.name).substr(0, 200),
+        currentFrame: Math.round(comp.time / comp.frameDuration),
+        selectedLayers: layers,
+        selectedCount: selected.length
+      }
+    };
+  }
   function listFonts(params) {
     var groups,
       fonts = [],
@@ -1094,6 +1119,7 @@
       else if (request.method === "explainLayers") data = explainLayers(request.params);
       else if (request.method === "listComps") data = listComps(request.params);
       else if (request.method === "listEffects") data = listEffects();
+      else if (request.method === "panelContext") data = panelContext(request.params);
       else if (request.method === "checkLayers") data = checkLayers(request.params);
       else if (request.method === "renderFrame")
         data = renderFrame(request.params, request.requestId);
