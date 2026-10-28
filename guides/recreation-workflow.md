@@ -53,6 +53,9 @@ under `recreation`; report the medium and low ones to the user.
   `maxWidth` on headlines. Pick fonts with one `ae_list_fonts` call listing
   every candidate (`"optima|marcellus|gill sans"`): the closest installed
   family and weight; say which you substituted.
+- Give the comp a normal duration (5 seconds unless the user says otherwise),
+  never a single frame: AE cannot preview a 1-frame comp and the user may
+  animate it later.
 - Make it static unless the user asked for motion. If they did, add the
   animation after the layout matches, and compare at a frame where everything
   has settled.
