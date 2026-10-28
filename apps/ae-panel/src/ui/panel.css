@@ -422,6 +422,23 @@ main {
 .reply:empty {
   display: none;
 }
+.status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--dim);
+  font-size: 11px;
+}
+.status::before {
+  content: "";
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid rgba(143, 178, 245, 0.3);
+  border-top-color: var(--accent-text);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
 .warn {
   padding: 6px 9px;
   border-radius: 8px;

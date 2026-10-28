@@ -59,6 +59,23 @@ const TOOL_LABELS: Record<string, string> = {
   ae_compare_frames: "Compared with the reference",
   ae_undo_last: "Looked up undo"
 };
+// Live status while a tool call is written and while it runs.
+const RUNNING_LABELS: Record<string, [string, string]> = {
+  ae_status: ["Checking AE", "Checking AE"],
+  ae_capabilities: ["Reading capabilities", "Reading capabilities"],
+  ae_list_comps: ["Listing comps", "Listing comps"],
+  ae_inspect_comp: ["Inspecting the comp", "Inspecting the comp"],
+  ae_explain_comp: ["Reading the comp", "Reading the comp"],
+  ae_inspect_layers: ["Inspecting layers", "Inspecting layers"],
+  ae_list_fonts: ["Looking up fonts", "Looking up fonts"],
+  ae_list_effects: ["Looking up effects", "Looking up effects"],
+  ae_describe_effect: ["Reading an effect", "Reading an effect"],
+  ae_apply_plan: ["Writing the plan", "Applying in After Effects"],
+  ae_build_scene: ["Writing the scene", "Building in After Effects"],
+  ae_render_frame: ["Choosing frames", "Rendering frames"],
+  ae_compare_frames: ["Preparing the comparison", "Comparing with the reference"],
+  ae_undo_last: ["Looking up undo", "Looking up undo"]
+};
 const TOOLS: [IconName, string, string][] = [
   ["animate", "Animate in", "Animate in "],
   ["effect", "Add an effect", "Add an effect to "],
@@ -478,14 +495,53 @@ export function startChat(
     scroll();
     return node;
   }
+  // One status line at the end of the turn with the elapsed time, so a long
+  // think or a large plan never looks like a crash.
+  let status: { node: Item; text: string; since: number } | null = null;
+  let ticker: ReturnType<typeof setInterval> | null = null;
+  function paintStatus(): void {
+    if (!status) return;
+    const seconds = Math.floor((Date.now() - status.since) / 1000);
+    status.node.textContent = status.text + "…" + (seconds >= 3 ? " " + seconds + " s" : "");
+  }
+  function showStatus(text: string): void {
+    const body = currentTurn().body;
+    if (!status) {
+      status = { node: make("p", "status"), text, since: Date.now() };
+      status.node.setAttribute("role", "status");
+    } else if (status.text !== text) {
+      status.text = text;
+      status.since = Date.now();
+    }
+    body.appendChild(status.node);
+    paintStatus();
+    if (ticker === null) {
+      ticker = setInterval(paintStatus, 1000);
+      // DOM-stub tests run in Node; never keep the process alive.
+      (ticker as unknown as { unref?: () => void }).unref?.();
+    }
+    scroll();
+  }
+  function hideStatus(): void {
+    status?.node.remove();
+    status = null;
+    if (ticker !== null) clearInterval(ticker);
+    ticker = null;
+  }
   function endTurn(): void {
+    hideStatus();
     if (turn?.undo) withIcon(line("undo", turn.undo), "undo");
     turn = null;
     live = null;
   }
   let generation = 0;
   function onEvent(event: AgentEvent): void {
-    if (event.type === "text-delta") {
+    if (event.type === "activity") {
+      if (event.kind === "thinking") showStatus("Thinking");
+      else if (event.kind === "writing") hideStatus();
+      else showStatus(RUNNING_LABELS[event.tool ?? ""]?.[0] ?? "Preparing a step");
+    } else if (event.type === "text-delta") {
+      hideStatus();
       live ??= line("reply", "");
       live.textContent += event.text;
       scroll();
@@ -502,7 +558,7 @@ export function startChat(
       const node = chip("running", label);
       currentTurn().chips.appendChild(node);
       pending.set(event.id, node);
-      scroll();
+      showStatus(RUNNING_LABELS[event.name]?.[1] ?? "Working");
     } else if (event.type === "tool-result") {
       const node = pending.get(event.id) ?? chip("", "");
       if (!node.parentNode) currentTurn().chips.appendChild(node);
@@ -520,6 +576,7 @@ export function startChat(
           if (warning.startsWith("Check:")) line("warn", warning.replace(/^Check: /, ""));
           else if (/Ctrl\+Z/.test(warning)) currentTurn().undo = warning;
       } else setChip(node, event.isError ? "failed" : "done", text);
+      showStatus("Thinking");
       for (const data of event.images) {
         const image = document.createElement("img");
         image.alt = "Rendered frame";
@@ -610,6 +667,7 @@ export function startChat(
     agent?.dispose();
     createAgent();
     pending.clear();
+    hideStatus();
     turn = null;
     live = null;
     el.thread.replaceChildren();
@@ -644,6 +702,7 @@ export function startChat(
     attachments = [];
     showAttachments();
     setBusy(true);
+    showStatus("Starting");
     try {
       agent.send(context.length > 0 ? text + "\n\n" + context.join("\n") : text);
     } catch (error) {

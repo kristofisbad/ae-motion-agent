@@ -28,7 +28,8 @@
     "clean": "node scripts/clean.mjs",
     "logs:clean": "node scripts/logs-clean.mjs",
     "fixture:s4": "node scripts/make-s4-fixture.mjs",
-    "capture:effects": "node scripts/capture-effects.mjs"
+    "capture:effects": "node scripts/capture-effects.mjs",
+    "usage:measure": "node scripts/measure-usage.mjs"
   },
   "devDependencies": {
     "@types/node": "22.20.5",

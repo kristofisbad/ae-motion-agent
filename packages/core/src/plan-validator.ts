@@ -170,7 +170,12 @@ export function validatePlan(
   if (!("compId" in typed.target) || typed.target.compId !== context.comp.id)
     return agentError("COMP_NOT_FOUND", "The plan targets a different comp than the inspection.");
   if (typed.target.expectRevision !== context.revision)
-    return agentError("STALE_STATE", "The plan revision does not match its inspection.");
+    return agentError("STALE_STATE", "The plan revision does not match its inspection.", {
+      hint:
+        "Nothing was changed. Every applied plan (in any comp) and every edit in AE changes the revision. Call ae_inspect_comp for comp " +
+        context.comp.id +
+        " again and resubmit with its revision; inspect layers again only if they may have been edited."
+    });
   if (typed.operations.some((op) => op.op === "stagger")) {
     let expanded: EditPlan;
     try {

@@ -154,7 +154,10 @@ function layoutProblem(value: unknown, path: string): AgentError | undefined {
   if (!record(value) || !only(value, ["position", "align", "offset"], []))
     return problem("layout takes position, align and offset only", path);
   if ((value.position === undefined) === (value.align === undefined))
-    return problem("layout needs exactly one of position or align", path);
+    return problem(
+      "layout needs exactly one of position or align (offset may accompany align)",
+      path
+    );
   if (value.position !== undefined && !pair(value.position, -100000, 100000))
     return problem("position must be two numbers", path);
   if (value.align !== undefined) {
@@ -218,7 +221,12 @@ export function sceneProblem(value: unknown): AgentError | undefined {
     value.elements.length < 1 ||
     value.elements.length > SCENE_LIMITS.elements
   )
-    return problem("1-" + SCENE_LIMITS.elements + " elements", "elements");
+    return problem(
+      "1-" +
+        SCENE_LIMITS.elements +
+        " elements; build the main elements here and add the rest to the new comp with ae_apply_plan",
+      "elements"
+    );
   const ids = new Map<string, Record<string, unknown>>();
   for (const [index, element] of value.elements.entries()) {
     const path = "elements[" + index + "]";
@@ -372,6 +380,28 @@ export function sceneProblem(value: unknown): AgentError | undefined {
       return problem("property is anchorPoint, position, scale, rotation or opacity", path);
     if (!Array.isArray(animation.keys) || animation.keys.length < 1)
       return problem("keys must be a nonempty list", path);
+    // Checked here, before anything is created: a bad key otherwise fails
+    // after the comp already exists.
+    const last = (value.comp as { durationFrames: number }).durationFrames - 1;
+    for (const [keyIndex, key] of animation.keys.entries()) {
+      const frame = record(key) ? key.frame : undefined;
+      if (!Number.isSafeInteger(frame) || (frame as number) < 0 || (frame as number) > last)
+        return problem(
+          "keys[" +
+            keyIndex +
+            "].frame must be a whole frame from 0 to " +
+            last +
+            " (the comp's last frame)",
+          path
+        );
+      if (animation.curve === undefined && record(key) && key.ease === undefined)
+        return problem(
+          "keys[" +
+            keyIndex +
+            "] needs ease (linear, hold, ease, easeIn, easeOut or custom), or give the animation a curve",
+          path
+        );
+    }
     if (animation.curve !== undefined) {
       const failure = curveProblem(animation.curve, animation.keys, animation.property);
       if (failure) return problem(failure, path);

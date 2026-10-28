@@ -698,3 +698,17 @@ test("schema exposes only current operations and shares alias/ease/budget data",
   );
   assert.equal(validateEditPlan(editPlan(planContext())), true);
 });
+
+test("a wrong plan header names the field to fix", () => {
+  const plan = {
+    schemaVersion: 1,
+    target: { project: true, expectRevision: "r1-x" },
+    intent: "Create comp",
+    operations: []
+  };
+  assert.match(planProblem(plan)!.message, /missing assumptions \(assumptions may be \[\]\)/);
+  assert.match(
+    planProblem({ ...plan, assumptions: [], target: { compId: 1 } })!.message,
+    /target must be/
+  );
+});

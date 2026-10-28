@@ -9,6 +9,7 @@ import {
   claudeArgs,
   createAgent,
   readAgentConfig,
+  PANEL_PROMPT,
   TOOL_PREFIX,
   type AgentConfig,
   type AgentEvent,
@@ -117,6 +118,11 @@ test("claude arguments allow only the ae-motion-agent tools and no shell", () =>
   assert.equal(args[args.indexOf("--allowedTools") + 1], "mcp__ae-motion-agent__*");
   assert.equal(args[args.indexOf("--permission-mode") + 1], "dontAsk");
   assert.ok(args.includes("--strict-mcp-config"));
+  // Lean session: our prompt replaces Claude Code's; no user settings or skills.
+  assert.equal(args[args.indexOf("--system-prompt") + 1], PANEL_PROMPT);
+  assert.ok(!args.includes("--append-system-prompt"));
+  assert.equal(args[args.indexOf("--setting-sources") + 1], "project");
+  assert.ok(args.includes("--disable-slash-commands"));
   assert.ok(!args.includes("--resume"));
   assert.deepEqual(claudeArgs(config, "abc").slice(-2), ["--resume", "abc"]);
   assert.deepEqual(claudeArgs({ ...config, model: "claude-opus-5-5" }, null).slice(-2), [
@@ -273,4 +279,37 @@ test("agent config accepts only absolute WSL paths and a safe model name", () =>
     write(bad);
     assert.throws(() => readAgentConfig(dir), /not configured/);
   }
+});
+
+test("stream starts report thinking, writing and the tool being written", async () => {
+  const { agent, children, events } = harness();
+  agent.send("pop the logo");
+  children[0]!.emitLines([
+    { type: "stream_event", event: { type: "message_start", message: {} } },
+    {
+      type: "stream_event",
+      event: { type: "content_block_start", content_block: { type: "thinking" } }
+    },
+    {
+      type: "stream_event",
+      event: { type: "content_block_start", content_block: { type: "text" } }
+    },
+    {
+      type: "stream_event",
+      event: {
+        type: "content_block_start",
+        content_block: { type: "tool_use", name: TOOL_PREFIX + "ae_apply_plan" }
+      }
+    }
+  ]);
+  await tick();
+  assert.deepEqual(
+    events.filter((event) => event.type === "activity"),
+    [
+      { type: "activity", kind: "thinking", tool: null },
+      { type: "activity", kind: "thinking", tool: null },
+      { type: "activity", kind: "writing", tool: null },
+      { type: "activity", kind: "tool", tool: "ae_apply_plan" }
+    ]
+  );
 });

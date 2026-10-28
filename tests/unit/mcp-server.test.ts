@@ -81,7 +81,17 @@ test("lists exactly the Stage 3-4 tools with the contracts' EditPlan schema and 
     ]
   );
   const apply = tools.find((tool) => tool.name === "ae_apply_plan")!;
-  assert.deepEqual((apply.inputSchema.properties as { plan: unknown }).plan, EDIT_PLAN_SCHEMA);
+  // Compact definitions (Stage 10): every operation is listed with its signature
+  // from the contracts; full validation stays in core.
+  const operations = (EDIT_PLAN_SCHEMA.properties.operations as { items: { oneOf: unknown[] } })
+    .items.oneOf;
+  for (const schema of operations)
+    assert.ok(
+      apply.description!.includes(
+        '{op: "' + (schema as { properties: { op: { const: string } } }).properties.op.const + '"'
+      )
+    );
+  assert.ok(JSON.stringify(tools).length < 16000, "tool definitions stay compact");
   assert.ok(TOOLS.every((tool) => tool.inputSchema.type === "object"));
   assert.ok(!tools.some((tool) => /raw/.test(tool.name)));
   assert.match(client.getInstructions()!, /never send scripts/);
@@ -105,8 +115,8 @@ test("status, inspection and fonts are read-only and carry the fences a plan nee
   assert.equal(detail.data.revision, ae.revision(12));
   assert.equal(detail.data.source, "layerIds");
   assert.ok(Array.isArray(detail.data.layers[0].properties));
-  const fonts = await call("ae_list_fonts", { query: "arial" });
-  assert.deepEqual(fonts.data.fonts, ["ArialMT"]);
+  const fonts = await call("ae_list_fonts", { query: "optima|arial" });
+  assert.deepEqual(fonts.data.families, [{ family: "ArialMT", styles: { Regular: "ArialMT" } }]);
   assert.equal(mutations(ae), 0);
 });
 test("an MCP plan equals the direct core call on an identical fake", async () => {

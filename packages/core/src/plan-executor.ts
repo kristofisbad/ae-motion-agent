@@ -18,7 +18,7 @@ import {
 } from "@ae-motion-agent/contracts";
 import { compilePlan } from "./plan-compiler";
 import { MotionAgentError } from "./errors";
-import { checkFrames, checkTargets, structuralWarnings } from "./checks";
+import { checkFrames, checkTargets, opacityKeys, structuralWarnings } from "./checks";
 
 export interface PlanHost {
   request(request: HostRequest, hostSessionId?: string): Promise<HostReply>;
@@ -499,7 +499,16 @@ export async function applyPlan(
             } as HostRequest,
             reply.hostSessionId
           );
-          checks.push(...structuralWarnings(check.result.data));
+          checks.push(
+            ...structuralWarnings(
+              check.result.data,
+              opacityKeys(
+                "layers" in context ? context : null,
+                compiled.batch.operations,
+                (result.data as { createdRefs?: Record<string, number> } | null)?.createdRefs ?? {}
+              )
+            )
+          );
         }
       } catch {
         checks.push("Check: structural check unavailable; render frames to verify.");

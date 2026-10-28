@@ -389,6 +389,34 @@ export function planOperations(plan: EditPlan): BatchOperation[] {
     return { op: op.op, layer: op.layer, path, keys: op.keys.map((key) => temporalKey(key, path)) };
   });
 }
+// Names the first wrong header field so the AI fixes it in one retry.
+function headerProblem(value: unknown): string {
+  if (!record(value)) return "the plan must be an object";
+  const keys = ["schemaVersion", "target", "intent", "assumptions", "operations"];
+  const missing = keys.filter((key) => !(key in value));
+  if (missing.length > 0) return "missing " + missing.join(", ") + " (assumptions may be [])";
+  const extra = Object.keys(value).filter((key) => !keys.includes(key));
+  if (extra.length > 0) return "unknown field " + extra.join(", ");
+  if (value.schemaVersion !== 1) return "schemaVersion must be 1";
+  if (
+    !record(value.target) ||
+    !(
+      exact(value.target, ["compId", "expectRevision"]) ||
+      (exact(value.target, ["project", "expectRevision"]) && value.target.project === true)
+    )
+  )
+    return "target must be {compId, expectRevision} or {project: true, expectRevision}";
+  if (!text(value.intent, PLAN_LIMITS.intentLength))
+    return "intent must be text of 1-" + PLAN_LIMITS.intentLength + " characters";
+  if (!Array.isArray(value.operations)) return "operations must be a list";
+  return (
+    "assumptions must be a list of at most " +
+    PLAN_LIMITS.assumptions +
+    " texts (" +
+    PLAN_LIMITS.assumptionLength +
+    " characters each)"
+  );
+}
 export function planProblem(value: unknown): AgentError | undefined {
   if (!isPlainJson(value))
     return issue("VALIDATION_FAILED", "Plans must contain only dense, finite JSON data.");
@@ -409,7 +437,7 @@ export function planProblem(value: unknown): AgentError | undefined {
     !value.assumptions.every((item) => text(item, PLAN_LIMITS.assumptionLength)) ||
     !Array.isArray(value.operations)
   )
-    return issue("VALIDATION_FAILED", "Invalid EditPlan header.");
+    return issue("VALIDATION_FAILED", "Invalid EditPlan header: " + headerProblem(value) + ".");
   for (const [index, op] of value.operations.entries()) {
     if (!record(op) || typeof op.op !== "string")
       return issue("VALIDATION_FAILED", "Invalid plan operation.", index);
@@ -575,7 +603,7 @@ export function planProblem(value: unknown): AgentError | undefined {
     if (op.op === "setKeyframes") {
       if (!Array.isArray(op.keys) || op.keys.length === 0)
         return issue("INVALID_VALUE", "Expected nonempty keys.", index);
-      for (const key of op.keys) {
+      for (const [keyIndex, key] of op.keys.entries()) {
         if (
           !record(key) ||
           !exact(
@@ -585,7 +613,13 @@ export function planProblem(value: unknown): AgentError | undefined {
               : ["frame", "value", "ease"]
           )
         )
-          return issue("INVALID_VALUE", "Invalid plan key.", index);
+          return issue(
+            "INVALID_VALUE",
+            "keys[" +
+              keyIndex +
+              "] needs exactly frame, value and ease (custom eases also incoming and outgoing).",
+            index
+          );
         if (typeof key.ease !== "string" || !(EASE_CLASSES as readonly string[]).includes(key.ease))
           return issue("INVALID_VALUE", "Unknown ease class.", index);
         if (key.ease === "custom" && (!temporalArray(key.incoming) || !temporalArray(key.outgoing)))

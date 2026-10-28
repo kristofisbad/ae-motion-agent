@@ -7,6 +7,7 @@ import {
   capturePlanContext,
   checkFrames,
   checkTargets,
+  opacityKeys,
   structuralWarnings
 } from "@ae-motion-agent/core";
 import { FakeAe } from "../fake-ae/fake-ae";
@@ -221,4 +222,62 @@ test("ES3 checkLayers composes anchor, scale, rotation, position and parents", (
   // Stub source rect 0..100 scaled 2x, offset 100 along the parent's rotated x axis (down).
   const [left, top, right, bottom] = frames[0]!.bounds.map((value) => Math.round(value));
   assert.deepEqual([left, top, right, bottom], [800, 600, 1000, 800]);
+});
+
+test("a layer that fades in after the checked frame is not reported invisible", () => {
+  const invisible = report([frame(1, [0, 0, 10, 10], 0)]);
+  assert.match(structuralWarnings(invisible)[0]!, /opacity 0\) at frame 1/);
+  // Inspected opacity keys 0 -> 100 at frames 30-40 (30 fps).
+  const context = {
+    comp: { frameDuration: 1 / 30 },
+    layers: [
+      {
+        id: 7,
+        properties: [
+          {
+            path: ["ADBE Transform Group", "ADBE Opacity"],
+            keys: [
+              { timeSeconds: 1, value: 0 },
+              { timeSeconds: 40 / 30, value: 100 }
+            ]
+          }
+        ]
+      }
+    ]
+  } as never;
+  assert.deepEqual(structuralWarnings(invisible, opacityKeys(context, [], {})), []);
+  // Keys written by the plan for a created layer count the same way.
+  const written = opacityKeys(
+    null,
+    [
+      {
+        op: "setKeyframes",
+        layer: { ref: "t" },
+        path: ["ADBE Transform Group", "ADBE Opacity"],
+        keys: [
+          { frame: 1, value: 0, ease: "linear" },
+          { frame: 10, value: 100, ease: "linear" }
+        ]
+      } as never
+    ],
+    { t: 7 }
+  );
+  assert.deepEqual(structuralWarnings(invisible, written), []);
+  // A fade that ends at 0 is still reported.
+  const fadeOut = opacityKeys(
+    null,
+    [
+      {
+        op: "setKeyframes",
+        layer: { ref: "t" },
+        path: ["ADBE Transform Group", "ADBE Opacity"],
+        keys: [
+          { frame: 0, value: 100, ease: "linear" },
+          { frame: 1, value: 0, ease: "linear" }
+        ]
+      } as never
+    ],
+    { t: 7 }
+  );
+  assert.equal(structuralWarnings(invisible, fadeOut).length, 1);
 });

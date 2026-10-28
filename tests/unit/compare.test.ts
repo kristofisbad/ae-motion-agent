@@ -113,6 +113,14 @@ test("ae_compare_frames renders the comp, scores it and returns one review image
   const review = decodePng(Buffer.from((images[0] as { data: string }).data, "base64"));
   assert.deepEqual([review.width, review.height], [192, 36]);
 
+  // The same comparison of an unchanged comp keeps the numbers, not the image.
+  const again = await call({ reference, compId: 12, maxSize: 256 });
+  assert.equal(again.content.filter((item) => item.type === "image").length, 0);
+  assert.match(JSON.parse((again.content[0] as { text: string }).text).warnings[0], /not changed/);
+  const numbers = await call({ reference, compId: 12, maxSize: 512, image: false });
+  assert.equal(numbers.content.length, 1);
+  assert.deepEqual(JSON.parse((numbers.content[0] as { text: string }).text).warnings, []);
+
   const missing = await call({ reference: "C:\\Users\\K\\missing.jpg" });
   assert.equal(missing.isError, true);
   assert.match((missing.content[0] as { text: string }).text, /INVALID_VALUE/);

@@ -380,71 +380,73 @@ Rules for all of these are in `ae-motion-contracts`. Stage 6 was never used.
 ### Stage 10 — Efficiency and reliability (M) — current
 
 Goal: the AI gets AE edits right more often and uses far fewer tokens per
-task, with no loss of safety.
+task, with no loss of safety. Built 2026-10-28; the rules are in
+`ae-motion-contracts` (runtime.md "MCP server", "Render and structural
+checks", panel.md "Runner and backends").
 
-Evidence (2026-10-28, audit logs of 15 sessions, ~300 tool calls, and the 10
-panel sessions' Claude Code usage):
-
-- A panel session starts at ~33k tokens before the first request, and each
-  request carries ~56k tokens on average (56 requests read 3.1M cached tokens).
-- Tool definitions are ~49.6k characters; `ae_apply_plan`'s schema alone is
-  ~34k and `ae_build_scene`'s ~9.5k. Every request carries them.
-- The panel runs Claude Code's full system prompt and loads user settings,
-  probably including the owner's global `CLAUDE.md`.
-- 5 of 13 errors were `STALE_STATE`: after an applied plan the AI chains a
-  second plan with the old revision, because apply results carry no new one;
-  when it avoids that, it re-inspects after every plan.
-- `ae_compare_frames` ran 59 times, often 4–5 in a row, each returning an
-  image; `ae_list_fonts` ran 40 times, mostly one guessed family at a time
-  with limits up to 200.
-- `Check:` warned "invisible (opacity 0)" for ~20 layers that fade in later.
-- Avoidable validation errors: an ease array that did not match the
-  property's dimensions, and four `ae_build_scene` validation failures.
+Starting point (audit logs of 15 sessions and the 10 panel sessions): ~33k
+tokens before the first request and ~56k per request; tool definitions 49.6k
+characters (`ae_apply_plan` 34k); the panel loaded Claude Code's whole prompt
+and user settings; `STALE_STATE` was 5 of 13 errors (the AI applied plans in
+several comps with revisions read before the first one); 59 compare and 40
+font calls; ~20 false "invisible" warnings on later fade-ins; avoidable plan
+and scene validation errors.
 
 Milestones:
 
-- [ ] **10-1 Measure.** A script that prints the tools/list size per tool and,
-      from Claude Code session files, tokens at the first request and per
-      request. A test keeps total tool-definition size under a budget. Record
-      the baseline here.
-- [ ] **10-2 Revision after mutation.** `ae_apply_plan` and `ae_build_scene`
-      results return the comp's (and project's) revision after the plan, so
-      the AI can chain plans without re-inspecting; the usage guide says so.
-      Stale plans still refuse exactly as today.
-- [ ] **10-3 Compact plan schemas.** Keep full validation in core, but publish
-      a much smaller `ae_apply_plan`/`ae_build_scene` input schema (operation
-      names plus short shapes); move per-operation detail and examples to the
-      usage guide or an `ae_describe_operation`-style read. Validation errors
-      name the expected shape so the AI fixes a plan in one retry. Target:
-      total tool definitions ≤ 15k characters.
-- [ ] **10-4 Lean panel session.** Verify what Claude Code loads in panel
-      sessions; stop loading user/project settings, `CLAUDE.md` files and
-      memory, and use the smallest system prompt Claude Code allows with MCP
-      tools. Sensible panel defaults for model and thinking. Target: first
-      request ≤ 15k tokens.
-- [ ] **10-5 Cheaper self-check.** Enforce the render and correction limits
-      (§4.2) per task in the server, not only in the guide; smaller default
-      render and compare image sizes; `ae_compare_frames` can return numbers
-      only. `Check:` skips "invisible" when the layer's opacity rises after
-      the checked frame.
-- [ ] **10-6 Fonts.** One search returns compact family → styles groups with
-      fuzzy matching, so one call answers "is Optima-like serif installed".
-- [ ] **10-7 Error prevention.** Go through every audit-log error class;
-      prevent the avoidable ones with clearer schema hints, guide examples
-      (ease arrays per property) or better error hints.
+- [x] **10-1 Measure.** `npm run usage:measure`; a test keeps tool
+      definitions under 16k characters; audit entries record result size and
+      image count.
+- [x] **10-2 Revision after mutation.** Apply results already carried the
+      comp's new revision; descriptions, instructions and the guide now say to
+      chain with it, and `STALE_STATE` names the comp to inspect again.
+- [x] **10-3 Compact plan schemas.** Signatures rendered from the contracts;
+      tool definitions 49.6k → 15.2k characters; compact JSON results.
+- [x] **10-4 Lean panel session.** `--system-prompt`, `--setting-sources
+project`, `--disable-slash-commands`: first request 15.1k → 8.0k tokens
+      (33.5k before 10-3). Opus, Sonnet and Haiku verified at all five thinking
+      levels; Fable 5.1 needs usage credits on this subscription.
+- [x] **10-4b Live progress (owner request).** The prompt asks for one line
+      before each tool call; the chat shows a status line (Thinking…, Writing
+      the plan…, Applying in After Effects…) with elapsed seconds.
+- [x] **10-5 Cheaper self-check.** Render default 768 px; an unchanged comp
+      is not rendered or compared again; `image: false` on compare; later
+      fade-ins are not reported invisible. A hard per-task render cap was not
+      added: the server cannot see task boundaries, and the repeat rule
+      removes the waste the logs showed.
+- [x] **10-6 Fonts.** Family → styles groups, `a|b|c` alternatives in one
+      query, suggestions when nothing matches.
+- [x] **10-7 Error prevention.** Specific messages for plan headers and keys,
+      custom ease entry counts, scene key frames and eases checked before the
+      comp is created, element cap and layout rule in the scene description,
+      next-step hints for `NO_ACTIVE_COMP`/`FONT_MISSING`; the outdated
+      "stagger = setTiming" instruction now names the `stagger` operation.
 
-Tests:
+Evidence (2026-10-28, AE 26.5x89, Sonnet 5.5, the same seven panel-style
+requests: comp, centered text, slide, circle, text and font, S7 intro scene,
+image recreation of the Stage 9 typography reference):
 
-- 🤖 Schema-size budget, revision in results, check rule for later fade-ins,
-  font grouping, render/correction limits, unchanged validation behaviour.
-- 🎬 Native read-only and plan suites still pass; one plan chained after
-  another without re-inspection applies in real AE.
-- 👀 The same fixed task set before and after: S3 prompts 1–4 and 9, one S7
-  scene and one image recreation, run from the panel.
+| Run                        | Requests | First request | Total input | Tool errors | Images | Similarity |
+| -------------------------- | -------- | ------------- | ----------- | ----------- | ------ | ---------- |
+| Before ("S10 A")           | 26       | 33.5k         | 1.11M       | 1           | 11     | 98.5       |
+| After, first run ("S10 B") | 28       | 8.5k          | 436k        | 3           | 8      | —          |
+| After, fixed ("S10 C")     | 23       | 8.5k          | 344k (−69%) | 0           | 9      | 98.4       |
 
-✅ **Checkpoint 10:** on that task set, tokens per task drop by at least 40%,
-no `STALE_STATE` from chaining, no more tool errors than before, and the owner
-rates results no worse. Tag `stage-10`.
+Run B exposed one regression (the compact description marked `assumptions`
+optional); it was fixed and run C repeated the set. "Before" used the previous
+server and panel flags, with the new core (shared workspace packages), so it
+slightly understates the gain. No `STALE_STATE` in any run; follow-up plans
+chained on returned revisions. Automatic: `npm run check`, 1201 tests;
+native read-only 8/8 and all ten plan harnesses pass.
+
+Open before the checkpoint:
+
+- 👀 The owner rates comps "S10 A …" vs "S10 C …" in the open project and
+  looks at the panel's live status line during a real request.
+
+✅ **Checkpoint 10:** tokens per task −40% or better (met: −69%), no
+`STALE_STATE` from chaining (met), no more tool errors than before (met), and
+the owner rates results no worse. Tag `stage-10`.
 
 ### Stage 11 — Chat panel finish (M)
 
@@ -583,6 +585,6 @@ decision here: continue (with a new stage plan), park, or drop.
 
 ## 12. Next action
 
-Stage 10: start with 10-1 (measure and record the baseline), then 10-2 and
-10-4, which are small and remove the most common error and the largest fixed
-token cost.
+Stage 10 is built and measured; the owner's rating of the S10 comps and the
+panel status line closes Checkpoint 10. Then the panel UI brainstorm the owner
+asked for, and Stage 11.

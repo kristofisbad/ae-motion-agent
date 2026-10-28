@@ -130,10 +130,27 @@ test("dry run compiles without changing AE; a failing layer plan names its eleme
   assert.equal(dry.data.dryRun, true);
   assert.equal(dry.data.operations[0].op, "createText");
   assert.equal(ae.comps.size, before);
-  const bad = await call("ae_build_scene", {
+  // A key outside the comp is refused before the comp is created.
+  const outside = await call("ae_build_scene", {
     scene: scene(
       [{ id: "box", type: "shape", shape: "rect", size: [10, 10] }],
       [{ target: "box", property: "opacity", keys: [{ frame: 500, value: 0, ease: "linear" }] }]
+    )
+  });
+  assert.equal(outside.data.error.code, "VALIDATION_FAILED");
+  assert.match(outside.data.error.message, /keys\[0\]\.frame/);
+  assert.equal(ae.comps.size, before);
+  const ease = [{ speed: 0, influence: 33 }];
+  const bad = await call("ae_build_scene", {
+    scene: scene(
+      [{ id: "box", type: "shape", shape: "rect", size: [10, 10] }],
+      [
+        {
+          target: "box",
+          property: "scale",
+          keys: [{ frame: 0, value: [100, 100], ease: "custom", incoming: ease, outgoing: ease }]
+        }
+      ]
     )
   });
   assert.equal(bad.isError, true);

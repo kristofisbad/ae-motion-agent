@@ -96,6 +96,8 @@ Run from the repository root with Node 22+:
   and keeps the lease. `-- --from .local/stage-9b/effects-capture.jsonl`
   regenerates the catalog without AE.
 - `npm run clean` — removes only `.build/` and `dist/`.
+- `npm run usage:measure` — MCP tool-definition sizes and the panel's real token
+  use per session from Claude Code session files (read-only, no AE).
 - `npm run logs:clean` — deletes all audit logs and render/cancel temp files
   older than ten minutes. Audit logs also roll at 10 MB and are pruned to the
   newest 100 files / 30 days at MCP startup.

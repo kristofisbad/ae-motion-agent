@@ -955,7 +955,11 @@ export function batchProblem(batch: unknown): AgentError | undefined {
         )
           return problem(
             "INVALID_VALUE",
-            "Temporal ease dimensions do not match the property.",
+            "Temporal ease dimensions do not match the property: custom keys need " +
+              easeDimensions +
+              " {speed, influence} " +
+              (easeDimensions === 1 ? "entry" : "entries") +
+              " in incoming and outgoing (scale 3, other properties 1).",
             index
           );
         const identity =

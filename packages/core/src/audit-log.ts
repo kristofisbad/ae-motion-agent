@@ -13,6 +13,9 @@ export interface AuditEntry {
   durationMs: number;
   errorCode?: string;
   result?: JsonValue;
+  // Size of what the AI received: text characters and image count.
+  resultChars?: number;
+  images?: number;
 }
 export type AuditSink = (entry: AuditEntry) => void;
 export interface AuditLog {

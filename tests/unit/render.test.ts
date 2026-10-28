@@ -222,3 +222,19 @@ test("ES3 renderFrame writes host-named PNGs and returns the comp background", (
   assert.equal(run({ compId: 12, frames: [] }).error?.code, "VALIDATION_FAILED");
   assert.equal(runInContext("renders.length", context), 2);
 });
+
+test("rendering the same frames of an unchanged comp again returns no new images", async () => {
+  const ae = new FakeAe();
+  ae.addLayer("shape");
+  const call = await connect(ae);
+  const first = await call("ae_render_frame", { compId: 12, frames: [0], maxSize: 256 });
+  assert.equal(first.content.filter((item) => item.type === "image").length, 1);
+  const renders = ae.requests.filter((request) => request.method === "renderFrame").length;
+  const again = await call("ae_render_frame", { compId: 12, frames: [0], maxSize: 256 });
+  assert.equal(again.content.filter((item) => item.type === "image").length, 0);
+  assert.equal(JSON.parse((again.content[0] as { text: string }).text).unchanged, true);
+  assert.equal(ae.requests.filter((request) => request.method === "renderFrame").length, renders);
+  // Another frame still renders.
+  const other = await call("ae_render_frame", { compId: 12, frames: [5], maxSize: 256 });
+  assert.equal(other.content.filter((item) => item.type === "image").length, 1);
+});

@@ -5,16 +5,16 @@ Read the section for the feature you change.
 
 ## Architecture decisions (D1–D8)
 
-| #   | Topic                        | Decision                                                                                                                                                                                                | Evidence                                                                                                                                                                                                                                                                                                                      |
-| --- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| D1  | WSL ↔ Windows transport      | Windows Node 22+ launched through WSL interop; keep the bridge on Windows loopback.                                                                                                                     | 2026-10-04: WSL NAT direct loopback returned `ECONNREFUSED`. Windows Node 22.23.3 stdio plus authenticated Node → CEP → AE requests, native mutations and readback passed in the owner-confirmed interactive session.                                                                                                         |
-| D2  | Bridge port                  | `38422`, loopback only                                                                                                                                                                                  | Verified on Windows `127.0.0.1:38422`; distinct from figma-to-ae's `38421`. Correct pairing accepted; incorrect pairing rejected in the live CEP bridge.                                                                                                                                                                      |
-| D3  | Layer identity               | Native `Layer.id` and `project.layerByID()`, scoped to the current project. Precompose replaces moved-layer IDs; return new IDs and invalidate stale references.                                        | AE 26.5x89: reorder preserves IDs, duplicate creates a distinct ID, precompose creates a new moved-layer ID and old-ID lookup returns null. Resulting layer/comp IDs and nested membership survived save/reopen of an owned scratch AEP.                                                                                      |
-| D4  | Frame render method          | `saveFrameToPng`; await and verify complete PNGs outside JSX before returning images or cleaning up.                                                                                                    | Three 1920×1080 frames (0/15/30) passed CRC, decoding and content checks. The API returned before files existed. End-to-end polling/decoding/pixel checks took 464/486/476 ms; the host call did not wait for rendering.                                                                                                      |
-| D5  | "Undo last" tool feasibility | Manual Ctrl+Z only for now. `ae_undo_last` returns instructions, never executes a generic Undo or claims it undid a plan.                                                                               | Live CEP lookup resolved generic `Undo` to 2371 but the task-specific Undo name to 0. A safe task-bound undo mechanism was not established; no command was executed. Balanced grouping passed instrumented tests. Owner confirmed one Ctrl+Z removed the fixture; live readback verified zero project and render-queue items. |
-| D6  | Code reused from figma-to-ae | Adapt the verified CEP/bridge/envelope/runner patterns and PNG decoder; copy production code only after Checkpoint 0. Rewrite Figma-specific routing, operations, ownership and validation.             | Source `747a56d6236d2aa8498859fc7c8324dc44772c29`: 442 Node tests, 7 core/18 bridge smoke checks, 12/12 AE host harnesses, live CEP startup/authentication, native-operation readback and three complete PNGs passed. Use the no-eval host entry pattern, not an unchecked verbatim JSON parser.                              |
-| D7  | Panel agent backend          | Claude Code headless (`-p`, stream-json, `--tools ""`, `--strict-mcp-config`, `--allowedTools mcp__ae-motion-agent__*`, `dontAsk`, `--resume`) started from Windows via `wsl.exe -e`; API key optional. | 2026-10-25 spike on the owner's subscription: only the 10 ae-motion-agent tools were available, `ae_status` answered correctly, a resumed turn kept context, a shell request was refused, and Windows started WSL Claude Code 2.1.310 directly.                                                                               |
-| D8  | Revision vs. time/selection  | Comp time and layer selection leave the comp revision; native project revision, layer IDs/order and comp settings still fence plans.                                                                    | 2026-10-26, AE 26.5x89: native `Project.revision` stayed 2132 while the owner scrubbed and selected; only our signature changed. After the change a plan inspected before an owner scrub/selection applied; read-only 7/7, batch 46/46 and all eight plan harnesses passed.                                                   |
+| #   | Topic                        | Decision                                                                                                                                                                                                                                                                                                                                                                                                   | Evidence                                                                                                                                                                                                                                                                                                                      |
+| --- | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D1  | WSL ↔ Windows transport      | Windows Node 22+ launched through WSL interop; keep the bridge on Windows loopback.                                                                                                                                                                                                                                                                                                                        | 2026-10-04: WSL NAT direct loopback returned `ECONNREFUSED`. Windows Node 22.23.3 stdio plus authenticated Node → CEP → AE requests, native mutations and readback passed in the owner-confirmed interactive session.                                                                                                         |
+| D2  | Bridge port                  | `38422`, loopback only                                                                                                                                                                                                                                                                                                                                                                                     | Verified on Windows `127.0.0.1:38422`; distinct from figma-to-ae's `38421`. Correct pairing accepted; incorrect pairing rejected in the live CEP bridge.                                                                                                                                                                      |
+| D3  | Layer identity               | Native `Layer.id` and `project.layerByID()`, scoped to the current project. Precompose replaces moved-layer IDs; return new IDs and invalidate stale references.                                                                                                                                                                                                                                           | AE 26.5x89: reorder preserves IDs, duplicate creates a distinct ID, precompose creates a new moved-layer ID and old-ID lookup returns null. Resulting layer/comp IDs and nested membership survived save/reopen of an owned scratch AEP.                                                                                      |
+| D4  | Frame render method          | `saveFrameToPng`; await and verify complete PNGs outside JSX before returning images or cleaning up.                                                                                                                                                                                                                                                                                                       | Three 1920×1080 frames (0/15/30) passed CRC, decoding and content checks. The API returned before files existed. End-to-end polling/decoding/pixel checks took 464/486/476 ms; the host call did not wait for rendering.                                                                                                      |
+| D5  | "Undo last" tool feasibility | Manual Ctrl+Z only for now. `ae_undo_last` returns instructions, never executes a generic Undo or claims it undid a plan.                                                                                                                                                                                                                                                                                  | Live CEP lookup resolved generic `Undo` to 2371 but the task-specific Undo name to 0. A safe task-bound undo mechanism was not established; no command was executed. Balanced grouping passed instrumented tests. Owner confirmed one Ctrl+Z removed the fixture; live readback verified zero project and render-queue items. |
+| D6  | Code reused from figma-to-ae | Adapt the verified CEP/bridge/envelope/runner patterns and PNG decoder; copy production code only after Checkpoint 0. Rewrite Figma-specific routing, operations, ownership and validation.                                                                                                                                                                                                                | Source `747a56d6236d2aa8498859fc7c8324dc44772c29`: 442 Node tests, 7 core/18 bridge smoke checks, 12/12 AE host harnesses, live CEP startup/authentication, native-operation readback and three complete PNGs passed. Use the no-eval host entry pattern, not an unchecked verbatim JSON parser.                              |
+| D7  | Panel agent backend          | Claude Code headless (`-p`, stream-json, `--tools ""`, `--strict-mcp-config`, `--allowedTools mcp__ae-motion-agent__*`, `dontAsk`, `--resume`; since Stage 10 also `--system-prompt` (our prompt replaces Claude Code's), `--setting-sources project` and `--disable-slash-commands`; `--bare` is unusable because it refuses subscription login) started from Windows via `wsl.exe -e`; API key optional. | 2026-10-25 spike on the owner's subscription: only the 10 ae-motion-agent tools were available, `ae_status` answered correctly, a resumed turn kept context, a shell request was refused, and Windows started WSL Claude Code 2.1.310 directly.                                                                               |
+| D8  | Revision vs. time/selection  | Comp time and layer selection leave the comp revision; native project revision, layer IDs/order and comp settings still fence plans.                                                                                                                                                                                                                                                                       | 2026-10-26, AE 26.5x89: native `Project.revision` stayed 2132 while the owner scrubbed and selected; only our signature changed. After the change a plan inspected before an owner scrub/selection applied; read-only 7/7, batch 46/46 and all eight plan harnesses passed.                                                   |
 
 ## Host, bridge and panel transport
 
@@ -86,6 +86,23 @@ Read the section for the feature you change.
   `ae_apply_plan` (with `dryRun`), `ae_undo_last`. Tool schemas come from
   `packages/contracts`; calls are serialized; refusals and uncertain outcomes
   come straight from the core and are never replayed.
+- Compact definitions (Stage 10): `ae_apply_plan` and `ae_build_scene` publish
+  a skeleton input schema plus one signature line per operation/element,
+  rendered from `EDIT_PLAN_SCHEMA`/`SCENE_SPEC_SCHEMA` by
+  `schemaSignature` (`packages/contracts/src/signature.ts`) with short names
+  (Layer, Effect, Prop, Ease, Color, Curve); core still validates the full
+  schemas. A test keeps all tool definitions under 16,000 characters
+  (`npm run usage:measure` prints sizes and panel token use). Results are
+  compact JSON (no indentation).
+- An applied plan's `revision` is its comp's new revision and is valid as the
+  next plan's `expectRevision` in that comp (native-verified in audit logs).
+  `STALE_STATE` from a plan names the comp to inspect again. Generic hints for
+  `NO_ACTIVE_COMP` and `FONT_MISSING` are replaced by the next step to take.
+- `ae_list_fonts {query?, limit?}` returns `{totalFamilies, matched, families:
+[{family, styles: {style: postScriptName}}], suggestions?}`; `query` takes
+  `|`/`,` alternatives matched ignoring case, spaces and hyphens; with no
+  match, `suggestions` lists families sharing the longest common run (≥ 3);
+  `limit` counts families (default 30). Grouping is `searchFonts` in core.
 - `ae_inspect_comp` returns a compact layer list (summary fields, keyed
   property counts, expression flags, text string, vector item count) from one
   pinned summary+detail read; `ae_inspect_layers` returns full detail for
@@ -101,7 +118,8 @@ Read the section for the feature you change.
   `using-ae-motion-agent`.
 - Audit log: `createAuditLog` in core writes one JSONL file per session to
   ignored `logs/audit/` beside the token file. Every tool call records tool,
-  arguments, status, error code and duration; `ae_apply_plan` also records its
+  arguments, status, error code, duration and the result's text size and
+  image count (`resultChars`, `images`); `ae_apply_plan` also records its
   result; read results are not logged. Write failures never hide a result.
 
 ## Editing, explain and comp listing
@@ -156,6 +174,11 @@ limit ≤ 500}`: id, name, folder path, size, fps, duration frames, layer
   box-downscales and always deletes the files; stale renders are swept.
   Renders follow the comp's viewer resolution. `fromLastPlan` is per MCP
   session (the server remembers its last applied plan's key frames).
+  `maxSize` defaults to 768. The same frames of the same comp revision at the
+  same size render only once per MCP session; a repeat returns `unchanged:
+true` and no images. `ae_compare_frames` likewise returns its review
+  image once per reference/comp revision/frame/size, and `image: false`
+  returns numbers only.
 - PNG decode/encode: `packages/visual`, copied from figma-to-ae
   `packages/visual-diff` at commit 5dc607e.
 - Structural checks: read-only host `checkLayers {compId, layerIds ≤ 100,
@@ -164,7 +187,9 @@ frames ≤ 6}` returns comp-space boxes (2D affine chain through parents over
   range and empty text. `applyPlan` checks created and visibly changed layers
   (not rename/order/paint-only edits) at the plan's key frames, judges each at
   its last in-range frame (entrances are not flagged) and warns on fully or
-  mostly off-screen, opacity 0 and empty text; 3D layers are skipped and a
+  mostly off-screen, opacity 0 and empty text; opacity 0 is not reported when
+  the layer's opacity keys (inspected, merged with keys this plan wrote) rise
+  above 0 after that frame (`opacityKeys`); 3D layers are skipped and a
   failed check stays advisory.
 - Guide `guides/self-check.md` (resource `ae-motion-agent://guides/self-check`,
   prompt `self-check`): read warnings, render, check off-screen, overlap,
@@ -186,6 +211,9 @@ SceneSpec
 - metadata { prompt?, reference?, notes[] }
 ```
 
+- `sceneProblem` also checks, before anything is created, that every key
+  frame lies in 0..durationFrames−1 and that keys without a `curve` carry an
+  `ease`; otherwise a bad key failed only after the comp existed.
 - SceneSpec v1 (`packages/contracts/src/scene.ts`, `sceneProblem`,
   `SCENE_SPEC_SCHEMA`) compiles in core (`compileScene`) into ordinary plans:
   one project plan (`createComp`) and one comp plan (elements bottom to top,

@@ -44,7 +44,13 @@ class Node {
   get firstElementChild(): Node | null {
     return null;
   }
+  remove() {
+    if (this.parentNode)
+      this.parentNode.children = this.parentNode.children.filter((child) => child !== this);
+    this.parentNode = null;
+  }
   appendChild(node: Node) {
+    node.remove();
     node.parentNode = this;
     this.children.push(node);
     return node;
@@ -513,4 +519,40 @@ test("chat stays off with a clear note when the agent is not configured", async 
   assert.equal(elements.send!.disabled, true);
   assert.equal(elements.prompt!.disabled, true);
   assert.equal(elements["tools-button"]!.disabled, true);
+});
+
+test("a live status line says what the assistant is doing until the turn ends", async () => {
+  const { module, state } = fakeRunner();
+  const { elements, unload } = setup();
+  const { startChat } = await import("../../apps/ae-panel/src/ui/chat");
+  startChat(() => module, "C:/ext", { host: fakeHost().host, introMs: 0, introMaxMs: 20 });
+  elements.prompt!.value = "pop the logo";
+  elements.composer!.listeners.get("submit")!({ preventDefault() {} });
+  const body = () => elements.thread!.children.at(-1)!.children[1]!;
+  const status = () => body().children.find((node) => node.className === "status")?.textContent;
+  assert.equal(status(), "Starting…");
+  state.emit({ type: "activity", kind: "thinking", tool: null });
+  assert.equal(status(), "Thinking…");
+  state.emit({ type: "activity", kind: "tool", tool: "ae_apply_plan" });
+  assert.equal(status(), "Writing the plan…");
+  state.emit({ type: "tool-start", id: "a", name: "ae_apply_plan", intent: "Pop the logo" });
+  assert.equal(status(), "Applying in After Effects…");
+  state.emit({
+    type: "tool-result",
+    id: "a",
+    name: "ae_apply_plan",
+    isError: false,
+    status: "ok",
+    warnings: ['Check: layer "Logo" (3) is mostly off-screen'],
+    images: []
+  });
+  // The status stays last, below the warning, while the model continues.
+  assert.equal(body().children.at(-1)!.className, "status");
+  assert.equal(status(), "Thinking…");
+  state.emit({ type: "text-delta", text: "Done." });
+  assert.equal(status(), undefined);
+  state.busy = false;
+  state.emit({ type: "turn-end", ok: true, error: null });
+  assert.equal(status(), undefined);
+  unload.forEach((listener) => listener());
 });

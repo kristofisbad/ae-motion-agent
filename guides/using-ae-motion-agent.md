@@ -94,7 +94,8 @@ and `ae_describe_effect` describe built-in effects and their parameters
 "order": "topToBottom"}`. The first layer in order keeps its in-point; each
   next one moves whole (keys included) to begin `stepFrames` later. Use
   `bottomToTop`, or `given` with your own order (for example sorted by inspected
-  position). Selection click order is not inspected. Put `stagger` before other
+  position). Selection click order is not inspected by plans; the panel names
+  selected layers in click order when the user attaches them. Put `stagger` before other
   timing or order edits of the same layers; result indices refer to the
   expanded `setTiming` operations listed in the warnings.
 - Shift all keys of a layer: `{"op": "offsetKeys", "layer": {"id": 12}, "frames": 10}`
@@ -152,9 +153,10 @@ and `ae_describe_effect` describe built-in effects and their parameters
 ## Results and failures
 
 - `status: "ok"` — applied as one undo step. `data.createdRefs` maps each
-  plan ref to its new layer id; `revision` is the comp's new revision.
-  Revisions also track project-wide changes: after a plan in one comp,
-  inspect any other comp again before targeting it.
+  plan ref to its new layer id; `revision` is the comp's new revision: use
+  it as `expectRevision` for the next plan in the same comp without
+  inspecting again. Revisions also track project-wide changes: after a plan
+  in one comp, inspect any other comp again before targeting it.
 - Created text is center-justified on its baseline, so `position` places the
   baseline, not the visual middle. To center it, set `anchorPoint` to the
   middle of the inspected `sourceRect`.

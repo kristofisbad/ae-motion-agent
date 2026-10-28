@@ -4,6 +4,7 @@ export * from "./plan";
 export * from "./inspection";
 export * from "./tool-result";
 export * from "./scene";
+export * from "./signature";
 
 export const SCHEMA_VERSION = 1;
 // Mutations require the session-pinned protocol; refuse older read-only bridges.

@@ -23,6 +23,8 @@ import {
   PROPERTY_ALIASES,
   SCENE_SPEC_SCHEMA,
   VERSION,
+  abbreviate,
+  schemaSignature,
   agentError,
   isRecord,
   planProblem,
@@ -61,7 +63,9 @@ import {
   explainComp,
   planFrames,
   readReference,
+  searchFonts,
   type AuditEntry,
+  type InstalledFont,
   type AuditSink,
   type PlanHost
 } from "@ae-motion-agent/core";
@@ -73,18 +77,58 @@ import recreationGuide from "../../../guides/recreation-workflow.md";
 export const SERVER_INSTRUCTIONS = `AE Motion Agent controls the user's open After Effects project through validated plans. You never send scripts.
 Workflow: find the comp with ae_list_comps when the user names one, call ae_inspect_comp (or ae_status for new comps) and ae_inspect_layers for the layers you edit, then write ONE EditPlan and call ae_apply_plan. Use dryRun to check a plan without changing AE. Read the guide resource ${"`"}ae-motion-agent://guides/using-ae-motion-agent${"`"} for plan examples. After visual changes follow ${"`"}ae-motion-agent://guides/self-check${"`"}: read Check warnings, ae_render_frame, fix at most twice, then stop. To recreate a reference image, follow ${"`"}ae-motion-agent://guides/recreation-workflow${"`"}.
 - Address existing layers by their numeric id from the inspection ({"id": 431}); layers created in the same plan by {"ref": "name"}. Never guess ids or use names as identity.
-- target: {"compId", "expectRevision"} from ae_inspect_comp. To create comps, use target {"project": true, "expectRevision": projectRevision from ae_status}; such plans may contain only createComp. Then inspect the new comp and build in it with a second plan.
+- target: {"compId", "expectRevision"} from ae_inspect_comp; after an applied plan, the result's revision is that comp's new expectRevision. Any applied plan changes every other comp's revision, so inspect another comp again before planning there. To create comps, use target {"project": true, "expectRevision": projectRevision from ae_status}; such plans may contain only createComp. Then inspect the new comp and build in it with a second plan.
 - Frames are integers at the comp's real frame rate; colors are "#RRGGBB"; text fonts must be exact PostScript names from ae_list_fonts.
 - Properties: anchorPoint, position, scale, rotation, opacity. Remove keys before setting a static value. Ease: linear, hold, ease, easeIn, easeOut, custom.
 - Fill/stroke address shape contents by the vectors paths from ae_inspect_layers; precompose returns movedLayerIds (old -> new ids).
 - Effects: addEffect with a matchName from ae_list_effects and params checked with ae_describe_effect (native units and ranges); later operations name it by effectRef, or an inspected effect by {"index", "matchName"}. setEffectParams writes static values (replacing keys); setEffectKeys replaces a parameter's keys.
 - Every applied plan is one undo step: tell the user one Ctrl+Z in After Effects reverts it. If a result says partialChanges or the outcome is unknown, inspect again and never repeat the same plan blindly.
-- Stagger = one plan with setTiming per layer. Only delete layers this tool created unless the user explicitly asked.`;
+- Stagger: one stagger operation (layers, stepFrames, order). Only delete layers this tool created unless the user explicitly asked.`;
 
 export const GUIDE_URI = "ae-motion-agent://guides/using-ae-motion-agent";
 export const SELF_CHECK_URI = "ae-motion-agent://guides/self-check";
 export const SCENE_GUIDE_URI = "ae-motion-agent://guides/scene-building";
 export const RECREATION_GUIDE_URI = "ae-motion-agent://guides/recreation-workflow";
+// Compact plan and scene definitions (Stage 10): one signature line per
+// operation instead of the full JSON schema, which core still validates.
+const PLAN_NAMES = {
+  "{id: int} | {ref: string}": "Layer",
+  "{ref: string} | {index: int 1..32, matchName: string}": "Effect",
+  "anchorPoint|position|scale|rotation|opacity": "Prop",
+  "linear|hold|ease|easeIn|easeOut": "Ease"
+};
+const PLAN_OPERATIONS = (EDIT_PLAN_SCHEMA.properties.operations as { items: { oneOf: unknown[] } })
+  .items.oneOf;
+export const OPERATION_NAMES = [
+  ...new Set(
+    PLAN_OPERATIONS.map(
+      (item) => (item as { properties: { op: { const: string } } }).properties.op.const
+    )
+  )
+];
+const PLAN_DESCRIPTION =
+  "Validate, compile and apply one EditPlan in After Effects as a single undo step. Refuses stale or unsafe plans before changing anything; errors name the failing operation index and a hint. dryRun returns the compiled batch only.\n" +
+  "Revisions: an applied plan returns `revision`, the new revision of its comp; use it as expectRevision for the next plan in that comp without inspecting again. Every applied plan changes all other comps' revisions too, so inspect a different comp again before planning in it.\n" +
+  "plan = {schemaVersion: 1, target: {compId, expectRevision} | {project: true, expectRevision}, intent: string (≤200 chars), assumptions: string[] (required, may be []), operations: Op[] (≤300)}. Project targets take only createComp.\n" +
+  "Names: Layer = {id} of an inspected layer | {ref} created earlier in this plan. Effect = {ref} from an earlier addEffect on the same layer | {index, matchName} from ae_inspect_layers. Prop = anchorPoint|position|scale|rotation|opacity. Ease = linear|hold|ease|easeIn|easeOut.\n" +
+  "Units: position/anchorPoint [x,y] px in parent space; scale [x,y] %; rotation degrees; opacity 0-100; frames are integers at the comp's frame rate; colors #RRGGBB; fonts exact PostScript names. Custom ease: incoming/outgoing hold one {speed, influence} per side, three for scale; the first key's incoming and last key's outgoing speed must be 0. Remove keys before setting a static value. Effect params: matchName or exact name -> value (dropdown 1-based index or item name, color #RRGGBB, point [x,y], layer {id}|{ref}); check ranges with ae_describe_effect. setFill/setStroke with vector patch an inspected item path; with group+index add a new one.\n" +
+  "Op is one of:\n" +
+  PLAN_OPERATIONS.map((item) => abbreviate(schemaSignature(item), PLAN_NAMES)).join("\n");
+const SCENE_DESCRIPTION =
+  "Build a whole new comp from a SceneSpec: text, shapes, solids, nulls, groups, images and rigs with palette roles (style presets midnight, daylight, bold, pastel, mono), safe-area alignment and keyframe tracks. Creates the comp, the layers and animation, then measures text and fits it. Read the scene-building guide first. dryRun compiles without changing AE.\n" +
+  "Color = #RRGGBB or a palette role. keys are plan keys ({frame, value, ease: Ease} or custom eases, see ae_apply_plan); with curve (one name, or one per segment) keys are {frame, value} only. Shape geometry is the createShape path geometry. At most 100 elements; layout takes exactly one of position or align (offset only with align); key frames must lie inside the comp (0 to durationFrames-1). Curve = " +
+  Object.values(
+    (SCENE_SPEC_SCHEMA.properties.animations.items.properties.curve.anyOf[0] as { enum: string[] })
+      .enum
+  ).join("|") +
+  ".\nscene = " +
+  abbreviate(schemaSignature(SCENE_SPEC_SCHEMA), {
+    "#RRGGBB|background|text|muted|accent|accent2": "Color",
+    "anchorPoint|position|scale|rotation|opacity": "Prop"
+  }).replace(
+    /linear\|outSoft\|[a-zA-Z|]*overshoot \| \(linear\|outSoft\|[a-zA-Z|]*overshoot\)\[\]/,
+    "Curve | Curve[]"
+  );
 const emptySchema = { type: "object", properties: {}, additionalProperties: false };
 const idSchema = { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER };
 export const TOOLS = [
@@ -157,7 +201,7 @@ export const TOOLS = [
   {
     name: "ae_render_frame",
     description:
-      "Render frames of a comp (the active comp when compId is omitted) and return them as images so you can check your work: by frame number, or fromLastPlan for the key frames of the last applied plan; default is the comp's current frame. Read-only; temporary files are deleted.",
+      "Render frames of a comp (the active comp when compId is omitted) and return them as images so you can check your work: by frame number, or fromLastPlan for the key frames of the last applied plan; default is the comp's current frame. maxSize defaults to 768 px; images cost tokens, so render only the frames you need. Rendering the same frames of an unchanged comp again returns no new images. Read-only; temporary files are deleted.",
     inputSchema: {
       type: "object",
       properties: {
@@ -177,7 +221,7 @@ export const TOOLS = [
   {
     name: "ae_compare_frames",
     description:
-      "Compare a reference image (the style frame you are recreating) with a rendered frame of a comp (the active comp when compId is omitted; default its current frame). Returns similarity, the largest difference regions in comp pixels with a kind hint and reference/render colors, and one image: reference | render | differences in red. Read-only. Follow the recreation-workflow guide.",
+      "Compare a reference image (the style frame you are recreating) with a rendered frame of a comp (the active comp when compId is omitted; default its current frame). Returns similarity, the largest difference regions in comp pixels with a kind hint and reference/render colors, and one image: reference | render | differences in red (image: false returns the numbers only; an unchanged comp compared again returns no new image). Read-only. Follow the recreation-workflow guide.",
     inputSchema: {
       type: "object",
       properties: {
@@ -189,7 +233,8 @@ export const TOOLS = [
         },
         compId: idSchema,
         frame: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
-        maxSize: { type: "integer", minimum: 256, maximum: 1024 }
+        maxSize: { type: "integer", minimum: 256, maximum: 1024 },
+        image: { type: "boolean" }
       },
       required: ["reference"],
       additionalProperties: false
@@ -198,7 +243,7 @@ export const TOOLS = [
   {
     name: "ae_list_fonts",
     description:
-      "List installed fonts as exact PostScript names for createText/setTextStyle, optionally filtered by a case-insensitive substring. Read-only.",
+      'Find installed fonts: families with their styles mapped to the exact PostScript names createText/setTextStyle need. query matches family, style or PostScript name ignoring case, spaces and hyphens; separate alternatives with | to check several candidates in one call (e.g. "optima|marcellus|gill sans"). With no match, suggestions lists similar family names. limit counts families (default 30). Read-only.',
     inputSchema: {
       type: "object",
       properties: {
@@ -222,22 +267,52 @@ export const TOOLS = [
   },
   {
     name: "ae_apply_plan",
-    description:
-      "Validate, compile and apply one EditPlan in After Effects as a single undo step. Refuses stale or unsafe plans before changing anything. dryRun returns the compiled batch only.",
+    description: PLAN_DESCRIPTION,
     inputSchema: {
       type: "object",
-      properties: { plan: EDIT_PLAN_SCHEMA, dryRun: { type: "boolean" } },
+      properties: {
+        plan: {
+          type: "object",
+          properties: {
+            schemaVersion: { const: 1 },
+            target: { type: "object" },
+            intent: { type: "string" },
+            assumptions: { type: "array", items: { type: "string" } },
+            operations: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: { op: { enum: OPERATION_NAMES } },
+                required: ["op"]
+              }
+            }
+          },
+          required: ["schemaVersion", "target", "intent", "assumptions", "operations"]
+        },
+        dryRun: { type: "boolean" }
+      },
       required: ["plan"],
       additionalProperties: false
     }
   },
   {
     name: "ae_build_scene",
-    description:
-      "Build a whole new comp from a SceneSpec: text, shapes, solids, nulls and groups with palette roles (style presets midnight, daylight, bold, pastel, mono), safe-area alignment and keyframe tracks. Creates the comp, the layers and animation, then measures text and fits it. Read the scene-building guide first. dryRun compiles without changing AE.",
+    description: SCENE_DESCRIPTION,
     inputSchema: {
       type: "object",
-      properties: { scene: SCENE_SPEC_SCHEMA, dryRun: { type: "boolean" } },
+      properties: {
+        scene: {
+          type: "object",
+          properties: {
+            schemaVersion: { const: 1 },
+            comp: { type: "object" },
+            elements: { type: "array", items: { type: "object" } },
+            animations: { type: "array", items: { type: "object" } }
+          },
+          required: ["schemaVersion", "comp", "elements", "animations"]
+        },
+        dryRun: { type: "boolean" }
+      },
       required: ["scene"],
       additionalProperties: false
     }
@@ -252,16 +327,9 @@ export const TOOLS = [
 
 // Capabilities come from the contracts so they never drift from validation.
 function capabilities(): JsonValue {
-  const items = (EDIT_PLAN_SCHEMA.properties.operations as { items: { oneOf: unknown[] } }).items
-    .oneOf;
-  const operations = [
-    ...new Set(
-      items.map((item) => (item as { properties: { op: { const: string } } }).properties.op.const)
-    )
-  ];
   return {
     schemaVersion: 1,
-    operations,
+    operations: OPERATION_NAMES,
     properties: Object.keys(PROPERTY_ALIASES),
     easeClasses: [...EASE_CLASSES],
     shapes: ["rect", "ellipse", "polygon", "path"],
@@ -314,10 +382,24 @@ function compactLayer(layer: Record<string, JsonValue>): JsonValue {
 }
 
 function text(value: unknown, isError = false): CallToolResult {
-  return { content: [{ type: "text", text: JSON.stringify(value, null, 2) }], isError };
+  // Compact JSON: indentation only costs the AI tokens.
+  return { content: [{ type: "text", text: JSON.stringify(value) }], isError };
+}
+// Generic hints replaced by the next step the AI should take.
+const HINTS: Partial<Record<AgentError["code"], string>> = {
+  NO_ACTIVE_COMP:
+    "No comp is active in After Effects. Call ae_list_comps and pass the compId of the comp you mean.",
+  FONT_MISSING:
+    "Call ae_list_fonts once with several candidates (a|b|c) and use an exact PostScript name it returns."
+};
+function withHint(error: AgentError): AgentError {
+  const hint = HINTS[error.code];
+  return hint !== undefined && error.hint === "Inspect AE before trying again."
+    ? { ...error, hint }
+    : error;
 }
 function refusal(error: AgentError): CallToolResult {
-  return text({ status: "error", error }, true);
+  return text({ status: "error", error: withHint(error) }, true);
 }
 function auditStatus(result: CallToolResult): AuditEntry["status"] {
   if (result.isError !== true) return "ok";
@@ -376,6 +458,9 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
     compId: number | null;
     frames: number[];
   } | null = null;
+  // Images already returned for an unchanged comp (key: what was rendered and
+  // the comp revision); repeating them only re-spends the AI's tokens.
+  const shown = new Set<string>();
   let queue: Promise<unknown> = Promise.resolve();
   const serial = <T>(run: () => Promise<T>): Promise<T> => {
     const next = queue.then(run, run);
@@ -612,11 +697,24 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
       ];
       source = source === "lastPlan" ? "lastPlan (no key frames; current frame)" : "current frame";
     }
+    const seen = ["render", comp.id, summary.result.revision, maxSize, ...chosen].join("|");
+    if (shown.has(seen))
+      return text({
+        compId: comp.id,
+        revision: summary.result.revision,
+        source,
+        frames: chosen,
+        unchanged: true,
+        warnings: [
+          "The comp has not changed since you rendered these frames; look at the earlier images."
+        ]
+      });
     const reply = await read(
       "renderFrame",
       { compId: comp.id, frames: chosen },
       summary.hostSessionId
     );
+    shown.add(seen);
     const { frames: rendered } = await collectRenders(
       reply.result.data,
       reply.result.requestId,
@@ -626,16 +724,12 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
       content: [
         {
           type: "text",
-          text: JSON.stringify(
-            {
-              compId: comp.id,
-              revision: summary.result.revision,
-              source,
-              frames: rendered.map(({ png: _png, ...frame }) => frame)
-            },
-            null,
-            2
-          )
+          text: JSON.stringify({
+            compId: comp.id,
+            revision: summary.result.revision,
+            source,
+            frames: rendered.map(({ png: _png, ...frame }) => frame)
+          })
         },
         ...rendered.map((frame) => ({
           type: "image" as const,
@@ -649,7 +743,8 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
     referencePath: string,
     compId: unknown,
     frame: number | undefined,
-    maxSize: number
+    maxSize: number,
+    wantImage: boolean
   ): Promise<CallToolResult> {
     const referenceImage = readReference(referencePath, options.readFile);
     const summary = await read(
@@ -694,29 +789,38 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
         ]
       : [];
     const { review, ...scores } = result;
+    const seen = ["compare", referencePath, comp.id, summary.result.revision, chosen, maxSize].join(
+      "|"
+    );
+    const image = wantImage && !shown.has(seen);
+    if (image) shown.add(seen);
+    else if (wantImage)
+      warnings.push(
+        "The comp has not changed since your last comparison; no new image (see the earlier one)."
+      );
     return {
       content: [
         {
           type: "text",
-          text: JSON.stringify(
-            {
-              compId: comp.id,
-              revision: summary.result.revision,
-              frame: rendered.frame,
-              reference: { width: referenceImage.width, height: referenceImage.height },
-              comp: { width: rendered.sourceWidth, height: rendered.sourceHeight },
-              ...scores,
-              warnings
-            },
-            null,
-            2
-          )
+          text: JSON.stringify({
+            compId: comp.id,
+            revision: summary.result.revision,
+            frame: rendered.frame,
+            reference: { width: referenceImage.width, height: referenceImage.height },
+            comp: { width: rendered.sourceWidth, height: rendered.sourceHeight },
+            ...scores,
+            warnings
+          })
         },
-        {
-          type: "image",
-          data: Buffer.from(encodePng(review)).toString("base64"),
-          mimeType: "image/png"
-        }
+        ...(image
+          ? [
+              {
+                type: "image" as const,
+                data: Buffer.from(encodePng(review)).toString("base64"),
+                mimeType: "image/png"
+              }
+            ]
+          : [])
       ]
     };
   }
@@ -738,29 +842,26 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
             .filter((frame) => frame < (spec as SceneSpec).comp.durationFrames)
         )
       };
-    return text(sceneSummary(build), build.status !== "ok");
+    const summary = sceneSummary(build) as { error?: AgentError };
+    if (summary.error) summary.error = withHint(summary.error);
+    return text(summary, build.status !== "ok");
   }
   async function fonts(query: unknown, limit: unknown): Promise<CallToolResult> {
-    const names: string[] = [];
+    const installed: InstalledFont[] = [];
     let offset = 0;
     for (;;) {
-      const page = (await read("listFonts", { offset, limit: LIMITS.fontPage })).result.data as {
-        fonts: { postScriptName: string; familyName: string; styleName: string }[];
+      const page = (await read("listFonts", { offset, limit: LIMITS.fontPage })).result
+        .data as unknown as {
+        fonts: InstalledFont[];
         nextOffset: number | null;
       };
-      for (const font of page.fonts)
-        if (
-          query === undefined ||
-          (font.postScriptName + " " + font.familyName + " " + font.styleName)
-            .toLowerCase()
-            .includes((query as string).toLowerCase())
-        )
-          names.push(font.postScriptName);
+      installed.push(...page.fonts);
       if (page.nextOffset === null || offset > PLAN_LIMITS.fonts) break;
       offset = page.nextOffset;
     }
-    const max = (limit as number | undefined) ?? 50;
-    return text({ total: names.length, fonts: names.slice(0, max) });
+    return text(
+      searchFonts(installed, query as string | undefined, (limit as number | undefined) ?? 30)
+    );
   }
   async function installedEffects(): Promise<Set<string>> {
     const data = (await read("listEffects", {})).result.data as { matchNames: string[] };
@@ -868,6 +969,7 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
       };
     if (result.status === "ok" && dryRun !== true)
       result.warnings = [...result.warnings, "One Ctrl+Z in After Effects reverts this plan."];
+    if (result.error) result.error = withHint(result.error);
     return text(result, result.status !== "ok");
   }
   server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: [...TOOLS] }));
@@ -954,6 +1056,11 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
         };
         audit({
           status,
+          resultChars: result.content.reduce(
+            (sum, part) => sum + (part.type === "text" ? part.text.length : 0),
+            0
+          ),
+          images: result.content.filter((part) => part.type === "image").length,
           ...(body.error ? { errorCode: body.error.code } : {}),
           // Plan results are the audit record; read results stay out of the log.
           ...(name === "ae_apply_plan" ? { result: body as JsonValue } : {})
@@ -1056,11 +1163,11 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
           input.compId,
           input.frames as number[] | undefined,
           input.fromLastPlan === true,
-          (input.maxSize as number | undefined) ?? 1024
+          (input.maxSize as number | undefined) ?? 768
         );
       }
       if (name === "ae_compare_frames") {
-        const input = args(raw, ["reference", "compId", "frame", "maxSize"]);
+        const input = args(raw, ["reference", "compId", "frame", "maxSize", "image"]);
         if (
           typeof input.reference !== "string" ||
           (input.compId !== undefined && !isPositiveId(input.compId)) ||
@@ -1069,7 +1176,8 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
           (input.maxSize !== undefined &&
             (!Number.isSafeInteger(input.maxSize) ||
               (input.maxSize as number) < 256 ||
-              (input.maxSize as number) > 1024))
+              (input.maxSize as number) > 1024)) ||
+          (input.image !== undefined && typeof input.image !== "boolean")
         )
           throw new McpError(
             ErrorCode.InvalidParams,
@@ -1079,7 +1187,8 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
           input.reference,
           input.compId,
           input.frame as number | undefined,
-          (input.maxSize as number | undefined) ?? 512
+          (input.maxSize as number | undefined) ?? 512,
+          input.image !== false
         );
       }
       if (name === "ae_build_scene") {

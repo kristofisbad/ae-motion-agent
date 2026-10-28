@@ -1,4 +1,10 @@
-import { LIMITS, type BatchOperation, type JsonValue } from "@ae-motion-agent/contracts";
+import {
+  LIMITS,
+  PROPERTY_ALIASES,
+  type BatchOperation,
+  type JsonValue,
+  type PlanContext
+} from "@ae-motion-agent/contracts";
 
 // Operations that can change where or whether a layer is visible.
 const VISUAL = new Set<string>([
@@ -86,9 +92,46 @@ interface CheckedLayer {
     emptyText?: boolean;
   }[];
 }
+// Opacity keys per layer after a plan: inspected keys, replaced by keys this
+// plan wrote. A layer whose opacity rises after a checked frame is a later
+// fade-in, not a mistake.
+export function opacityKeys(
+  context: PlanContext | null,
+  operations: BatchOperation[],
+  createdRefs: Record<string, number>
+): Map<number, { frame: number; value: number }[]> {
+  const path = PROPERTY_ALIASES.opacity.join("/");
+  const keys = new Map<number, { frame: number; value: number }[]>();
+  for (const layer of context?.layers ?? []) {
+    const property = layer.properties.find((entry) => entry.path.join("/") === path);
+    if (property && property.keys.length > 0)
+      keys.set(
+        layer.id,
+        property.keys.map((key) => ({
+          frame: Math.round(key.timeSeconds / context!.comp.frameDuration),
+          value: Number(key.value)
+        }))
+      );
+  }
+  for (const op of operations)
+    if (op.op === "setKeyframes" && op.path.join("/") === path) {
+      const id = "id" in op.layer ? op.layer.id : createdRefs[op.layer.ref];
+      if (id === undefined) continue;
+      const merged = new Map((keys.get(id) ?? []).map((key) => [key.frame, key.value]));
+      for (const key of op.keys) merged.set(key.frame, Number(key.value));
+      keys.set(
+        id,
+        [...merged].map(([frame, value]) => ({ frame, value }))
+      );
+    }
+  return keys;
+}
 // Each layer is judged at the last checked frame inside its time range, so
 // entrances that start off-screen or transparent are not flagged.
-export function structuralWarnings(data: JsonValue): string[] {
+export function structuralWarnings(
+  data: JsonValue,
+  opacity: Map<number, { frame: number; value: number }[]> = new Map()
+): string[] {
   const report = data as unknown as { width: number; height: number; layers: CheckedLayer[] };
   const warnings: string[] = [];
   for (const layer of report.layers) {
@@ -99,7 +142,10 @@ export function structuralWarnings(data: JsonValue): string[] {
     if (!last) continue;
     const label = 'Check: layer "' + layer.name + '" (' + layer.id + ") ";
     if (last.emptyText) warnings.push(label + "has empty text at frame " + last.frame + ".");
-    if (last.opacity <= 0)
+    const fadesInLater = (opacity.get(layer.id) ?? []).some(
+      (key) => key.frame > last.frame && key.value > 0
+    );
+    if (last.opacity <= 0 && !fadesInLater)
       warnings.push(label + "is invisible (opacity 0) at frame " + last.frame + ".");
     if (last.bounds) {
       const [left, top, right, bottom] = last.bounds as [number, number, number, number];

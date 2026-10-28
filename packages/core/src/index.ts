@@ -19,7 +19,7 @@ export {
   type SafeArea,
   type StyleDefinition
 } from "./scene";
-export { checkFrames, checkTargets, sampleFrames, structuralWarnings } from "./checks";
+export { checkFrames, checkTargets, opacityKeys, sampleFrames, structuralWarnings } from "./checks";
 export {
   collectRenders,
   planFrames,
@@ -46,3 +46,10 @@ export {
   type AuditRetention,
   type AuditSink
 } from "./audit-log";
+export {
+  groupFonts,
+  searchFonts,
+  type FontFamily,
+  type FontSearch,
+  type InstalledFont
+} from "./fonts";

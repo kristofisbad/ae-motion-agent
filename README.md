@@ -160,7 +160,8 @@ parameter values and keys),
 with a rendered frame: similarity, difference regions and a side-by-side
 image),
 `ae_build_scene` (a whole new comp from one SceneSpec: styles, layout, rigs,
-images, named motion curves), `ae_list_fonts`, `ae_list_effects` and
+images, named motion curves), `ae_list_fonts` (font families with their
+styles; several candidates per query, `optima|gill sans`), `ae_list_effects` and
 `ae_describe_effect` (built-in effects with parameter types, ranges and dropdown
 items for the plan effect operations), `ae_apply_plan` (with `dryRun`; every applied plan also returns
 structural `Check:` warnings) and `ae_undo_last` (explains the manual Ctrl+Z;

@@ -18,6 +18,10 @@ export interface AgentConfig {
 export type AgentEvent =
   // model: the model Claude Code reports for the session, when it does.
   | { type: "started"; sessionId: string; model: string | null }
+  // What the model is doing right now, so the panel never looks stalled:
+  // thinking (also while waiting for the model), writing a reply, or writing
+  // a tool call (tool names the tool before its input finishes streaming).
+  | { type: "activity"; kind: "thinking" | "writing" | "tool"; tool: string | null }
   | { type: "text-delta"; text: string }
   | { type: "assistant-text"; text: string }
   | { type: "tool-start"; id: string; name: string; intent: string | null }
@@ -39,11 +43,17 @@ export type Spawn = (
 ) => ChildProcessWithoutNullStreams;
 
 export const TOOL_PREFIX = "mcp__ae-motion-agent__";
+// The whole system prompt (Stage 10): it replaces Claude Code's coding-agent
+// prompt, which the panel never needs. The MCP server's instructions and tool
+// descriptions still reach the model.
 export const PANEL_PROMPT =
-  "You are AE Motion Agent's assistant inside an After Effects panel. Replies appear in a small panel: keep them short and plain, no tables. " +
-  "Use only the ae-motion-agent tools; never claim to run scripts or other programs. " +
-  "Inspect before changing anything, follow the self-check guide after visual changes (warnings, render, at most two fixes), " +
-  "and end every change by saying how many Ctrl+Z presses revert it.";
+  "You are AE Motion Agent's assistant inside an Adobe After Effects panel. You change the user's open project only through the ae-motion-agent tools; you cannot run scripts, read files or browse, and never claim to. " +
+  "Replies appear in a narrow panel: short plain sentences, no tables or headings. Answer in the user's language. " +
+  "Before each tool call write one short line saying what you are doing (for example: Inspecting the comp.), so the user sees progress. " +
+  "Inspect before changing anything. Prefer one plan per request; for a follow-up plan in the same comp use the revision the last result returned. " +
+  "If a tool fails, read its hint and fix the cause; never repeat the same failing call. " +
+  "After visual changes follow the self-check guide: read Check warnings, render only the frames you need, fix at most twice, then stop. " +
+  "End every change by saying how many Ctrl+Z presses revert it.";
 
 export function readAgentConfig(extensionPath: string): AgentConfig {
   const raw = JSON.parse(readFileSync(join(extensionPath, "agent.json"), "utf8")) as Record<
@@ -92,7 +102,12 @@ export function claudeArgs(config: AgentConfig, sessionId: string | null): strin
     TOOL_PREFIX + "*",
     "--permission-mode",
     "dontAsk",
-    "--append-system-prompt",
+    // No user settings, CLAUDE.md, memory or skills: the working directory is
+    // empty, so "project" loads nothing.
+    "--setting-sources",
+    "project",
+    "--disable-slash-commands",
+    "--system-prompt",
     PANEL_PROMPT,
     ...(config.model === null ? [] : ["--model", config.model]),
     ...(config.effort ? ["--effort", config.effort] : []),
@@ -192,9 +207,27 @@ export function createAgent(
       return;
     }
     if (event.type === "stream_event") {
-      const inner = event.event as { type?: string; delta?: { type?: string; text?: string } };
+      const inner = event.event as {
+        type?: string;
+        delta?: { type?: string; text?: string };
+        content_block?: { type?: string; name?: unknown };
+      };
       if (inner?.type === "content_block_delta" && inner.delta?.type === "text_delta")
         onEvent({ type: "text-delta", text: inner.delta.text ?? "" });
+      else if (inner?.type === "message_start")
+        onEvent({ type: "activity", kind: "thinking", tool: null });
+      else if (inner?.type === "content_block_start") {
+        const block = inner.content_block?.type;
+        if (block === "thinking" || block === "redacted_thinking")
+          onEvent({ type: "activity", kind: "thinking", tool: null });
+        else if (block === "text") onEvent({ type: "activity", kind: "writing", tool: null });
+        else if (block === "tool_use")
+          onEvent({
+            type: "activity",
+            kind: "tool",
+            tool: String(inner.content_block?.name ?? "").replace(TOOL_PREFIX, "")
+          });
+      }
       return;
     }
     const message = event.message as { content?: unknown } | undefined;

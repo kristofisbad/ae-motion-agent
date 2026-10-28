@@ -14,9 +14,23 @@
 - Subscription backend: one long-lived Claude Code process per conversation
   (`wsl.exe --cd <workdir> -e claude -p`, stream-json in and out, partial
   messages) with only this project's MCP server and only
-  `mcp__ae-motion-agent__*` tools (no shell, file or web tools) and a short
-  panel system prompt; cancel stops the process and the next message resumes
-  its session id.
+  `mcp__ae-motion-agent__*` tools (no shell, file or web tools). `PANEL_PROMPT`
+  is the whole system prompt (`--system-prompt`); `--setting-sources project`
+  in the empty working directory loads no user settings, `CLAUDE.md` or
+  memory, and `--disable-slash-commands` drops skills (measured 2026-10-28: a
+  first request fell from 15.1k to 8.0k tokens; the MCP server instructions
+  still reach the model). The prompt asks for one short line before each tool
+  call. Cancel stops the process and the next message resumes its session id.
+- Models: Opus 5.5, Sonnet 5.5 and Haiku 5.5 run at every thinking level
+  (low–max, verified 2026-10-28). Fable 5.1 needs usage credits on the owner's
+  subscription; Claude Code then ends the turn with an error the panel shows.
+  Claude Code streams thinking blocks without their text.
+- Activity: the runner turns stream starts into `activity` events (message
+  start and thinking → thinking, text → writing, tool_use → the tool being
+  written). The chat keeps one `.status` line at the end of the turn
+  ("Starting…", "Thinking…", "Writing the plan…", "Applying in After
+  Effects…") with the elapsed seconds from 3 s on; streamed text hides it and
+  the turn end removes it.
 - API-key backend: a Messages API tool loop over the same tool layer
   (`createAeMcpServer` in process). The key lives in a user-level config file
   outside the repo, is never logged, echoed to the panel or bundled.

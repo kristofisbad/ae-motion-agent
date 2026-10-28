@@ -50,8 +50,9 @@ under `recreation`; report the medium and low ones to the user.
 
 - Use one `ae_build_scene` with explicit `#RRGGBB` colors (palette roles fit
   presets, not references), `layout.position` for every element, and
-  `maxWidth` on headlines. Pick fonts with `ae_list_fonts`: the closest
-  installed family and weight; say which you substituted.
+  `maxWidth` on headlines. Pick fonts with one `ae_list_fonts` call listing
+  every candidate (`"optima|marcellus|gill sans"`): the closest installed
+  family and weight; say which you substituted.
 - Make it static unless the user asked for motion. If they did, add the
   animation after the layout matches, and compare at a frame where everything
   has settled.
