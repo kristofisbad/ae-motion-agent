@@ -450,7 +450,7 @@ the owner rates results no worse. Tag `stage-10`.
 
 ### Stage 11 — Chat panel finish (M)
 
-- [ ] **11-0 Lean panel polish (owner-approved mock-ups, 2026-10-28).** Model
+- [x] **11-0 Lean panel polish (owner-approved mock-ups, 2026-10-28).** Model
       menu hints (Haiku, Sonnet, Opus, Fable dimmed "needs usage credits");
       conversation size in the top bar and a "Long chat · New chat" note from
       40k tokens; paste (Ctrl+V) or drop a PNG/JPEG as the reference (temp
@@ -459,8 +459,8 @@ the owner rates results no worse. Tag `stage-10`.
       in AE (host method `selectLayers`); "Ctrl+Z to undo" (×N for several
       plans) instead of the long sentence, which the AI no longer repeats; the
       ⋯ menu replaced by a new-chat button. No settings screen, history,
-      thumbnails or quick actions (owner: no bloat). Built and unit-tested;
-      waiting for the installed-panel check in AE.
+      thumbnails or quick actions (owner: no bloat). Installed and checked by the owner in AE 26.5 (2026-10-28); read-only
+      suite 8/8 with the new build.
 
 - [ ] **11-1 API-key backend.** Messages API tool loop over the same tools
       (`createAeMcpServer` in process), behind the model menu's "API key"
