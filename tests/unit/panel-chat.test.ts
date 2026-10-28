@@ -87,9 +87,9 @@ const IDS = [
   "comp-button",
   "comp-label",
   "comp-menu",
-  "menu-button",
-  "panel-menu",
+  "chat-size",
   "new-chat",
+  "long-note",
   "start",
   "tile",
   "headline",
@@ -204,7 +204,16 @@ function fakeHost(context: PanelContext | null = null) {
       calls.push("panelContext:" + compId);
       return context;
     },
-    pickImage: () => "C:\\Users\\me\\frame.png"
+    pickImage: () => "C:\\Users\\me\\frame.png",
+    layerNames: async (compId, layerIds) => {
+      calls.push("layerNames:" + compId + ":" + layerIds.join(","));
+      return Object.fromEntries(layerIds.map((id) => [id, "Layer " + id]));
+    },
+    selectLayers: async (compId, layerIds) => {
+      calls.push("select:" + compId + ":" + layerIds.join(","));
+      return true;
+    },
+    saveImage: () => "C:\\Temp\\ae-motion-agent-refs\\ref-1.png"
   };
   return { host, calls };
 }
@@ -216,7 +225,8 @@ test("chat sends requests and renders steps, plan results, warnings, renders and
   const { module, state } = fakeRunner();
   const { elements, unload } = setup();
   const { startChat } = await import("../../apps/ae-panel/src/ui/chat");
-  startChat(() => module, "C:/ext", { host: fakeHost().host, introMs: 0, introMaxMs: 20 });
+  const { host, calls: hostCalls } = fakeHost();
+  startChat(() => module, "C:/ext", { host, introMs: 0, introMaxMs: 20 });
   const prompt = elements.prompt!;
   prompt.value = "  <b>fade in</b> the title ";
   elements.composer!.listeners.get("submit")!({ preventDefault() {} });
@@ -232,6 +242,10 @@ test("chat sends requests and renders steps, plan results, warnings, renders and
   state.emit({ type: "tool-start", id: "a", name: "ae_inspect_comp", intent: null });
   state.emit({
     type: "tool-result",
+    compId: null,
+    createdLayerIds: [],
+    changedLayerIds: [],
+    undoSteps: 0,
     id: "a",
     name: "ae_inspect_comp",
     isError: false,
@@ -242,6 +256,10 @@ test("chat sends requests and renders steps, plan results, warnings, renders and
   state.emit({ type: "tool-start", id: "b", name: "ae_apply_plan", intent: "Fade in the title" });
   state.emit({
     type: "tool-result",
+    compId: 12,
+    createdLayerIds: [5],
+    changedLayerIds: [5],
+    undoSteps: 1,
     id: "b",
     name: "ae_apply_plan",
     isError: false,
@@ -256,6 +274,10 @@ test("chat sends requests and renders steps, plan results, warnings, renders and
   state.emit({ type: "tool-start", id: "c", name: "ae_render_frame", intent: null });
   state.emit({
     type: "tool-result",
+    compId: null,
+    createdLayerIds: [],
+    changedLayerIds: [],
+    undoSteps: 0,
     id: "c",
     name: "ae_render_frame",
     isError: false,
@@ -269,7 +291,7 @@ test("chat sends requests and renders steps, plan results, warnings, renders and
   assert.deepEqual(texts(thread), [
     "me: <b>fade in</b> the title",
     "ai: Inspected the compApplied · Fade in the titleRendered framesFading in." +
-      'layer "T" (5) is mostly off-screenOne Ctrl+Z in After Effects reverts this plan.'
+      'layer "T" (5) is mostly off-screenChanged: 1 layerCtrl+Z to undo'
   ]);
   const [chips, body] = thread.children[1]!.children;
   assert.deepEqual(
@@ -278,9 +300,16 @@ test("chat sends requests and renders steps, plan results, warnings, renders and
   );
   assert.deepEqual(
     body!.children.map((node) => node.className || node.tag),
-    ["reply", "warn", "img", "undo"]
+    ["reply", "warn", "changed", "img", "undo"]
   );
-  assert.equal(body!.children[2]!.src, "data:image/png;base64,iVBOR");
+  assert.equal(body!.children[3]!.src, "data:image/png;base64,iVBOR");
+  // Once AE is idle the count becomes names that select the layer in AE.
+  await tick();
+  await tick();
+  assert.equal(body!.children[2]!.textContent, "Changed: Layer 5 (new)");
+  body!.children[2]!.children[1]!.click();
+  await tick();
+  assert.ok(hostCalls.includes("select:12:5"));
   assert.equal(elements.send!.hidden, false);
   assert.equal(elements.stop!.hidden, true);
   // Enter sends, Shift+Enter does not.
@@ -294,6 +323,10 @@ test("chat sends requests and renders steps, plan results, warnings, renders and
   state.emit({ type: "tool-start", id: "d", name: "ae_apply_plan", intent: "Bad plan" });
   state.emit({
     type: "tool-result",
+    compId: null,
+    createdLayerIds: [],
+    changedLayerIds: [],
+    undoSteps: 0,
     id: "d",
     name: "ae_apply_plan",
     isError: true,
@@ -380,10 +413,10 @@ test("tools insert a starter phrase and the model menu switches the model", asyn
     popup.children.map((item) => item.className + ": " + item.textContent),
     [
       "section: Claude subscription",
-      "item: Fable 5.1",
-      "item: Opus 5.5",
-      "item on: Sonnet 5.5✓",
-      "item: Haiku 5.5",
+      "item: Haiku 5.5Fastest · small edits",
+      "item on: Sonnet 5.5Everyday work",
+      "item: Opus 5.5Scenes, recreations",
+      "item dim: Fable 5.1Needs usage credits",
       "section: Thinking",
       "segmented: LowMediumHighExtra highMax",
       "section: Other",
@@ -391,7 +424,7 @@ test("tools insert a starter phrase and the model menu switches the model", asyn
     ]
   );
   assert.equal(popup.children[8]!.disabled, true);
-  popup.children[2]!.click();
+  popup.children[3]!.click();
   assert.deepEqual(state.models, ["claude-opus-5-5"]);
   assert.equal(storage.get("ae-motion-agent.model"), "claude-opus-5-5");
   assert.equal(elements["model-label"]!.textContent, "Opus 5.5");
@@ -539,6 +572,10 @@ test("a live status line says what the assistant is doing until the turn ends", 
   assert.equal(status(), "Applying in After Effects…");
   state.emit({
     type: "tool-result",
+    compId: null,
+    createdLayerIds: [],
+    changedLayerIds: [],
+    undoSteps: 0,
     id: "a",
     name: "ae_apply_plan",
     isError: false,
@@ -554,5 +591,31 @@ test("a live status line says what the assistant is doing until the turn ends", 
   state.busy = false;
   state.emit({ type: "turn-end", ok: true, error: null });
   assert.equal(status(), undefined);
+  unload.forEach((listener) => listener());
+});
+
+test("a long conversation shows its size and a New chat link", async () => {
+  const { module, state } = fakeRunner();
+  const { elements, unload } = setup();
+  const { startChat } = await import("../../apps/ae-panel/src/ui/chat");
+  startChat(() => module, "C:/ext", { host: fakeHost().host, introMs: 0, introMaxMs: 20 });
+  elements.prompt!.value = "hello";
+  elements.composer!.listeners.get("submit")!({ preventDefault() {} });
+  state.emit({ type: "usage", context: 12000 });
+  assert.equal(elements["chat-size"]!.hidden, true);
+  assert.equal(elements["long-note"]!.hidden, true);
+  state.emit({ type: "usage", context: 45200 });
+  assert.equal(elements["chat-size"]!.hidden, false);
+  assert.equal(elements["chat-size"]!.textContent, "45k");
+  assert.equal(elements["long-note"]!.hidden, false);
+  state.busy = false;
+  state.emit({ type: "turn-end", ok: true, error: null });
+  const link = new (elements.prompt!.constructor as new (tag: string) => typeof elements.prompt)(
+    "button"
+  );
+  link!.className = "link";
+  elements["long-note"]!.listeners.get("click")!({ target: link });
+  assert.equal(state.disposed, 1);
+  assert.equal(elements["long-note"]!.hidden, true);
   unload.forEach((listener) => listener());
 });

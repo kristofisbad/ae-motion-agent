@@ -1037,6 +1037,25 @@
       }
     };
   }
+  // The chat's "Changed:" links: show the comp and select exactly the live
+  // layers asked for (missing ones are skipped). Selection only; no undo group.
+  function selectLayers(params) {
+    var comp = getComp(params.compId),
+      wanted = {},
+      layer,
+      selected = 0,
+      i;
+    for (i = 0; i < params.layerIds.length; i += 1) wanted["$" + params.layerIds[i]] = true;
+    if (project().activeItem !== comp) comp.openInViewer();
+    for (i = 1; i <= comp.numLayers; i += 1) {
+      layer = comp.layer(i);
+      if (own(wanted, "$" + layer.id)) {
+        layer.selected = true;
+        selected += 1;
+      } else if (layer.selected) layer.selected = false;
+    }
+    return { compId: comp.id, selected: selected };
+  }
   function listFonts(params) {
     var groups,
       fonts = [],
@@ -1120,6 +1139,7 @@
       else if (request.method === "listComps") data = listComps(request.params);
       else if (request.method === "listEffects") data = listEffects();
       else if (request.method === "panelContext") data = panelContext(request.params);
+      else if (request.method === "selectLayers") data = selectLayers(request.params);
       else if (request.method === "checkLayers") data = checkLayers(request.params);
       else if (request.method === "renderFrame")
         data = renderFrame(request.params, request.requestId);

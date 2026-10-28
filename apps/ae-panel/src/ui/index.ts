@@ -53,8 +53,8 @@ function status(text: string, kind = "idle", detail = text): void {
 }
 // The chat's own read-only host calls, skipped while a bridge request is in flight.
 async function readHost(
-  method: "listComps" | "panelContext",
-  params: { compId?: number; limit?: number }
+  method: "listComps" | "panelContext" | "inspectComp" | "selectLayers",
+  params: { compId?: number; limit?: number; layerIds?: number[] }
 ): Promise<unknown> {
   const host = window.__adobe_cep__;
   if (busy || host === undefined) return null;
@@ -280,6 +280,39 @@ try {
         ]);
         const path = result && result.err === 0 ? result.data[0] : undefined;
         return path ? path.replace(/\//g, "\\") : null;
+      },
+      async layerNames(compId, layerIds) {
+        const data = (await readHost("inspectComp", { compId })) as {
+          layers: { id: number; name: string }[];
+        } | null;
+        if (data === null) return null;
+        const names: Record<number, string> = {};
+        for (const layer of data.layers)
+          if (layerIds.includes(layer.id)) names[layer.id] = layer.name;
+        return names;
+      },
+      async selectLayers(compId, layerIds) {
+        return (await readHost("selectLayers", { compId, layerIds })) !== null;
+      },
+      saveImage(bytes, extension) {
+        try {
+          const fs = requireNode("fs") as typeof import("node:fs");
+          const os = requireNode("os") as typeof import("node:os");
+          const path = requireNode("path") as typeof import("node:path");
+          const folder = path.join(os.tmpdir(), "ae-motion-agent-refs");
+          fs.mkdirSync(folder, { recursive: true });
+          // Pasted references are temporary: drop the ones older than a day.
+          for (const name of fs.readdirSync(folder)) {
+            const file = path.join(folder, name);
+            if (Date.now() - fs.statSync(file).mtimeMs > 86_400_000)
+              fs.rmSync(file, { force: true });
+          }
+          const file = path.join(folder, "ref-" + Date.now().toString(36) + "." + extension);
+          fs.writeFileSync(file, bytes);
+          return file;
+        } catch {
+          return null;
+        }
       }
     }
   });

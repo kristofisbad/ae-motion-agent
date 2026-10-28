@@ -340,3 +340,36 @@ test("ES3 listComps pages comps in project order with folder and use counts", ()
   });
   assert.equal((run({ offset: 1 }).data as { comps: unknown[] }).comps.length, 0);
 });
+
+test("ES3 selectLayers opens the comp and selects exactly the live layers asked for", () => {
+  const context = createContext({});
+  runInContext(nativeStub, context);
+  runInContext(hostSource(), context);
+  const run = (params: unknown) =>
+    JSON.parse(
+      runInContext(
+        "$.global.AEMotionAgent.execute(" +
+          JSON.stringify(
+            JSON.stringify({
+              schemaVersion: 1,
+              requestId: "select",
+              method: "selectLayers",
+              params
+            })
+          ) +
+          ")",
+        context
+      ) as string
+    ) as HostResult;
+  runInContext("app.project.activeItem = null;", context);
+  const result = run({ compId: 12, layerIds: [431, 999999] });
+  assert.equal(result.status, "ok", result.error?.message);
+  assert.deepEqual(result.data, { compId: 12, selected: 1 });
+  assert.equal(runInContext("app.project.activeItem === comp", context), true);
+  assert.equal(
+    runInContext("JSON.stringify(comp.selectedLayers.map(function (l) { return l.id; }))", context),
+    "[431]"
+  );
+  assert.equal(run({ compId: 99, layerIds: [431] }).error?.code, "COMP_NOT_FOUND");
+  assert.equal(run({ compId: 12 }).error?.code, "VALIDATION_FAILED");
+});

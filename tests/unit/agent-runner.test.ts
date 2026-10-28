@@ -179,7 +179,11 @@ test("a turn streams text, plan and render results, then ends", async () => {
       'Check: layer "T" (5) is mostly off-screen',
       "One Ctrl+Z in After Effects reverts this plan."
     ],
-    images: []
+    images: [],
+    compId: null,
+    createdLayerIds: [],
+    changedLayerIds: [],
+    undoSteps: 1
   });
   assert.deepEqual((results[1] as { images: string[] }).images, ["iVBORw0K"]);
   // The same process takes the next message.

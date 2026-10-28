@@ -86,3 +86,27 @@ owner's Dribbble reference (shot 26918673).
   read-only host method `panelContext` (active comp ID and name, current
   frame, selected layer IDs and names in click order), called by the panel
   only while no bridge request is in flight.
+
+## Lean polish (Stage 11-0)
+
+- **Top bar.** Comp pill, conversation size (`#chat-size`, shown only from
+  40k tokens, read from the stream's `message_start` usage: input plus cache
+  read and creation), connection dot, and a new-chat button (Phosphor
+  NotePencil) in place of the ⋯ menu.
+- **Long chat.** From 40k tokens `#long-note` above the composer: "Long chat:
+  each message costs more." with a New chat link.
+- **Model menu.** Haiku, Sonnet, Opus, Fable in that order, each with a hint;
+  Fable is dimmed ("Needs usage credits") but still selectable.
+- **Paste/drop.** A pasted or dropped PNG/JPEG (≤ 50 MB) is saved by CEP Node
+  to `%TEMP%/ae-motion-agent-refs/ref-<time>.<ext>` (files older than a day
+  are deleted on the next save) and attached as the reference with a
+  thumbnail; the request names its Windows path for `ae_compare_frames`.
+- **Changed line.** Each plan or scene result with created or changed layer
+  IDs adds "Changed: N layers"; after the turn, when AE is idle, the panel
+  reads names with `inspectComp` and shows up to five as links (+N more,
+  "(new)" for created). A link calls host `selectLayers {compId, layerIds}`:
+  opens the comp in the viewer if it is not active and selects exactly those
+  live layers. It opens no undo group and changes no project data; it is
+  marked `mutates` so the read-only `ae:query` client refuses it.
+- **Undo line.** "Ctrl+Z to undo", or "Ctrl+Z ×N to undo" for the turn's
+  applied plans plus scene plans; `PANEL_PROMPT` tells the AI not to repeat it.

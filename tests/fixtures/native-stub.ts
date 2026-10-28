@@ -299,6 +299,7 @@ comp.layers.precompose = function (indices, name, moveAll) {
   return nested;
 };
 Object.defineProperty(comp, "numLayers", {get: function() {return allLayers.length;}});
+comp.openInViewer = function () { app.project.activeItem = comp; return null; };
 Object.defineProperty(comp, "selectedLayers", {get: function() {return allLayers.filter(function(l) {return l.selected;});}});
 var user = makeLayer("text"); user.name="User artwork"; user.comment="Never change this"; user.id = 431; allLayers.push(user);
 var $ = {global:{}};

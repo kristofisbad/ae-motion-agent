@@ -31,6 +31,12 @@ export interface ChatHost {
   panelContext(compId: number | null): Promise<PanelContext | null>;
   // CEP file dialog; null when cancelled or unavailable.
   pickImage(): string | null;
+  // Layer names by ID for the "Changed:" line; null while AE is busy.
+  layerNames(compId: number, layerIds: number[]): Promise<Record<number, string> | null>;
+  // Opens the comp and selects exactly these layers; false when AE is busy.
+  selectLayers(compId: number, layerIds: number[]): Promise<boolean>;
+  // Saves a pasted or dropped image to a temp file; its Windows path, or null.
+  saveImage(bytes: Uint8Array, extension: "png" | "jpg"): string | null;
 }
 export interface ChatOptions {
   host: ChatHost;
@@ -83,12 +89,16 @@ const TOOLS: [IconName, string, string][] = [
   ["image", "Recreate an image", "Recreate the attached reference image in "],
   ["render", "Render a frame", "Render frame "]
 ];
-const MODELS: [string, string][] = [
-  ["claude-fable-5-1", "Fable 5.1"],
-  ["claude-opus-5-5", "Opus 5.5"],
-  ["claude-sonnet-5-5", "Sonnet 5.5"],
-  ["claude-haiku-5-5", "Haiku 5.5"]
+// [id, name, hint]; Fable needs usage credits on a Claude subscription.
+const MODELS: [string, string, string][] = [
+  ["claude-haiku-5-5", "Haiku 5.5", "Fastest · small edits"],
+  ["claude-sonnet-5-5", "Sonnet 5.5", "Everyday work"],
+  ["claude-opus-5-5", "Opus 5.5", "Scenes, recreations"],
+  ["claude-fable-5-1", "Fable 5.1", "Needs usage credits"]
 ];
+// From this conversation size on, every message costs noticeably more.
+const LONG_CHAT_TOKENS = 40000;
+const MAX_IMAGE_BYTES = 50 * 1024 * 1024;
 const EFFORTS: [string, string][] = [
   ["low", "Low"],
   ["medium", "Medium"],
@@ -101,7 +111,7 @@ const EFFORT_KEY = "ae-motion-agent.effort";
 const MIN_INTRO_MS = 1600;
 const MAX_INTRO_MS = 6000;
 
-type Attachment = { key: string; label: string; context: string };
+type Attachment = { key: string; label: string; context: string; thumb?: string | undefined };
 type Item = HTMLElement;
 
 function byId(id: string): Item | null {
@@ -175,9 +185,9 @@ export function startChat(
     "comp-button",
     "comp-label",
     "comp-menu",
-    "menu-button",
-    "panel-menu",
+    "chat-size",
     "new-chat",
+    "long-note",
     "start",
     "tile",
     "headline",
@@ -208,7 +218,7 @@ export function startChat(
   let connected = false;
 
   withIcon(el["comp-button"], "comp").insertAdjacentHTML("beforeend", icon("caret"));
-  withIcon(el["menu-button"], "menu");
+  withIcon(el["new-chat"], "newChat");
   withIcon(el["plus-button"], "plus");
   withIcon(el["tools-button"], "tools");
   withIcon(el["model-button"], "model");
@@ -326,13 +336,13 @@ export function startChat(
       false
     );
   });
-  el["menu-button"].addEventListener("click", () =>
-    openMenu(el["menu-button"], el["panel-menu"], () => {}, false)
-  );
   el["new-chat"].addEventListener("click", (event) => {
     event.stopPropagation();
     closeMenu();
     newConversation();
+  });
+  el["long-note"].addEventListener("click", (event) => {
+    if ((event.target as Item | null)?.classList?.contains("link")) newConversation();
   });
   el["tools-button"].addEventListener("click", () =>
     openMenu(el["tools-button"], el.popup, (panel) => {
@@ -347,9 +357,10 @@ export function startChat(
   el["model-button"].addEventListener("click", () =>
     openMenu(el["model-button"], el.popup, (panel) => {
       panel.appendChild(make("p", "section", "Claude subscription"));
-      for (const [id, label] of MODELS) {
-        const node = item("model", label, agent?.model === id ? "✓" : "");
+      for (const [id, label, hint] of MODELS) {
+        const node = item("model", label, hint);
         if (agent?.model === id) node.classList.add("on");
+        if (id === "claude-fable-5-1") node.classList.add("dim");
         (node as HTMLButtonElement).disabled = !agent || agent.busy;
         choose(panel, node, () => setModel(id));
       }
@@ -389,6 +400,12 @@ export function startChat(
     el.attachments.replaceChildren();
     for (const attachment of attachments) {
       const chip = make("span", "chip");
+      if (attachment.thumb) {
+        const thumb = document.createElement("img");
+        thumb.alt = "";
+        thumb.src = attachment.thumb;
+        chip.appendChild(thumb);
+      }
       chip.appendChild(make("span", "text", attachment.label));
       const remove = withIcon(make("button"), "close") as HTMLButtonElement;
       remove.type = "button";
@@ -416,6 +433,46 @@ export function startChat(
       context: "Reference image (Windows path for ae_compare_frames): " + path
     });
   }
+  // Pasted or dropped images become the reference, saved to a temp file whose
+  // Windows path ae_compare_frames can read.
+  function attachImage(file: File | null): void {
+    if (!file) return;
+    const extension = file.type === "image/png" ? "png" : file.type === "image/jpeg" ? "jpg" : null;
+    if (extension === null) return flash("Paste or drop a PNG or JPEG image.");
+    if (file.size > MAX_IMAGE_BYTES) return flash("That image is larger than 50 MB.");
+    void file.arrayBuffer().then((buffer) => {
+      const path = host.saveImage(new Uint8Array(buffer), extension);
+      if (path === null) return flash("Could not save the image.");
+      const reader = new FileReader();
+      reader.onload = () =>
+        attach({
+          key: "reference",
+          label: file.name && file.name !== "image." + extension ? file.name : "Pasted image",
+          context: "Reference image (Windows path for ae_compare_frames): " + path,
+          thumb: typeof reader.result === "string" ? reader.result : undefined
+        });
+      reader.readAsDataURL(file);
+    });
+  }
+  input.addEventListener("paste", (event) => {
+    const list = (event as ClipboardEvent).clipboardData?.items;
+    const items: DataTransferItem[] = [];
+    for (let i = 0; list && i < list.length; i++) items.push(list[i]!);
+    const image = items.find((entry) => entry.kind === "file" && entry.type.startsWith("image/"));
+    if (!image) return;
+    event.preventDefault();
+    attachImage(image.getAsFile());
+  });
+  el.composer.addEventListener("dragover", (event) => {
+    event.preventDefault();
+    el.composer.classList.add("drop");
+  });
+  el.composer.addEventListener("dragleave", () => el.composer.classList.remove("drop"));
+  el.composer.addEventListener("drop", (event) => {
+    event.preventDefault();
+    el.composer.classList.remove("drop");
+    attachImage((event as DragEvent).dataTransfer?.files?.[0] ?? null);
+  });
   function flash(text: string): void {
     el["chat-note"].textContent = text;
     el["chat-note"].hidden = false;
@@ -454,7 +511,10 @@ export function startChat(
   }
 
   // ---- Conversation rendering.
-  let turn: { body: Item; chips: Item; undo: string | null } | null = null;
+  let turn: { body: Item; chips: Item; undo: number } | null = null;
+  // "Changed:" lines waiting for layer names, filled in when AE is idle.
+  let changes: { node: Item; compId: number; created: number[]; changed: number[] }[] = [];
+  let contextTokens = 0;
   let live: Item | null = null;
   const pending = new Map<string, Item>();
   function scroll(): void {
@@ -478,7 +538,7 @@ export function startChat(
     if (state === "failed") withIcon(node, "warning");
     node.appendChild(make("span", "text", text));
   }
-  function currentTurn(): { body: Item; chips: Item; undo: string | null } {
+  function currentTurn(): { body: Item; chips: Item; undo: number } {
     if (turn) return turn;
     const li = make("li", "ai");
     const chips = make("div", "chips");
@@ -486,7 +546,7 @@ export function startChat(
     li.appendChild(chips);
     li.appendChild(body);
     el.thread.appendChild(li);
-    turn = { body, chips, undo: null };
+    turn = { body, chips, undo: 0 };
     return turn;
   }
   function line(className: string, text: string): Item {
@@ -530,13 +590,55 @@ export function startChat(
   }
   function endTurn(): void {
     hideStatus();
-    if (turn?.undo) withIcon(line("undo", turn.undo), "undo");
+    if (turn && turn.undo > 0)
+      withIcon(
+        line("undo", turn.undo === 1 ? "Ctrl+Z to undo" : "Ctrl+Z ×" + turn.undo + " to undo"),
+        "undo"
+      );
     turn = null;
     live = null;
   }
+  function showSize(): void {
+    const long = contextTokens >= LONG_CHAT_TOKENS;
+    el["chat-size"].textContent = Math.round(contextTokens / 1000) + "k";
+    el["chat-size"].title = "Conversation size: every message re-sends it";
+    el["chat-size"].hidden = !long;
+    el["long-note"].hidden = !long;
+  }
+  // Names as links that select the layer in AE; a count when names are unknown.
+  async function nameChanges(): Promise<void> {
+    const pending = changes;
+    changes = [];
+    for (const entry of pending) {
+      const all = [...entry.created, ...entry.changed.filter((id) => !entry.created.includes(id))];
+      const names = await host.layerNames(entry.compId, all);
+      const live = all.filter((id) => names?.[id] !== undefined);
+      if (names === null || live.length === 0) continue;
+      entry.node.replaceChildren();
+      entry.node.appendChild(make("span", "", "Changed: "));
+      live.slice(0, 5).forEach((id, index) => {
+        if (index > 0) entry.node.appendChild(make("span", "", ", "));
+        const link = make("button", "link", names[id]!) as HTMLButtonElement;
+        link.type = "button";
+        link.title = "Select in After Effects";
+        link.addEventListener("click", () => {
+          void host.selectLayers(entry.compId, [id]).then((ok) => {
+            if (!ok) flash("After Effects is busy; try again in a moment.");
+          });
+        });
+        entry.node.appendChild(link);
+        if (entry.created.includes(id)) entry.node.appendChild(make("span", "", " (new)"));
+      });
+      if (live.length > 5)
+        entry.node.appendChild(make("span", "", " +" + (live.length - 5) + " more"));
+    }
+  }
   let generation = 0;
   function onEvent(event: AgentEvent): void {
-    if (event.type === "activity") {
+    if (event.type === "usage") {
+      contextTokens = event.context;
+      showSize();
+    } else if (event.type === "activity") {
       if (event.kind === "thinking") showStatus("Thinking");
       else if (event.kind === "writing") hideStatus();
       else showStatus(RUNNING_LABELS[event.tool ?? ""]?.[0] ?? "Preparing a step");
@@ -574,8 +676,16 @@ export function startChat(
         );
         for (const warning of event.warnings)
           if (warning.startsWith("Check:")) line("warn", warning.replace(/^Check: /, ""));
-          else if (/Ctrl\+Z/.test(warning)) currentTurn().undo = warning;
       } else setChip(node, event.isError ? "failed" : "done", text);
+      currentTurn().undo += event.undoSteps;
+      const count = new Set([...event.createdLayerIds, ...event.changedLayerIds]).size;
+      if (event.compId !== null && count > 0)
+        changes.push({
+          node: line("changed", "Changed: " + count + (count === 1 ? " layer" : " layers")),
+          compId: event.compId,
+          created: event.createdLayerIds,
+          changed: event.changedLayerIds
+        });
       showStatus("Thinking");
       for (const data of event.images) {
         const image = document.createElement("img");
@@ -588,7 +698,7 @@ export function startChat(
       if (!event.ok) line("error", event.error ?? "The assistant stopped.");
       endTurn();
       setBusy(false);
-      void refreshComps();
+      void refreshComps().then(nameChanges);
     } else if (event.type === "exit" && event.code !== 0 && event.code !== null && event.detail)
       line("error", "Claude Code exited: " + event.detail.slice(-300));
   }
@@ -598,7 +708,7 @@ export function startChat(
   let agent: RunnerModule.Agent | null = null;
   let chatOff = false;
   let reported: string | null = null;
-  function stored(key: string, allowed: [string, string][]): string | null {
+  function stored(key: string, allowed: [string, ...string[]][]): string | null {
     try {
       const value = options.storage?.getItem(key) ?? null;
       return allowed.some(([id]) => id === value) ? value : null;
@@ -668,6 +778,9 @@ export function startChat(
     createAgent();
     pending.clear();
     hideStatus();
+    changes = [];
+    contextTokens = 0;
+    showSize();
     turn = null;
     live = null;
     el.thread.replaceChildren();

@@ -114,6 +114,16 @@ export const HOST_CONTRACT = {
     listEffects: { mutates: false, params: {} },
     // Stage 10c: the chat panel's + menu (current frame, selected layers).
     panelContext: { mutates: false, params: { compId: { type: "id" } } },
+    // Stage 11: the chat's "Changed:" links. Opens the comp and selects exactly
+    // these layers; no undo group, no project data change. Marked mutating so
+    // the read-only ae:query client can never call it.
+    selectLayers: {
+      mutates: true,
+      params: {
+        compId: { type: "id", required: true },
+        layerIds: { type: "ids", max: LIMITS.inspectLayers, required: true }
+      }
+    },
     explainLayers: {
       mutates: false,
       params: {
@@ -150,6 +160,7 @@ export interface HostParams {
   listComps: { offset?: number; limit?: number };
   listEffects: Record<string, never>;
   panelContext: { compId?: number };
+  selectLayers: { compId: number; layerIds: number[] };
   renderFrame: { compId?: number; frames: number[] };
   checkLayers: { compId: number; layerIds: number[]; frames: number[] };
   applyBatch: { batch: HostBatch };

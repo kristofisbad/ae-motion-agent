@@ -22,6 +22,8 @@ export type AgentEvent =
   // thinking (also while waiting for the model), writing a reply, or writing
   // a tool call (tool names the tool before its input finishes streaming).
   | { type: "activity"; kind: "thinking" | "writing" | "tool"; tool: string | null }
+  // Tokens the model read for this request: how big the conversation is.
+  | { type: "usage"; context: number }
   | { type: "text-delta"; text: string }
   | { type: "assistant-text"; text: string }
   | { type: "tool-start"; id: string; name: string; intent: string | null }
@@ -33,6 +35,11 @@ export type AgentEvent =
       status: string | null;
       warnings: string[];
       images: string[];
+      // Plan and scene results: the comp, layers made or changed, undo steps.
+      compId: number | null;
+      createdLayerIds: number[];
+      changedLayerIds: number[];
+      undoSteps: number;
     }
   | { type: "turn-end"; ok: boolean; error: string | null }
   | { type: "exit"; code: number | null; detail: string };
@@ -53,7 +60,7 @@ export const PANEL_PROMPT =
   "Inspect before changing anything. Prefer one plan per request; for a follow-up plan in the same comp use the revision the last result returned. " +
   "If a tool fails, read its hint and fix the cause; never repeat the same failing call. " +
   "After visual changes follow the self-check guide: read Check warnings, render only the frames you need, fix at most twice, then stop. " +
-  "End every change by saying how many Ctrl+Z presses revert it.";
+  "The panel shows which layers changed and how to undo; do not repeat Ctrl+Z instructions.";
 
 export function readAgentConfig(extensionPath: string): AgentConfig {
   const raw = JSON.parse(readFileSync(join(extensionPath, "agent.json"), "utf8")) as Record<
@@ -126,7 +133,13 @@ function toolResult(block: ToolResultBlock, name: string): AgentEvent {
     ? (block.content as Record<string, unknown>[])
     : [{ type: "text", text: String(block.content ?? "") }];
   let status: string | null = null,
-    warnings: string[] = [];
+    warnings: string[] = [],
+    compId: number | null = null,
+    created: number[] = [],
+    changed: number[] = [],
+    undoSteps = 0;
+  const ids = (value: unknown) =>
+    Array.isArray(value) ? value.filter((id): id is number => Number.isSafeInteger(id)) : [];
   const images: string[] = [];
   for (const part of parts) {
     if (part.type === "image") {
@@ -135,10 +148,21 @@ function toolResult(block: ToolResultBlock, name: string): AgentEvent {
       if (typeof data === "string") images.push(data);
     } else if (part.type === "text" && typeof part.text === "string" && status === null) {
       try {
-        const body = JSON.parse(part.text) as { status?: unknown; warnings?: unknown };
+        const body = JSON.parse(part.text) as Record<string, unknown>;
         if (typeof body.status === "string") status = body.status;
         if (Array.isArray(body.warnings))
           warnings = body.warnings.filter((item): item is string => typeof item === "string");
+        const data = body.data as { compId?: unknown } | null | undefined;
+        const comp = data?.compId ?? body.compId;
+        if (Number.isSafeInteger(comp)) compId = comp as number;
+        created = ids(body.createdLayerIds);
+        changed = ids(body.changedLayerIds);
+        // An applied (or partial) plan is one undo step; a scene reports its plans.
+        if (Number.isSafeInteger(body.plansApplied)) undoSteps = body.plansApplied as number;
+        else if (name === "ae_apply_plan" && (status === "ok" || status === "partial"))
+          undoSteps = data && (data as { dryRun?: unknown }).dryRun === true ? 0 : 1;
+        if (name === "ae_build_scene" && body.layers && typeof body.layers === "object")
+          created = ids(Object.values(body.layers as Record<string, unknown>));
       } catch {
         // Plain text result.
       }
@@ -151,7 +175,11 @@ function toolResult(block: ToolResultBlock, name: string): AgentEvent {
     isError: block.is_error === true,
     status,
     warnings,
-    images
+    images,
+    compId,
+    createdLayerIds: created,
+    changedLayerIds: changed,
+    undoSteps
   };
 }
 export interface Agent {
@@ -214,9 +242,21 @@ export function createAgent(
       };
       if (inner?.type === "content_block_delta" && inner.delta?.type === "text_delta")
         onEvent({ type: "text-delta", text: inner.delta.text ?? "" });
-      else if (inner?.type === "message_start")
+      else if (inner?.type === "message_start") {
         onEvent({ type: "activity", kind: "thinking", tool: null });
-      else if (inner?.type === "content_block_start") {
+        const usage = (inner as { message?: { usage?: Record<string, unknown> } }).message?.usage;
+        if (usage) {
+          const count = (key: string) =>
+            typeof usage[key] === "number" ? (usage[key] as number) : 0;
+          onEvent({
+            type: "usage",
+            context:
+              count("input_tokens") +
+              count("cache_read_input_tokens") +
+              count("cache_creation_input_tokens")
+          });
+        }
+      } else if (inner?.type === "content_block_start") {
         const block = inner.content_block?.type;
         if (block === "thinking" || block === "redacted_thinking")
           onEvent({ type: "activity", kind: "thinking", tool: null });

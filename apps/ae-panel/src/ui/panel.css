@@ -439,6 +439,53 @@ main {
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
 }
+.size {
+  color: var(--warn);
+  font-size: 11px;
+}
+.long {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 12px 6px;
+  color: var(--warn);
+  font-size: 11px;
+}
+.long .link {
+  margin-left: auto;
+  flex: none;
+  color: var(--warn);
+  font-weight: 600;
+}
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font-size: inherit;
+  text-decoration: underline;
+  text-decoration-color: rgba(255, 255, 255, 0.3);
+  text-underline-offset: 2px;
+}
+.changed {
+  color: var(--dim);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.item.dim .label {
+  color: var(--dim);
+}
+.chip img {
+  width: 30px;
+  height: 20px;
+  margin-left: -6px;
+  object-fit: cover;
+  border-radius: 5px;
+}
+.composer.drop {
+  border-color: var(--accent-text);
+  background: rgba(36, 88, 198, 0.12);
+}
 .warn {
   padding: 6px 9px;
   border-radius: 8px;

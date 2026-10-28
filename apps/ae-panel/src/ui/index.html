@@ -28,20 +28,9 @@
       <span class="spacer"></span>
       <p id="task" class="visually-hidden" aria-live="polite">No tasks yet.</p>
       <button id="cancel" class="pill danger" type="button" hidden>Cancel plan</button>
+      <span id="chat-size" class="size" hidden></span>
       <p id="status" role="status" aria-live="polite" data-kind="idle">Connecting…</p>
-      <div class="anchor">
-        <button
-          id="menu-button"
-          class="pill icon-only"
-          type="button"
-          aria-label="Panel menu"
-          aria-haspopup="true"
-          aria-expanded="false"
-        ></button>
-        <div id="panel-menu" class="popover right" role="menu" hidden>
-          <button id="new-chat" class="item" type="button" role="menuitem">New conversation</button>
-        </div>
-      </div>
+      <button id="new-chat" class="pill icon-only" type="button" aria-label="New chat"></button>
     </header>
     <main id="main" aria-label="Conversation">
       <section id="start" class="start" aria-label="Start">
@@ -54,6 +43,10 @@
       </section>
       <ol id="thread" class="thread" aria-live="polite" hidden></ol>
     </main>
+    <p id="long-note" class="long" hidden>
+      <span>Long chat: each message costs more.</span>
+      <button type="button" class="link">New chat</button>
+    </p>
     <form id="composer" class="composer up" aria-label="Request">
       <div id="popup" class="menu" role="menu" hidden></div>
       <p id="chat-note" class="note" hidden></p>
