@@ -1,0 +1,488 @@
+# Operation and host contracts
+
+Binding rules for plans, batches and inspection. Code in
+`packages/contracts` (`plan.ts`, `batch.ts`, `inspection.ts`) and the ES3
+host must match these; change both together with tests.
+
+## Identity and addressing
+
+- **Layers:** addressed by native `Layer.id` and `app.project.layerByID()`,
+  verified on AE 26.5. IDs are scoped to the current project; index and name
+  are display hints only. Reorder preserves IDs, duplicates receive new IDs,
+  and save/reopen preserves the resulting IDs. **Precompose replaces moved
+  layers' IDs.** Return the new IDs and invalidate stale references/revisions;
+  subsequent plans inspect again rather than recover targets by name. A stale
+  or missing ID fails with `LAYER_NOT_FOUND`, never "closest match".
+- **Comps / items:** addressed by `item.id`.
+- **Properties:** addressed by **matchName paths**, never localized display
+  names. Example: `["ADBE Transform Group", "ADBE Position"]`. The compiler
+  owns a table of friendly aliases → matchName paths (`position`, `scale`,
+  `rotation`, `opacity`, `anchorPoint`, `fill.color`, `text.sourceText`...).
+- **Separated dimensions:** if Position has separated X/Y, the compiler targets
+  `ADBE Position_0`/`_1` or refuses with a clear error; never write the wrong
+  property silently.
+- **Time:** plans use **frames** (integers). The host converts with
+  `comp.frameDuration`. Comp frame rate is always read, never assumed.
+
+## Ownership marker
+
+Layers and backing project resources created by this tool get a comment marker:
+`AEMotionAgent:v1 task=<taskId> tpl=<templateId?>`. Rules:
+
+- Created layers are always marked; user layers are never re-marked.
+- Existing non-owned comment text is preserved.
+- "Remove what the agent created" only touches marked layers. Layer deletion
+  never implicitly deletes backing footage/folders; those may be shared.
+- Native null/solid creation tags only new backing footage and newly created
+  native source folders. Never tag, rename or adopt existing project items.
+- Editing user layers is allowed only through explicit edit operations the
+  user asked for, inside the undo group.
+
+## EditPlan
+
+The unit the AI submits for create/edit work.
+
+```json
+{
+  "schemaVersion": 1,
+  "target": { "compId": 12, "expectRevision": "r1-inspected" },
+  "intent": "Create HELLO and slide it up over 15 frames",
+  "assumptions": ["Using active comp 'Main' 1920x1080 30fps"],
+  "operations": [
+    {
+      "op": "createText",
+      "ref": "t1",
+      "text": "HELLO",
+      "style": { "font": "Inter-Bold", "size": 120, "fill": "#FFFFFF" },
+      "position": [960, 700]
+    },
+    {
+      "op": "setKeyframes",
+      "layer": { "ref": "t1" },
+      "property": "position",
+      "keys": [
+        { "frame": 0, "value": [960, 700], "ease": "easeOut" },
+        { "frame": 15, "value": [960, 500], "ease": "easeIn" }
+      ]
+    }
+  ]
+}
+```
+
+- `ref` names layers created in the same plan; `{ "id": 431 }` addresses
+  existing layers.
+- `expectRevision` (from the last inspect) lets the host reject a plan built
+  against stale state (`STALE_STATE`).
+- `target` is either `{compId, expectRevision}` (edit layers in that comp) or
+  `{project: true, expectRevision}` from the read-only `inspectProject`. Project
+  plans contain only `createComp`; comp plans can never create comps. The AI
+  inspects a new comp and fills it with a following comp plan (two undo steps).
+- Operation set v1: `createText`, `createShape` (rect/ellipse/polygon/path),
+  `createNull`, `createSolid`, `setProperty`, `setKeyframes`, `removeKeyframes`,
+  `setText`, `setTextStyle`, `setFill`, `setStroke`, `setParent`, `setOrder`,
+  `setTiming` (in/out/start), `rename`, `duplicate`, `delete` (owned layers
+  only unless the user explicitly asked), `createComp`, `precompose`.
+- Macro: `stagger`. Key retiming: `offsetKeys`, `scaleKeyTiming`. Effects and
+  layer switches: see their sections below.
+- Later additions: `applyTemplate`, `setExpression` (restricted list).
+- Ease classes: `linear`, `hold`, `ease`, `easeIn`, `easeOut`, plus
+  `custom` (speed/influence) for templates.
+
+### Base operations
+
+- Implemented: text, rect/ellipse/polygon/path shapes, native `createNull`/
+  `createSolid`, the five transform aliases in "Identity and addressing", static assignment, merge/
+  update/removal of exact keys, `setParent`, owned `delete`, `setText`,
+  `setTextStyle`, `rename`, `setOrder`, `setTiming`, `duplicate`, `setFill` and
+  `setStroke`, `createComp` and `precompose`. Colors are exactly `#RRGGBB`; optional
+  creation/clone/comp names default to ref. Unknown operations (including later
+  additions) refuse `VALIDATION_FAILED`; nothing is approximated or run as code.
+- `createShape` retains the original rect/ellipse `size` format. A `polygon`
+  requires integer `points` (3–128) and `radius` (1–16000 px); it is a native
+  editable polystar in polygon mode, centered with zero geometry rotation and
+  roundness, not a path approximation. Layer rotation remains a separate transform.
+  A `path` requires `geometry: {vertices, inTangents, outTangents, closed}`:
+  explicit 2D pairs, 2–256 vertices (at least 3 when closed), equal-length tangent
+  arrays and a boolean closed flag. Tangents are offsets relative to each vertex,
+  not absolute control points; all coordinates/offsets are in layer-local space
+  and bounded to ±16000 px, so vertices plus handles stay within ±32000 px.
+  AE silently overflows larger coordinates such as ±100000 px. Native readback
+  uses subpixel precision (verified <0.002 px at these bounds), not JS-double
+  equality. Open-path endpoint tangents are preserved, not zeroed or inferred.
+  Geometry is one contour with a solid fill; no compound-path parsing, SVG/code
+  or implied size/roundness. Polygon/path shapes create no backing footage or
+  folders. Node/ES3 validate the same discriminated fields, cardinality and bounds;
+  missing native Shape/addShape support refuses before earlier mutations.
+- `createNull` is a real 2D native null, not a shape substitute: 100×100 source,
+  zero anchor and native 0% opacity. `createSolid` requires explicit integer
+  `[width, height]` pixels (each 4–30000) and hex fill; its native anchor is the
+  source center. Both require a 2D position, start at 0 and span the actual comp.
+  Read native comp timing/PAR; refuse invalid values before mutation. Their
+  distinct backing SolidSource footage is still (duration 0), with the comp's
+  pixel aspect; never reuse a source by matching its name, dimensions or color.
+  This deliberately uses native null/solid assets rather than the shared skill's
+  usual shape-only helper rule, because these are explicit product operations.
+- Before source creation, inventory at most 10000 existing project items once
+  and include the root folder identity. No whole-project inventory is needed for
+  other operations. Tag/record new source footage and only new native folders;
+  preserve any default comment text and leave all existing items untouched.
+  Batch data always includes `createdSourceRefs` (layer ref → native item ID),
+  `createdItemIds` (sources plus new folders), and `createdFolderIds`, empty when
+  nothing was created. Record IDs before metadata/configuration writes, including
+  indexed partial failures. The executor checks successful identities/counts;
+  malformed callbacks mean unknown changes, not success/replay. Source inventory
+  and native PAR remain host authority, so dry run is not native approval.
+  Deleting an owned layer retains its source; no production asset-pruning
+  operation is introduced. Native tests remove only this run's recorded,
+  unchanged, unreferenced footage and exact empty new folders after scratch comps.
+- `setText` replaces static Source Text (empty text is allowed). `setTextStyle`
+  is a nonempty patch of exact PostScript `font`, `size` and/or hex `fill`, with
+  no invented defaults or bold/font substitution. Both refuse non-text, locked,
+  keyed or expression-driven targets before mutation. Update the existing
+  TextDocument; keep unrequested fields/stroke, comments and visible layer names.
+  If AE auto-renames text, preserving its name may make that name explicit.
+- `rename` is an explicit nonempty display name, never an identity lookup.
+  `setOrder.index` is the final one-based stack index in the current comp at
+  that operation. Validate bounds using the simulated live count after prior
+  creations/deletions, then move only the targeted layer before/after the native
+  destination. Index shifts of other layers are the intended ordering effect;
+  their contents, transforms and selected IDs are not edited.
+- `setTiming` uses a nonempty `timing: {inFrame?, outFrame?, startFrame?}` patch
+  of signed integer comp-relative frames. Convert with actual frameDuration;
+  resulting native start/in/out must stay within ±10800 seconds. A start change
+  moves the whole native layer: keys, markers and both trim points shift by the
+  start delta, preserving source-relative timing, values, easing, expressions,
+  roving modes and stretch. Explicit in/out then override the shifted interval;
+  trimming does not delete keys, even outside the visible trim or comp. Simulate
+  inspected/new key times and custom-speed states in operation order, including
+  properties first addressed after a shift. Do not silently clamp/rebuild keys.
+  Forward-time trims require in < out and a safe native setter order: widen only
+  when needed, assign in, then out, and verify exact native readback. Native
+  reversed intervals (in > out) are valid inspected state and permit start-only
+  offsets; reverse-time trim is `UNSUPPORTED` because native setters proved
+  unstable. Never assume reverse stretch starts at the comp's end: capture the
+  actual endpoints, including native tick offsets. Key write/removal frames retain
+  their existing nonnegative, inside-comp bounds; timing can move existing keys
+  outside those bounds without implicitly retargeting or deleting them.
+- `duplicate`: `{op: "duplicate", layer: {id}|{ref}, ref, name?}` duplicates
+  one explicitly addressed unlocked 2D layer at that
+  operation, immediately above its source. The clone name defaults to its ref,
+  not AE's auto-incremented name. Return a distinct native ID through the usual
+  created refs/IDs and count it against the same 100-created-layer/live-layer
+  limits. Copy native content, keys/controls, expressions, timing/stretch and
+  parent; do not clone children, backing footage/comps or other project items.
+  Shared sources remain untouched and do not appear as newly created resources.
+  Preserve the original, including its comments/ownership/selected state; on the
+  clone only, replace complete current-version ownership lines with this plan's
+  marker while retaining all other comment lines. Duplication itself may copy
+  separated/expression/roving/keyed text state without rewriting it; later edits
+  still enforce their ordinary guards. Simulate independent cloned key/custom-
+  speed/timing/parent state in operation order, including copy-of-copy and source
+  deletion after copying. Record the clone ID before metadata writes; native
+  API/metadata failures report indexed partial changes without replay. Directly-
+  above insertion necessarily shifts stack indices; copied expressions retain
+  native behavior, not rebased name/index/layer references.
+- Detailed inspection of every shape layer reports `vectors: {complete, items}`
+  (null for other layer types; older builds without it fail closed). Items are a
+  bounded pre-order list of the layer's shape contents: one-based native `path`
+  (root index, then indices inside each nested group's Contents), `matchName`,
+  display-only `name`/`enabled` hints, and for solid fills/strokes their 3-component
+  `color`, `opacity` (and stroke `width`), each with `keyed`/`expressionEnabled`.
+  More than 256 items or deeper than 16 levels inspects as `complete: false` with
+  no items; paint edits on such a layer refuse `LIMIT_EXCEEDED`, other edits work.
+  The plan context keeps only path/matchName/paint data, never names.
+- `setFill`/`setStroke` address one inspected item, never "the first fill":
+  `{layer, vector: [..], fill|stroke: patch}` patches a nonempty subset of
+  `color`/`opacity` (and stroke `width`); `{layer, group: [..], index, fill|stroke}`
+  adds a new solid item to that group (`[]` is the root contents) at its final
+  one-based `index` (at most count + 1). Additions require `color` (and stroke
+  `width`); `opacity` defaults to AE's native 100. They compile to batch
+  `setFill`/`setStroke`/`addFill`/`addStroke`, one per plan operation. Opacity is
+  0–100 and width 0–16000 px (AE itself has no maximum and stores unclamped
+  colors, so both validators bound them). Paint applies to paths above it in the
+  same group, so the index is an explicit design choice, not inferred.
+- Paint writes only requested fields: native alpha, blend/composite/fill-rule,
+  cap/join/miter, dashes/taper, names and visibility are preserved; hidden items
+  remain writable. Gradient fills/strokes refuse `UNSUPPORTED`, another kind or a
+  group `INVALID_VALUE`, keyed properties `INVALID_VALUE` (AE throws on static
+  writes), expression-driven properties `UNSUPPORTED`, missing paths
+  `PROPERTY_NOT_FOUND` and non-shape layers `UNSUPPORTED`; only the patched
+  properties' keys/expressions matter. Core and the native preflight simulate
+  additions in operation order (later sibling indices shift by one), created
+  shapes (`[1]` group holding geometry `[1, 1]` and fill `[1, 2]`) and copies,
+  whose contents are independent of their source after duplication. Natively,
+  `addProperty` appends and `moveTo(index)` places the item; indexed wrappers are
+  reacquired from the layer root after every addition/move (AE 26.5 probes).
+- `inspectProject` returns `{itemCount, activeItemId}` and an opaque project
+  revision (host load/session, project identity epoch, native project revision,
+  mutation serial, item count/active item). Any native project edit invalidates it.
+- `createComp`: `{ref, name?, size, frameRate, durationFrames, pixelAspect?,
+background?}`. Integer 4–30000 px sizes, 1–999 fps (fractional rates allowed),
+  integer frames with at most 120 seconds, PAR 0.01–100 (default 1) and a hex
+  background (default black); AE refuses values outside its own ranges, the
+  product adds the 120-second bound. The empty comp is created in the root folder
+  with the ownership marker; it is not opened or made active. The host records
+  its ID before metadata writes and verifies native size/PAR/fps/exact frame count.
+  Results carry `createdCompRefs` (ref → comp ID); comp IDs are `createdItemIds`.
+  Verified in a genuinely empty owner project (zero items).
+- `precompose`: `{layers: [targets], ref, name?}` moves all attributes of 1–1000
+  explicit, distinct, unlocked 2D layers into a new comp with the original comp's
+  size/PAR/fps/duration and folder. Moved layers keep stack order, comments, keys,
+  timing and inner parenting but get **new native IDs**; results return
+  `movedLayerIds` (old ID → new ID) and the old IDs no longer resolve. The new
+  comp layer replaces them at the topmost moved index, centered and spanning the
+  comp; `ref` names it (owned, type precomp, editable later in the plan) and the
+  new comp (`createdCompRefs`). AE copies the original comp's comment into the new
+  comp: keep its other lines, replace complete ownership lines with this plan's
+  marker. Refuse parent links crossing the moved set (AE silently re-parents or
+  jumps them, probe-verified), any track matte link (native-only check: mattes are
+  not in the normalized inspection), locked/3D/missing targets, and later use of a
+  moved target in the same plan (`LAYER_NOT_FOUND`). Expressions referring to
+  moved layers by name/index keep AE's native behavior and are not rewritten.
+  "Leave all attributes" is not offered (AE refuses it for shape layers).
+- Named easing uses zero-speed Bezier endpoints with 1/3 influence on eased
+  sides; non-eased sides remain genuinely linear. Spatial properties use one
+  KeyframeEase per side; native Scale requires three even on 2D layers (verified
+  by AE 26.5's refusal of two entries and passing three-entry readback). Plan
+  values remain two-component. Disable auto/continuous temporal flags only on
+  explicitly updated eased keys; preserve all unspecified keys.
+  Custom keys use `ease: "custom"` plus `incoming`/`outgoing` arrays of explicit
+  `{speed, influence}` descriptors, both sides Bezier. Speeds use native property
+  units per second, bounded to 0–1,000,000; influence is 0.1–100. Require one entry for spatial,
+  rotation and opacity properties and three for native Scale. No descriptors
+  on named easing, inferred dimensions or arbitrary easing code.
+  Native AE reports zero speed for the first key's incoming side and the last
+  key's outgoing side. Require zero whenever no neighboring key exists after
+  this operation's value writes (existing plus newly merged keys); never silently
+  discard a nonzero request. Write every requested key value before applying its
+  easing: subsequent value insertion can otherwise reset earlier Scale speeds.
+  Native merge/removal can reparameterize existing control handles. Capture and
+  restore unrequested manual temporal easing and spatial tangents/flags inside
+  the same undo group. Refuse unrequested automatic/continuous temporal keys or
+  automatic spatial keys rather than freezing or silently recalculating their
+  controls; explicitly target them in that operation. Existing spatial automatic
+  controls remain enabled on explicit value/temporal writes and are simulated
+  for subsequent operations. New spatial keys have zero tangents and manual
+  spatial flags, independent of owner preferences; existing controls are kept.
+  Removing a neighbor must not discard a surviving nonzero custom speed:
+  explicitly zero the now-unused side first. Core simulates speeds introduced
+  in the plan; native preflight additionally checks existing handles/modes,
+  which are not present in the normalized inspection. Dry run is not native
+  approval. These rules pass the guarded native suite.
+- Parenting explicitly preserves local transforms via `setParentWithJump`,
+  without AE's implicit compensation/rewriting of user keys. Position values
+  are in parent space. Detect cycles in the simulated complete parent graph.
+  Delete refuses non-owned layers, use-after-delete, and parents with live
+  children; detach or delete children explicitly first. No plan-controlled
+  user-layer deletion override. Restore the captured surviving selected IDs
+  after every attempted batch inside its undo group, including property/key/text-
+  only edits and partial failures. Native key writes can select an existing
+  unselected target without any create/delete/reorder operation.
+- `capturePlanContext` reads a complete bounded comp/property snapshot and exact
+  fonts with one pinned host session and unchanged revision throughout. Reject
+  mixed revisions, malformed paging and missing capability fields from older
+  builds. Font context is bounded to 10,000 names; existing payload/inspection
+  limits still apply. Missing/separated/expression/roving/non-animatable targets
+  fail before dispatch; the native preflight remains authoritative.
+- `compilePlan` emits canonical byte-stable batches and deterministic task IDs
+  without clocks/randomness. Frames remain integers until the native host
+  converts using frameDuration. One compiled operation equals one source index.
+  Direct callers cannot smuggle sparse arrays, accessors, custom prototypes,
+  non-finite numbers, executable values or oversized/deep data.
+- `applyPlan` snapshots before awaits and rechecks the pinned revision. Dry run
+  returns compiled data, never native IDs or an undo group, and does not claim
+  native preflight passed. Applied results preserve indexed errors/actual IDs;
+  dispatched uncertainty or inconsistent success/unchanged callbacks reports
+  partial/unknown changes without replay.
+
+### Key retiming
+
+- `offsetKeys {layer: {id}, frames: nonzero integer}` and `scaleKeyTiming {layer:
+{id}, factor: 0.01–100 (not 1), anchorFrame: integer}` retime **every keyed
+  property** of one inspected layer in place: transform, effects, masks, shape
+  contents, Source Text, Time Remapping. Layer markers do not move. Offsets keep
+  sub-frame times; scaling maps `anchor + (frame − anchor) × factor`, rounds to
+  whole comp frames and divides Bézier ease speeds by the factor.
+- Host algorithm and preserved attributes follow the native rules in runtime.md "Editing, explain and comp listing":
+  values, interpolation, eases, continuity and auto-Bézier flags, spatial
+  tangents, roving, labels, key selection and expressions survive; AE derives
+  auto-Bézier/roving eases and linear/hold side speeds itself.
+- Refused before mutation: no keyed property (`INVALID_VALUE`); keys merging onto
+  one frame or leaving ±10800 s (`INVALID_VALUE`); time-stretched layers, value
+  types outside 1D/2D/3D/spatial/color/shape/text, and Bézier sides with
+  influence below 0.1 (`UNSUPPORTED`); locked/3D layers as for every write.
+- A retimed layer is exclusive within one plan: no other operation on it may
+  key, re-time its start (`setTiming` with `startFrame`), duplicate, delete,
+  precompose or retime it again (`VALIDATION_FAILED`). Trim-only `setTiming`,
+  rename, parenting, order and paint edits may accompany it.
+
+### Effect operations
+
+- `addEffect {layer, effect, effectRef?, name?, params?}`, `setEffectParams
+{layer, effect, params}`, `setEffectKeys {layer, effect, param, keys}`,
+  `removeEffect`, `setEffectEnabled {enabled}` and `setEffectOrder {index}`
+  (final one-based index among the layer's effects at that operation).
+  `effectRef` is a separate namespace from layer refs, bound to its layer.
+- Effects are addressed by `{ref}` from an earlier `addEffect` on the same
+  layer, or by `{index, matchName}` from the layer's inspected `effects`
+  (inspected layer IDs only). Inspected indices are identities at plan start:
+  earlier removes/moves in the plan do not renumber them; a removed effect or
+  a matchName mismatch refuses `PROPERTY_NOT_FOUND`. Effects copied by
+  `duplicate` are not addressable in the same plan.
+- The core resolves `effect` (catalog matchName, else a unique display name)
+  and parameter names (matchName, else a unique name) against the captured
+  catalog before validation, and checks values by captured type: number within
+  min/max (whole when `integer`), checkbox `true`/`false`/0/1, dropdown 1-based
+  index or item name, `[x, y]`/`[x, y, z]`, `#RRGGBB`, and `{id}`/`{ref}`/`null`
+  for layer parameters (a live layer of the comp at that operation, locked
+  allowed). Non-catalog or blocked effects refuse `UNSUPPORTED`; ambiguous
+  names, out-of-range values and unknown dropdown items `INVALID_VALUE`;
+  unknown parameters `PROPERTY_NOT_FOUND`; mask, custom and button parameters
+  `UNSUPPORTED`. Params are written in the given object order (a dropdown can
+  enable later parameters).
+- Batches carry matchNames and self-describing values (number, boolean,
+  `#RRGGBB`, point, layer target or null). The ES3 host adds only matchNames in
+  `BATCH_CONTRACT.effects.matchNames` (generated `effect-names.json`, the
+  unblocked catalog, PLAN.md §6.12) that `app.effects` still lists and
+  `canAddProperty` accepts. For inspected effects its preflight checks the
+  native parameter type, `hasMin`/`hasMax` range, dropdown integrality,
+  expressions and `canVaryOverTime`; parameters of effects added in the same
+  batch rely on the catalog, so a native mismatch there is an indexed partial
+  failure. Wrappers are reacquired from the layer after every add, rename,
+  remove and move.
+- `setEffectParams` writes static values and removes that parameter's keys;
+  `setEffectKeys` replaces all keys of one keyable parameter with 1–60 keys
+  (named eases only: linear, hold, ease, easeIn, easeOut; checkboxes and
+  dropdowns require hold). Eased keys use zero speed and 1/3 influence with
+  AE's own ease-array length per key; new spatial keys get straight tangents.
+  Expression-driven parameters refuse `UNSUPPORTED`. A key-retimed layer
+  takes no `setEffectParams`/`setEffectKeys` in the same plan.
+- Inspection: `ae_inspect_layers` lists every non-camera/light layer's
+  `effects: {complete, items}` with `index`, `matchName`, `name`, `enabled` and,
+  for catalog effects, settable parameters (matchName, name, plan-form value,
+  `{timeSeconds, frame, value}` keys, `expressionEnabled`); third-party effects
+  report `params: null` and can only be removed, toggled or moved. More than 32
+  effects inspect as incomplete with no items and refuse every effect edit
+  (`LIMIT_EXCEEDED`). The plan context keeps only matchNames and per-parameter
+  keyed/expression flags. `ae_explain_comp` effect entries carry `index`.
+- Bundling: `packages/core` and `packages/contracts` are `sideEffects: false`,
+  so the panel bridge, UI and query client do not bundle the catalog.
+
+### Layer switch operations
+
+- `createAdjustment {ref, name?}` adds a comp-size white solid with Adjustment
+  Layer on, centered and spanning the comp; its solid source is recorded like
+  `createSolid`'s (`createdSourceRefs`).
+- `setBlendMode {layer, mode}`: 38 camelCase modes mapped in
+  `BATCH_CONTRACT.blendModes` to AE's `BlendingMode` keys (AE's own spelling,
+  e.g. `SILHOUETE_ALPHA`); a key the running AE lacks refuses `UNSUPPORTED`.
+- `setLayerEnabled {layer, enabled}` is the video switch. Hidden layers still
+  serve as mattes and effect layer inputs (Displacement Map Layer).
+- `setTrackMatte {layer, matte, type}` uses AE 23+ `setTrackMatte` (`alpha`,
+  `alphaInverted`, `luma`, `lumaInverted`; the matte may sit anywhere in the
+  stack); `{matte: null}` without a type uses `removeTrackMatte`. The matte is a
+  live, unlocked 2D layer of the comp, never the layer itself, and links may
+  not form a cycle (`INVALID_VALUE`). AE 26.5 turns the matte layer's video off
+  when linking (native-verified); the matte layer is then reported in
+  `changedLayerIds`.
+- Matte links are inspected (`trackMatte: {layerId, type} | null` in the plan
+  context and layer summaries, with `adjustment` and `blendMode`). Deleting a
+  layer that another live layer uses as its matte refuses `INVALID_VALUE`;
+  precompose refuses either end of a link (`UNSUPPORTED`), now in core as well
+  as the native preflight. `duplicate` copies keep the source's matte link.
+
+### Macro operations
+
+- Macros exist only in submitted plans. `expandPlan` in core rewrites them from
+  the same pinned inspection into ordinary operations; validation, compilation,
+  the batch identity and every result index refer to the **expanded** plan, and
+  each expansion adds a warning naming the macro's index and the expanded
+  index range. The host and the batch contract never see a macro.
+- `stagger {layers: [{id}...] (2–1000 unique inspected IDs, no refs),
+stepFrames: integer, order: given | topToBottom | bottomToTop}`. The first
+  layer in order keeps its visible in-point (the earlier of in/out, so
+  reversed layers line up by where the bar begins); each next layer moves whole
+  (start, in, out and keys together, one `setTiming {startFrame}` each) so its
+  visible in-point is `stepFrames` after the previous one. Zero aligns,
+  negative runs backward, and re-running the same stagger changes nothing.
+  `topToBottom` follows the inspected stack order; selection click order is
+  not inspected, so the AI passes `given` for any other order.
+- Refusals before mutation: unknown layer (`LAYER_NOT_FOUND`), an earlier
+  `setTiming`, `setOrder`, `delete`, `precompose` or `stagger` of the same
+  layers in the plan, and start or visible in-point off whole comp frames
+  (`UNSUPPORTED`); locked/3D layers and native timing bounds through the
+  ordinary `setTiming` validation.
+  A refusal of the macro itself carries its submitted index; every other
+  index refers to the expanded plan.
+
+## ToolResult and errors
+
+```text
+ToolResult
+- requestId, tool, status (ok|error|partial)
+- data, warnings[], changedLayerIds[], createdLayerIds[]
+- revision (state token after the call), durationMs
+- error? { code, message, aeDetail?, retryable, partialChanges, hint }
+```
+
+Initial error codes: `AE_NOT_CONNECTED`, `NO_PROJECT`, `NO_ACTIVE_COMP`,
+`COMP_NOT_FOUND`, `LAYER_NOT_FOUND`, `LAYER_LOCKED`, `PROPERTY_NOT_FOUND`,
+`PROPERTY_NOT_ANIMATABLE`, `INVALID_VALUE`, `FONT_MISSING`, `STALE_STATE`,
+`LIMIT_EXCEEDED`, `VALIDATION_FAILED`, `HOST_EXCEPTION`, `TIMEOUT`,
+`RENDER_FAILED`, `UNSUPPORTED`. Transport also uses `AE_BUSY`, `AUTH_FAILED`
+and `PROTOCOL_MISMATCH` to distinguish a busy host, pairing refusal and a
+mismatched build. Errors name the operation index that failed.
+
+## Low-level host batch (not EditPlan)
+
+`applyBatch.params.batch` contains `schemaVersion: 1`, `taskId`, `summary`,
+explicit `compId`, the last inspected opaque `expectRevision`, and a nonempty
+`operations` array. It is a developer/core interface, not an AI-facing schema.
+The plan compiler translates EditPlans into this format; the operation list
+below is the original five-operation baseline, extended by every operation
+above.
+
+- Five whitelisted operations: `createText`, `createShape` (rect/ellipse),
+  `setProperty`, `setKeyframes`, `removeKeyframes`. New layers use unique
+  defined-before-use refs; existing layers use native IDs scoped to the comp.
+- Creation requires a name and 2D position. Text requires an installed exact
+  PostScript font, size and RGB fill; no substitute/fallback or font download.
+  Shapes require a size and RGB fill. Contracts own verified shape matchNames.
+- Writes use only the five 2D transform matchName paths (anchor, position,
+  scale, Z rotation, opacity). Dimensions/ranges come from the shared table.
+  Refuse locked, 3D/camera/light, missing, expression-driven, separated-position
+  and roving-key targets rather than guess. Static assignment requires no keys.
+- Keys specify integer comp-relative frames, values and explicit temporal
+  `linear`/`hold` interpolation. Merge/update preserves unspecified keys;
+  removal names exact frames and refuses missing keys. Preflight simulates
+  key state in operation order. Frames must be inside the actual comp duration.
+  The 60-key budget is cumulative per target/property across the whole batch.
+- Node and ES3 validate the same data-only descriptors, references, values and
+  budgets. AE additionally preflights all native targets/fonts/timing before
+  opening one undo group. Created IDs are recorded immediately; failure stops
+  and reports zero-based operation index, completed count, IDs and partial
+  changes without rollback. Restore captured layer selection inside the group;
+  reach `endUndoGroup` through `finally`, including failure paths.
+- Inspections return opaque `r1-` tokens combining host-load nonce, conservative
+  project identity epoch, native `Project.revision`, host mutation serial and
+  comp/ID/order/settings signature (D8: comp time and layer selection are
+  excluded; execution captures the live selection and restores the surviving
+  IDs). Missing native revision fails closed; no
+  weak fingerprint-only fallback. AE 26.5 verification confirms stable repeated
+  project-wrapper access, unchanged inspect tokens, and invalidation by native
+  project edits or host reload. A new host load/session invalidates old
+  state; native IDs never recover by name.
+- Mutations require a pinned inspected `hostSessionId`. Transport protocol is
+  `ae-motion-agent/3`, refusing other builds rather than assuming
+  their mutation safety. Reinstall/reopen matching panel and client together.
+  Timeouts/disconnects/malformed callbacks mark an already dispatched mutation's
+  outcome as uncertain (`partialChanges: true`); explicit pre-dispatch refusals
+  remain unchanged. No replay. Request IDs are never evicted within a bridge
+  lifetime; capacity exhaustion refuses new work and requires a new session.
+- `ae:query` stays read-only. A single owner “ready” authorizes the current AE
+  test session, with no repeated prompt or empty/clean/unsaved-project gate.
+  Exactly one running AE 2026 and the shared desktop lease remain required.
+  Tests create/clean only newly marked scratch comps and verify preservation
+  of original item IDs and render-queue count. Fault injection is an ignored,
+  fixed test-source copy, not a production operation or runtime switch.
+  No project reset/save/close/Undo.

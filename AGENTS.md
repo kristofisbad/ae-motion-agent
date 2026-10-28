@@ -6,30 +6,28 @@ A local MCP server plus After Effects CEP panel that lets any AI agent control
 After Effects through validated, undoable plans. The AI plans; this project's
 typed code validates and executes. No AI image/video generation.
 
-**Current stage: Stage 10 — Chat panel inside AE.**
-Checkpoints 0–5, 7 and 9 passed in real AE 2026 (tag `stage-9`); Checkpoint 8
-was closed by owner decision with its desktop checks waived. Owner order
-(2026-10-27): the chat panel redesign (Stage 10, `PLAN.md` 10c), then the rest
-of Stage 9b (9b-1–9b-4 done: effect catalog, effect ops, mattes; next trim
-paths, colour keys and the guide), then templates (Stage 11). The MCP server has fourteen tools (including
-`ae_build_scene`, `ae_render_frame`, `ae_compare_frames`, `ae_explain_comp`,
-`ae_list_comps`, `ae_list_effects`, `ae_describe_effect`), the usage, self-check, scene-building and
-recreation-workflow guides, and an audit log. Never automate AE exit.
+**Current stage: Stage 10 — Efficiency and reliability** (fewer wrong
+edits, fewer tokens per task). Checkpoints 0–5, 7 and 9 passed in real AE 2026
+(tag `stage-9`); the effect catalog, effect operations, layer switches and the
+chat panel also shipped. Next: Stage 11 panel finish (API key), Stage 12 shape,
+text and effect features, Stage 13 templates. The MCP server has fourteen
+tools, four runtime guides and an audit log. Never automate AE exit.
 
-`PLAN.md` (86 KB) is canonical for scope, architecture, contracts, stages,
-checkpoints and tests. Do not read it whole. Read the header, §1.1 confirmed
-decisions and the current stage (§9), then the sections the task touches: §4
-contracts (§4.3 EditPlan operations) before changing an operation, §6 safety,
-§8 testing.
+`PLAN.md` (~38 KB) holds scope, architecture, the roadmap and checkpoints:
+read its header, §1.1 confirmed decisions and the current stage in §9, plus
+§6 safety and §8 testing when relevant. Shipped behaviour is not in the plan:
+read the `ae-motion-contracts` skill before changing an operation, the host,
+the core, MCP tools or the panel.
 
 ## How to work in this repository
 
 - Work on the **current stage** only. Do not build future stages or start a
-  stage before the previous checkpoint passed with real-AE evidence; the
-  `PLAN.md` "Demo slice" is the exception when the owner asks for it.
-- Keep `PLAN.md` current: tick finished tasks, record decisions D1–D6 in its
-  table, and replace a shipped stage's checklist with its contract. No
-  parallel status, handoff or phase files.
+  stage before the previous checkpoint passed with real-AE evidence.
+- Keep `PLAN.md` current: tick finished tasks; when a stage ships, move its
+  rules into `ae-motion-contracts` (and test procedures into
+  `ae-bridge-verification`), keep one row in the plan's Shipped table and
+  delete the checklist. Record new architecture decisions as D9+ in the
+  skill's `references/runtime.md`. No parallel status, handoff or phase files.
 - Confirmed decisions in §1.1 are not reopened without a recorded reason.
 - Ask the owner only for decisions that change the product.
 
@@ -124,7 +122,7 @@ only after its required real-AE and owner evidence passes.
 - Operation semantics (keys and easing, text and style, timing, duplicate,
   shape geometry and paint, project plans and `createComp`, precompose,
   parenting, deletion, created sources, effects, layer switches and track
-  mattes) are contracts in `PLAN.md` §4.3.
+  mattes) are contracts in `ae-motion-contracts` (`references/operations.md`).
   The host adds only effect matchNames from the generated
   `packages/contracts/src/effect-names.json` allowlist.
   Read the operation's section before changing it. Refuse unsupported native
@@ -169,7 +167,11 @@ only after its required real-AE and owner evidence passes.
   WSL↔Windows execution and installing the panel into AE.
 - Project-local **`ae-bridge-verification`**: live transport checkpoints,
   native panel captures, owned bridge recovery, installed-panel core plans,
-  interactive reservations and the native test suites. Never kill AE.
+  interactive reservations, the native test suites and the prompt suites
+  (S3, S4, self-check, S7). Never kill AE.
+- Project-local **`ae-motion-contracts`**: the shipped behaviour contracts
+  (operations, host batch, runtime, decisions D1–D8, panel design). Update it
+  in the same commit as the feature it describes.
 - Add other project-local skills under `.agents/skills/<name>/SKILL.md` with a
   relative `.claude/skills/<name>` link only once a repeated, non-obvious
   workflow exists.
@@ -178,7 +180,7 @@ only after its required real-AE and owner evidence passes.
 
 ## Documentation
 
-- `PLAN.md`: current plan, stages, decisions, evidence summaries.
+- `PLAN.md`: scope, roadmap, current stage and checkpoints; no shipped detail.
 - `README.md`: what it is, setup, MCP client configuration, usage, limits.
 - `AGENTS.md`: update when commands, structure, invariants, or workflows change.
 

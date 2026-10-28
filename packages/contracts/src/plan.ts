@@ -137,13 +137,13 @@ export type PlanOperation =
   // Moves all attributes of the listed layers into a new comp. Their native IDs
   // are replaced; ref names the new comp and the precomp layer replacing them.
   | { op: "precompose"; layers: LayerTarget[]; ref: string; name?: string }
-  // Retime every keyed property of one inspected layer in place (§4.3).
+  // Retime every keyed property of one inspected layer in place (operations contract).
   | { op: "offsetKeys"; layer: { id: number }; frames: number }
   | { op: "scaleKeyTiming"; layer: { id: number }; factor: number; anchorFrame: number }
   // Macro: the first layer in order keeps its visible in-point; each next one
   // moves whole (keys included) to start stepFrames after the previous one.
   | { op: "stagger"; layers: { id: number }[]; stepFrames: number; order: StaggerOrder }
-  // Stage 9b effects (§4.3). effect: catalog matchName or exact display name.
+  // Stage 9b effects (operations contract). effect: catalog matchName or exact display name.
   | {
       op: "addEffect";
       layer: LayerTarget;
@@ -163,7 +163,7 @@ export type PlanOperation =
   | { op: "removeEffect"; layer: LayerTarget; effect: EffectTarget }
   | { op: "setEffectEnabled"; layer: LayerTarget; effect: EffectTarget; enabled: boolean }
   | { op: "setEffectOrder"; layer: LayerTarget; effect: EffectTarget; index: number }
-  // Stage 9b-4 layer switches (§4.3). matte null removes the layer's track matte.
+  // Stage 9b-4 layer switches (operations contract). matte null removes the layer's track matte.
   | { op: "setBlendMode"; layer: LayerTarget; mode: BlendMode }
   | { op: "setLayerEnabled"; layer: LayerTarget; enabled: boolean }
   | { op: "setTrackMatte"; layer: LayerTarget; matte: LayerTarget; type: MatteType }

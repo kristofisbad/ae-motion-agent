@@ -2444,7 +2444,7 @@ function applyEffect(op, layer, tokens, comp, context) {
       property = findEffectParam(effectParade(layer).property(index + 1), op.params[i].param);
       if (!property) fail("PROPERTY_NOT_FOUND", "The effect has no such parameter.");
       checkEffectValue(property, op.params[i].value, false);
-      // A static value replaces the parameter's keys (§4.3).
+      // A static value replaces the parameter's keys (operations contract).
       clearEffectKeys(property);
       property.setValue(nativeEffectValue(op.params[i].value, comp, context));
     }

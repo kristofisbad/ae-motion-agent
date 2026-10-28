@@ -1,4 +1,4 @@
-// SceneSpec v1 (§4.4, Stage 7): a whole new comp, compiled by core into
+// SceneSpec v1 (Stage 7): a whole new comp, compiled by core into
 // ordinary EditPlans. Structural checks only; plans carry the deep validation.
 import { BATCH_CONTRACT, imageFile, type BezierGeometry, type Pair } from "./batch";
 import { PROPERTY_ALIASES, type PlanKey, type PropertyAlias } from "./plan";

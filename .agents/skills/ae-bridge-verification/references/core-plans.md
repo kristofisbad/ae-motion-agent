@@ -2,7 +2,7 @@
 
 Use this for Stage 2's real typed-core integration, alongside the ordinary
 compiled-plan harnesses. The latter verify batch data but bypass the production
-WebSocket/CEP executor path. Scope stays in the current `PLAN.md` profile: no AI,
+WebSocket/CEP executor path. Scope stays in the shipped operation profile (`ae-motion-contracts`): no AI,
 MCP adapter, templates, rendering or automatic Undo.
 
 ## Establish the matching runtime
@@ -95,7 +95,7 @@ MCP adapter, templates, rendering or automatic Undo.
 - A fixed ES3 readback harness receives only trusted fixture/result **data**,
   never executable payloads. Resolve returned IDs natively, check actual path/
   polygon/fill geometry and source dimensions/PAR/color/still duration. Use the
-  native precision guard from `PLAN.md`, not JS-double equality for large paths.
+  native precision guard from `ae-motion-contracts` operations.md, not JS-double equality for large paths.
 - Before cleanup, verify exact current-run comp/source/folder markers, settings,
   known layer membership, selected IDs, and no added effects/markers or external
   use/queue entries. Remove only recorded unchanged/unreferenced owned sources

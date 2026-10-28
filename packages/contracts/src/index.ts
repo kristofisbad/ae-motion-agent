@@ -25,7 +25,7 @@ export const LIMITS = {
   inspectKeys: 2000,
   fontPage: 500,
   compPage: 500,
-  // ae_render_frame: frames per call and the PNG wait budget (§4.7 render timeout).
+  // ae_render_frame: frames per call and the PNG wait budget (PLAN.md §4.2 render timeout).
   renderFrames: 6,
   renderTimeoutMs: 120_000,
   // Post-apply structural checks: layers per check (frames share renderFrames).

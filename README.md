@@ -195,7 +195,7 @@ per plan), adjustment layers, blend modes, visibility and track mattes are
 editable; 3D layers, expression-driven properties, third-party
 effect parameters, mask/custom effect parameters and gradients are reported
 but refused. The full table is in
-[PLAN.md §4.7](PLAN.md).
+[PLAN.md §4.2](PLAN.md).
 
 ## Updating and uninstalling
 

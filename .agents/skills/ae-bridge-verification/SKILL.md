@@ -69,3 +69,9 @@ restart/undo review keeps its reservation until the owner action and read-only
 verification finish. Record release status; archive disposable mutation helpers.
 Never auto-save/reset/close the project, script Undo or kill AE. A required AE
 restart is an owner action, not another readiness question.
+
+## Prompt suites
+
+Read [prompt-suites.md](references/prompt-suites.md) for the S3, S4,
+self-check and S7 prompts used for checkpoint runs from an MCP client or the
+panel.

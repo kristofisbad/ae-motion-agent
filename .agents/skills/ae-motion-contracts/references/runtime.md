@@ -1,0 +1,339 @@
+# Runtime contracts of shipped features
+
+What each shipped part does and the native AE behaviour it relies on.
+Read the section for the feature you change.
+
+## Architecture decisions (D1–D8)
+
+| #   | Topic                        | Decision                                                                                                                                                                                                | Evidence                                                                                                                                                                                                                                                                                                                      |
+| --- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D1  | WSL ↔ Windows transport      | Windows Node 22+ launched through WSL interop; keep the bridge on Windows loopback.                                                                                                                     | 2026-10-04: WSL NAT direct loopback returned `ECONNREFUSED`. Windows Node 22.23.3 stdio plus authenticated Node → CEP → AE requests, native mutations and readback passed in the owner-confirmed interactive session.                                                                                                         |
+| D2  | Bridge port                  | `38422`, loopback only                                                                                                                                                                                  | Verified on Windows `127.0.0.1:38422`; distinct from figma-to-ae's `38421`. Correct pairing accepted; incorrect pairing rejected in the live CEP bridge.                                                                                                                                                                      |
+| D3  | Layer identity               | Native `Layer.id` and `project.layerByID()`, scoped to the current project. Precompose replaces moved-layer IDs; return new IDs and invalidate stale references.                                        | AE 26.5x89: reorder preserves IDs, duplicate creates a distinct ID, precompose creates a new moved-layer ID and old-ID lookup returns null. Resulting layer/comp IDs and nested membership survived save/reopen of an owned scratch AEP.                                                                                      |
+| D4  | Frame render method          | `saveFrameToPng`; await and verify complete PNGs outside JSX before returning images or cleaning up.                                                                                                    | Three 1920×1080 frames (0/15/30) passed CRC, decoding and content checks. The API returned before files existed. End-to-end polling/decoding/pixel checks took 464/486/476 ms; the host call did not wait for rendering.                                                                                                      |
+| D5  | "Undo last" tool feasibility | Manual Ctrl+Z only for now. `ae_undo_last` returns instructions, never executes a generic Undo or claims it undid a plan.                                                                               | Live CEP lookup resolved generic `Undo` to 2371 but the task-specific Undo name to 0. A safe task-bound undo mechanism was not established; no command was executed. Balanced grouping passed instrumented tests. Owner confirmed one Ctrl+Z removed the fixture; live readback verified zero project and render-queue items. |
+| D6  | Code reused from figma-to-ae | Adapt the verified CEP/bridge/envelope/runner patterns and PNG decoder; copy production code only after Checkpoint 0. Rewrite Figma-specific routing, operations, ownership and validation.             | Source `747a56d6236d2aa8498859fc7c8324dc44772c29`: 442 Node tests, 7 core/18 bridge smoke checks, 12/12 AE host harnesses, live CEP startup/authentication, native-operation readback and three complete PNGs passed. Use the no-eval host entry pattern, not an unchecked verbatim JSON parser.                              |
+| D7  | Panel agent backend          | Claude Code headless (`-p`, stream-json, `--tools ""`, `--strict-mcp-config`, `--allowedTools mcp__ae-motion-agent__*`, `dontAsk`, `--resume`) started from Windows via `wsl.exe -e`; API key optional. | 2026-10-25 spike on the owner's subscription: only the 10 ae-motion-agent tools were available, `ae_status` answered correctly, a resumed turn kept context, a shell request was refused, and Windows started WSL Claude Code 2.1.310 directly.                                                                               |
+| D8  | Revision vs. time/selection  | Comp time and layer selection leave the comp revision; native project revision, layer IDs/order and comp settings still fence plans.                                                                    | 2026-10-26, AE 26.5x89: native `Project.revision` stayed 2132 while the owner scrubbed and selected; only our signature changed. After the change a plan inspected before an owner scrub/selection applied; read-only 7/7, batch 46/46 and all eight plan harnesses passed.                                                   |
+
+## Host, bridge and panel transport
+
+- Strict TypeScript/Node 22+ npm workspaces, committed lockfile and Ubuntu/Windows
+  CI. Build produces `dist/ae-panel` and the read-only `dist/query-client.cjs`.
+  CEP targets remain Node 16/Chromium 99; handwritten host JSX remains ES3,
+  with trusted contract data/fragment insertion only, never transpilation.
+- Passive panel: connection/error and last task only, no settings/chat or
+  visible versions. Minimum/default sizes are 180×60/280×90 CSS pixels; wide
+  600×120 is verified. Long messages wrap and scroll vertically when needed.
+- User-level installer updates only our owned `local.ae-motion-agent` extension,
+  refuses foreign/duplicate bundles and preserves other tools, ACLs and Adobe
+  preferences. Stable pairing stays in private ignored configuration, never
+  source, bundles, command-line token values or logs.
+- Protocol `ae-motion-agent/3` authenticates Windows `127.0.0.1:38422` only.
+  Reject browser origins, binary/invalid envelopes and excessive payloads.
+  Exactly one panel owns the host session; never guess a replacement host.
+- `status`, `inspectComp`, `inspectLayers` and `listFonts` are read-only.
+  Inspection returns native IDs, matchName paths, selection/timing, normalized
+  2D transforms/keys and basic text style. Fonts use bounded exact PostScript
+  names, excluding substitutes. Comp detail inspection pages (see Editing).
+- `applyBatch` accepts only the five operations of the low-level batch (operations.md): text, rect/ellipse
+  shapes, static 2D transforms, merge/update keys and exact-frame removal.
+  Node/ES3 share descriptors and budgets; native preflight covers all targets,
+  fonts, property capabilities and ordered key state before any mutation.
+- One batch opens one undo group before its first write and closes it in
+  `finally`. Record created IDs immediately, restore selection, stop/report an
+  indexed partial failure without rollback/replay, and preserve user comments.
+  Explicit targets never recover by name; created layers carry the owned marker.
+- Opaque revisions combine host-load/project identity, native project revision,
+  mutation serial and inspected state. Missing native revision fails closed.
+  Mutations require the inspected host-session pin and revision; reload/restart,
+  native edits and Undo invalidate old state.
+- One host call is in flight. Timeout/requester disconnect does not release the
+  fence; actual callback or host disconnect does. Correlation/replay fences do
+  not evict IDs; capacity refuses new work. Reconnect only before a **new** call.
+  Dispatched mutation uncertainty reports unknown changes and never retries.
+- JSON-only `$.global.AEMotionAgent.execute` rejects raw/unknown methods,
+  duplicate/prototype keys, non-finite values and excessive nesting. No received
+  code is evaluated. Explicit branches and ES3 lint prohibit nested ternaries.
+
+## Plan core
+
+- `packages/contracts`: EditPlan v1 (`plan.ts`: aliases, ease classes, limits,
+  the published `EDIT_PLAN_SCHEMA` for the future MCP adapter), normalized
+  inspection (`inspection.ts`: `PlanContext`, `ProjectContext`, vector state) and
+  batch descriptors (`batch.ts`). Node and ES3 validate the same data-only
+  descriptors; parity tests cover every structural refusal class.
+- `packages/core`: `capturePlanContext` (one pinned session/revision for comp,
+  layers, vectors and fonts), `captureProjectContext`, `validatePlan` (semantic
+  simulation in operation order: keys/custom speeds, timing, parent graph,
+  deletion, ordering, vector contents, clones and precompose moves), deterministic
+  `compilePlan` (one batch operation per plan operation, byte-stable, no clocks)
+  and `applyPlan` (freshness recheck, dry run without dispatch, correlated typed
+  results; malformed/uncertain callbacks report unknown changes, never replay).
+- `PlanHost` is the narrow host interface. The independent fake (`tests/fake-ae`)
+  implements it without evaluating JSX or calling the core validator, including
+  native-only refusals (track mattes, unpreservable automatic keys) and injected
+  partial failures/timeouts.
+- ES3 host: native preflight is authoritative for state absent from inspection
+  (handles/modes, track mattes, capabilities); one undo group per applied plan,
+  created/moved identities recorded before metadata writes, selection restored
+  after every attempted comp batch, indexed partial failures without rollback.
+
+## MCP server
+
+- `apps/mcp-server` (stdio, `@modelcontextprotocol/sdk`): `ae_status`,
+  `ae_capabilities`, `ae_inspect_comp`, `ae_inspect_layers`, `ae_list_fonts`,
+  `ae_apply_plan` (with `dryRun`), `ae_undo_last`. Tool schemas come from
+  `packages/contracts`; calls are serialized; refusals and uncertain outcomes
+  come straight from the core and are never replayed.
+- `ae_inspect_comp` returns a compact layer list (summary fields, keyed
+  property counts, expression flags, text string, vector item count) from one
+  pinned summary+detail read; `ae_inspect_layers` returns full detail for
+  unique `layerIds` or, when omitted, the host's selection, fenced by the same
+  revision. `ae_capabilities` is derived from contracts without an AE call.
+  `ae_undo_last` reports the last applied (or partial) plan of the session and
+  the manual Ctrl+Z; it never contacts AE (D5).
+- Each applied plan is one AE undo group named `AE Motion Agent: <intent>`.
+- Revisions carry a project-wide change counter: a plan in one comp makes every
+  other comp's inspected revision stale (`STALE_STATE`, nothing changed).
+- Guide `guides/using-ae-motion-agent.md` is bundled as text and served as MCP
+  resource `ae-motion-agent://guides/using-ae-motion-agent` and prompt
+  `using-ae-motion-agent`.
+- Audit log: `createAuditLog` in core writes one JSONL file per session to
+  ignored `logs/audit/` beside the token file. Every tool call records tool,
+  arguments, status, error code and duration; `ae_apply_plan` also records its
+  result; read results are not logged. Write failures never hide a result.
+
+## Editing, explain and comp listing
+
+- Operations and refusals: operations.md "Key retiming" and "Macro operations".
+- Native key-retiming rules (from the guarded 4a probe, 15 property kinds):
+  snapshot, clear roving, move keys in place in a collision-free order (keys
+  moving earlier ascending, then keys moving later descending; set the new
+  time, then remove the old key), then per key write ease **before**
+  interpolation types, then continuity, auto-Bézier, spatial data, label and
+  selection, and re-enable roving last; never remove a property's last key
+  (Time Remapping stays enabled). AE derives auto-Bézier and roving eases,
+  roving times and linear/hold side speeds. Bézier sides reading influence
+  below 0.1 are unwritable and refuse. Spatial key APIs apply only to
+  `TwoD_SPATIAL`/`ThreeD_SPATIAL` values (Shape and color report `isSpatial`
+  but refuse them). Adding a sibling property invalidates earlier property
+  objects. Rewritten key values are exact to AE's storage precision: a real
+  project's Position keys moved by ~1e-7 px.
+- `explainLayers {compId, offset, limit ≤ 50}` (read-only host method) and core
+  `explainComp` behind `ae_explain_comp`: per-layer flags, track matte, source,
+  effects, mask/marker counts, every keyed property (display path +
+  matchName, ≤ 100) and expressions (≤ 50, text ≤ 160 chars) with truncation
+  flags; full hierarchy, totals, paging and what plans cannot edit.
+  `ae_inspect_comp` pages details (`offset`, `limit`, default 200) and adds a
+  type summary above 200 layers.
+- `npm run fixture:s4 -- --owner-ready` builds the 20-layer S4 fixture from
+  `tests/fixtures/s4-fixture.mjs` through the production MCP server plus
+  `tests/host/S4Fixture-SelfTest.jsx` (effects, expression, adjustment flag,
+  card selection; marked layers only).
+
+- `ae_list_comps {query?, limit?}` over read-only host `listComps {offset,
+limit ≤ 500}`: id, name, folder path, size, fps, duration frames, layer
+  count, `active`, `usedIn` (0 = top-level), fenced by the project revision
+  across pages.
+- `ae_inspect_layers` keys report native `inInterpolation`/`outInterpolation`,
+  `incoming`/`outgoing` eases, auto-Bézier/continuous flags and `planEase`: the
+  exact `setKeyframes` ease for that key (`hold`, `linear`, or `custom` when
+  both sides are Bézier with influence ≥ 0.1 and non-negative speeds), else
+  null. The plan context still uses only key times and values.
+
+## Render and structural checks
+
+- Decision (open question 2): `ae_apply_plan` does not auto-render; every
+  applied plan returns structural `Check:` warnings and renders happen on
+  request, as the self-check guide directs.
+- `ae_render_frame {compId?, frames? (1–6), fromLastPlan?, maxSize? 256–2048}`
+  over read-only host `renderFrame` (`saveFrameToPng`, D4). The host names the
+  files in `%TEMP%/ae-motion-agent-renders/` (request ID plus index); core
+  `collectRenders` accepts only those files, waits until each PNG decodes
+  completely (CRC, end chunk, 120 s), keeps AE's background-matted RGB opaque
+  (AE writes transparent pixels with the comp background color, 16-bit),
+  box-downscales and always deletes the files; stale renders are swept.
+  Renders follow the comp's viewer resolution. `fromLastPlan` is per MCP
+  session (the server remembers its last applied plan's key frames).
+- PNG decode/encode: `packages/visual`, copied from figma-to-ae
+  `packages/visual-diff` at commit 5dc607e.
+- Structural checks: read-only host `checkLayers {compId, layerIds ≤ 100,
+frames ≤ 6}` returns comp-space boxes (2D affine chain through parents over
+  `sourceRectAtTime` or source size, post-expression values), opacity, time
+  range and empty text. `applyPlan` checks created and visibly changed layers
+  (not rename/order/paint-only edits) at the plan's key frames, judges each at
+  its last in-range frame (entrances are not flagged) and warns on fully or
+  mostly off-screen, opacity 0 and empty text; 3D layers are skipped and a
+  failed check stays advisory.
+- Guide `guides/self-check.md` (resource `ae-motion-agent://guides/self-check`,
+  prompt `self-check`): read warnings, render, check off-screen, overlap,
+  contrast, invisible layers, timing and the request, fix at most twice, stop
+  and report.
+
+## Scenes (SceneSpec)
+
+```text
+SceneSpec
+- schemaVersion
+- comp { name, width, height, frameRate, durationFrames, background }
+- palette?, fonts?
+- elements[] { id, type(text|shape|null|image|group|rig), name, parentId,
+               zOrder, transform, geometry, style, text, asset, confidence,
+               fallbackPolicy, source? }
+- animations[] { targetId, tracks[] { property, keys[] }
+               | template? { id, params, startFrame } (planned with templates) }
+- metadata { prompt?, reference?, notes[] }
+```
+
+- SceneSpec v1 (`packages/contracts/src/scene.ts`, `sceneProblem`,
+  `SCENE_SPEC_SCHEMA`) compiles in core (`compileScene`) into ordinary plans:
+  one project plan (`createComp`) and one comp plan (elements bottom to top,
+  parenting, keys). Everything passes the plan validator, host preflight and
+  structural checks.
+- Elements: `text`, `shape` (rect/ellipse/polygon/path, with `fill`,
+  `fillOpacity` and `stroke`), `solid`, `null`, `group`, `image` and `rig`.
+  Colors are `#RRGGBB` or palette roles (`background`, `text`, `muted`,
+  `accent`, `accent2`); text uses `display`/`body` roles or an exact font.
+  Style presets (`STYLES`): midnight, daylight, bold, pastel, mono, each a
+  palette plus font candidates with installed fallbacks (open question 4).
+- Layout: `position` in comp pixels or `align` inside a safe area (default 5%);
+  children of groups are created in parent space; position keys of parented
+  elements are local.
+- Animation tracks use plan keys, or `curve` (one name or one per segment; keys
+  `{frame, value}`): `linear`, `outSoft`/`out`/`outStrong`/`outExpo`, the
+  matching `in*` and `inOut*` families, and `overshoot` (+10% at 60% of the
+  segment, then an `inOut` settle; not on opacity, at least 4 frames). Curves
+  compile to custom keys at speed 0 with fixed influences (`SCENE_CURVES`;
+  0.1/0.1 is exactly linear). The owner's own curves were read as a reference
+  only, never a default. Named plan eases follow AE: `easeOut` eases leaving a
+  key.
+- Rigs (`packages/core/src/rigs.ts`): `bicycle` and `loader` expand into
+  parented shapes and keys; the rig id works as a parent and animation target.
+- `createImage {ref, name, file, position, size?}`: an absolute local Windows
+  PNG/JPEG path the user gave (no UNC/device paths or `.`/`..`, ≤ 260 chars,
+  ≤ 50 MB), checked in Node and ES3, preflighted natively (exists, `File.length`
+  ≥ 0 because AE reports a file path as an existing `Folder`, importable) and
+  imported into one owned "AE Motion Agent Assets" folder.
+- `ae_build_scene {scene, dryRun?}` reads installed fonts, applies the comp and
+  layer plans, measures texts with `checkLayers` at their settled frame and
+  shrinks or re-aligns them in one fit plan. The result maps element ids to
+  layer ids, lists fitted texts and says how many Ctrl+Z revert the scene.
+- Guide `scene-building` (resource and prompt) teaches the spec, curve choice
+  by brief, timing and the self-check loop.
+
+## Hardening: versions, cancel, large comps, logs, recovery
+
+- **Version check.** `VERSION` (= root `package.json`, test-enforced) and
+  `BUILD_ID` = version + FNV-1a digest of `PROTOCOL` and `HOST_CONTRACT`,
+  computed browser-safe in contracts. `register`/`registered` carry `build`;
+  the bridge refuses a peer whose build differs (`PROTOCOL_MISMATCH`, hint:
+  rebuild, `npm run panel:install`, reopen the panel, restart the MCP
+  client). `ae_status` reports server and panel builds; the panel shows its
+  version. Protocol `ae-motion-agent/3`.
+- **Cancel.** A `cancel` envelope (client → bridge → panel) names the
+  in-flight mutating request. The panel writes
+  `%TEMP%/ae-motion-agent-cancel/<requestId>`; the host checks it before each
+  operation and stops with `CANCELLED`, reported as `partial` with
+  `operationIndex` and `partialChanges` (false when no operation started).
+  Changes so far stay inside the plan's one undo group. Triggers: MCP request
+  cancellation of `ae_apply_plan`/`ae_build_scene` and the panel's Cancel
+  button. Best-effort: a cancel after the last operation changes nothing.
+  Real AE: an MCP abort of a 300-operation plan stopped at operation 163 with
+  exactly 163 layers changed.
+- **Large comps.** Plan context and MCP detail inspection read
+  `inspectLayers` in chunks (`LIMITS.inspectChunk` = 100) under one revision,
+  keeping 500–1000-layer comps under the 2 MB payload limit. Budget (500
+  layers): `ae_inspect_comp` ≤ 5 s, a 10-operation plan ≤ 15 s. Measured:
+  1.3 s, 4.2 s; a 300-operation plan 5.2 s; 100 created layers per plan
+  1.7–4.4 s.
+- **Logs and temp.** An audit session file rolls at 10 MB; startup keeps the
+  newest 100 files and drops files older than 30 days. `npm run logs:clean`
+  deletes audit logs, render temp files and cancel markers.
+- **Uninstall.** `npm run panel:uninstall` removes only our ownership-checked
+  user CEP folder and prints the MCP removal command; the repo token stays.
+- **Recovery.** Disconnected `ae_status` returns `connected: false` with
+  numbered recovery steps; `AE_NOT_CONNECTED`/`STALE_STATE` hints say what to
+  do. Already earlier: panel reconnect with backoff, a new host session per
+  panel load, client reconnect only before a new request, no replay, stale
+  render cleanup after one hour.
+- README covers install, MCP setup per client, usage, limits, uninstall and
+  troubleshooting.
+
+## Image recreation and frame comparison
+
+- Workflow: the AI reads the image (vision in the MCP client) → writes a
+  SceneSpec with `confidence` per element → `ae_build_scene` in a new comp →
+  `ae_render_frame` → `ae_compare_frames` → at most two corrections. Guide
+  resource and prompt `recreation-workflow`.
+- `ae_compare_frames {reference, compId?, frame?, maxSize? 256–1024 (512)}`
+  (read-only): `reference` follows the `createImage` path rule (absolute local
+  Windows PNG/JPEG, ≤ 260 chars, ≤ 50 MB; JPEG via `jpeg-js` 0.4.4, BSD-3) and
+  is read only by the server, never logged or copied. It renders one frame,
+  composites the reference over the comp background, stretches it to the
+  render size (warning above 1% aspect difference) and returns `similarity`
+  (100 × (1 − mean absolute error)), `meanAbsoluteError`, `changedPixelRatio`
+  (channel delta > 32), up to 8 `regions` in comp pixels (16-cell grid on the
+  long side, cells with mean delta ≥ 0.1 merged 4-connected, largest first)
+  with `kind` (`missing`/`extra`/`color`/`shape`) and reference/render
+  colors, plus one image: reference | render | differences
+  (`packages/visual/src/compare.ts`). Real AE: 0.8 s on 1920×1080.
+- Fallback order native → `approximation` → `image` (a file the user gave) →
+  `placeholder`, recorded per SceneSpec element as `fallback` with
+  `confidence` `high`/`medium`/`low`; validated and echoed in the build
+  result's `recreation` list, never compiled.
+
+## Effect catalog
+
+- **Effect catalog.** A dev script adds each built-in effect from
+  `app.effects` to a marked scratch solid in real AE 26.5 and records its
+  matchName, display name, category and parameters (matchName, value type,
+  min/max, dropdown items, keyable). Effects that throw or hang are
+  `blocked`. The result is tracked contracts data, so invariant PLAN.md §6.12 holds:
+  every matchName the host adds came from this capture. At runtime only
+  catalog effects that `app.effects` still lists are offered. Third-party
+  plugins stay a non-goal (PLAN.md §1.3).
+- **Parameter values** by type: number (within the captured range), point
+  `[x, y]` / `[x, y, z]`, color `#RRGGBB`, checkbox, dropdown item (name or
+  1-based index), and layer reference `{id}` (same comp; the host resolves
+  it to the native index, e.g. Displacement Map Layer). `CUSTOM_VALUE` and
+  `NO_VALUE` parameters (Curves, Colorama's custom output cycle) refuse
+  `UNSUPPORTED`; their presets and other parameters stay usable.
+- **Limits:** at most 16 effects per layer and 64 effect operations per plan;
+  the self-check render warns when a frame takes long.
+
+- **Capture.** `npm run capture:effects -- --owner-ready` runs
+  `tests/host/EffectCatalog-Capture.jsx` under the session lease. It lists
+  `app.effects`, then adds only effects in Adobe's menu categories
+  (`scripts/effect-catalog.mjs`; uncategorized preset pseudo-effects, vendor
+  categories and `ISL MochaShapeImporter` are never added) one at a time to a
+  marked scratch solid, logging a `start` line first so a hang names its
+  effect (`--skip` it on rerun; the lease is kept). The loop counter is
+  checked: in the first run Mocha AE's plugin code reset it and the capture
+  repeated forever. Basic Text, Path Text and Numbers return no effect and are
+  `blocked`; audio effects add to a solid and stay in the catalog.
+- **Catalog.** Generated, Prettier-ignored
+  `packages/contracts/src/effect-catalog.json` (`--from` regenerates it
+  without AE), validated on load by `effectCatalogProblem` and exported only
+  from the `@ae-motion-agent/contracts/effects` subpath, so the panel and query
+  client stay small. Parameter types: number (units, bounded min/max,
+  `integer` when set values snap), checkbox, dropdown (1-based items),
+  point2/point3, color (`#RRGGBB` default), layer, mask, custom (CUSTOM_VALUE
+  and runtime-filled popups such as OCIO colour spaces) and button; topic
+  markers become `group` labels.
+- **Tools.** Host method `listEffects` returns installed matchNames;
+  `ae_list_effects` (query, category, limit) and `ae_describe_effect` (effect)
+  offer only unblocked catalog entries that AE still lists, resolving the
+  exact matchName first, then a unique display name.
+
+## Scene fixes from the video experiment
+
+- Opacity keyed on a SceneSpec `group`/`null` is compiled as the same keys on
+  every visible descendant (nested groups pass through) and the null gets
+  none; a descendant that would also get other opacity keys, or a group with
+  no visible descendant, is refused `VALIDATION_FAILED`.
+- Text `position` keys name the visual middle like `layout.position` and are
+  shifted by the estimated baseline offset.
+- The build's text fit aligns parented text from its layer-space `sourceRect`
+  (independent of the parent's motion) and measures every text at the last
+  key of it or its ancestors.

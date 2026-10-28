@@ -1,5 +1,5 @@
 // Panel chat (Stage 10c): renders the agent runner's events in the approved
-// design (PLAN.md 10c). Model and AE text is set only through textContent;
+// design (ae-motion-contracts panel.md). Model and AE text is set only through textContent;
 // markup comes only from the constant icons in ./icons. Images are PNG data
 // from ae_render_frame and ae_compare_frames.
 import type * as RunnerModule from "../agent/runner";
