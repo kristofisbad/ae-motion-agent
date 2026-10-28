@@ -1,8 +1,7 @@
 # AE Motion Agent — Plan
 
-Current stage: **Stage 10 — Efficiency and reliability** (owner, 2026-10-28:
-the AI sometimes does the wrong thing in AE and uses too much of the owner's
-usage; fix that before new features).
+Current stage: **Stage 11 — Chat panel finish** (Checkpoint 10 passed
+2026-10-28, tag `stage-10`).
 Target: Windows 11 + **Adobe After Effects 2026**, developed from WSL.
 Quality target: editable, good-looking, approximately correct motion graphics,
 not pixel-perfect reconstruction.
@@ -361,23 +360,24 @@ Sizes: S (an evening), M (a few sessions), L (a week+ of spare time).
 
 ### Shipped
 
-| Stage  | Tag       | Delivered                                                                                    |
-| ------ | --------- | -------------------------------------------------------------------------------------------- |
-| 0      | `stage-0` | Verified foundation: WSL↔Windows transport, IDs, frame render, undo (D1–D6)                  |
-| 1      | `stage-1` | Typed AE engine: bridge, pairing, panel install, low-level batch, revisions, recovery        |
-| 2      | `stage-2` | EditPlan v1: nineteen operations, validator, compiler, executor, fake AE                     |
-| 3      | `stage-3` | MCP server, usage guide, audit log                                                           |
-| 4      | `stage-4` | Editing: `stagger`, key retiming, `ae_explain_comp`, `ae_list_comps`, paged inspection       |
-| 5      | `stage-5` | Self-check: `ae_render_frame`, `Check:` warnings, self-check guide                           |
-| 7      | `stage-7` | Scenes: SceneSpec, `ae_build_scene`, curves, rigs, image import, text fit                    |
-| 8      | —         | Hardening: build check, cancel, large comps, log rotation, uninstall (desktop checks waived) |
-| 9      | `stage-9` | Image recreation: `ae_compare_frames`, recreation guide                                      |
-| 9b-1–4 | —         | Scene fixes, effect catalog, effect operations, layer switches and track mattes              |
-| Panel  | —         | Chat panel with Claude Code backend, redesign, model/thinking menus, `+` attachments         |
+| Stage  | Tag        | Delivered                                                                                                |
+| ------ | ---------- | -------------------------------------------------------------------------------------------------------- |
+| 0      | `stage-0`  | Verified foundation: WSL↔Windows transport, IDs, frame render, undo (D1–D6)                              |
+| 1      | `stage-1`  | Typed AE engine: bridge, pairing, panel install, low-level batch, revisions, recovery                    |
+| 2      | `stage-2`  | EditPlan v1: nineteen operations, validator, compiler, executor, fake AE                                 |
+| 3      | `stage-3`  | MCP server, usage guide, audit log                                                                       |
+| 4      | `stage-4`  | Editing: `stagger`, key retiming, `ae_explain_comp`, `ae_list_comps`, paged inspection                   |
+| 5      | `stage-5`  | Self-check: `ae_render_frame`, `Check:` warnings, self-check guide                                       |
+| 7      | `stage-7`  | Scenes: SceneSpec, `ae_build_scene`, curves, rigs, image import, text fit                                |
+| 8      | —          | Hardening: build check, cancel, large comps, log rotation, uninstall (desktop checks waived)             |
+| 9      | `stage-9`  | Image recreation: `ae_compare_frames`, recreation guide                                                  |
+| 9b-1–4 | —          | Scene fixes, effect catalog, effect operations, layer switches and track mattes                          |
+| 10     | `stage-10` | Efficiency: compact schemas, lean panel session, live progress, −69% tokens                              |
+| Panel  | —          | Chat panel with Claude Code backend, redesign, model/thinking menus, `+` attachments, lean polish (11-0) |
 
 Rules for all of these are in `ae-motion-contracts`. Stage 6 was never used.
 
-### Stage 10 — Efficiency and reliability (M) — current
+### Stage 10 — Efficiency and reliability (M)
 
 Goal: the AI gets AE edits right more often and uses far fewer tokens per
 task, with no loss of safety. Built 2026-10-28; the rules are in
@@ -439,12 +439,10 @@ slightly understates the gain. No `STALE_STATE` in any run; follow-up plans
 chained on returned revisions. Automatic: `npm run check`, 1201 tests;
 native read-only 8/8 and all ten plan harnesses pass.
 
-Open before the checkpoint:
+Owner check (2026-10-28): the S10 C comps look the same as S10 A, no
+abnormalities; the panel status line was seen in a real request.
 
-- 👀 The owner rates comps "S10 A …" vs "S10 C …" in the open project and
-  looks at the panel's live status line during a real request.
-
-✅ **Checkpoint 10:** tokens per task −40% or better (met: −69%), no
+✅ **Checkpoint 10 passed (2026-10-28):** tokens per task −40% or better (met: −69%), no
 `STALE_STATE` from chaining (met), no more tool errors than before (met), and
 the owner rates results no worse. Tag `stage-10`.
 
@@ -597,6 +595,5 @@ decision here: continue (with a new stage plan), park, or drop.
 
 ## 12. Next action
 
-Stage 10 is built and measured; the owner's rating of the S10 comps and the
-panel status line closes Checkpoint 10. Then the panel UI brainstorm the owner
-asked for, and Stage 11.
+Stage 11: 11-1 API-key backend behind the model menu, then the 11-2
+checkpoint run from the panel.

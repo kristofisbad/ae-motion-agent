@@ -6,11 +6,11 @@ A local MCP server plus After Effects CEP panel that lets any AI agent control
 After Effects through validated, undoable plans. The AI plans; this project's
 typed code validates and executes. No AI image/video generation.
 
-**Current stage: Stage 10 — Efficiency and reliability** (fewer wrong
-edits, fewer tokens per task). Checkpoints 0–5, 7 and 9 passed in real AE 2026
-(tag `stage-9`); the effect catalog, effect operations, layer switches and the
-chat panel also shipped. Next: Stage 11 panel finish (API key), Stage 12 shape,
-text and effect features, Stage 13 templates. The MCP server has fourteen
+**Current stage: Stage 11 — Chat panel finish** (API-key backend, then the
+panel checkpoint run). Checkpoints 0–5, 7, 9 and 10 passed in real AE 2026
+(tag `stage-10`); the effect catalog, effect operations, layer switches and the
+chat panel also shipped. Next: Stage 12 shape, text and effect features,
+Stage 13 templates. The MCP server has fourteen
 tools, four runtime guides and an audit log. Never automate AE exit.
 
 `PLAN.md` (~38 KB) holds scope, architecture, the roadmap and checkpoints:
