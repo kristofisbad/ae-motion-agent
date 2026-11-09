@@ -13,9 +13,12 @@ panel); real-AE test procedures and prompt suites live in
 `ae-bridge-verification`. When a stage ships, move its rules there and delete
 its checklist here.
 
-The roadmap was renumbered on 2026-10-28. Commits before that date use the old
-numbers: old 10a/10c (panel) shipped, old 10b/10d are now Stage 11, old
-9b-5/9b-6 are Stage 12, old 11 is Stage 13 and old 12 is Stage 14.
+The roadmap was renumbered on 2026-10-28 and reordered on 2026-11-09, when
+owner actions moved ahead as Stage 12 (reason in §9). Commits before
+2026-10-28 use the oldest numbers: old 10a/10c (panel) shipped, old 10b/10d
+are now Stage 11, old 9b-5/9b-6 are Stage 14, old 11 is Stage 13 and old 12 is
+Stage 15. Commits from 2026-10-28 to 2026-11-09 call today's Stage 14
+"Stage 12" and today's Stage 15 "Stage 14".
 
 ---
 
@@ -53,7 +56,7 @@ These are not reopened without a concrete reason recorded in this file.
 | Video recreation     | Research experiment, not a promised feature                                                                                                                                    |
 | Platform             | Windows + AE 2026 only until v1.0                                                                                                                                              |
 | Desktop test consent | One owner “ready” authorizes the current AE session. No repeated prompt or empty/clean/unsaved-project gate; tests isolate marked scratch comps and preserve existing artwork. |
-| Owner scripts        | The owner's own AE scripts may become **owner actions** (§4.3): reviewed code bundled at build, called with typed parameters only                                              |
+| Owner scripts        | The owner's own AE scripts become **owner actions** (§4.3, Stage 12): reviewed code bundled at build, called with typed parameters only                                        |
 | Effects              | Every built-in AE effect, through a catalog captured from real AE; third-party plugins stay out                                                                                |
 
 ### 1.2 How we differ from existing tools
@@ -75,6 +78,10 @@ competes on depth of AE control:
    editable layers.
 6. **Local and open:** no account or cloud, works with any MCP client, projects
    stay on the machine.
+7. **The owner's tools:** the AI calls the owner's own AE scripts (AutoCarousel,
+   Cascade, ProxRig) as single validated steps. General AE control is what
+   every competitor, and probably Adobe, will offer; these rigs and the
+   owner's templates are what only this project has.
 
 ### 1.3 Non-goals (until explicitly added)
 
@@ -104,8 +111,9 @@ competes on depth of AE control:
 | Image recreation | "Rebuild this style frame in AE"                       | Shipped           |
 | Effects          | "Add a soft glow and a displacement-map wobble"        | Shipped           |
 | Chat in AE       | Any of these typed into the AE panel                   | Shipped (beta)    |
+| Owner tools      | "Make these six cards a carousel"                      | Stage 12          |
 | Template motion  | "Pop in the logo with a bounce, then a lower third"    | Stage 13          |
-| Video recreation | "Roughly recreate this 4-second clip"                  | Stage 14 (decide) |
+| Video recreation | "Roughly recreate this 4-second clip"                  | Stage 15 (decide) |
 
 Behaviour rules for all modes:
 
@@ -230,11 +238,11 @@ EditPlan operations, so they get the same validation as everything else.
 | Inspected effects per layer / parameters per effect   | 32 / 128                          |
 | SceneSpec elements                                    | 100                               |
 
-### 4.3 Owner actions (owner's own scripts, not scheduled)
+### 4.3 Owner actions (owner's own scripts, Stage 12)
 
 ```text
 OwnerAction
-- id ("staggerit.stagger"), version, source repo + commit
+- id ("cascade.create"), version, source repo + commit
 - description (written for the AI: when to use, when not to)
 - params[] { name, type, default, min, max, description }  (from contracts)
 - targets: layer IDs from the current inspection
@@ -245,9 +253,11 @@ Rules: only the owner's own repos; each action is the script's core function
 separated from its ScriptUI panel, hand-checked ES3, bundled into the host at
 build (never sent at runtime, never `eval`). The AI calls it as an EditPlan
 operation with parameters only, inside the plan's single undo group, with the
-same validation, stale-state and partial-failure rules. Each action needs fake
+same validation, stale-state and partial-failure rules. The bundled core opens
+no undo group of its own; the plan's group wraps it. Expressions an action
+writes are the script's reviewed text, never AI-written. Each action needs fake
 and real-AE coverage before it is listed in `ae_capabilities`. The standalone
-scripts keep working on their own.
+scripts keep working on their own and recognise rigs the agent made.
 
 ---
 
@@ -357,6 +367,14 @@ Quality labels for visual results (owner rating):
 
 Order is strict: do not start a stage until the previous checkpoint passes.
 Sizes: S (an evening), M (a few sessions), L (a week+ of spare time).
+
+Order after Stage 11 (set 2026-11-09): owner actions, then templates, then
+more primitives. Reason: the engine is already safe and broad. The open risk
+is that results look amateur (§10), and general AE control is where
+Higgsfield, the open-source servers and Adobe compete. The owner's scripts and
+taste are what no other tool has, and one action call replaces dozens of
+hand-written key operations. New primitives (Stage 14) are added because an
+action, a template or a recreation needs them, not to widen coverage.
 
 ### Shipped
 
@@ -471,31 +489,56 @@ the owner rates results no worse. Tag `stage-10`.
 subscription backend (and the API-key backend if a key is supplied), every
 plan one Ctrl+Z, no tools beyond ae-motion-agent. Tag `stage-11`.
 
-### Stage 12 — Shape, text and effect features (L)
+### Stage 12 — Owner actions v1 (M–L)
 
-- [ ] **12-1 Shape and text.** Trim paths (start/end/offset keys) for draw-on,
-      keyed fill/stroke colour on shapes, rectangle roundness (corner radius),
-      text tracking and left/center/right justification. Gradients come from
-      the Gradient Ramp / 4-Color Gradient effects because shape gradient
-      colours are not reliably scriptable.
-- [ ] **12-2 SceneSpec and guide.** `effects` per SceneSpec element with
-      parameter keys; guide resource `effects` with recipes (soft glow, drop
-      shadow, gradient background, displacement-map distortion, Colorama
-      colour cycle, motion blur look, light sweep) and when to use each. Say
-      that comp-sized text layers map Linear Wipe completion to comp x.
+Goal: the AI reaches for the owner's tools instead of hand-keying. "Make these
+cards a carousel" or "make the icons follow the first one" becomes one
+validated operation that builds the same rig the script's own panel builds.
 
-Tests: 🤖 validation and fake-AE runs of every new operation; 🎬 native suite
-for trim paths, colour keys, roundness, tracking/justification, Displacement
-Map with a hidden map layer and a Colorama preset on an adjustment layer, one
-Ctrl+Z each, selection restored; 👀 rebuild the three video-experiment clips
-and the image-recreation effect reference, rated against the earlier builds.
+Each source repo first exposes its core without its panel, as its own task in
+that repo (AutoCarousel already has `CarouselShared.jsx`; Cascade and ProxRig
+keep `createRig` in the panel file).
 
-✅ **Checkpoint 12:** suites pass in AE 26.5 and the owner rates the rebuilt
-clips better than before. Tag `stage-12`.
+- [ ] **12-1 Contract and plumbing.** `OwnerAction` (§4.3) in
+      `packages/contracts`; an `ownerAction` EditPlan operation; a build step
+      that bundles each action's core from its source repo at a pinned commit
+      into the host, under the ES3 lint; `ae_capabilities` lists an action only
+      once its coverage exists. The result names created and changed layer IDs
+      and the rig's control layer, so follow-up plans set its controls with
+      the existing effect operations.
+- [ ] **12-2 AutoCarousel create.** Wraps `acCreateCarousel(options)`: shape,
+      preset and 2D/3D on four or more layers.
+- [ ] **12-3 Cascade create.** Wraps `createRig(comp, layers, orderId,
+loopId)`: leader plus followers, From, Loop, Delay.
+- [ ] **12-4 ProxRig create.** Wraps `createRig(comp, drivers, targets,
+propertyIds)`: drivers, targets and reactions.
+- [ ] **12-5 Guide resource "owner tools".** When to use each action and when
+      not: `stagger` for plain timing offsets, Cascade when followers copy a
+      leader's animation, ProxRig for reactions to a moving driver,
+      AutoCarousel for four or more cards.
+
+Next candidates after the checkpoint: Layout+ (once built), Type+, Path+,
+Bounds+. Drop Stack bakes a simulation and needs a timeout decision first
+(§4.2: 30 s per bridge request).
+
+Tests: 🤖 validation, parameter bounds and fake-AE runs of each action; 🎬
+native suite per action in a scratch comp: one Ctrl+Z, selection restored, a
+forced failure leaves nothing behind, and the standalone script's panel
+recognises and edits the rig the agent made; 👀 the owner types three requests
+into the panel (carousel, cascade, proximity) and rates them against plan-only
+builds of the same requests, with `npm run usage:measure` totals for both.
+
+✅ **Checkpoint 12:** the three actions pass their native suites in AE 26.5,
+and the owner rates each action build above its plan-only build at fewer
+tokens. Tag `stage-12`.
 
 ### Stage 13 — Template library v1 (M–L)
 
 Goal: good-looking motion from the owner's taste.
+
+A template step may be an owner action (it is an EditPlan operation), so
+"typewriter" or "stagger entrance" can use the owner's script once its action
+is listed. Draw-on templates (trim paths) wait for Stage 14.
 
 - [ ] Template format (§4.1), expansion engine, parameter validation.
 - [ ] `ae_list_templates`, `ae_apply_template`, `ae_save_template` (draft
@@ -517,7 +560,32 @@ template's motion — **the most important review in the project**.
 
 ✅ **Checkpoint 13:** all 8 templates approved by the owner. Tag `stage-13`.
 
-### Stage 14 — Video recreation decision (research)
+### Stage 14 — Shape, text and effect features (L)
+
+The primitives Stages 12–13 and the recreation experiments asked for. Reorder
+or cut items by what those stages showed was missing.
+
+- [ ] **14-1 Shape and text.** Trim paths (start/end/offset keys) for draw-on,
+      keyed fill/stroke colour on shapes, rectangle roundness (corner radius),
+      text tracking and left/center/right justification. Gradients come from
+      the Gradient Ramp / 4-Color Gradient effects because shape gradient
+      colours are not reliably scriptable.
+- [ ] **14-2 SceneSpec and guide.** `effects` per SceneSpec element with
+      parameter keys; guide resource `effects` with recipes (soft glow, drop
+      shadow, gradient background, displacement-map distortion, Colorama
+      colour cycle, motion blur look, light sweep) and when to use each. Say
+      that comp-sized text layers map Linear Wipe completion to comp x.
+
+Tests: 🤖 validation and fake-AE runs of every new operation; 🎬 native suite
+for trim paths, colour keys, roundness, tracking/justification, Displacement
+Map with a hidden map layer and a Colorama preset on an adjustment layer, one
+Ctrl+Z each, selection restored; 👀 rebuild the three video-experiment clips
+and the image-recreation effect reference, rated against the earlier builds.
+
+✅ **Checkpoint 14:** suites pass in AE 26.5 and the owner rates the rebuilt
+clips better than before. Tag `stage-14`.
+
+### Stage 15 — Video recreation decision (research)
 
 Two experiment runs (2026-10-26 and, with effects and mattes, 2026-10-27;
 comps "S12 Clip1–3" and "S12b Clip1–3") rebuilt three clips from 10 fps
@@ -525,9 +593,9 @@ contact sheets with one `ae_build_scene` plus a few plans: landmark
 similarity 95.7–99.4, every landmark equal or better in the rerun. Timing is
 the easy part (ffmpeg scene detection finds only hard cuts); the gap is native
 features — true trim-path draw-on, keyed colours, roundness, cursors — which
-Stage 12 adds.
+Stage 14 adds.
 
-✅ **Checkpoint 14:** after Stage 12, rerun the clips and write the owner's
+✅ **Checkpoint 15:** after Stage 14, rerun the clips and write the owner's
 decision here: continue (with a new stage plan), park, or drop.
 
 ### Backlog (fix when a stage touches the area)
@@ -563,8 +631,7 @@ decision here: continue (with a new stage plan), park, or drop.
   guards: length limit, blocked identifiers, controller nulls with Expression
   Controls created by typed operations, readback of AE's expression error
   with removal on failure, one Ctrl+Z, fake and real-AE tests. Off by
-  default. Alternatives: typed rig recipes or owner actions (§4.3;
-  AutoCarousel's `cepCreateCarousel` first).
+  default. Alternatives: typed rig recipes or owner actions (Stage 12).
 - Restricted expressions (wiggle, loopOut, time-based rotation).
 - More rigs, more templates.
 - Specialized agents (Director, Designer, Reviewer) on the same core. Only one
@@ -574,26 +641,29 @@ decision here: continue (with a new stage plan), park, or drop.
 
 ## 10. Risks
 
-| Risk                                   | Impact                 | Mitigation                                                      |
-| -------------------------------------- | ---------------------- | --------------------------------------------------------------- |
-| `addProperty` wrong matchName hangs AE | AE freezes             | Only verified matchNames and the captured effect catalog        |
-| AI writes invalid plans often          | Bad UX, wasted usage   | Stage 10: compact schemas, clear hints, guide examples, dry run |
-| Token cost per task too high           | Owner's usage runs out | Stage 10 budgets and measurement                                |
-| Generated scenes look amateur          | Low value              | Template library + owner approval gates                         |
-| Render is slow                         | Self-check is slow     | Downscale, render only key frames, limit per task               |
-| Vision coordinates imprecise           | Weak recreation        | `ae_compare_frames` regions; add CV helpers only when needed    |
-| Scope creep                            | Nothing finishes       | Strict stage order; Backlog and Later lists; non-goals          |
+| Risk                                   | Impact                      | Mitigation                                                             |
+| -------------------------------------- | --------------------------- | ---------------------------------------------------------------------- |
+| `addProperty` wrong matchName hangs AE | AE freezes                  | Only verified matchNames and the captured effect catalog               |
+| AI writes invalid plans often          | Bad UX, wasted usage        | Stage 10: compact schemas, clear hints, guide examples, dry run        |
+| Token cost per task too high           | Owner's usage runs out      | Stage 10 budgets and measurement                                       |
+| Generated scenes look amateur          | Low value                   | Owner actions and the template library, with owner approval gates      |
+| Others ship general AE control         | The engine alone is no edge | Stages 12–13 first: the owner's scripts and taste, not more primitives |
+| Render is slow                         | Self-check is slow          | Downscale, render only key frames, limit per task                      |
+| Vision coordinates imprecise           | Weak recreation             | `ae_compare_frames` regions; add CV helpers only when needed           |
+| Scope creep                            | Nothing finishes            | Strict stage order; Backlog and Later lists; non-goals                 |
 
 ## 11. Open questions (answer when the stage needs them)
 
 1. Which MCP clients to officially document besides Claude Code?
 2. Where do templates live for use across projects — repo only, or also a
    user folder? (Stage 13)
-3. Which owner scripts become owner actions, in what order?
+3. Which owner scripts become owner actions after the first three (Stage 12
+   proposes Layout+, Type+, Path+, Bounds+)?
 4. Which 10–20 SaaS moves should be captured as the first templates? (Stage 13)
 5. Should the project become public and free to install? (Later)
 
 ## 12. Next action
 
 Stage 11: 11-1 API-key backend behind the model menu, then the 11-2
-checkpoint run from the panel.
+checkpoint run from the panel. After Checkpoint 11: Stage 12 owner actions,
+starting with 12-1.

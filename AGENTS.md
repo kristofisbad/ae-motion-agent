@@ -9,8 +9,9 @@ typed code validates and executes. No AI image/video generation.
 **Current stage: Stage 11 — Chat panel finish** (API-key backend, then the
 panel checkpoint run). Checkpoints 0–5, 7, 9 and 10 passed in real AE 2026
 (tag `stage-10`); the effect catalog, effect operations, layer switches and the
-chat panel also shipped. Next: Stage 12 shape, text and effect features,
-Stage 13 templates. The MCP server has fourteen
+chat panel also shipped. Next: Stage 12 owner actions (the owner's own AE
+scripts as plan operations), Stage 13 templates, Stage 14 shape, text and
+effect features. The MCP server has fourteen
 tools, four runtime guides and an audit log. Never automate AE exit.
 
 `PLAN.md` (~38 KB) holds scope, architecture, the roadmap and checkpoints:
