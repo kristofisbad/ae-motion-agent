@@ -518,8 +518,7 @@ propertyIds)`: drivers, targets and reactions.
       AutoCarousel for four or more cards.
 
 Next candidates after the checkpoint: Layout+ (once built), Type+, Path+,
-Bounds+. Drop Stack bakes a simulation and needs a timeout decision first
-(§4.2: 30 s per bridge request).
+Bounds+.
 
 Tests: 🤖 validation, parameter bounds and fake-AE runs of each action; 🎬
 native suite per action in a scratch comp: one Ctrl+Z, selection restored, a
