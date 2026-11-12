@@ -63,3 +63,37 @@ Read before running a real-AE suite. `PLAN.md` §8 holds the testing model.
 - When figma-to-ae is dirty, verify an ignored snapshot of an exact committed
   revision instead of installing/building in its working tree. Record the
   revision and distinguish host tests from actual CEP transport evidence.
+
+## Command reference (moved from AGENTS.md)
+
+- `npm run panel:install` — pair and atomically install only our user-level CEP
+  folder; refuses foreign/duplicate bundles.
+- `npm run panel:uninstall` — remove only our ownership-checked CEP folder.
+- `npm run mcp` — stdio MCP server (`claude mcp add ae-motion-agent -- node
+  <repo>/scripts/mcp-server.mjs`); on WSL it runs `dist/mcp-server.cjs` with
+  Windows Node and stdout is protocol only.
+- `npm run ae:query -- status` — read-only query; also `inspectProject`,
+  `inspectComp`, `inspectLayers`, `explainLayers`, `listComps`, `listFonts`,
+  `listEffects`, `panelContext` with a JSON params argument.
+- `npm run test:ae:read-only` — eight read-only checks against the one running AE.
+- `npm run fixture:s4 -- --owner-ready` — builds the 20-layer S4 fixture comp in
+  the open project through the MCP server plus a test-only native harness.
+- `npm run capture:effects -- --owner-ready [--skip <matchName>]` — dev capture
+  of the built-in effect catalog (`packages/contracts/src/effect-catalog.json`,
+  generated, Prettier-ignored) in a marked scratch comp; a hang names its effect
+  and keeps the lease. `-- --from .local/stage-9b/effects-capture.jsonl`
+  regenerates the catalog without AE.
+- `npm run usage:measure` — MCP tool-definition sizes and the panel's real token
+  use per session from Claude Code session files (read-only, no AE).
+- `npm run logs:clean` — deletes all audit logs and render/cancel temp files
+  older than ten minutes. Audit logs also roll at 10 MB and are pruned to the
+  newest 100 files / 30 days at MCP startup.
+- `npm run clean` — removes only `.build/` and `dist/`; `npm run format` formats
+  maintained sources/docs; `npm run build` produces `dist/ae-panel`,
+  `dist/query-client.cjs`, `dist/mcp-server.cjs`.
+- Real-AE checkpoint rules: run the real-AE suites when host code changes and
+  for checkpoints; tag a checkpoint only after its required real-AE and owner
+  evidence passes. One owner "ready" authorizes the current AE test session;
+  never ask again or require an empty project. Respect the shared desktop
+  session lease, and after a timeout or uncertain completion stop desktop tests
+  and keep the lease and evidence.

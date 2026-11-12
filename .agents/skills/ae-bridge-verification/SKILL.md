@@ -70,6 +70,10 @@ verification finish. Record release status; archive disposable mutation helpers.
 Never auto-save/reset/close the project, script Undo or kill AE. A required AE
 restart is an owner action, not another readiness question.
 
+## Commands
+
+Read the "Command reference" in [native-suites.md](references/native-suites.md) for panel install, MCP, `ae:query`, fixtures, effect capture, logs and checkpoint rules.
+
 ## Prompt suites
 
 Read [prompt-suites.md](references/prompt-suites.md) for the S3, S4,

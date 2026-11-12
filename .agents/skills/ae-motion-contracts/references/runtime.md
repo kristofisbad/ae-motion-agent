@@ -365,3 +365,27 @@ SceneSpec
 - The build's text fit aligns parented text from its layer-space `sourceRect`
   (independent of the parent's motion) and measures every text at the last
   key of it or its ancestors.
+
+## Safety invariants (moved from AGENTS.md)
+
+- Restore only surviving selected IDs after every attempted batch, including
+  partial failure. Native `selectedLayers` keeps click order while inspected
+  layer arrays use stack order: compare ID sets in core assertions and verify
+  click order separately in native checks.
+- Contracts own batch descriptors (`packages/contracts/src/batch.ts`), plans
+  (`plan.ts`) and inspected state (`inspection.ts`); Node and ES3 both validate
+  them. MCP tool schemas come from `packages/contracts`; never hand-duplicate
+  them. `PlanHost` is the narrow bridge/fake interface; the fake model under
+  `tests/fake-ae` never evaluates JSX.
+- The bridge binds to loopback only, validates envelopes and payload size, and
+  makes no other network calls. One paired panel at a time; mutations require
+  the inspected host-session ID and revision. `ae:query` stays read-only.
+- A timeout or requester disconnect does not free the in-flight host fence;
+  never replay a request. Dispatched mutation timeouts report unknown changes,
+  never unchanged.
+- Pairing lives in ignored `.ae-motion-agent-token` and installed
+  `pairing.json`, never in source, bundles, command lines or logs.
+- Templates are data expanded into ordinary plan operations, so they pass the
+  same validation.
+- The host adds only effect matchNames from the generated
+  `packages/contracts/src/effect-names.json` allowlist.
