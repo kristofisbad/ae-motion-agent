@@ -45,14 +45,10 @@ owner's Dribbble reference (shot 26918673).
 - **Icons.** Regular Phosphor (MIT) everywhere except Material Symbols
   Rounded (Apache-2.0) for the comp pill and "Animate in"; vendored as
   constant inline SVG strings with their licences, never fetched.
-- **Logo.** One-colour "Classic" jester cap (three tapered drooping horns
-  with round bells over a band, thin gaps between parts), white on a
-  superellipse tile with a diagonal `#1c3a9c` → `#b3283a` gradient. The
-  tile; static, shown on the start screen only.
 - **Top bar.** Comp pill (Active comp or a comp from `listComps`; a chosen
   comp is named in the request text with its ID), connection dot with the
   status as its accessible label and tooltip, new-chat button (see Lean polish).
-- **Start screen.** Logo tile, "What should move in <comp>?" and
+- **Start screen.** No logo; "What should move in <comp>?" and
   `W×H · fps · s · layers`; it gives way to the conversation on the first
   request and returns with a new chat.
 - **Composer card.** Text field; a row with **+**, an icon-only **Tools**

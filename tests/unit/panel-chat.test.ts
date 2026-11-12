@@ -92,7 +92,6 @@ const IDS = [
   "new-chat",
   "long-note",
   "start",
-  "tile",
   "headline",
   "details",
   "thread",

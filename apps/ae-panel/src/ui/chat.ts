@@ -4,7 +4,7 @@
 // from ae_render_frame and ae_compare_frames.
 import type * as RunnerModule from "../agent/runner";
 import type { AgentEvent } from "../agent/runner";
-import { JESTER, icon, type IconName } from "./icons";
+import { icon, type IconName } from "./icons";
 
 export interface CompEntry {
   id: number;
@@ -136,30 +136,6 @@ function withIcon(node: Item, name: IconName): Item {
   node.insertAdjacentHTML("afterbegin", icon(name));
   return node;
 }
-// Superellipse |x|^5 + |y|^5 = 1 (squircle) as a closed polygon.
-function squirclePath(): string {
-  const points: string[] = [];
-  for (let i = 0; i < 96; i++) {
-    const t = (i / 96) * 2 * Math.PI,
-      c = Math.cos(t),
-      s = Math.sin(t);
-    const x = 50 + 50 * Math.sign(c) * Math.abs(c) ** (2 / 5),
-      y = 50 + 50 * Math.sign(s) * Math.abs(s) ** (2 / 5);
-    points.push(x.toFixed(2) + " " + y.toFixed(2));
-  }
-  return "M" + points.join(" L") + " Z";
-}
-export function logoTile(): string {
-  return (
-    '<svg viewBox="0 0 100 100" aria-hidden="true"><defs><linearGradient id="tile-gradient" x1="0" y1="0" x2="1" y2="1">' +
-    '<stop offset="0" stop-color="#1c3a9c"/><stop offset="1" stop-color="#b3283a"/></linearGradient></defs>' +
-    '<path fill="url(#tile-gradient)" d="' +
-    squirclePath() +
-    '"/><g transform="translate(22 22) scale(0.875)" fill="#fff">' +
-    JESTER +
-    "</g></svg>"
-  );
-}
 function compDetails(comp: CompEntry): string {
   const seconds = comp.durationFrames / comp.frameRate;
   return (
@@ -189,7 +165,6 @@ export function startChat(
     "new-chat",
     "long-note",
     "start",
-    "tile",
     "headline",
     "details",
     "thread",
@@ -224,7 +199,6 @@ export function startChat(
   const glyph = bars(0);
   el["think-button"].replaceChildren(glyph, el["think-label"]);
   withIcon(el.send, "send");
-  el.tile.insertAdjacentHTML("afterbegin", logoTile());
 
   // ---- Comps: the pill, the start screen and the request's comp context.
   let comps: CompEntry[] = [];
