@@ -31,7 +31,7 @@ It refuses missing/mismatched owners before loading native window APIs.
    **AE's PID**, not the renderer PID. Parent is
    `WC_PLUGPLUG_HTMLEXTENSION_CLASS_NAME`, titled **AE Motion Agent**.
 5. For managed close, the root is a floating `DroverLord - Window Class`
-   window, parented to `AE_CApplication_26.5`, both owned by that AE process.
+   window, parented to `AE_CApplication_27.x` (measured `AE_CApplication_27.0`; was `_26.5`), both owned by that AE process.
    Refuse docked/unknown layouts; ask for a manual panel action instead.
    This helper deliberately fails closed on unverified native class changes.
 

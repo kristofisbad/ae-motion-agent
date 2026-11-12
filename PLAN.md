@@ -580,8 +580,10 @@ decision here: continue (with a new stage plan), park, or drop.
    proposes Layout+, Type+, Path+, Bounds+)?
 4. Which 10–20 SaaS moves should be captured as the first templates? (Stage 13)
 5. Should the project become public and free to install? (Later)
-6. Re-verify on AE 2027: CEP runtime versions (Node/Chromium), installed panel,
-   read-only, batch and plan suites, effect catalog capture.
+6. Re-verify on AE 2027: CEP runtime versions (Node/Chromium; the engine is
+   CEP 12), the installed panel and its bridge, effect catalog capture. Passed
+   on AE 27.0x78 (2026-11-12): read-only 8/8, batch 46/46, all ten plan
+   harnesses.
 
 ## 12. Next action
 
