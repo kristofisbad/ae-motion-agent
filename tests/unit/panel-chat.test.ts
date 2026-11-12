@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { AgentEvent } from "../../apps/ae-panel/src/agent/runner";
 import type { ChatHost, CompEntry, PanelContext } from "../../apps/ae-panel/src/ui/chat";
@@ -104,6 +105,8 @@ const IDS = [
   "tools-button",
   "model-button",
   "model-label",
+  "think-button",
+  "think-label",
   "stop",
   "send"
 ];
@@ -393,7 +396,8 @@ test("tools insert a starter phrase and the model menu switches the model", asyn
     }
   });
   assert.equal(state.configs[0]!.model, "claude-sonnet-5-5");
-  assert.equal(elements["model-label"]!.textContent, "Sonnet 5.5");
+  assert.equal(elements["model-label"]!.textContent, "Sonnet");
+  assert.equal(elements["think-label"]!.textContent, "Thinking");
   elements.prompt!.value = "the logo";
   elements["tools-button"]!.click();
   const popup = elements.popup!;
@@ -407,38 +411,54 @@ test("tools insert a starter phrase and the model menu switches the model", asyn
   elements["model-button"]!.click();
   assert.deepEqual(
     popup.children.map((item) => item.className + ": " + item.textContent),
-    [
-      "section: Claude subscription",
-      "item: Haiku 5.5Fastest · small edits",
-      "item on: Sonnet 5.5Everyday work",
-      "item: Opus 5.5Scenes, recreations",
-      "item dim: Fable 5.1Needs usage credits",
-      "section: Thinking",
-      "segmented: LowMediumHighExtra highMax",
-      "section: Other",
-      "item: API keycoming later"
-    ]
+    ["item: Haiku 5.5", "item on: Sonnet 5.5", "item: Opus 5.5", "item dim: Fable 5.1"]
   );
-  assert.equal(popup.children[8]!.disabled, true);
-  popup.children[3]!.click();
+  popup.children[2]!.click();
   assert.deepEqual(state.models, ["claude-opus-5-5"]);
   assert.equal(storage.get("ae-motion-agent.model"), "claude-opus-5-5");
-  assert.equal(elements["model-label"]!.textContent, "Opus 5.5");
-  // Thinking: pick High, then pick it again to return to Claude Code's default.
-  elements["model-button"]!.click();
-  popup.children[6]!.children[2]!.click();
+  assert.equal(elements["model-label"]!.textContent, "Opus");
+  // Thinking: five levels without hints; pick High, then again for the default.
+  const filled = () =>
+    elements["think-button"]!.children[0]!.children.filter((bar) => bar.classList.contains("f"))
+      .length;
+  assert.equal(filled(), 0);
+  elements["think-button"]!.click();
+  assert.deepEqual(
+    popup.children.map((item) => item.textContent),
+    ["Low", "Medium", "High", "Extra high", "Max"]
+  );
+  assert.equal(popup.children[2]!.getAttribute("role"), "menuitemradio");
+  assert.equal(popup.children[2]!.getAttribute("aria-checked"), "false");
+  assert.equal(popup.children[2]!.children[0]!.children.length, 5);
+  popup.children[2]!.click();
+  assert.equal(popup.hidden, true);
   assert.deepEqual(state.efforts, ["high"]);
   assert.equal(storage.get("ae-motion-agent.effort"), "high");
-  assert.equal(elements["model-label"]!.textContent, "Opus 5.5 · High");
-  elements["model-button"]!.click();
-  assert.equal(popup.children[6]!.children[2]!.className, "on");
-  popup.children[6]!.children[2]!.click();
+  assert.equal(elements["think-label"]!.textContent, "High");
+  assert.equal(elements["model-label"]!.textContent, "Opus");
+  assert.equal(filled(), 3);
+  elements["think-button"]!.click();
+  assert.equal(popup.children[2]!.className, "item on");
+  assert.equal(popup.children[2]!.getAttribute("aria-checked"), "true");
+  popup.children[2]!.click();
   assert.deepEqual(state.efforts, ["high", null]);
-  assert.equal(elements["model-label"]!.textContent, "Opus 5.5");
+  assert.equal(elements["think-label"]!.textContent, "Thinking");
+  assert.equal(filled(), 0);
   // While a reply is running the models are disabled.
   elements.composer!.listeners.get("submit")!({ preventDefault() {} });
   elements["model-button"]!.click();
   assert.equal(popup.children[1]!.disabled, true);
+  elements["think-button"]!.click();
+  assert.equal(popup.children[1]!.disabled, true);
+});
+
+test("Tools is an icon-only button with an accessible name", () => {
+  const html = readFileSync("apps/ae-panel/src/ui/index.html", "utf8");
+  assert.match(
+    html,
+    /id="tools-button"\s+class="pill icon-only"\s+type="button"\s+aria-label="Tools"\s+title="Tools"[^>]*>\s*<\/button>/
+  );
+  assert.match(html, /id="think-button"[^>]*aria-label="Thinking level"/);
 });
 
 test("without a chosen model the pill names the model Claude Code reports", async () => {
@@ -448,7 +468,7 @@ test("without a chosen model the pill names the model Claude Code reports", asyn
   startChat(() => module, "C:/ext", { host: fakeHost().host });
   assert.equal(elements["model-label"]!.textContent, "Default");
   state.emit({ type: "started", sessionId: "s1", model: "claude-opus-5-5[1m]" });
-  assert.equal(elements["model-label"]!.textContent, "Opus 5.5");
+  assert.equal(elements["model-label"]!.textContent, "Opus");
   state.emit({ type: "started", sessionId: "s1", model: "some-new-model" });
   assert.equal(elements["model-label"]!.textContent, "some-new-model");
 });

@@ -86,12 +86,12 @@ const TOOLS: [IconName, string, string][] = [
   ["image", "Recreate an image", "Recreate the attached reference image in "],
   ["render", "Render a frame", "Render frame "]
 ];
-// [id, name, hint]; Fable needs usage credits on a Claude subscription.
-const MODELS: [string, string, string][] = [
-  ["claude-haiku-5-5", "Haiku 5.5", "Fastest · small edits"],
-  ["claude-sonnet-5-5", "Sonnet 5.5", "Everyday work"],
-  ["claude-opus-5-5", "Opus 5.5", "Scenes, recreations"],
-  ["claude-fable-5-1", "Fable 5.1", "Needs usage credits"]
+// [id, name]; Fable needs usage credits on a Claude subscription.
+const MODELS: [string, string][] = [
+  ["claude-haiku-5-5", "Haiku 5.5"],
+  ["claude-sonnet-5-5", "Sonnet 5.5"],
+  ["claude-opus-5-5", "Opus 5.5"],
+  ["claude-fable-5-1", "Fable 5.1"]
 ];
 // From this conversation size on, every message costs noticeably more.
 const LONG_CHAT_TOKENS = 40000;
@@ -117,6 +117,20 @@ function make(tag: string, className = "", text = ""): Item {
   if (className) node.className = className;
   if (text) node.textContent = text;
   return node;
+}
+// Level glyph: five bars, the first `level` filled.
+function bars(level: number): Item {
+  const node = make("span", "bars");
+  node.setAttribute("aria-hidden", "true");
+  for (let i = 0; i < 5; i++) node.appendChild(make("i"));
+  fill(node, level);
+  return node;
+}
+function fill(node: Item, level: number): void {
+  Array.from(node.children).forEach((bar, i) => {
+    if (i < level) bar.classList.add("f");
+    else bar.classList.remove("f");
+  });
 }
 function withIcon(node: Item, name: IconName): Item {
   node.insertAdjacentHTML("afterbegin", icon(name));
@@ -188,6 +202,8 @@ export function startChat(
     "tools-button",
     "model-button",
     "model-label",
+    "think-button",
+    "think-label",
     "stop",
     "send"
   ] as const;
@@ -205,6 +221,8 @@ export function startChat(
   withIcon(el["plus-button"], "plus");
   withIcon(el["tools-button"], "tools");
   withIcon(el["model-button"], "model");
+  const glyph = bars(0);
+  el["think-button"].replaceChildren(glyph, el["think-label"]);
   withIcon(el.send, "send");
   el.tile.insertAdjacentHTML("afterbegin", logoTile());
 
@@ -324,34 +342,28 @@ export function startChat(
   );
   el["model-button"].addEventListener("click", () =>
     openMenu(el["model-button"], el.popup, (panel) => {
-      panel.appendChild(make("p", "section", "Claude subscription"));
-      for (const [id, label, hint] of MODELS) {
-        const node = item("model", label, hint);
+      for (const [id, label] of MODELS) {
+        const node = item("model", label);
         if (agent?.model === id) node.classList.add("on");
         if (id === "claude-fable-5-1") node.classList.add("dim");
         (node as HTMLButtonElement).disabled = !agent || agent.busy;
         choose(panel, node, () => setModel(id));
       }
-      panel.appendChild(make("p", "section", "Thinking"));
-      const efforts = make("div", "segmented");
-      for (const [id, label] of EFFORTS) {
-        const node = make("button", agent?.effort === id ? "on" : "", label) as HTMLButtonElement;
+    })
+  );
+  el["think-button"].addEventListener("click", () =>
+    openMenu(el["think-button"], el.popup, (panel) => {
+      EFFORTS.forEach(([id, label], index) => {
+        const node = make("button", "item") as HTMLButtonElement;
         node.type = "button";
         node.setAttribute("role", "menuitemradio");
         node.setAttribute("aria-checked", String(agent?.effort === id));
+        if (agent?.effort === id) node.classList.add("on");
         node.disabled = !agent || agent.busy;
-        node.addEventListener("click", (event) => {
-          event.stopPropagation();
-          closeMenu();
-          setEffort(agent?.effort === id ? null : id);
-        });
-        efforts.appendChild(node);
-      }
-      panel.appendChild(efforts);
-      panel.appendChild(make("p", "section", "Other"));
-      const key = item(null, "API key", "coming later") as HTMLButtonElement;
-      key.disabled = true;
-      panel.appendChild(key);
+        node.appendChild(bars(index + 1));
+        node.appendChild(make("span", "label", label));
+        choose(panel, node, () => setEffort(agent?.effort === id ? null : id));
+      });
     })
   );
   el["plus-button"].addEventListener("click", () =>
@@ -703,8 +715,12 @@ export function startChat(
     const model = agent?.model ?? reported;
     const name =
       MODELS.find(([id]) => model !== null && model.startsWith(id))?.[1] ?? model ?? "Default";
-    const effort = EFFORTS.find(([id]) => id === agent?.effort)?.[1];
-    el["model-label"].textContent = effort ? name + " · " + effort : name;
+    el["model-label"].textContent = MODELS.some(([id]) => model !== null && model.startsWith(id))
+      ? name.split(" ")[0]!
+      : name;
+    const level = EFFORTS.findIndex(([id]) => id === agent?.effort);
+    el["think-label"].textContent = level < 0 ? "Thinking" : EFFORTS[level]![1];
+    fill(glyph, level + 1);
   }
   function createAgent(): void {
     const mine = ++generation;
@@ -823,7 +839,13 @@ export function startChat(
     el["chat-note"].textContent =
       "Chat is off: " + (error instanceof Error ? error.message : "the agent could not start.");
     el["chat-note"].hidden = false;
-    for (const id of ["send", "plus-button", "tools-button", "model-button"] as const)
+    for (const id of [
+      "send",
+      "plus-button",
+      "tools-button",
+      "model-button",
+      "think-button"
+    ] as const)
       (el[id] as HTMLButtonElement).disabled = true;
     input.disabled = true;
   }

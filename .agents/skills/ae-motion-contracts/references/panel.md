@@ -55,14 +55,15 @@ owner's Dribbble reference (shot 26918673).
 - **Start screen.** Logo tile, "What should move in <comp>?" and
   `W×H · fps · s · layers`; it gives way to the conversation on the first
   request and returns with a new chat.
-- **Composer card.** Text field; a row with **+**, **Tools**, the model
-  pill and a round white send button that turns into Stop while working.
-  Tools inserts a starter phrase (Animate in, Add an effect, Build a scene,
-  Recreate an image, Render a frame). The model menu picks the model
-  for the subscription backend (order: see Lean polish) and a
-  Thinking level (Claude Code `--effort`: low, medium, high, xhigh, max;
-  picking the chosen level again returns to the default); both apply from
-  the next message and resume the same session, and without a chosen
+- **Composer card.** Text field; a row with **+**, an icon-only **Tools**
+  button (aria-label "Tools"), the model pill, the thinking pill and a round
+  white send button that turns into Stop while working. Tools inserts a
+  starter phrase (Animate in, Add an effect, Build a scene, Recreate an
+  image, Render a frame). The model pill shows the short model name (order:
+  see Lean polish); the thinking pill shows level bars and the level name
+  ("Thinking" at the default) for Claude Code `--effort` (low, medium, high,
+  xhigh, max; its menu lists the five levels without hints and picking the
+  chosen level again returns to the default). Both apply from the next message and resume the same session, and without a chosen
   model the pill names the model Claude Code reports. Composer menus float
   above the card so opening one never moves the layout. **+** attaches a
   reference image (CEP file dialog; its Windows path is named for
@@ -85,8 +86,10 @@ owner's Dribbble reference (shot 26918673).
   NotePencil) in place of the ⋯ menu.
 - **Long chat.** From 40k tokens `#long-note` above the composer: "Long chat:
   each message costs more." with a New chat link.
-- **Model menu.** Haiku, Sonnet, Opus, Fable in that order, each with a hint;
-  Fable is dimmed ("Needs usage credits") but still selectable.
+- **Model menu.** Only the four models: Haiku, Sonnet, Opus, Fable in that
+  order, without hints; Fable is dimmed but still selectable. No section headings and no API-key row. **Thinking menu.**
+  Five rows (Low, Medium, High, Extra high, Max), each with level bars
+  filled to that level and no hint; the chosen one is `on`.
 - **Paste/drop.** A pasted or dropped PNG/JPEG (≤ 50 MB) is saved by CEP Node
   to `%TEMP%/ae-motion-agent-refs/ref-<time>.<ext>` (files older than a day
   are deleted on the next save) and attached as the reference with a
