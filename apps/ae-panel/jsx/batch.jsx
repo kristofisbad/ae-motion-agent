@@ -371,8 +371,13 @@ function preflightImage(op) {
   if (!new ImportOptions(file).canImportAs(ImportAsType.FOOTAGE))
     fail("UNSUPPORTED", "After Effects cannot import this file as footage.");
 }
+function ownedComment(comment) {
+  return /(^|\r?\n)AEMotionAgent:v1 task=[A-Za-z0-9_-]+( tpl=[A-Za-z0-9_-]+)?(\r?\n|$)/.test(
+    comment
+  );
+}
 function ownedItem(item) {
-  return /(^|\r?\n)AEMotionAgent:v1 task=[A-Za-z0-9_-]+/.test(item.comment || "");
+  return ownedComment(item.comment || "");
 }
 // Imports into one owned assets folder (reused, created when missing).
 function importBatchImage(comp, op, taskId, context, sourceRefs, itemIds, folderIds) {
@@ -1011,9 +1016,7 @@ function targetIdentity(target) {
   return "$ref:" + target.ref;
 }
 function ownedLayer(layer) {
-  return /(^|\r?\n)AEMotionAgent:v1 task=[A-Za-z0-9_-]+( tpl=[A-Za-z0-9_-]+)?(\r?\n|$)/.test(
-    layer.comment || ""
-  );
+  return ownedComment(layer.comment || "");
 }
 function nextBatchTiming(previous, patch, comp) {
   var start = previous.startTime,

@@ -12,6 +12,7 @@ const VISUAL = new Set<string>([
   "createShape",
   "createNull",
   "createSolid",
+  "createImage",
   "createAdjustment",
   "setProperty",
   "setKeyframes",

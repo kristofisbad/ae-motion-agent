@@ -77,13 +77,16 @@ const engineMarker = "/* @BATCH_ENGINE@ */";
 if (host.split(engineMarker).length !== 2) throw new Error("Batch engine marker must occur once.");
 const batchEngine = await readFile(resolve(root, "apps/ae-panel/jsx/batch.jsx"), "utf8");
 // Concatenate handwritten ES3 and trusted schema DATA, never transpile or eval JSX.
-await writeFile(
-  resolve(panel, "jsx/host.jsx"),
-  host
-    .replace(engineMarker, () => batchEngine)
-    .replace(placeholder, () => JSON.stringify(HOST_CONTRACT)),
-  "utf8"
-);
+const builtHost = host
+  .replace(engineMarker, () => batchEngine)
+  .replace(placeholder, () =>
+    JSON.stringify(HOST_CONTRACT).replace(
+      /[\u0080-\uffff]/g,
+      (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0")
+    )
+  );
+if (/[^\x00-\x7f]/.test(builtHost)) throw new Error("Built host.jsx must be pure ASCII.");
+await writeFile(resolve(panel, "jsx/host.jsx"), builtHost, "utf8");
 process.stdout.write(
   "Built panel (node16/chrome99), ES3 host, Windows Node query client and MCP server. No tokens in build output.\n"
 );

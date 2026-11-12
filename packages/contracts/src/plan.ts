@@ -577,6 +577,8 @@ export function planProblem(value: unknown): AgentError | undefined {
         );
     }
     if (op.op === "stagger") {
+      if (record(value.target) && "project" in value.target)
+        return issue("VALIDATION_FAILED", "Project plans may contain only createComp.", index);
       if (
         !Array.isArray(op.layers) ||
         op.layers.length < 2 ||

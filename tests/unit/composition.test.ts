@@ -586,3 +586,15 @@ for (const operation of [
       assert.equal(result.error?.operationIndex, 0);
     }
   );
+
+test("a project plan refuses stagger with the operation index", () => {
+  const stagger = { op: "stagger", layers: [{ id: 1 }, { id: 2 }], stepFrames: 2, order: "given" };
+  for (const [operations, index] of [
+    [[stagger], 0],
+    [[comp(), stagger], 1]
+  ] as const) {
+    const issue = planProblem(projectPlan([...operations]));
+    assert.equal(issue?.code, "VALIDATION_FAILED");
+    assert.equal(issue?.operationIndex, index);
+  }
+});

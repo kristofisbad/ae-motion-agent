@@ -159,8 +159,11 @@ function toolResult(block: ToolResultBlock, name: string): AgentEvent {
         changed = ids(body.changedLayerIds);
         // An applied (or partial) plan is one undo step; a scene reports its plans.
         if (Number.isSafeInteger(body.plansApplied)) undoSteps = body.plansApplied as number;
-        else if (name === "ae_apply_plan" && (status === "ok" || status === "partial"))
-          undoSteps = data && (data as { dryRun?: unknown }).dryRun === true ? 0 : 1;
+        else if (name === "ae_apply_plan" && (status === "ok" || status === "partial")) {
+          const err = body.error as { partialChanges?: unknown } | null | undefined;
+          const counts = status === "ok" || err?.partialChanges === true;
+          undoSteps = !counts || (data && (data as { dryRun?: unknown }).dryRun === true) ? 0 : 1;
+        }
         if (name === "ae_build_scene" && body.layers && typeof body.layers === "object")
           created = ids(Object.values(body.layers as Record<string, unknown>));
       } catch {
@@ -211,8 +214,9 @@ export function createAgent(
   let child: ChildProcessWithoutNullStreams | null = null;
   let sessionId: string | null = null;
   let busy = false;
-  let buffer = "";
-  let stderr = "";
+  // Processes dropped on purpose (model change, dispose): their output and
+  // exit must not touch the current turn.
+  const retired = new WeakSet<object>();
   const tools = new Map<string, string>();
   function handle(line: string): void {
     let event: Record<string, unknown>;
@@ -314,16 +318,18 @@ export function createAgent(
     config = next;
     const current = child;
     child = null;
+    if (current) retired.add(current);
     current?.stdin.end();
     current?.kill();
   }
   function start(): ChildProcessWithoutNullStreams {
     const process = spawn("wsl.exe", claudeArgs(config, sessionId), { windowsHide: true });
-    buffer = "";
-    stderr = "";
+    let buffer = "";
+    let stderr = "";
     process.stdout.setEncoding("utf8");
     process.stderr.setEncoding("utf8");
     process.stdout.on("data", (chunk: string) => {
+      if (retired.has(process)) return;
       buffer += chunk;
       let newline = buffer.indexOf("\n");
       while (newline >= 0) {
@@ -338,7 +344,7 @@ export function createAgent(
     });
     process.on("error", (error) => {
       if (child === process) child = null;
-      if (busy) {
+      if (busy && !retired.has(process)) {
         busy = false;
         onEvent({
           type: "turn-end",
@@ -349,7 +355,7 @@ export function createAgent(
     });
     process.on("close", (code) => {
       if (child === process) child = null;
-      if (busy) {
+      if (busy && !retired.has(process)) {
         busy = false;
         onEvent({ type: "turn-end", ok: false, error: "Claude Code stopped before finishing." });
       }
@@ -401,6 +407,7 @@ export function createAgent(
       const current = child;
       child = null;
       busy = false;
+      if (current) retired.add(current);
       current?.stdin.end();
       current?.kill();
     }

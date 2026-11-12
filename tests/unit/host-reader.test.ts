@@ -174,6 +174,11 @@ for (const json of [
   "{",
   "{} trailing",
   '{"x":01}',
+  '{"x":1.}',
+  '{"x":-}',
+  '{"x":.5}',
+  '{"x":1e}',
+  '{"x":+1}',
   '{"x":1e999}',
   '{"x":"\\x22"}',
   '{"x":"\\u00ZZ"}',
@@ -189,6 +194,23 @@ for (const json of [
   test("restricted parser refuses " + JSON.stringify(json), () => {
     const { executeRaw } = fixture();
     assert.equal(executeRaw(json).error?.code, "VALIDATION_FAILED");
+  });
+for (const number of ["-0", "0.5", "1e3", "1E-2", "12.25e+2"])
+  test("restricted parser accepts the number " + number, () => {
+    const { executeRaw } = fixture();
+    const result = executeRaw('{"x":' + number + "}");
+    assert.equal(result.error?.code, "VALIDATION_FAILED");
+    assert.doesNotMatch(result.error?.message ?? "", /Malformed JSON/);
+  });
+for (const number of ["12", "1.2e1", "120E-1", "0.12e2", "12.00", "1200e-2"])
+  test("restricted parser reads " + number + " as 12", () => {
+    const { executeRaw } = fixture();
+    const result = executeRaw(
+      '{"schemaVersion":1,"requestId":"n","method":"inspectComp","params":{"compId":' +
+        number +
+        "}}"
+    );
+    assert.equal(result.error?.code, undefined, result.error?.message);
   });
 test("host and Node agree on supported canonical request schemas", () => {
   const { executeRaw } = fixture();

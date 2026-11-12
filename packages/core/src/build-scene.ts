@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import {
   LIMITS,
+  agentError,
+  isRecord,
+  type AgentError,
   type EditPlan,
   type HostRequest,
   type JsonValue,
@@ -45,6 +48,13 @@ export async function installedFonts(host: PlanHost): Promise<string[]> {
   for (let offset = 0; offset < 20000;) {
     const page = (await hostRead(host, "listFonts", { offset, limit: LIMITS.fontPage })).result
       .data as { fonts: { postScriptName: string }[]; nextOffset: number | null };
+    if (
+      !isRecord(page) ||
+      !Array.isArray(page.fonts) ||
+      (page.nextOffset !== null &&
+        (!Number.isInteger(page.nextOffset) || page.nextOffset <= offset))
+    )
+      throw new MotionAgentError(agentError("HOST_EXCEPTION", "AE returned an invalid font page."));
     fonts.push(...page.fonts.map((font) => font.postScriptName));
     if (page.nextOffset === null) break;
     offset = page.nextOffset;
@@ -170,6 +180,27 @@ export async function buildScene(
     result.plansApplied++;
     return true;
   };
+  // A plan is already applied when these inspections run: a failure must not
+  // hide the changes, so it becomes a partial result.
+  const inspectAfterApply = async <T>(
+    run: () => Promise<T>
+  ): Promise<{ context: T } | { failed: AgentError }> => {
+    try {
+      return { context: await run() };
+    } catch (error) {
+      return {
+        failed:
+          error instanceof MotionAgentError
+            ? error.detail
+            : agentError("HOST_EXCEPTION", error instanceof Error ? error.message : String(error))
+      };
+    }
+  };
+  const partialFailure = (detail: AgentError): typeof result => {
+    result.status = "partial";
+    result.error = { ...detail, partialChanges: true };
+    return result;
+  };
   const project = await captureProjectContext(host);
   const comp = await applyPlan(
     host,
@@ -181,7 +212,9 @@ export async function buildScene(
   );
   if (!finish(comp)) return result;
   result.compId = (comp.data as { createdCompRefs: Record<string, number> }).createdCompRefs.scene!;
-  let context = await capturePlanContext(host, result.compId);
+  const inspected = await inspectAfterApply(() => capturePlanContext(host, result.compId!));
+  if ("failed" in inspected) return partialFailure(inspected.failed);
+  let context = inspected.context;
   const layers = await applyPlan(
     host,
     plan(
@@ -249,7 +282,12 @@ export async function buildScene(
     }
   }
   if (fixes.length > 0) {
-    context = await capturePlanContext(host, result.compId);
+    const again = await inspectAfterApply(() => capturePlanContext(host, result.compId!));
+    if ("failed" in again) {
+      result.fitted = [];
+      return partialFailure(again.failed);
+    }
+    context = again.context;
     const fit = await applyPlan(
       host,
       plan(

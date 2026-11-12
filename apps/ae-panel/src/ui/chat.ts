@@ -613,7 +613,12 @@ export function startChat(
       const all = [...entry.created, ...entry.changed.filter((id) => !entry.created.includes(id))];
       const names = await host.layerNames(entry.compId, all);
       const live = all.filter((id) => names?.[id] !== undefined);
-      if (names === null || live.length === 0) continue;
+      if (names === null) {
+        // AE is busy: keep the entry for the next turn end.
+        changes.push(entry);
+        continue;
+      }
+      if (live.length === 0) continue;
       entry.node.replaceChildren();
       entry.node.appendChild(make("span", "", "Changed: "));
       live.slice(0, 5).forEach((id, index) => {
@@ -696,6 +701,9 @@ export function startChat(
       scroll();
     } else if (event.type === "turn-end") {
       if (!event.ok) line("error", event.error ?? "The assistant stopped.");
+      // Steps that never got a result (Stop, crash) must not spin forever.
+      for (const node of pending.values()) setChip(node, "failed", node.textContent ?? "");
+      pending.clear();
       endTurn();
       setBusy(false);
       void refreshComps().then(nameChanges);

@@ -120,13 +120,28 @@ export async function withAeSession(label, run, temp = windowsTemp(false)) {
       return !launched || complete;
     }
   };
+  const retained = () =>
+    process.stderr.write(
+      "AE completion is uncertain; session lease and staging were retained. Stop further desktop tests.\n"
+    );
+  let result;
   try {
-    return await run(session);
-  } finally {
-    if (session.canClean) await release();
-    else
-      process.stderr.write(
-        "AE completion is uncertain; session lease and staging were retained. Stop further desktop tests.\n"
-      );
+    result = await run(session);
+  } catch (error) {
+    if (session.canClean) {
+      try {
+        await release();
+      } catch (releaseError) {
+        process.stderr.write(
+          "Lease release failed: " +
+            (releaseError instanceof Error ? releaseError.message : String(releaseError)) +
+            "\n"
+        );
+      }
+    } else retained();
+    throw error;
   }
+  if (session.canClean) await release();
+  else retained();
+  return result;
 }

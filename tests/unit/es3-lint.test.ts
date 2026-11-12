@@ -39,3 +39,55 @@ test("ES3 reserved words remain allowed inside quoted trusted data or comments",
     '// native is an ES3 reserved word\nvar nativeLayer = {"native": 1}; nativeLayer["native"] = 2;'
   );
 });
+for (const text of [
+  "function f(a, b = 1) {}",
+  "function f(...rest) {}",
+  "var v = a?.b;",
+  "var v = a?.[0];",
+  "var v = a?.();",
+  "var v = a ?? b;",
+  "a ??= b;",
+  "a ||= b;",
+  "a &&= b;",
+  "var v = a ** b;",
+  "a **= b;",
+  "var o = { get x() { return 1; } };",
+  "var o = { set x(v) {} };",
+  "var o = { [k]: 1 };",
+  "function* g() {}",
+  "async function f() {}",
+  "async function f() { for await (var x of y) {} }",
+  "var r = /a/u;",
+  "var r = /a/y;",
+  "var r = /a/s;",
+  "var n = 1_000;",
+  "var n = 10n;"
+])
+  test("ES3 lint rejects modern construct: " + text, async () => {
+    await assert.rejects(check(text), /Modern syntax is forbidden in ES3/);
+  });
+for (const method of ["trim", "trimStart", "trimEnd", "bind", "findLast"])
+  test("ES3 lint rejects unavailable helper: " + method, async () => {
+    await assert.rejects(check("var v = s." + method + "();"), new RegExp("helper " + method));
+  });
+for (const call of [
+  "Array.isArray(a)",
+  "Date.now()",
+  "Object.create(null)",
+  "Object.freeze(a)",
+  "Object.getPrototypeOf(a)",
+  "Object.getOwnPropertyNames(a)",
+  "Object.fromEntries(a)",
+  "a.at(0)"
+])
+  test("ES3 lint rejects unavailable helper call: " + call, async () => {
+    await assert.rejects(check("var v = " + call + ";"), /Unavailable ES3 helper/);
+  });
+test("ES3 lint allows data properties named like newer helpers", async () => {
+  await check("var d = {now: 1, at: 2, create: 3}; var v = d.now + d.at + d.create;");
+});
+test("plain ES3 passes the lint", async () => {
+  await check(
+    "var a = [1, 2]; for (var i = 0; i < a.length; i++) { a[i] = a[i] + 1; }\nfunction f(x) { return x ? /a/g.test('b') : 0.5e3; }"
+  );
+});

@@ -125,6 +125,9 @@ const switchSource = readFileSync("tests/host/Switches-SelfTest.jsx", "utf8"),
   switchMarker = "/* @SWITCH_PLANS@ */ []";
 if (switchSource.split(switchMarker).length !== 2)
   throw new Error("Expected one layer switch fixture marker.");
+for (const marker of ["/* @BLEND_MODES@ */ {}", "/* @MATTE_TYPES@ */ {}"])
+  if (switchSource.split(marker).length !== 2)
+    throw new Error("Expected one layer switch fixture marker: " + marker);
 writeFileSync(
   ".local/stage-2/CompiledSwitches-SelfTest.jsx",
   switchSource

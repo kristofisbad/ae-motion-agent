@@ -85,6 +85,20 @@ Workflow: find the comp with ae_list_comps when the user names one, call ae_insp
 - Every applied plan is one undo step: tell the user one Ctrl+Z in After Effects reverts it. If a result says partialChanges or the outcome is unknown, inspect again and never repeat the same plan blindly.
 - Stagger: one stagger operation (layers, stepFrames, order). Only delete layers this tool created unless the user explicitly asked.`;
 
+// The compare reference path is the owner's private file: never logged.
+function auditArguments(name: string, raw: unknown): JsonValue {
+  const args = (raw ?? {}) as JsonValue;
+  if (
+    name === "ae_compare_frames" &&
+    typeof args === "object" &&
+    args !== null &&
+    !Array.isArray(args) &&
+    typeof args.reference === "string"
+  )
+    return { ...args, reference: "<redacted>" };
+  return args;
+}
+
 export const GUIDE_URI = "ae-motion-agent://guides/using-ae-motion-agent";
 export const SELF_CHECK_URI = "ae-motion-agent://guides/self-check";
 export const SCENE_GUIDE_URI = "ae-motion-agent://guides/scene-building";
@@ -714,12 +728,12 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
       { compId: comp.id, frames: chosen },
       summary.hostSessionId
     );
-    shown.add(seen);
     const { frames: rendered } = await collectRenders(
       reply.result.data,
       reply.result.requestId,
       maxSize
     );
+    shown.add(seen);
     return {
       content: [
         {
@@ -1040,7 +1054,7 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
         try {
           options.audit?.({
             tool: name,
-            arguments: (raw ?? {}) as JsonValue,
+            arguments: auditArguments(name, raw),
             durationMs: Date.now() - started,
             ...entry
           });

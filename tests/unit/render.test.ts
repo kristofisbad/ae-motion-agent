@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createContext, runInContext } from "node:vm";
@@ -131,7 +131,7 @@ test("planFrames collects distinct key and timing frames, sampled to six", () =>
   assert.deepEqual(planFrames(plan), [0, 6, 9, 15, 18, 30]);
 });
 
-test("collectRenders waits for a late PNG, refuses foreign paths and times out cleanly", async () => {
+test("collectRenders waits for a late PNG, refuses foreign paths and times out cleanly", async (t) => {
   mkdirSync(renderFolder(), { recursive: true });
   const id = "render_late_" + process.pid;
   const path = join(renderFolder(), id + "-0.png");
@@ -148,6 +148,8 @@ test("collectRenders waits for a late PNG, refuses foreign paths and times out c
   assert.equal(existsSync(path), false);
 
   const foreign = join(renderFolder(), "someone-else.png");
+  t.after(() => rmSync(foreign, { force: true }));
+  t.after(() => rmSync(join(renderFolder(), id + "-0.png"), { force: true }));
   writeFileSync(foreign, png);
   writeFileSync(join(renderFolder(), id + "-0.png"), png);
   await assert.rejects(

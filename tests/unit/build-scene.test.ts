@@ -2,8 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import type { SceneSpec } from "@ae-motion-agent/contracts";
-import { buildScene, fitText, safeArea } from "@ae-motion-agent/core";
+import { agentError, type SceneSpec } from "@ae-motion-agent/contracts";
+import {
+  MotionAgentError,
+  buildScene,
+  fitText,
+  installedFonts,
+  safeArea
+} from "@ae-motion-agent/core";
 import { createAeMcpServer } from "../../apps/mcp-server/src/server";
 import { FakeAe } from "../fake-ae/fake-ae";
 
@@ -273,4 +279,40 @@ test("recreation confidence and fallback are validated and echoed in the build r
   });
   assert.equal(refused.isError, true);
   assert.match(JSON.stringify(refused.data), /confidence is high, medium or low/);
+});
+
+test("a failing inspection after the comp plan is a partial result, not a refusal", async () => {
+  const ae = fake();
+  const original = ae.request.bind(ae);
+  let applied = 0;
+  ae.request = async (input, pin) => {
+    if (input.method === "applyBatch") applied++;
+    if (applied > 0 && input.method === "inspectComp")
+      throw new MotionAgentError(agentError("TIMEOUT", "inspect timed out"));
+    return original(input, pin);
+  };
+  const build = await buildScene(ae, scene([{ id: "bg", type: "solid" }]), "partial");
+  assert.equal(build.status, "partial");
+  assert.equal(build.plansApplied, 1);
+  assert.equal(build.error?.code, "TIMEOUT");
+  assert.equal(build.error?.partialChanges, true);
+  assert.notEqual(build.compId, undefined);
+});
+
+test("installedFonts refuses a font page that does not advance", async () => {
+  const ae = fake();
+  const original = ae.request.bind(ae);
+  ae.request = async (input, pin) => {
+    const reply = await original(input, pin);
+    if (input.method === "listFonts")
+      (reply.result.data as { nextOffset: number | null }).nextOffset = 0;
+    return reply;
+  };
+  await assert.rejects(
+    installedFonts(ae),
+    (error: unknown) =>
+      error instanceof MotionAgentError &&
+      error.detail.code === "HOST_EXCEPTION" &&
+      /invalid font page/.test(error.detail.message)
+  );
 });

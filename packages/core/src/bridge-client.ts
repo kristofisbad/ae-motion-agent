@@ -66,6 +66,8 @@ export class AeBridgeClient {
     }
     this.options = { ...options, port };
   }
+  private connectingMutations = 0;
+  private cancelledBeforeDispatch = false;
   private failPending(error: Error): void {
     for (const pending of this.pending.values()) {
       clearTimeout(pending.timer);
@@ -231,7 +233,22 @@ export class AeBridgeClient {
         agentError("STALE_STATE", "Inspect first and pin its host session before mutation.")
       );
     // Reconnect only before a NEW request. No failed/in-flight request is replayed.
-    await this.connect();
+    // An abort during the connect phase finds no pending mutation to cancel:
+    // remember it and refuse before anything reaches the bridge.
+    if (mutates) {
+      this.connectingMutations++;
+    }
+    try {
+      await this.connect();
+      if (mutates && this.cancelledBeforeDispatch)
+        throw new MotionAgentError(
+          agentError("CANCELLED", "The plan was cancelled before it reached After Effects.", {
+            hint: "Nothing changed. Inspect again before a new plan."
+          })
+        );
+    } finally {
+      if (mutates && --this.connectingMutations === 0) this.cancelledBeforeDispatch = false;
+    }
     const reply = await this.exchange(
       frame("request", snapshot.requestId, {
         request: snapshot,
@@ -257,6 +274,7 @@ export class AeBridgeClient {
   }
   /** Asks the panel to stop the in-flight mutation before its next operation. */
   cancelMutation(): void {
+    if (this.connectingMutations > 0) this.cancelledBeforeDispatch = true;
     const socket = this.socket;
     if (socket?.readyState !== WebSocket.OPEN) return;
     for (const [requestId, pending] of this.pending)

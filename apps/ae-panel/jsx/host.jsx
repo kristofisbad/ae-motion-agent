@@ -38,6 +38,9 @@
     function bad() {
       fail("VALIDATION_FAILED", "Malformed JSON request.");
     }
+    function isDigit(character) {
+      return character.length === 1 && character >= "0" && character <= "9";
+    }
     function whitespace() {
       while (at < text.length && /[\x20\x09\x0a\x0d]/.test(text.charAt(at))) at += 1;
     }
@@ -75,7 +78,7 @@
       bad();
     }
     function value(depth) {
-      var character, result, key, match, number;
+      var character, result, key, start, mark, number;
       if (depth > contract.limits.jsonDepth)
         fail("LIMIT_EXCEEDED", "JSON nesting exceeds the limit.");
       whitespace();
@@ -141,10 +144,24 @@
         at += 4;
         return null;
       }
-      match = /^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?/.exec(text.substring(at));
-      if (!match) bad();
-      at += match[0].length;
-      number = Number(match[0]);
+      start = at;
+      if (text.charAt(at) === "-") at += 1;
+      if (text.charAt(at) === "0") at += 1;
+      else if (isDigit(text.charAt(at))) while (isDigit(text.charAt(at))) at += 1;
+      else bad();
+      if (text.charAt(at) === "." && isDigit(text.charAt(at + 1))) {
+        at += 1;
+        while (isDigit(text.charAt(at))) at += 1;
+      }
+      if (text.charAt(at) === "e" || text.charAt(at) === "E") {
+        mark = at + 1;
+        if (text.charAt(mark) === "+" || text.charAt(mark) === "-") mark += 1;
+        if (isDigit(text.charAt(mark))) {
+          at = mark;
+          while (isDigit(text.charAt(at))) at += 1;
+        }
+      }
+      number = Number(text.substring(start, at));
       if (!isFinite(number)) bad();
       return number;
     }
@@ -839,8 +856,10 @@
       sin,
       local;
     if (layer.threeDLayer || depth > contract.limits.inspectLayers) return null;
+    if (!group) return null;
     anchor = evaluated(group, "ADBE Anchor Point", time);
     position = group.property("ADBE Position");
+    if (!position) return null;
     if (position.dimensionsSeparated)
       position = [
         evaluated(group, "ADBE Position_0", time),
@@ -848,7 +867,17 @@
       ];
     else position = position.valueAtTime(time, false);
     scale = evaluated(group, "ADBE Scale", time);
-    angle = (evaluated(group, "ADBE Rotate Z", time) * Math.PI) / 180;
+    angle = evaluated(group, "ADBE Rotate Z", time);
+    // Cameras and lights lack Anchor Point/Scale: no 2D matrix, so no bounds.
+    if (!anchor || !position || !scale || angle === null || angle === undefined) return null;
+    if (
+      position[0] === null ||
+      position[0] === undefined ||
+      position[1] === null ||
+      position[1] === undefined
+    )
+      return null;
+    angle = (angle * Math.PI) / 180;
     cos = Math.cos(angle);
     sin = Math.sin(angle);
     local = multiply(

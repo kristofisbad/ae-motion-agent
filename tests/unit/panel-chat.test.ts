@@ -619,3 +619,68 @@ test("a long conversation shows its size and a New chat link", async () => {
   assert.equal(elements["long-note"]!.hidden, true);
   unload.forEach((listener) => listener());
 });
+
+test("a stopped turn does not leave running chips spinning", async () => {
+  const { module, state } = fakeRunner();
+  const { elements, unload } = setup();
+  const { startChat } = await import("../../apps/ae-panel/src/ui/chat");
+  startChat(() => module, "C:/ext", { host: fakeHost().host, introMs: 0, introMaxMs: 20 });
+  elements.prompt!.value = "go";
+  elements.composer!.listeners.get("submit")!({ preventDefault() {} });
+  state.emit({ type: "tool-start", id: "a", name: "ae_apply_plan", intent: "Slide in" });
+  const chips = () => elements.thread!.children.at(-1)!.children[0]!;
+  assert.equal(chips().children[0]!.className, "chip running");
+  state.busy = false;
+  state.emit({ type: "turn-end", ok: false, error: "Claude Code stopped before finishing." });
+  assert.equal(chips().children[0]!.className, "chip failed");
+  assert.equal(chips().children[0]!.textContent, "Applying · Slide in");
+  unload.forEach((listener) => listener());
+});
+
+test("layer names that AE could not give are retried at the next turn end", async () => {
+  const { module, state } = fakeRunner();
+  const { elements, unload } = setup();
+  const { startChat } = await import("../../apps/ae-panel/src/ui/chat");
+  const { host } = fakeHost();
+  let busy = true;
+  host.layerNames = async (_compId, layerIds) =>
+    busy ? null : Object.fromEntries(layerIds.map((id) => [id, "Layer " + id]));
+  startChat(() => module, "C:/ext", { host, introMs: 0, introMaxMs: 20 });
+  elements.prompt!.value = "go";
+  elements.composer!.listeners.get("submit")!({ preventDefault() {} });
+  state.emit({ type: "tool-start", id: "b", name: "ae_apply_plan", intent: "Add" });
+  state.emit({
+    type: "tool-result",
+    compId: 12,
+    createdLayerIds: [5],
+    changedLayerIds: [],
+    undoSteps: 1,
+    id: "b",
+    name: "ae_apply_plan",
+    isError: false,
+    status: "ok",
+    warnings: [],
+    images: []
+  });
+  const body = elements.thread!.children.at(-1)!.children[1]!;
+  state.busy = false;
+  state.emit({ type: "turn-end", ok: true, error: null });
+  await tick();
+  await tick();
+  assert.equal(
+    body.children.find((n) => n.className === "changed")!.textContent,
+    "Changed: 1 layer"
+  );
+  busy = false;
+  elements.prompt!.value = "again";
+  elements.composer!.listeners.get("submit")!({ preventDefault() {} });
+  state.busy = false;
+  state.emit({ type: "turn-end", ok: true, error: null });
+  await tick();
+  await tick();
+  assert.equal(
+    body.children.find((n) => n.className === "changed")!.textContent,
+    "Changed: Layer 5 (new)"
+  );
+  unload.forEach((listener) => listener());
+});

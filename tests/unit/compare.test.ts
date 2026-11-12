@@ -75,6 +75,24 @@ for (const path of ["/home/k/frame.png", "C:\\frame.gif", "\\\\server\\frame.png
     );
   });
 
+test("readReference refuses an oversized file from its size before reading it", () => {
+  let reads = 0;
+  assert.throws(
+    () =>
+      readReference(
+        "C:\\big.png",
+        () => {
+          reads++;
+          return new Uint8Array();
+        },
+        () => 50 * 1024 * 1024 + 1
+      ),
+    (error: { detail?: { code: string; message: string } }) =>
+      error.detail?.code === "INVALID_VALUE" && /larger than 50 MB/.test(error.detail.message)
+  );
+  assert.equal(reads, 0);
+});
+
 async function connect(ae: FakeAe, files: Record<string, Uint8Array>) {
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   await createAeMcpServer(ae, {
@@ -125,4 +143,12 @@ test("ae_compare_frames renders the comp, scores it and returns one review image
   assert.equal(missing.isError, true);
   assert.match((missing.content[0] as { text: string }).text, /INVALID_VALUE/);
   await assert.rejects(call({ reference, maxSize: 2048 }));
+});
+test("decodePng rejects a chunk with a bad checksum", () => {
+  const png = encodePng(solid(2, 2, BLUE));
+  png[png.length - 1] = (png[png.length - 1] ?? 0) ^ 0xff; // corrupt the IEND CRC
+  assert.throws(() => decodePng(png), /checksum is invalid/);
+  const idat = encodePng(solid(2, 2, BLUE));
+  idat[20] = (idat[20] ?? 0) ^ 0xff; // corrupt IHDR data
+  assert.throws(() => decodePng(idat), /checksum is invalid/);
 });

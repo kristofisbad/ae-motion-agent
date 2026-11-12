@@ -116,7 +116,8 @@ export function sweepStaleRenders(now = Date.now()): void {
 // createImage, read only to compare against a render.
 export function readReference(
   path: unknown,
-  read: (path: string) => Uint8Array = readFileSync
+  read: (path: string) => Uint8Array = readFileSync,
+  size: (path: string) => number = (file) => statSync(file).size
 ): PngImage {
   const refuse = (message: string): never => {
     throw new MotionAgentError(agentError("INVALID_VALUE", message));
@@ -125,6 +126,14 @@ export function readReference(
     return refuse(
       "reference must be an absolute local Windows path to a PNG or JPEG file, such as C:\\Users\\you\\frame.png (map WSL paths with wslpath -w)."
     );
+  let bytesOnDisk = 0;
+  try {
+    bytesOnDisk = size(path);
+  } catch {
+    // An unreadable path is reported by the read below.
+  }
+  if (bytesOnDisk > BATCH_CONTRACT.imageFile.maxBytes)
+    return refuse("The reference image is larger than 50 MB.");
   let bytes: Uint8Array;
   try {
     bytes = read(path);

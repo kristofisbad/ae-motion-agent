@@ -281,3 +281,10 @@ test("a layer that fades in after the checked frame is not reported invisible", 
   );
   assert.equal(structuralWarnings(invisible, fadeOut).length, 1);
 });
+
+test("check targets include a created image ref", () => {
+  const ops = [
+    { op: "createImage", ref: "pic", file: "C:\\a.png", position: [0, 0] }
+  ] as unknown as BatchOperation[];
+  assert.deepEqual(checkTargets(ops, { pic: 77 }), [77]);
+});

@@ -490,3 +490,23 @@ test("cancel reaches the panel only for the requester's in-flight mutation", asy
   assert.equal((await pending).result.status, "ok");
   assert.equal(seen.filter((item) => item.kind === "cancel").length, 1);
 });
+test("a cancel during the connect phase refuses the mutation before dispatch", async (t) => {
+  const bridge = await setup(t),
+    host = await panel(t, bridge),
+    core = client(t, bridge);
+  let dispatched = 0;
+  host.on("message", (raw) => {
+    if (parseEnvelope(raw.toString()).kind === "request") dispatched++;
+  });
+  responds(host);
+  const pending = core.call("applyBatch", { batch: mutation }, "panel-1");
+  core.cancelMutation(); // the request is still awaiting connect()
+  await assert.rejects(
+    pending,
+    (error) => code("CANCELLED")(error) && !(error as MotionAgentError).detail.partialChanges
+  );
+  assert.equal(dispatched, 0);
+  // The flag does not leak into the next mutation.
+  assert.equal((await core.call("applyBatch", { batch: mutation }, "panel-1")).result.status, "ok");
+  assert.equal(dispatched, 1);
+});

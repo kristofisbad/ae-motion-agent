@@ -317,3 +317,61 @@ test("stream starts report thinking, writing and the tool being written", async 
     ]
   );
 });
+
+test("a replaced process cannot end or disturb the new process's turn", async () => {
+  const { agent, children, events } = harness();
+  agent.send("first");
+  children[0]!.emitLines([
+    { type: "system", subtype: "init", session_id: "s9" },
+    { type: "result", subtype: "success", is_error: false, result: "ok" }
+  ]);
+  await tick();
+  agent.setModel("claude-sonnet-5-5");
+  agent.send("second");
+  assert.equal(agent.busy, true);
+  const ends = () => events.filter((event) => event.type === "turn-end").length;
+  const before = ends();
+  children[0]!.stdout.write(
+    JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "old" }) + "\n"
+  );
+  children[0]!.emit("close", null);
+  await tick();
+  assert.equal(agent.busy, true);
+  assert.equal(ends(), before);
+  children[1]!.emitLines([{ type: "result", subtype: "success", is_error: false, result: "ok" }]);
+  await tick();
+  assert.equal(agent.busy, false);
+  assert.equal(ends(), before + 1);
+});
+
+test("only a plan that changed AE counts as an undo step", async () => {
+  const { agent, children, events } = harness();
+  agent.send("go");
+  const result = (id: string, body: unknown) => ({
+    type: "user",
+    message: {
+      content: [
+        {
+          type: "tool_result",
+          tool_use_id: id,
+          content: [{ type: "text", text: JSON.stringify(body) }]
+        }
+      ]
+    }
+  });
+  const use = (id: string) => ({
+    type: "assistant",
+    message: {
+      content: [{ type: "tool_use", id, name: TOOL_PREFIX + "ae_apply_plan", input: {} }]
+    }
+  });
+  children[0]!.emitLines([
+    use("p1"),
+    use("p2"),
+    result("p1", { status: "partial", error: { partialChanges: false } }),
+    result("p2", { status: "partial", error: { partialChanges: true } })
+  ]);
+  await tick();
+  const steps = events.flatMap((event) => (event.type === "tool-result" ? [event.undoSteps] : []));
+  assert.deepEqual(steps, [0, 1]);
+});

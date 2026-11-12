@@ -204,3 +204,17 @@ test("ES3 createImage imports into an owned folder, reuses it, and fits the laye
   assert.equal(second.status, "ok", second.error?.message);
   assert.deepEqual((second.data as { createdFolderIds: number[] }).createdFolderIds, []);
 });
+
+test("ES3 createImage does not adopt a user folder whose comment only starts with the marker", () => {
+  const host = native();
+  host.evaluate("stubFiles[" + JSON.stringify(LOGO) + "]={length:2048,width:800,height:400};");
+  host.evaluate(
+    "var userFolder = new FolderItem(); userFolder.id = 900; userFolder.name = 'AE Motion Agent Assets';" +
+      "userFolder.parentFolder = app.project.rootFolder; userFolder.comment = 'AEMotionAgent:v1 task=x copied by hand';" +
+      "nativeItems.push(userFolder); app.project.numItems = nativeItems.length;"
+  );
+  const result = host.apply([op()]);
+  assert.equal(result.status, "ok", result.error?.message);
+  assert.equal((result.data as { createdFolderIds: number[] }).createdFolderIds.length, 1);
+  assert.equal(host.evaluate("allLayers[0].source.parentFolder !== userFolder"), true);
+});

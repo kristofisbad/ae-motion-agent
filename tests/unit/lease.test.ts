@@ -76,3 +76,25 @@ test("uncertain in-flight failure retains lease", async (t) => {
   );
   assert.equal(JSON.parse(await readFile(f.file, "utf8")).label, "test-only");
 });
+test("a failing release never replaces the run's own error, but fails a successful run", async (t) => {
+  const f = await fixture(t);
+  const options = { wsl: f.root, windows: "test-only", leaseRoot: f.root };
+  const corrupt = () => writeFile(f.file, JSON.stringify({ ...f.owner, label: "foreign" }));
+  await assert.rejects(
+    withAeSession(
+      "test-only",
+      async () => {
+        await corrupt();
+        throw new Error("original run failure");
+      },
+      options
+    ),
+    /original run failure/
+  );
+  await writeFile(f.file, JSON.stringify({ ...f.owner, label: "foreign" }));
+  await rm(join(f.root, "figma-to-ae-auto-session.lock"), { recursive: true, force: true });
+  await assert.rejects(
+    withAeSession("test-only", async () => corrupt(), options),
+    /preserved/
+  );
+});

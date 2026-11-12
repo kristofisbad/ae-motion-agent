@@ -454,3 +454,42 @@ test("every tool call is audited; plan results are recorded, read results are no
   assert.equal((audit[1]!.arguments as unknown as { plan: EditPlan }).plan.intent, "MCP test plan");
   assert.ok(audit.every((entry) => entry.durationMs >= 0));
 });
+
+test("a render that fails while collecting is not answered as unchanged on retry", async () => {
+  class FlakyRender extends FakeAe {
+    fail = true;
+    override async request(input: Parameters<FakeAe["request"]>[0], pin?: string) {
+      const reply = await super.request(input, pin);
+      if (input.method === "renderFrame" && this.fail) {
+        this.fail = false;
+        return { ...reply, result: { ...reply.result, data: { files: [] } } } as typeof reply;
+      }
+      return reply;
+    }
+  }
+  const ae = new FlakyRender();
+  ae.addLayer("shape");
+  const { client } = await connect(ae);
+  const render = () =>
+    client.callTool({
+      name: "ae_render_frame",
+      arguments: { compId: 12, frames: [0] }
+    }) as Promise<{
+      content: { type: string; text?: string }[];
+      isError?: boolean;
+    }>;
+  assert.equal((await render()).isError, true);
+  const second = await render();
+  assert.notEqual(second.isError, true);
+  assert.equal(JSON.parse(second.content[0]!.text!).unchanged, undefined);
+  assert.equal(second.content.filter((part) => part.type === "image").length, 1);
+});
+
+test("the audit redacts the compare reference path without changing the call", async () => {
+  const audit: AuditEntry[] = [];
+  const { call } = await connect(new FakeAe(), audit);
+  await call("ae_compare_frames", { reference: "/home/owner/secret/ref.png", compId: 12 });
+  const entry = audit.find((item) => item.tool === "ae_compare_frames")!;
+  assert.equal((entry.arguments as unknown as { reference: string }).reference, "<redacted>");
+  assert.equal((entry.arguments as unknown as { compId: number }).compId, 12);
+});

@@ -66,7 +66,31 @@ const forbiddenMethods = new Set([
   "values",
   "entries",
   "assign",
-  "defineProperty"
+  "defineProperty",
+  "trim",
+  "trimStart",
+  "trimEnd",
+  "bind",
+  "isArray",
+  "now",
+  "create",
+  "freeze",
+  "getPrototypeOf",
+  "getOwnPropertyNames",
+  "fromEntries",
+  "at",
+  "findLast"
+]);
+// ES5+ statics: flagged only on their built-in (ExtendScript's Folder.create
+// and similar host methods share the names). "at" is flagged as any call.
+const builtinStatics = new Map([
+  ["now", "Date"],
+  ["create", "Object"],
+  ["freeze", "Object"],
+  ["isArray", "Array"],
+  ["getPrototypeOf", "Object"],
+  ["getOwnPropertyNames", "Object"],
+  ["fromEntries", "Object"]
 ]);
 const errors = [];
 async function check(directory) {
@@ -104,6 +128,34 @@ async function check(directory) {
         ts.isMethodDeclaration(node)
       )
         error(node, "Modern syntax is forbidden in ES3.");
+      if (
+        ((ts.isParameter(node) && (node.initializer || node.dotDotDotToken)) ||
+          ((ts.isPropertyAccessExpression(node) ||
+            ts.isElementAccessExpression(node) ||
+            ts.isCallExpression(node)) &&
+            node.questionDotToken) ||
+          (ts.isBinaryExpression(node) &&
+            [
+              ts.SyntaxKind.QuestionQuestionToken,
+              ts.SyntaxKind.QuestionQuestionEqualsToken,
+              ts.SyntaxKind.BarBarEqualsToken,
+              ts.SyntaxKind.AmpersandAmpersandEqualsToken,
+              ts.SyntaxKind.AsteriskAsteriskToken,
+              ts.SyntaxKind.AsteriskAsteriskEqualsToken
+            ].includes(node.operatorToken.kind)) ||
+          ts.isGetAccessorDeclaration(node) ||
+          ts.isSetAccessorDeclaration(node) ||
+          ts.isComputedPropertyName(node) ||
+          (ts.isFunctionLike(node) &&
+            (node.asteriskToken ||
+              node.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword))) ||
+          (ts.isForOfStatement(node) && node.awaitModifier) ||
+          (ts.isRegularExpressionLiteral(node) && /\/[a-z]*[uys][a-z]*$/.test(node.text)) ||
+          (ts.isNumericLiteral(node) && node.getText(source).includes("_")) ||
+          ts.isBigIntLiteral(node)) &&
+        !ts.isMethodDeclaration(node)
+      )
+        error(node, "Modern syntax is forbidden in ES3.");
       if (ts.isConditionalExpression(node)) {
         const unwrap = (expression) =>
           ts.isParenthesizedExpression(expression) ? unwrap(expression.expression) : expression;
@@ -120,10 +172,18 @@ async function check(directory) {
       if (ts.isPropertyAccessExpression(node) && forbiddenMethods.has(node.name.text)) {
         // JSON data may legitimately contain keys/values/entries; those are not
         // method calls. Still refuse Object helper references, including aliases.
-        const dataAccess =
-          ["keys", "values", "entries"].includes(node.name.text) &&
-          !(ts.isCallExpression(node.parent) && node.parent.expression === node) &&
-          !(ts.isIdentifier(node.expression) && node.expression.text === "Object");
+        const name = node.name.text;
+        const isCall = ts.isCallExpression(node.parent) && node.parent.expression === node;
+        const onBuiltin =
+          ts.isIdentifier(node.expression) &&
+          ["Object", "Array", "Date"].includes(node.expression.text);
+        let dataAccess = false;
+        if (["keys", "values", "entries"].includes(name)) dataAccess = !isCall && !onBuiltin;
+        else if (builtinStatics.has(name))
+          dataAccess = !(
+            ts.isIdentifier(node.expression) && node.expression.text === builtinStatics.get(name)
+          );
+        else if (name === "at") dataAccess = !isCall && !onBuiltin;
         if (!dataAccess) error(node, "Unavailable ES3 helper " + node.name.text);
       }
       if (ts.isStringLiteral(node) && /[^\x00-\x7f]/.test(node.getText(source)))
