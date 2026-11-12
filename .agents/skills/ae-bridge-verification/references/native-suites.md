@@ -70,7 +70,7 @@ Read before running a real-AE suite. `PLAN.md` §8 holds the testing model.
   folder; refuses foreign/duplicate bundles.
 - `npm run panel:uninstall` — remove only our ownership-checked CEP folder.
 - `npm run mcp` — stdio MCP server (`claude mcp add ae-motion-agent -- node
-  <repo>/scripts/mcp-server.mjs`); on WSL it runs `dist/mcp-server.cjs` with
+<repo>/scripts/mcp-server.mjs`); on WSL it runs `dist/mcp-server.cjs` with
   Windows Node and stdout is protocol only.
 - `npm run ae:query -- status` — read-only query; also `inspectProject`,
   `inspectComp`, `inspectLayers`, `explainLayers`, `listComps`, `listFonts`,

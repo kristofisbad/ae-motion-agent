@@ -12,11 +12,11 @@ the same commit; when a rule turns out wrong, fix it here with the reason.
 
 Read only the reference that covers the task:
 
-| Task touches                                                                                                                                             | Read                                                 |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
-| An EditPlan operation, its validation or refusals; layer/property identity; ownership marker; ToolResult/errors; the low-level host batch                | [references/operations.md](references/operations.md) |
+| Task touches                                                                                                                                                                                                                  | Read                                                 |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| An EditPlan operation, its validation or refusals; layer/property identity; ownership marker; ToolResult/errors; the low-level host batch                                                                                     | [references/operations.md](references/operations.md) |
 | Decisions D1–D8, bridge/session/revision fencing, selection restore, timeouts, pairing, templates (Safety invariants), plan core, MCP tools, explain/list, render, `Check:` warnings, scenes, cancel, compare, effect catalog | [references/runtime.md](references/runtime.md)       |
-| The AE chat panel: agent runner, backends, look, menus, `panelContext`                                                                                   | [references/panel.md](references/panel.md)           |
+| The AE chat panel: agent runner, backends, look, menus, `panelContext`                                                                                                                                                        | [references/panel.md](references/panel.md)           |
 
 Rules that apply everywhere:
 
