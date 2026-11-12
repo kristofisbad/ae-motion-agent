@@ -6,6 +6,12 @@ import { spawnSync } from "node:child_process";
 import { mkdir, open, rm, lstat, writeFile } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 
+// This project supports AE 2026 only. The shared runner otherwise sends
+// scripts to the newest installed AE, which starts that version inside WSL's
+// interop job when a newer one is installed beside 2026.
+process.env.AE_AFTERFX ??=
+  "/mnt/c/Program Files/Adobe/Adobe After Effects 2026/Support Files/AfterFX.com";
+
 export function windowsTemp(useOverride = true) {
   function command(name, args) {
     const result = spawnSync(name, args, { encoding: "utf8", timeout: 30000, maxBuffer: 65536 });
