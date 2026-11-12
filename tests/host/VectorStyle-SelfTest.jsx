@@ -283,7 +283,7 @@
     require(runner &&
       runner.unattended &&
       app.project &&
-      /^26\./.test(app.version), "Guarded existing AE 2026 required");
+      /^27\./.test(app.version), "Guarded existing AE 2027 required");
     require(fixtures.length === 3, "Generate three trusted vector style fixtures first");
     require(app.project.numItems <= 10000, "Bounded harness inventory");
     originalIds = ids();

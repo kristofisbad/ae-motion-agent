@@ -8,16 +8,16 @@ import { createContext, runInContext } from "node:vm";
 const runnerSource = readFileSync("scripts/run-ae-plans.mjs", "utf8")
   .replace(/^import .*;\n/gm, "")
   .replace("import.meta.dirname", '"/fixture/scripts"');
-const planReport = "PASS CompiledPlans-SelfTest.jsx: 214 passed, 0 failed; AE 26.5\n";
-const resourceReport = "PASS CompiledResources-SelfTest.jsx: 90 passed, 0 failed; AE 26.5\n";
-const geometryReport = "PASS CompiledGeometry-SelfTest.jsx: 110 passed, 0 failed; AE 26.5\n";
-const timingReport = "PASS CompiledTiming-SelfTest.jsx: 125 passed, 0 failed; AE 26.5\n";
-const duplicateReport = "PASS CompiledDuplicate-SelfTest.jsx: 90 passed, 0 failed; AE 26.5\n";
-const vectorReport = "PASS CompiledVectorStyle-SelfTest.jsx: 80 passed, 0 failed; AE 26.5\n";
-const compositionReport = "PASS CompiledComposition-SelfTest.jsx: 90 passed, 0 failed; AE 26.5\n";
-const retimeReport = "PASS CompiledRetime-SelfTest.jsx: 1298 passed, 0 failed; AE 26.5\n";
-const effectReport = "PASS CompiledEffects-SelfTest.jsx: 40 passed, 0 failed; AE 26.5\n";
-const switchReport = "PASS CompiledSwitches-SelfTest.jsx: 60 passed, 0 failed; AE 26.5\n";
+const planReport = "PASS CompiledPlans-SelfTest.jsx: 214 passed, 0 failed; AE 27.0\n";
+const resourceReport = "PASS CompiledResources-SelfTest.jsx: 90 passed, 0 failed; AE 27.0\n";
+const geometryReport = "PASS CompiledGeometry-SelfTest.jsx: 110 passed, 0 failed; AE 27.0\n";
+const timingReport = "PASS CompiledTiming-SelfTest.jsx: 125 passed, 0 failed; AE 27.0\n";
+const duplicateReport = "PASS CompiledDuplicate-SelfTest.jsx: 90 passed, 0 failed; AE 27.0\n";
+const vectorReport = "PASS CompiledVectorStyle-SelfTest.jsx: 80 passed, 0 failed; AE 27.0\n";
+const compositionReport = "PASS CompiledComposition-SelfTest.jsx: 90 passed, 0 failed; AE 27.0\n";
+const retimeReport = "PASS CompiledRetime-SelfTest.jsx: 1298 passed, 0 failed; AE 27.0\n";
+const effectReport = "PASS CompiledEffects-SelfTest.jsx: 40 passed, 0 failed; AE 27.0\n";
+const switchReport = "PASS CompiledSwitches-SelfTest.jsx: 60 passed, 0 failed; AE 27.0\n";
 const allReports =
   planReport +
   resourceReport +
@@ -329,7 +329,7 @@ for (const mode of ["normal", "foreignSource", "externalUse", "foreignFolder"])
       FolderItem,
       testSource: source,
       app: {
-        version: "26.5",
+        version: "27.0",
         project,
         beginUndoGroup() {
           depth++;

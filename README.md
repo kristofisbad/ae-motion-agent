@@ -47,7 +47,7 @@ See [PLAN.md](PLAN.md) for scope and checkpoints.
 
 ## Requirements
 
-- Windows 11 and Adobe After Effects 2026
+- Windows 11 and Adobe After Effects 2027
 - Node.js 22+ (Windows Node is also required when querying AE from WSL)
 - Unsigned development CEP extensions enabled through
   `PlayerDebugMode=1` in `HKCU\Software\Adobe\CSXS.12`

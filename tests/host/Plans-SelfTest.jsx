@@ -198,7 +198,7 @@
   }
   try {
     require(app.project &&
-      /^26\./.test(app.version), "Exactly one existing AE 2026 project API is required.");
+      /^27\./.test(app.version), "Exactly one existing AE 2027 project API is required.");
     require(fixtures.length === 7, "Generate the seven trusted compiled fixtures first.");
     originalItems = ids();
     originalQueue = app.project.renderQueue.numItems;

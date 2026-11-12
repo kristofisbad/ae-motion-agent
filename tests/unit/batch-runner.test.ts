@@ -30,7 +30,7 @@ test("missing AE project API fails without host loading or mutation", () => {
   let reports = 0,
     loads = 0;
   const context = createContext({
-    app: { version: "26.5", project: null },
+    app: { version: "27.0", project: null },
     File: fileStub,
     $: {
       fileName: "C:/fixture/tests/host/Batch-SelfTest.jsx",
@@ -78,7 +78,7 @@ for (const [label, count, queue] of [
         }
       });
     const context = createContext({
-      app: { version: "26.5", project },
+      app: { version: "27.0", project },
       File: fileStub,
       $: {
         fileName: "C:/fixture/tests/host/Batch-SelfTest.jsx",
@@ -155,7 +155,7 @@ for (const corrupt of [false, true])
     };
     const context = createContext({
       app: {
-        version: "26.5",
+        version: "27.0",
         project,
         fonts: { allFonts: [[{ postScriptName: "ArialMT", isSubstitute: false }]] },
         beginUndoGroup() {

@@ -37,7 +37,7 @@ function fixture() {
     layer.property = function (name) { return name === "ADBE Transform Group" ? transform : name === "ADBE Text Properties" ? { property: function () { return text; } } : null; };
     layer.sourceRectAtTime = function () { return { left: 0, top: -90, width: 400, height: 90 }; };
     comp.numLayers = 1; comp.layer = function () { return layer; }; comp.selectedLayers = [layer];
-    var app = { version: "26.5-fake", project: { numItems: 1, activeItem: comp, renderQueue: { numItems: 0 },
+    var app = { version: "27.0-fake", project: { numItems: 1, activeItem: comp, renderQueue: { numItems: 0 },
       dirty: false, revision: 1, item: function () { return comp; }, layerByID: function (id) { return id === layer.id ? layer : null; } },
       fonts: { allFonts: [[{ postScriptName: "ArialMT", familyName: "Arial", styleName: "Regular", isSubstitute: false },
         { postScriptName: "ArialMT", familyName: "Arial", styleName: "Regular", isSubstitute: false },

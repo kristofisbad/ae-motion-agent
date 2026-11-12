@@ -2,7 +2,7 @@
 
 Current stage: **Stage 11 — Chat panel finish** (Checkpoint 10 passed
 2026-10-28, tag `stage-10`).
-Target: Windows 11 + **Adobe After Effects 2026**, developed from WSL.
+Target: Windows 11 + **Adobe After Effects 2027**, developed from WSL.
 Quality target: editable, good-looking, approximately correct motion graphics,
 not pixel-perfect reconstruction.
 
@@ -54,7 +54,7 @@ These are not reopened without a concrete reason recorded in this file.
 | Undo                 | Each applied plan is one AE undo group, so one Ctrl+Z reverts it                                                                                                               |
 | Quality source       | A template library tuned by the owner's motion-design taste                                                                                                                    |
 | Video recreation     | Research experiment, not a promised feature                                                                                                                                    |
-| Platform             | Windows + AE 2026 only until v1.0                                                                                                                                              |
+| Platform             | Windows + AE 2027 only until v1.0 (moved from AE 2026 on 2026-11-12, owner decision; shipped checkpoints were verified on AE 26.5)                                             |
 | Desktop test consent | One owner “ready” authorizes the current AE session. No repeated prompt or empty/clean/unsaved-project gate; tests isolate marked scratch comps and preserve existing artwork. |
 | Owner scripts        | The owner's own AE scripts become **owner actions** (§4.3, Stage 12): reviewed code bundled at build, called with typed parameters only                                        |
 | Effects              | Every built-in AE effect, through a catalog captured from real AE; third-party plugins stay out                                                                                |
@@ -142,7 +142,7 @@ Behaviour rules for all modes:
  └───────────────────────────────┬─────────────────────────────────────┘
                                  │ WebSocket, 127.0.0.1:38422, paired token
  ┌───────────────────────────────▼─────────────────────────────────────┐
- │ apps/ae-panel (CEP in AE 2026): bundled bridge, status + chat UI    │
+ │ apps/ae-panel (CEP in AE 2027): bundled bridge, status + chat UI    │
  └───────────────────────────────┬─────────────────────────────────────┘
                                  │ CSInterface.evalScript (fixed entry)
  ┌───────────────────────────────▼─────────────────────────────────────┐
@@ -150,7 +150,7 @@ Behaviour rules for all modes:
  │ group per plan, structured results and errors                       │
  └───────────────────────────────┬─────────────────────────────────────┘
                                  ▼
-                          After Effects 2026
+                          After Effects 2027
 ```
 
 | Layer        | Does                                                                            | Never does                                            |
@@ -344,7 +344,7 @@ three pass for its checkpoint.
 | Kind            | What                                                         | Runs                                       |
 | --------------- | ------------------------------------------------------------ | ------------------------------------------ |
 | 🤖 Automatic    | Unit, contract, validator, compiler, fake-AE tests           | Every change, no AE needed, `npm test`     |
-| 🎬 Real AE      | JSX harnesses and scripted MCP sessions against real AE 2026 | Each checkpoint and when host code changes |
+| 🎬 Real AE      | JSX harnesses and scripted MCP sessions against real AE 2027 | Each checkpoint and when host code changes |
 | 👀 Owner review | The owner looks at results in AE and approves                | Checkpoints marked 👀                      |
 
 Rules:
@@ -447,7 +447,7 @@ recognises and edits the rig the agent made; 👀 the owner types three requests
 into the panel (carousel, cascade, proximity) and rates them against plan-only
 builds of the same requests, with `npm run usage:measure` totals for both.
 
-✅ **Checkpoint 12:** the three actions pass their native suites in AE 26.5,
+✅ **Checkpoint 12:** the three actions pass their native suites in AE 2027,
 and the owner rates each action build above its plan-only build at fewer
 tokens. Tag `stage-12`.
 
@@ -501,7 +501,7 @@ Map with a hidden map layer and a Colorama preset on an adjustment layer, one
 Ctrl+Z each, selection restored; 👀 rebuild the three video-experiment clips
 and the image-recreation effect reference, rated against the earlier builds.
 
-✅ **Checkpoint 14:** suites pass in AE 26.5 and the owner rates the rebuilt
+✅ **Checkpoint 14:** suites pass in AE 2027 and the owner rates the rebuilt
 clips better than before. Tag `stage-14`.
 
 ### Stage 15 — Video recreation decision (research)
@@ -580,6 +580,8 @@ decision here: continue (with a new stage plan), park, or drop.
    proposes Layout+, Type+, Path+, Bounds+)?
 4. Which 10–20 SaaS moves should be captured as the first templates? (Stage 13)
 5. Should the project become public and free to install? (Later)
+6. Re-verify on AE 2027: CEP runtime versions (Node/Chromium), installed panel,
+   read-only, batch and plan suites, effect catalog capture.
 
 ## 12. Next action
 

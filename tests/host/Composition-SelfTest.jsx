@@ -259,7 +259,7 @@
     require(runner &&
       runner.unattended &&
       app.project &&
-      /^26\./.test(app.version), "Guarded existing AE 2026 required");
+      /^27\./.test(app.version), "Guarded existing AE 2027 required");
     require(fixtures.length === 6, "Generate six trusted composition fixtures first");
     require(app.project.numItems <= 10000, "Bounded harness inventory");
     require(typeof TrackMatteType !== "undefined", "Native track matte API required");

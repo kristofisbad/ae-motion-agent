@@ -6,7 +6,7 @@ Read before running a real-AE suite. `PLAN.md` §8 holds the testing model.
 
 - `npm run test:ae:batch -- --owner-ready` — the owner's **single “ready”**
   authorizes tests in the current AE session; do not ask again or require an
-  empty, clean or unsaved project. Exactly one running AE 2026 and the shared
+  empty, clean or unsaved project. Exactly one running AE 2027 and the shared
   lease still apply. Mutates/cleans only newly marked scratch comps in the
   current project; preserves original items/queue, never saves/resets/closes.
   Uses ignored fixed fault-injected host source for the partial-failure check.

@@ -481,7 +481,7 @@ above.
   lifetime; capacity exhaustion refuses new work and requires a new session.
 - `ae:query` stays read-only. A single owner “ready” authorizes the current AE
   test session, with no repeated prompt or empty/clean/unsaved-project gate.
-  Exactly one running AE 2026 and the shared desktop lease remain required.
+  Exactly one running AE 2027 and the shared desktop lease remain required.
   Tests create/clean only newly marked scratch comps and verify preservation
   of original item IDs and render-queue count. Fault injection is an ignored,
   fixed test-source copy, not a production operation or runtime switch.

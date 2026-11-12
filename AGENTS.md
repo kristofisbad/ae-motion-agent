@@ -26,7 +26,7 @@ MCP tools or the panel.
 
 ## Stack and runtime constraints
 
-- Windows 11 + **After Effects 2026** only until v1.0. Development in WSL.
+- Windows 11 + **After Effects 2027** only until v1.0. Development in WSL.
 - TypeScript (strict), Node 22+, npm workspaces with a committed lockfile.
 - MCP server: `@modelcontextprotocol/sdk`, stdio transport.
 - Bridge: `ws` WebSocket on `127.0.0.1:38422` with pairing token (figma-to-ae
@@ -38,8 +38,8 @@ MCP tools or the panel.
   `const`, arrows, template strings, native `JSON`, modern array helpers, nested
   ternaries (Prettier can drop parentheses AE needs) or ES3 future-reserved
   identifiers such as `native`; `npm run lint` enforces this.
-- Verified AE 26.5 CEP runtime: Node 17.7.2, Chromium 99, API 12.0.1. Target
-  the bundled bridge at `node16` and the browser at `chrome99`; keep Node
+- CEP runtime verified on AE 26.5: Node 17.7.2, Chromium 99, API 12.0.1; not
+  yet re-measured on AE 2027. Target the bundled bridge at `node16` and the browser at `chrome99`; keep Node
   22-only server APIs out of CEP.
 
 ## Source layout (create folders only when a stage needs them)
@@ -116,7 +116,7 @@ product content for the MCP client AI, not agent skills.
 
 ## Verification
 
-Every stage needs automatic, real AE 2026 and, where marked, owner checks
+Every stage needs automatic, real AE 2027 and, where marked, owner checks
 (`PLAN.md` §8). Fake-AE or typecheck success never proves AE behavior; say which
 checks ran and which remain manual. Never commit renders, reference images,
 audit logs, tokens, or `.aep` files containing owner content. Tag `stage-N` when

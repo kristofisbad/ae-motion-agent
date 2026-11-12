@@ -6,7 +6,7 @@ description: Shipped behaviour contracts of AE Motion Agent — EditPlan operati
 # AE Motion Agent contracts
 
 These are the binding rules of features that already shipped and passed real
-AE 2026 checks. Code, the fake AE model, the ES3 host and the runtime guides
+AE checks (26.5 until 2026-11-12, then 2027). Code, the fake AE model, the ES3 host and the runtime guides
 must agree with them. When you change a feature, update its contract here in
 the same commit; when a rule turns out wrong, fix it here with the reason.
 

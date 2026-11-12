@@ -33,7 +33,7 @@ for (const queue of [0, 2])
         });
       const context = createContext({
         File: fileStub,
-        app: { version: "26.5", project },
+        app: { version: "27.0", project },
         $: {
           fileName: "C:/fixture/.local/stage-2/CompiledGeometry-SelfTest.jsx",
           evalFile() {
@@ -45,7 +45,7 @@ for (const queue of [0, 2])
               unattended: true,
               report(pass: boolean, summary: string) {
                 assert.equal(pass, false);
-                assert.match(summary, /^\d+ passed, \d+ failed; AE 26\.5$/);
+                assert.match(summary, /^\d+ passed, \d+ failed; AE 27\.0$/);
                 reports++;
               }
             }
@@ -141,7 +141,7 @@ for (const mode of ["normal", "foreignMarker", "externalUse", "changedSettings",
         unattended: true,
         report(pass: boolean, summary: string) {
           assert.equal(pass, false);
-          assert.match(summary, /^\d+ passed, \d+ failed; AE 26\.5$/);
+          assert.match(summary, /^\d+ passed, \d+ failed; AE 27\.0$/);
           reports++;
         }
       }
@@ -149,7 +149,7 @@ for (const mode of ["normal", "foreignMarker", "externalUse", "changedSettings",
     const context = createContext({
       File: fileStub,
       app: {
-        version: "26.5",
+        version: "27.0",
         project,
         beginUndoGroup() {
           depth++;

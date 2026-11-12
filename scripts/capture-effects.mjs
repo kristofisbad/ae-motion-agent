@@ -1,4 +1,4 @@
-// Dev capture of the Stage 9b effect catalog in the one running AE 2026. Runs
+// Dev capture of the Stage 9b effect catalog in the one running AE 2027. Runs
 // tests/host/EffectCatalog-Capture.jsx under the shared AE session lease, prints
 // progress from the capture's JSON-lines file and writes the tracked catalog.
 // A timeout names the effect that hung and keeps the lease; never kills AE.
@@ -73,7 +73,7 @@ const processes = spawnSync(
   { encoding: "utf8", timeout: 15_000 }
 );
 if (processes.error || processes.status !== 0 || JSON.parse(processes.stdout).length !== 1)
-  throw new Error("Exactly one already-running AE 2026 session is required.");
+  throw new Error("Exactly one already-running AE 2027 session is required.");
 await mkdir(local, { recursive: true });
 
 await withAeSession("ae-motion-agent-effect-capture", async (session) => {

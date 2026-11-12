@@ -438,7 +438,7 @@ export interface ServerOptions {
 // ae_status answers a lost connection with what to do, not just an error code.
 const RECOVERY: Partial<Record<AgentError["code"], string[]>> = {
   AE_NOT_CONNECTED: [
-    "Start After Effects 2026 and open a project.",
+    "Start After Effects 2027 and open a project.",
     "Open Window > Extensions > AE Motion Agent and wait for ● Connected.",
     "If the panel shows an error, close and reopen it.",
     "Call ae_status again. Layer IDs and revisions from before the reconnect are invalid; inspect again."

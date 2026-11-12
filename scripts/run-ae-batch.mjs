@@ -27,7 +27,7 @@ const check = spawnSync(
 );
 if (check.error || check.status !== 0 || JSON.parse(check.stdout).length !== 1)
   throw new Error(
-    "Exactly one already-running AE 2026 session is required; the runner never launches or kills AE."
+    "Exactly one already-running AE 2027 session is required; the runner never launches or kills AE."
   );
 await withAeSession("ae-motion-agent-batch", async (session) => {
   const source = await readFile(host, "utf8"),

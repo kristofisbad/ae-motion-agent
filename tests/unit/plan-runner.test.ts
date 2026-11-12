@@ -245,7 +245,7 @@ for (const queue of [0, 2])
           }
         });
       const context = createContext({
-        app: { version: "26.5", project },
+        app: { version: "27.0", project },
         File: fileStub,
         $: {
           fileName: "C:/fixture/tests/host/Plans-SelfTest.jsx",
@@ -257,7 +257,7 @@ for (const queue of [0, 2])
             AE_SELFTEST: {
               report(pass: boolean, summary: string) {
                 assert.equal(pass, false);
-                assert.match(summary, /^\d+ passed, \d+ failed; AE 26\.5$/);
+                assert.match(summary, /^\d+ passed, \d+ failed; AE 27\.0$/);
                 reports++;
               }
             }
@@ -328,7 +328,7 @@ for (const corrupt of [false, true])
         AE_SELFTEST: {
           report(pass: boolean, summary: string) {
             assert.equal(pass, false);
-            assert.match(summary, /^\d+ passed, \d+ failed; AE 26\.5$/);
+            assert.match(summary, /^\d+ passed, \d+ failed; AE 27\.0$/);
             reports++;
           }
         }
@@ -336,7 +336,7 @@ for (const corrupt of [false, true])
       const context = createContext({
         CompItem: function () {},
         app: {
-          version: "26.5",
+          version: "27.0",
           project,
           beginUndoGroup() {
             depth++;

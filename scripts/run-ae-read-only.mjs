@@ -22,7 +22,7 @@ const check = spawnSync(
 );
 if (check.error || check.status !== 0 || JSON.parse(check.stdout).length !== 1)
   throw new Error(
-    "Exactly one already-running AE 2026 session is required; no project-state gate."
+    "Exactly one already-running AE 2027 session is required; no project-state gate."
   );
 await withAeSession("ae-motion-agent-read-only", async (session) => {
   await mkdir(resolve(root, ".local"), { recursive: true });

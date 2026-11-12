@@ -128,7 +128,7 @@ for (const mode of [
           unattended: true,
           report(pass: boolean, summary: string, lines: string[]) {
             assert.equal(pass, false);
-            assert.match(summary, /^\d+ passed, \d+ failed; AE 26\.5$/);
+            assert.match(summary, /^\d+ passed, \d+ failed; AE 27\.0$/);
             assert.ok(!lines.includes("Final duplicate evidence write failed"));
             reports++;
           }
@@ -148,7 +148,7 @@ for (const mode of [
       CompItem,
       File,
       app: {
-        version: "26.5",
+        version: "27.0",
         project,
         beginUndoGroup() {
           depth++;

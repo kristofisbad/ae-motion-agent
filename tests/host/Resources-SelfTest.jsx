@@ -201,7 +201,7 @@
     };
   }
   try {
-    require(app.project && /^26\./.test(app.version), "Existing AE 2026 required");
+    require(app.project && /^27\./.test(app.version), "Existing AE 2027 required");
     require(fixtures.length === 3, "Generate three trusted resource fixtures first");
     originalIds = ids();
     originalQueue = app.project.renderQueue.numItems;

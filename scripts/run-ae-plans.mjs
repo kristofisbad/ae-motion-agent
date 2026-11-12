@@ -39,7 +39,7 @@ const processes = spawnSync(
 );
 if (processes.error || processes.status !== 0 || JSON.parse(processes.stdout).length !== 1)
   throw new Error(
-    "Exactly one already-running AE 2026 session is required; no project-state gate."
+    "Exactly one already-running AE 2027 session is required; no project-state gate."
   );
 let review;
 try {
