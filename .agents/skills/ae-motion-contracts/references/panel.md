@@ -48,14 +48,7 @@ owner's Dribbble reference (shot 26918673).
 - **Logo.** One-colour "Classic" jester cap (three tapered drooping horns
   with round bells over a band, thin gaps between parts), white on a
   superellipse tile with a diagonal `#1c3a9c` → `#b3283a` gradient. The
-  tile morphs squircle ↔ circle every 4 s (SMIL, no script per frame)
-  and only on the start screen.
-- **Intro.** On open: the tile fades in from 92 %, three bell dots (blue,
-  purple, red) hop 3 px for at least 1.6 s and until the first connection
-  result; then headline, details line and composer slide up 8 px over
-  0.95 s, staggered 0/160/340 ms, and the top bar fades in. Only
-  `transform` and `opacity` animate; `prefers-reduced-motion` turns
-  animation off.
+  tile; static, shown on the start screen only.
 - **Top bar.** Comp pill (Active comp or a comp from `listComps`; a chosen
   comp is named in the request text with its ID), connection dot with the
   status as its accessible label and tooltip, new-chat button (see Lean polish).

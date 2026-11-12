@@ -41,9 +41,6 @@ export interface ChatHost {
 export interface ChatOptions {
   host: ChatHost;
   storage?: Pick<Storage, "getItem" | "setItem"> | undefined;
-  // Intro timing: minimum loader time and the fallback when AE never answers.
-  introMs?: number;
-  introMaxMs?: number;
 }
 export interface Chat {
   // Connection result from the bridge status line ("ok", "error" or "idle").
@@ -108,8 +105,6 @@ const EFFORTS: [string, string][] = [
 ];
 const MODEL_KEY = "ae-motion-agent.model";
 const EFFORT_KEY = "ae-motion-agent.effort";
-const MIN_INTRO_MS = 1600;
-const MAX_INTRO_MS = 6000;
 
 type Attachment = { key: string; label: string; context: string; thumb?: string | undefined };
 type Item = HTMLElement;
@@ -127,35 +122,26 @@ function withIcon(node: Item, name: IconName): Item {
   node.insertAdjacentHTML("afterbegin", icon(name));
   return node;
 }
-// Superellipse |x|^n + |y|^n = 1 at fixed points, so SMIL can morph between shapes.
-function superellipse(n: number): string {
+// Superellipse |x|^5 + |y|^5 = 1 (squircle) as a closed polygon.
+function squirclePath(): string {
   const points: string[] = [];
   for (let i = 0; i < 96; i++) {
     const t = (i / 96) * 2 * Math.PI,
       c = Math.cos(t),
       s = Math.sin(t);
-    const x = 50 + 50 * Math.sign(c) * Math.abs(c) ** (2 / n),
-      y = 50 + 50 * Math.sign(s) * Math.abs(s) ** (2 / n);
+    const x = 50 + 50 * Math.sign(c) * Math.abs(c) ** (2 / 5),
+      y = 50 + 50 * Math.sign(s) * Math.abs(s) ** (2 / 5);
     points.push(x.toFixed(2) + " " + y.toFixed(2));
   }
   return "M" + points.join(" L") + " Z";
 }
 export function logoTile(): string {
-  const squircle = superellipse(5),
-    circle = superellipse(2);
   return (
     '<svg viewBox="0 0 100 100" aria-hidden="true"><defs><linearGradient id="tile-gradient" x1="0" y1="0" x2="1" y2="1">' +
     '<stop offset="0" stop-color="#1c3a9c"/><stop offset="1" stop-color="#b3283a"/></linearGradient></defs>' +
     '<path fill="url(#tile-gradient)" d="' +
-    squircle +
-    '"><animate attributeName="d" dur="4s" repeatCount="indefinite" calcMode="spline" keyTimes="0;0.5;1" ' +
-    'keySplines="0.45 0 0.55 1;0.45 0 0.55 1" values="' +
-    squircle +
-    ";" +
-    circle +
-    ";" +
-    squircle +
-    '"/></path><g transform="translate(22 22) scale(0.875)" fill="#fff">' +
+    squirclePath() +
+    '"/><g transform="translate(22 22) scale(0.875)" fill="#fff">' +
     JESTER +
     "</g></svg>"
   );
@@ -213,9 +199,6 @@ export function startChat(
   }
   const input = el.prompt as HTMLTextAreaElement;
   const { host } = options;
-  const introStart = Date.now();
-  let introDone = false;
-  let connected = false;
 
   withIcon(el["comp-button"], "comp").insertAdjacentHTML("beforeend", icon("caret"));
   withIcon(el["new-chat"], "newChat");
@@ -224,21 +207,6 @@ export function startChat(
   withIcon(el["model-button"], "model");
   withIcon(el.send, "send");
   el.tile.insertAdjacentHTML("afterbegin", logoTile());
-
-  // ---- Intro: loader for at least MIN_INTRO_MS and until the first connection result.
-  function reveal(): void {
-    if (introDone) return;
-    introDone = true;
-    document.body.classList.remove("loading");
-    document.body.classList.add("ready");
-  }
-  function maybeReveal(): void {
-    if (introDone || !connected) return;
-    const wait = (options.introMs ?? MIN_INTRO_MS) - (Date.now() - introStart);
-    if (wait <= 0) reveal();
-    else setTimeout(reveal, wait);
-  }
-  setTimeout(reveal, options.introMaxMs ?? MAX_INTRO_MS);
 
   // ---- Comps: the pill, the start screen and the request's comp context.
   let comps: CompEntry[] = [];
@@ -523,7 +491,6 @@ export function startChat(
   function showThread(): void {
     el.start.hidden = true;
     el.thread.hidden = false;
-    (el.tile.firstElementChild as SVGSVGElement | null)?.pauseAnimations?.();
   }
   function chip(state: string, text: string, iconName: IconName | null = null): Item {
     const node = make("span", "chip " + state);
@@ -794,7 +761,6 @@ export function startChat(
     el.thread.replaceChildren();
     el.thread.hidden = true;
     el.start.hidden = false;
-    (el.tile.firstElementChild as SVGSVGElement | null)?.unpauseAnimations?.();
     attachments = [];
     showAttachments();
     setBusy(false);
@@ -864,8 +830,6 @@ export function startChat(
   return {
     connection(kind) {
       if (kind !== "ok" && kind !== "error") return;
-      connected = true;
-      maybeReveal();
       void refreshComps();
     }
   };

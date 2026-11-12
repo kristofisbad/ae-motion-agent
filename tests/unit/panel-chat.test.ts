@@ -114,7 +114,6 @@ function setup() {
   elements.thread!.hidden = true;
   elements.popup!.hidden = true;
   const body = new Node("body");
-  body.className = "loading";
   const unload: (() => void)[] = [];
   const documentListeners = new Map<string, (event: unknown) => void>();
   Object.assign(globalThis, {
@@ -226,7 +225,7 @@ test("chat sends requests and renders steps, plan results, warnings, renders and
   const { elements, unload } = setup();
   const { startChat } = await import("../../apps/ae-panel/src/ui/chat");
   const { host, calls: hostCalls } = fakeHost();
-  startChat(() => module, "C:/ext", { host, introMs: 0, introMaxMs: 20 });
+  startChat(() => module, "C:/ext", { host });
   const prompt = elements.prompt!;
   prompt.value = "  <b>fade in</b> the title ";
   elements.composer!.listeners.get("submit")!({ preventDefault() {} });
@@ -355,12 +354,11 @@ test("comp pill, start screen and target comp context come from listComps", asyn
   const { elements, body } = setup();
   const { startChat } = await import("../../apps/ae-panel/src/ui/chat");
   const { host, calls } = fakeHost();
-  const chat = startChat(() => module, "C:/ext", { host, introMs: 0, introMaxMs: 20 });
+  const chat = startChat(() => module, "C:/ext", { host });
   assert.equal(elements.headline!.textContent, "What should move?");
+  assert.equal(body.className, "");
   chat.connection("idle");
-  assert.ok(body.classList.contains("loading"));
   chat.connection("ok");
-  assert.ok(body.classList.contains("ready"));
   await tick();
   assert.deepEqual(calls, ["listComps"]);
   assert.equal(elements["comp-label"]!.textContent, "Intro");
@@ -389,8 +387,6 @@ test("tools insert a starter phrase and the model menu switches the model", asyn
   const storage = new Map<string, string>([["ae-motion-agent.model", "claude-sonnet-5-5"]]);
   startChat(() => module, "C:/ext", {
     host: fakeHost().host,
-    introMs: 0,
-    introMaxMs: 20,
     storage: {
       getItem: (key) => storage.get(key) ?? null,
       setItem: (key, value) => void storage.set(key, value)
@@ -449,7 +445,7 @@ test("without a chosen model the pill names the model Claude Code reports", asyn
   const { module, state } = fakeRunner();
   const { elements } = setup();
   const { startChat } = await import("../../apps/ae-panel/src/ui/chat");
-  startChat(() => module, "C:/ext", { host: fakeHost().host, introMs: 0, introMaxMs: 20 });
+  startChat(() => module, "C:/ext", { host: fakeHost().host });
   assert.equal(elements["model-label"]!.textContent, "Default");
   state.emit({ type: "started", sessionId: "s1", model: "claude-opus-5-5[1m]" });
   assert.equal(elements["model-label"]!.textContent, "Opus 5.5");
@@ -473,7 +469,7 @@ test("+ attaches a reference, the current frame and selected layers as context",
       selectedCount: 2
     }
   });
-  startChat(() => module, "C:/ext", { host, introMs: 0, introMaxMs: 20 });
+  startChat(() => module, "C:/ext", { host });
   const popup = elements.popup!;
   const plus = (index: number) => {
     elements["plus-button"]!.click();
@@ -513,7 +509,7 @@ test("+ explains when AE is busy or has no comp, and new conversation starts ove
   const { module, state } = fakeRunner();
   const { elements } = setup();
   const { startChat } = await import("../../apps/ae-panel/src/ui/chat");
-  startChat(() => module, "C:/ext", { host: fakeHost(null).host, introMs: 0, introMaxMs: 20 });
+  startChat(() => module, "C:/ext", { host: fakeHost(null).host });
   elements["plus-button"]!.click();
   elements.popup!.children[1]!.click();
   await tick();
@@ -542,7 +538,7 @@ test("chat stays off with a clear note when the agent is not configured", async 
       throw new Error("The panel agent is not configured. Reinstall the panel from WSL.");
     },
     "C:/ext",
-    { host: fakeHost().host, introMs: 0, introMaxMs: 20 }
+    { host: fakeHost().host }
   );
   assert.equal(elements["chat-note"]!.hidden, false);
   assert.match(
@@ -558,7 +554,7 @@ test("a live status line says what the assistant is doing until the turn ends", 
   const { module, state } = fakeRunner();
   const { elements, unload } = setup();
   const { startChat } = await import("../../apps/ae-panel/src/ui/chat");
-  startChat(() => module, "C:/ext", { host: fakeHost().host, introMs: 0, introMaxMs: 20 });
+  startChat(() => module, "C:/ext", { host: fakeHost().host });
   elements.prompt!.value = "pop the logo";
   elements.composer!.listeners.get("submit")!({ preventDefault() {} });
   const body = () => elements.thread!.children.at(-1)!.children[1]!;
@@ -598,7 +594,7 @@ test("a long conversation shows its size and a New chat link", async () => {
   const { module, state } = fakeRunner();
   const { elements, unload } = setup();
   const { startChat } = await import("../../apps/ae-panel/src/ui/chat");
-  startChat(() => module, "C:/ext", { host: fakeHost().host, introMs: 0, introMaxMs: 20 });
+  startChat(() => module, "C:/ext", { host: fakeHost().host });
   elements.prompt!.value = "hello";
   elements.composer!.listeners.get("submit")!({ preventDefault() {} });
   state.emit({ type: "usage", context: 12000 });
@@ -624,7 +620,7 @@ test("a stopped turn does not leave running chips spinning", async () => {
   const { module, state } = fakeRunner();
   const { elements, unload } = setup();
   const { startChat } = await import("../../apps/ae-panel/src/ui/chat");
-  startChat(() => module, "C:/ext", { host: fakeHost().host, introMs: 0, introMaxMs: 20 });
+  startChat(() => module, "C:/ext", { host: fakeHost().host });
   elements.prompt!.value = "go";
   elements.composer!.listeners.get("submit")!({ preventDefault() {} });
   state.emit({ type: "tool-start", id: "a", name: "ae_apply_plan", intent: "Slide in" });
@@ -645,7 +641,7 @@ test("layer names that AE could not give are retried at the next turn end", asyn
   let busy = true;
   host.layerNames = async (_compId, layerIds) =>
     busy ? null : Object.fromEntries(layerIds.map((id) => [id, "Layer " + id]));
-  startChat(() => module, "C:/ext", { host, introMs: 0, introMaxMs: 20 });
+  startChat(() => module, "C:/ext", { host });
   elements.prompt!.value = "go";
   elements.composer!.listeners.get("submit")!({ preventDefault() {} });
   state.emit({ type: "tool-start", id: "b", name: "ae_apply_plan", intent: "Add" });

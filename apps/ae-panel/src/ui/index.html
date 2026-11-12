@@ -10,8 +10,8 @@
     <title>AE Motion Agent</title>
     <link rel="stylesheet" href="panel.css" />
   </head>
-  <body class="loading">
-    <header class="top fade" aria-label="Panel toolbar">
+  <body>
+    <header class="top" aria-label="Panel toolbar">
       <div class="anchor">
         <button
           id="comp-button"
@@ -36,10 +36,9 @@
       <section id="start" class="start" aria-label="Start">
         <div class="stage">
           <div id="tile" class="tile"></div>
-          <div class="dots" aria-hidden="true"><i></i><i></i><i></i></div>
         </div>
-        <h1 id="headline" class="up">What should move?</h1>
-        <p id="details" class="up"></p>
+        <h1 id="headline">What should move?</h1>
+        <p id="details"></p>
       </section>
       <ol id="thread" class="thread" aria-live="polite" hidden></ol>
     </main>
@@ -47,7 +46,7 @@
       <span>Long chat: each message costs more.</span>
       <button type="button" class="link">New chat</button>
     </p>
-    <form id="composer" class="composer up" aria-label="Request">
+    <form id="composer" class="composer" aria-label="Request">
       <div id="popup" class="menu" role="menu" hidden></div>
       <p id="chat-note" class="note" hidden></p>
       <div id="attachments" class="attachments" hidden></div>
