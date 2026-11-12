@@ -64,11 +64,12 @@ npm run panel:install
 ```
 
 In AE, open **Window → Extensions → AE Motion Agent**. Restart AE if the new
-panel is not listed. After a short intro it shows the chat: a comp picker and a
+panel is not listed. It shows the chat: a comp picker and a
 connection dot (green when connected; hover for the version or the error) at
 the top, a **Cancel plan** button while a plan runs, and the request field with
 **+** (attach a reference image, the current frame or the selected layers),
-**Tools** (starter phrases) and the model picker. Chat needs Claude Code in WSL;
+**Tools** (starter phrases), the model picker and the thinking-level picker.
+Chat needs Claude Code in WSL;
 without it the panel says "Chat is off" and the connection still works. The installer
 leaves other tools alone and does not change Adobe preferences or folder
 permissions.

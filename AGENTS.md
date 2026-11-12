@@ -41,8 +41,8 @@ MCP tools or the panel.
   ternaries (Prettier can drop parentheses AE needs) or ES3 future-reserved
   identifiers such as `native`; `npm run lint` enforces this.
 - CEP runtime verified on AE 26.5: Node 17.7.2, Chromium 99, API 12.0.1; not
-  yet re-measured on AE 2027. Target the bundled bridge at `node16` and the browser at `chrome99`; keep Node
-  22-only server APIs out of CEP.
+  yet re-measured on AE 2027. Target the bundled bridge at `node16` and the
+  browser at `chrome99`; keep Node 22-only server APIs out of CEP.
 
 ## Source layout (create folders only when a stage needs them)
 
