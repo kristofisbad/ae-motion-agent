@@ -26,7 +26,9 @@ MCP tools or the panel.
 
 ## Stack and runtime constraints
 
-- Windows 11 + **After Effects 2027** only until v1.0. Development in WSL.
+- Windows 11 + **After Effects 2027** is the only developed and tested version
+  until v1.0; the manifest lets the panel load in AE 2024 or newer, untested.
+  Development in WSL.
 - TypeScript (strict), Node 22+, npm workspaces with a committed lockfile.
 - MCP server: `@modelcontextprotocol/sdk`, stdio transport.
 - Bridge: `ws` WebSocket on `127.0.0.1:38422` with pairing token (figma-to-ae

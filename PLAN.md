@@ -44,20 +44,20 @@ You: "Make HELLO slide up over 15 frames, then stagger the three icons in."
 
 These are not reopened without a concrete reason recorded in this file.
 
-| Decision             | Choice                                                                                                                                                                         |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Product shape        | Local tool for the owner first; a product/service may come later                                                                                                               |
-| Scope of AI          | The AI **controls After Effects only**. No AI image or video generation                                                                                                        |
-| Agent                | Any MCP client is the agent. The AE chat panel also runs the agent locally (owner's Claude subscription via Claude Code, or an API key) over the same MCP tools                |
-| Code reuse           | Own `figma-to-ae` code may be reused (done for the bridge, CEP scaffold and PNG code). Third-party GitHub projects are **reference only**: read for ideas, never copy code     |
-| Execution safety     | The AI never sends raw ExtendScript. It sends validated plans compiled by our code                                                                                             |
-| Undo                 | Each applied plan is one AE undo group, so one Ctrl+Z reverts it                                                                                                               |
-| Quality source       | A template library tuned by the owner's motion-design taste                                                                                                                    |
-| Video recreation     | Research experiment, not a promised feature                                                                                                                                    |
-| Platform             | Windows + AE 2027 only until v1.0 (moved from AE 2026 on 2026-11-12, owner decision; shipped checkpoints were verified on AE 26.5)                                             |
-| Desktop test consent | One owner “ready” authorizes the current AE session. No repeated prompt or empty/clean/unsaved-project gate; tests isolate marked scratch comps and preserve existing artwork. |
-| Owner scripts        | The owner's own AE scripts become **owner actions** (§4.3, Stage 12): reviewed code bundled at build, called with typed parameters only                                        |
-| Effects              | Every built-in AE effect, through a catalog captured from real AE; third-party plugins stay out                                                                                |
+| Decision             | Choice                                                                                                                                                                                                              |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Product shape        | Local tool for the owner first; a product/service may come later                                                                                                                                                    |
+| Scope of AI          | The AI **controls After Effects only**. No AI image or video generation                                                                                                                                             |
+| Agent                | Any MCP client is the agent. The AE chat panel also runs the agent locally (owner's Claude subscription via Claude Code, or an API key) over the same MCP tools                                                     |
+| Code reuse           | Own `figma-to-ae` code may be reused (done for the bridge, CEP scaffold and PNG code). Third-party GitHub projects are **reference only**: read for ideas, never copy code                                          |
+| Execution safety     | The AI never sends raw ExtendScript. It sends validated plans compiled by our code                                                                                                                                  |
+| Undo                 | Each applied plan is one AE undo group, so one Ctrl+Z reverts it                                                                                                                                                    |
+| Quality source       | A template library tuned by the owner's motion-design taste                                                                                                                                                         |
+| Video recreation     | Research experiment, not a promised feature                                                                                                                                                                         |
+| Platform             | Windows; developed and tested on AE 2027 only until v1.0 (moved from AE 2026 on 2026-11-12, owner decision; shipped checkpoints were verified on AE 26.5). The panel loads in AE 2024 or newer, untested below 2027 |
+| Desktop test consent | One owner “ready” authorizes the current AE session. No repeated prompt or empty/clean/unsaved-project gate; tests isolate marked scratch comps and preserve existing artwork.                                      |
+| Owner scripts        | The owner's own AE scripts become **owner actions** (§4.3, Stage 12): reviewed code bundled at build, called with typed parameters only                                                                             |
+| Effects              | Every built-in AE effect, through a catalog captured from real AE; third-party plugins stay out                                                                                                                     |
 
 ### 1.2 How we differ from existing tools
 
