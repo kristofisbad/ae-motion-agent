@@ -15,7 +15,7 @@ Before a native suite run, read
 
 1. Inspect ignored evidence for an active interactive reservation. Completed
    records are history, not leases. Never adopt another run's reservation.
-2. Use `scripts/ae-session.mjs` for normal checks; its immutable `session.owner`
+2. Use the repository's `scripts/ae-session.mjs` for normal checks; its immutable `session.owner`
    supplies the helper's exact lease identity without reading/adopting a foreign
    owner. A reservation spanning an owner action uses `acquireAeLease` with a
    generated request UUID; record that

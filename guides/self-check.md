@@ -49,7 +49,7 @@ Stop and tell the user when:
 - the result looks right — say what you checked;
 - a good scene needed no changes — say so and change nothing;
 - 2 passes did not fix it, or the fix needs something plans cannot do
-  (effects, masks, expressions, 3D) — say what remains and why.
+  (masks, expressions, 3D, third-party effects) — say what remains and why.
 
 Each plan is one undo step: tell the user how many Ctrl+Z presses revert the
 whole request (the original plan plus each correction).

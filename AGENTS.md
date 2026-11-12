@@ -50,11 +50,11 @@ MCP tools or the panel.
 | `apps/ae-panel`      | CEP manifest, bundled bridge, status + chat UI, agent runner, `jsx/host.jsx`      |
 | `packages/contracts` | Single source of truth: EditPlan, SceneSpec, Template, ToolResult, errors, limits |
 | `packages/core`      | Validator, compiler, executor, bridge client, audit log                           |
-| `packages/templates` | Template expansion engine                                                         |
+| `packages/templates` | Template expansion engine (planned, Stage 13)                                     |
 | `packages/visual`    | PNG decode/encode, frame preparation and comparison                               |
-| `templates/`         | Template JSON + owner-approved previews                                           |
+| `templates/`         | Template JSON + owner-approved previews (planned, Stage 13)                       |
 | `guides/`            | Runtime guides bundled as text and served as MCP resources/prompts                |
-| `tests/`             | unit, contract, fake-ae, host (real AE), prompts, fixtures                        |
+| `tests/`             | unit, contract, fake-ae, host (real AE), fixtures; prompts (planned)              |
 | `scripts/`           | build, install panel, real-AE test runner, clean                                  |
 
 ## Commands

@@ -12,10 +12,10 @@ Read before running a real-AE suite. `PLAN.md` §8 holds the testing model.
   Uses ignored fixed fault-injected host source for the partial-failure check.
   Timeout/no trusted report retains the shared lease. Manual undo and live CEP
   mutation verification are separate; this suite does not prove those.
-- `npm run test:ae:plans -- --owner-ready` — compile twenty-eight fixed handwritten
-  plans (seven motion/edit, three resource, three geometry, three timing, three
-  duplication, three vector-style and six composition fixtures), insert only
-  trusted batch data into seven guarded ES3 harnesses, and verify
+- `npm run test:ae:plans -- --owner-ready` — compile fixed handwritten plans
+  (motion/edit, resource, geometry, timing, duplication, vector-style,
+  composition, retime, effects and switches fixtures), insert only
+  trusted batch data into ten guarded ES3 harnesses, and verify
   native transforms/easing, text/style preservation/refusals, ordering/rename,
   parenting, owned deletion, key controls, null/solid sources, polygon/Bézier-path
   geometry, native trim/start offsets, distinct clones with independent animation/
@@ -29,7 +29,7 @@ Read before running a real-AE suite. `PLAN.md` §8 holds the testing model.
   Reuses the single current-session authorization and exact shared lease rules;
   never targets existing artwork. Binds only batch comp ID/revision to the fresh
   native fixture; it does not prove MCP or end-to-end CEP executor integration.
-  Restores the panel's prior host module; all seven harnesses must report trusted
+  Restores the panel's prior host module; all ten harnesses must report trusted
   completion. Timeout/missing any report/uncertainty retains the parent lease.
   Exact reservation/completion/release data live in ignored
   `.local/stage-2/native-session.json`; completed records are historical.

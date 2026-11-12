@@ -122,6 +122,7 @@ MCP adapter, templates, rendering or automatic Undo.
   Cache native comp IDs before removal; removed wrappers cannot supply final
   resource evidence safely.
 - Evidence/serialized owners/generated clients/harnesses stay ignored under
-  `.local/stage-2`. Record resulting coverage in `PLAN.md`, clearly separating
+  `.local/stage-2`. Record coverage in the ignored evidence and, when a contract changes, in
+  `ae-motion-contracts`, clearly separating
   core-client assertions, independent native checks and setup checks. Installed-
   CEP success for the current profile does not finish still-reserved operations.

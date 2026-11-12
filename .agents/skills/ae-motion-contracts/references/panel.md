@@ -31,9 +31,6 @@
   ("Starting…", "Thinking…", "Writing the plan…", "Applying in After
   Effects…") with the elapsed seconds from 3 s on; streamed text hides it and
   the turn end removes it.
-- API-key backend: a Messages API tool loop over the same tool layer
-  (`createAeMcpServer` in process). The key lives in a user-level config file
-  outside the repo, is never logged, echoed to the panel or bundled.
 - One conversation at a time; cancel stops the current turn without replaying
   any plan; every applied plan stays one Ctrl+Z; the audit log records panel
   sessions like any client.
@@ -61,15 +58,15 @@ owner's Dribbble reference (shot 26918673).
   animation off.
 - **Top bar.** Comp pill (Active comp or a comp from `listComps`; a chosen
   comp is named in the request text with its ID), connection dot with the
-  status as its accessible label and tooltip, ⋯ menu (New conversation).
+  status as its accessible label and tooltip, new-chat button (see Lean polish).
 - **Start screen.** Logo tile, "What should move in <comp>?" and
   `W×H · fps · s · layers`; it gives way to the conversation on the first
-  request and returns with New conversation.
+  request and returns with a new chat.
 - **Composer card.** Text field; a row with **+**, **Tools**, the model
   pill and a round white send button that turns into Stop while working.
   Tools inserts a starter phrase (Animate in, Add an effect, Build a scene,
-  Recreate an image, Render a frame). The model menu picks Opus 5.5,
-  Sonnet 5.5, Haiku 5.5 or Fable 5.1 for the subscription backend and a
+  Recreate an image, Render a frame). The model menu picks the model
+  for the subscription backend (order: see Lean polish) and a
   Thinking level (Claude Code `--effort`: low, medium, high, xhigh, max;
   picking the chosen level again returns to the default); both apply from
   the next message and resume the same session, and without a chosen
@@ -110,3 +107,5 @@ owner's Dribbble reference (shot 26918673).
   marked `mutates` so the read-only `ae:query` client refuses it.
 - **Undo line.** "Ctrl+Z to undo", or "Ctrl+Z ×N to undo" for the turn's
   applied plans plus scene plans; `PANEL_PROMPT` tells the AI not to repeat it.
+- **Non-goals (owner: no bloat).** No settings screen, history, thumbnails or
+  quick actions.

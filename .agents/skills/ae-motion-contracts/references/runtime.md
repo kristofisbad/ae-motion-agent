@@ -19,12 +19,12 @@ Read the section for the feature you change.
 ## Host, bridge and panel transport
 
 - Strict TypeScript/Node 22+ npm workspaces, committed lockfile and Ubuntu/Windows
-  CI. Build produces `dist/ae-panel` and the read-only `dist/query-client.cjs`.
+  CI. Build produces `dist/ae-panel`, the read-only `dist/query-client.cjs` and `dist/mcp-server.cjs`.
   CEP targets remain Node 16/Chromium 99; handwritten host JSX remains ES3,
   with trusted contract data/fragment insertion only, never transpilation.
-- Passive panel: connection/error and last task only, no settings/chat or
-  visible versions. Minimum/default sizes are 180×60/280×90 CSS pixels; wide
-  600×120 is verified. Long messages wrap and scroll vertically when needed.
+- Panel: status plus chat UI, see panel.md. Minimum/default sizes are
+  180×60/360×540 CSS pixels (manifest); wide 600×120 is verified. Long messages
+  wrap and scroll vertically when needed.
 - User-level installer updates only our owned `local.ae-motion-agent` extension,
   refuses foreign/duplicate bundles and preserves other tools, ACLs and Adobe
   preferences. Stable pairing stays in private ignored configuration, never
@@ -36,8 +36,8 @@ Read the section for the feature you change.
   Inspection returns native IDs, matchName paths, selection/timing, normalized
   2D transforms/keys and basic text style. Fonts use bounded exact PostScript
   names, excluding substitutes. Comp detail inspection pages (see Editing).
-- `applyBatch` accepts only the five operations of the low-level batch (operations.md): text, rect/ellipse
-  shapes, static 2D transforms, merge/update keys and exact-frame removal.
+- `applyBatch` accepts the batch operations in `packages/contracts/src/batch.ts`
+  (operations.md, "Low-level host batch").
   Node/ES3 share descriptors and budgets; native preflight covers all targets,
   fonts, property capabilities and ordered key state before any mutation.
 - One batch opens one undo group before its first write and closes it in
@@ -59,7 +59,7 @@ Read the section for the feature you change.
 ## Plan core
 
 - `packages/contracts`: EditPlan v1 (`plan.ts`: aliases, ease classes, limits,
-  the published `EDIT_PLAN_SCHEMA` for the future MCP adapter), normalized
+  the published `EDIT_PLAN_SCHEMA` for the MCP adapter), normalized
   inspection (`inspection.ts`: `PlanContext`, `ProjectContext`, vector state) and
   batch descriptors (`batch.ts`). Node and ES3 validate the same data-only
   descriptors; parity tests cover every structural refusal class.
@@ -82,8 +82,10 @@ Read the section for the feature you change.
 ## MCP server
 
 - `apps/mcp-server` (stdio, `@modelcontextprotocol/sdk`): `ae_status`,
-  `ae_capabilities`, `ae_inspect_comp`, `ae_inspect_layers`, `ae_list_fonts`,
-  `ae_apply_plan` (with `dryRun`), `ae_undo_last`. Tool schemas come from
+  `ae_capabilities`, `ae_list_comps`, `ae_inspect_comp`, `ae_inspect_layers`,
+  `ae_explain_comp`, `ae_list_fonts`, `ae_list_effects`, `ae_describe_effect`,
+  `ae_apply_plan` (with `dryRun`), `ae_build_scene`, `ae_render_frame`,
+  `ae_compare_frames`, `ae_undo_last`. Tool schemas come from
   `packages/contracts`; calls are serialized; refusals and uncertain outcomes
   come straight from the core and are never replayed.
 - Compact definitions (Stage 10): `ae_apply_plan` and `ae_build_scene` publish
@@ -162,7 +164,7 @@ limit ≤ 500}`: id, name, folder path, size, fps, duration frames, layer
 
 ## Render and structural checks
 
-- Decision (open question 2): `ae_apply_plan` does not auto-render; every
+- Decision: `ae_apply_plan` does not auto-render; every
   applied plan returns structural `Check:` warnings and renders happen on
   request, as the self-check guide directs.
 - `ae_render_frame {compId?, frames? (1–6), fromLastPlan?, maxSize? 256–2048}`
@@ -178,7 +180,8 @@ limit ≤ 500}`: id, name, folder path, size, fps, duration frames, layer
   same size render only once per MCP session; a repeat returns `unchanged:
 true` and no images. `ae_compare_frames` likewise returns its review
   image once per reference/comp revision/frame/size, and `image: false`
-  returns numbers only.
+  returns numbers only. There is no per-task render cap: the server cannot
+  see task boundaries, and the repeat rule removes the wasted renders.
 - PNG decode/encode: `packages/visual`, copied from figma-to-ae
   `packages/visual-diff` at commit 5dc607e.
 - Structural checks: read-only host `checkLayers {compId, layerIds ≤ 100,
@@ -201,14 +204,19 @@ frames ≤ 6}` returns comp-space boxes (2D affine chain through parents over
 ```text
 SceneSpec
 - schemaVersion
-- comp { name, width, height, frameRate, durationFrames, background }
-- palette?, fonts?
-- elements[] { id, type(text|shape|null|image|group|rig), name, parentId,
-               zOrder, transform, geometry, style, text, asset, confidence,
-               fallbackPolicy, source? }
-- animations[] { targetId, tracks[] { property, keys[] }
-               | template? { id, params, startFrame } (planned with templates) }
-- metadata { prompt?, reference?, notes[] }
+- comp { name, size, frameRate, durationFrames, background? }
+- style? (midnight|daylight|bold|pastel|mono), safeMargin? (0–0.4)
+- elements[] { id, type(text|shape|solid|null|group|image|rig), name?, parent?,
+               layout? { position | align { h, v } + offset? },
+               confidence? (high|medium|low),
+               fallback? (native|approximation|image|placeholder),
+               + text { text, size, role?, font?, fill?, maxWidth? }
+               | shape { shape(rect|ellipse) size | polygon points, radius
+                 | path geometry; fill?, fillOpacity?, stroke? { color, width } }
+               | solid { size?, fill? } | image { file, size? }
+               | rig { rig(bicycle|loader), scale?, color?, accent?, travel?,
+                 dots?, loopFrames? } }
+- animations[] { target, property, keys[] | keys {frame, value} + curve? }
 ```
 
 - `sceneProblem` also checks, before anything is created, that every key
@@ -224,7 +232,7 @@ SceneSpec
   Colors are `#RRGGBB` or palette roles (`background`, `text`, `muted`,
   `accent`, `accent2`); text uses `display`/`body` roles or an exact font.
   Style presets (`STYLES`): midnight, daylight, bold, pastel, mono, each a
-  palette plus font candidates with installed fallbacks (open question 4).
+  palette plus font candidates with installed fallbacks.
 - Layout: `position` in comp pixels or `align` inside a safe area (default 5%);
   children of groups are created in parent space; position keys of parented
   elements are local.
@@ -385,7 +393,5 @@ SceneSpec
   never unchanged.
 - Pairing lives in ignored `.ae-motion-agent-token` and installed
   `pairing.json`, never in source, bundles, command lines or logs.
-- Templates are data expanded into ordinary plan operations, so they pass the
-  same validation.
 - The host adds only effect matchNames from the generated
   `packages/contracts/src/effect-names.json` allowlist.

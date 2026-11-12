@@ -14,9 +14,8 @@ shapes, nulls and solids, edit existing layers (text/style, order, names,
 parenting, timing, easing, fill/stroke), duplicate and remove owned layers, create
 new comps, precompose layers, stagger layers in time and shift or rescale every
 keyframe of a layer, each as one validated, undoable step. Built-in effects
-(add, set, key, reorder, toggle, remove) passed their real-AE checks in Stage 9b;
-adjustment layers, blend modes, layer visibility and track mattes are being
-added. They are
+(add, set, key, reorder, toggle, remove), adjustment layers, blend modes, layer
+visibility and track mattes passed their real-AE checks in Stage 9b. They are
 verified in real AE through native test suites and the installed panel.
 Native nulls/solids create backing footage in the Project panel. Removing their
 layers does not delete that footage; it may be shared elsewhere. Polygons and
@@ -40,10 +39,10 @@ seconds). Precomposing moves the chosen layers into a new comp and gives them ne
 internal IDs; a layer can be precomposed only together with its parent and
 children, and layers using track mattes are refused.
 The MCP server is usable from Claude Code. Checkpoints 0–5, 7 (scenes from
-a prompt) and 9 (recreating a scene from an image) passed in real After
-Effects; Stage 8 (hardening: build check, cancel, large-comp inspection, log
-retention and the uninstaller) is done, and Stage 10 (the chat panel inside
-AE) is in progress.
+a prompt), 9 (recreating a scene from an image) and 10 (token efficiency)
+passed in real After Effects; Stage 8 (hardening: build check, cancel,
+large-comp inspection, log retention and the uninstaller) is done, and the
+chat panel inside AE is in beta (Stage 11).
 See [PLAN.md](PLAN.md) for scope and checkpoints.
 
 ## Requirements
@@ -223,8 +222,7 @@ matching entry in your client's config.
 
 ## Planned features
 
-- Approximate recreation from a style frame
-- A chat panel inside After Effects (partly built)
+- An API-key backend for the chat panel
 - A curated template library for good-looking motion
 
 No AI image or video generation is planned.

@@ -78,15 +78,14 @@ The unit the AI submits for create/edit work.
   plans contain only `createComp`; comp plans can never create comps. The AI
   inspects a new comp and fills it with a following comp plan (two undo steps).
 - Operation set v1: `createText`, `createShape` (rect/ellipse/polygon/path),
-  `createNull`, `createSolid`, `setProperty`, `setKeyframes`, `removeKeyframes`,
+  `createNull`, `createSolid`, `createImage` (absolute PNG/JPEG path; see runtime.md "Scenes"), `setProperty`, `setKeyframes`, `removeKeyframes`,
   `setText`, `setTextStyle`, `setFill`, `setStroke`, `setParent`, `setOrder`,
   `setTiming` (in/out/start), `rename`, `duplicate`, `delete` (owned layers
   only unless the user explicitly asked), `createComp`, `precompose`.
 - Macro: `stagger`. Key retiming: `offsetKeys`, `scaleKeyTiming`. Effects and
   layer switches: see their sections below.
-- Later additions: `applyTemplate`, `setExpression` (restricted list).
 - Ease classes: `linear`, `hold`, `ease`, `easeIn`, `easeOut`, plus
-  `custom` (speed/influence) for templates.
+  `custom` (speed/influence).
 
 ### Base operations
 
@@ -425,12 +424,13 @@ ToolResult
 - error? { code, message, aeDetail?, retryable, partialChanges, hint }
 ```
 
-Initial error codes: `AE_NOT_CONNECTED`, `NO_PROJECT`, `NO_ACTIVE_COMP`,
-`COMP_NOT_FOUND`, `LAYER_NOT_FOUND`, `LAYER_LOCKED`, `PROPERTY_NOT_FOUND`,
+Error codes: `AE_NOT_CONNECTED`, `AE_BUSY`, `AUTH_FAILED`,
+`PROTOCOL_MISMATCH`, `NO_PROJECT`, `NO_ACTIVE_COMP`, `COMP_NOT_FOUND`,
+`LAYER_NOT_FOUND`, `LAYER_LOCKED`, `PROPERTY_NOT_FOUND`,
 `PROPERTY_NOT_ANIMATABLE`, `INVALID_VALUE`, `FONT_MISSING`, `STALE_STATE`,
 `LIMIT_EXCEEDED`, `VALIDATION_FAILED`, `HOST_EXCEPTION`, `TIMEOUT`,
-`RENDER_FAILED`, `UNSUPPORTED`. Transport also uses `AE_BUSY`, `AUTH_FAILED`
-and `PROTOCOL_MISMATCH` to distinguish a busy host, pairing refusal and a
+`RENDER_FAILED`, `UNSUPPORTED`, `CANCELLED`. `AE_BUSY`, `AUTH_FAILED` and
+`PROTOCOL_MISMATCH` are transport codes: a busy host, pairing refusal and a
 mismatched build. Errors name the operation index that failed.
 
 ## Low-level host batch (not EditPlan)

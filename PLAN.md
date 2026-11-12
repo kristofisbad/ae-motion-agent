@@ -224,7 +224,7 @@ EditPlan operations, so they get the same validation as everything else.
 | Comp duration created                                 | 120 s                             |
 | Created comp size / frame rate / pixel aspect         | 4–30000 px / 1–999 fps / 0.01–100 |
 | Layers moved by one precompose                        | 1000                              |
-| Preview renders per task                              | 6                                 |
+| Frames per render call                                | 6                                 |
 | Correction passes per task                            | 2                                 |
 | Bridge request timeout                                | 30 s (render: 120 s)              |
 | Payload size                                          | 2 MB                              |
@@ -354,7 +354,7 @@ Rules:
   use isolated marked scratch comps in the open project, never existing
   artwork. Owner-project checks use a permitted **copy**.
 - Prompt checks store the prompt, plan, results and a render in ignored
-  `tests/results/` and a short summary in the stage below. Prompt suites live
+  `tests/results/` and a one-line result in the stage's checkpoint. Prompt suites live
   in `ae-bridge-verification` → `references/prompt-suites.md`.
 - Each checkpoint that passes gets a commit and a Git tag `stage-N`.
 
@@ -395,89 +395,9 @@ action, a template or a recreation needs them, not to widen coverage.
 
 Rules for all of these are in `ae-motion-contracts`. Stage 6 was never used.
 
-### Stage 10 — Efficiency and reliability (M)
-
-Goal: the AI gets AE edits right more often and uses far fewer tokens per
-task, with no loss of safety. Built 2026-10-28; the rules are in
-`ae-motion-contracts` (runtime.md "MCP server", "Render and structural
-checks", panel.md "Runner and backends").
-
-Starting point (audit logs of 15 sessions and the 10 panel sessions): ~33k
-tokens before the first request and ~56k per request; tool definitions 49.6k
-characters (`ae_apply_plan` 34k); the panel loaded Claude Code's whole prompt
-and user settings; `STALE_STATE` was 5 of 13 errors (the AI applied plans in
-several comps with revisions read before the first one); 59 compare and 40
-font calls; ~20 false "invisible" warnings on later fade-ins; avoidable plan
-and scene validation errors.
-
-Milestones:
-
-- [x] **10-1 Measure.** `npm run usage:measure`; a test keeps tool
-      definitions under 16k characters; audit entries record result size and
-      image count.
-- [x] **10-2 Revision after mutation.** Apply results already carried the
-      comp's new revision; descriptions, instructions and the guide now say to
-      chain with it, and `STALE_STATE` names the comp to inspect again.
-- [x] **10-3 Compact plan schemas.** Signatures rendered from the contracts;
-      tool definitions 49.6k → 15.2k characters; compact JSON results.
-- [x] **10-4 Lean panel session.** `--system-prompt`, `--setting-sources
-project`, `--disable-slash-commands`: first request 15.1k → 8.0k tokens
-      (33.5k before 10-3). Opus, Sonnet and Haiku verified at all five thinking
-      levels; Fable 5.1 needs usage credits on this subscription.
-- [x] **10-4b Live progress (owner request).** The prompt asks for one line
-      before each tool call; the chat shows a status line (Thinking…, Writing
-      the plan…, Applying in After Effects…) with elapsed seconds.
-- [x] **10-5 Cheaper self-check.** Render default 768 px; an unchanged comp
-      is not rendered or compared again; `image: false` on compare; later
-      fade-ins are not reported invisible. A hard per-task render cap was not
-      added: the server cannot see task boundaries, and the repeat rule
-      removes the waste the logs showed.
-- [x] **10-6 Fonts.** Family → styles groups, `a|b|c` alternatives in one
-      query, suggestions when nothing matches.
-- [x] **10-7 Error prevention.** Specific messages for plan headers and keys,
-      custom ease entry counts, scene key frames and eases checked before the
-      comp is created, element cap and layout rule in the scene description,
-      next-step hints for `NO_ACTIVE_COMP`/`FONT_MISSING`; the outdated
-      "stagger = setTiming" instruction now names the `stagger` operation.
-
-Evidence (2026-10-28, AE 26.5x89, Sonnet 5.5, the same seven panel-style
-requests: comp, centered text, slide, circle, text and font, S7 intro scene,
-image recreation of the Stage 9 typography reference):
-
-| Run                        | Requests | First request | Total input | Tool errors | Images | Similarity |
-| -------------------------- | -------- | ------------- | ----------- | ----------- | ------ | ---------- |
-| Before ("S10 A")           | 26       | 33.5k         | 1.11M       | 1           | 11     | 98.5       |
-| After, first run ("S10 B") | 28       | 8.5k          | 436k        | 3           | 8      | —          |
-| After, fixed ("S10 C")     | 23       | 8.5k          | 344k (−69%) | 0           | 9      | 98.4       |
-
-Run B exposed one regression (the compact description marked `assumptions`
-optional); it was fixed and run C repeated the set. "Before" used the previous
-server and panel flags, with the new core (shared workspace packages), so it
-slightly understates the gain. No `STALE_STATE` in any run; follow-up plans
-chained on returned revisions. Automatic: `npm run check`, 1201 tests;
-native read-only 8/8 and all ten plan harnesses pass.
-
-Owner check (2026-10-28): the S10 C comps look the same as S10 A, no
-abnormalities; the panel status line was seen in a real request.
-
-✅ **Checkpoint 10 passed (2026-10-28):** tokens per task −40% or better (met: −69%), no
-`STALE_STATE` from chaining (met), no more tool errors than before (met), and
-the owner rates results no worse. Tag `stage-10`.
-
 ### Stage 11 — Chat panel finish (M)
 
-- [x] **11-0 Lean panel polish (owner-approved mock-ups, 2026-10-28).** Model
-      menu hints (Haiku, Sonnet, Opus, Fable dimmed "needs usage credits");
-      conversation size in the top bar and a "Long chat · New chat" note from
-      40k tokens; paste (Ctrl+V) or drop a PNG/JPEG as the reference (temp
-      file under `%TEMP%/ae-motion-agent-refs`, swept after a day); a
-      "Changed:" line under applied plans whose layer names select the layer
-      in AE (host method `selectLayers`); "Ctrl+Z to undo" (×N for several
-      plans) instead of the long sentence, which the AI no longer repeats; the
-      ⋯ menu replaced by a new-chat button. No settings screen, history,
-      thumbnails or quick actions (owner: no bloat). Installed and checked by the owner in AE 26.5 (2026-10-28); read-only
-      suite 8/8 with the new build.
-
+- [x] 11-0 Lean polish (shipped; contract in panel.md "Lean polish")
 - [ ] **11-1 API-key backend.** Messages API tool loop over the same tools
       (`createAeMcpServer` in process), behind the model menu's "API key"
       entry; the key lives in a user-level config file outside the repo and
