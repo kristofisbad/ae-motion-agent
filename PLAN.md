@@ -286,7 +286,6 @@ to use each tool. Keep the set small; prefer one powerful validated tool
 | `ae_list_templates`  | Stage 13 | no      | Templates with descriptions and params                                                               |
 | `ae_apply_template`  | Stage 13 | yes     | Expand a template onto layers (sugar over `ae_apply_plan`)                                           |
 | `ae_save_template`   | Stage 13 | no\*\*  | Capture owned/selected animation as a draft template (\*\*writes the template store)                 |
-| `ae_raw_script`      | dev only | yes     | **Developer mode only**, disabled by default, never listed to normal clients, fully logged           |
 
 Runtime guides under `guides/` (usage, self-check, scene building,
 recreation) are served as MCP resources and prompts so every client gets the

@@ -82,7 +82,7 @@ automatic checks on Ubuntu and Windows with Node 22 for every push.
 
 - The AI never sends executable code. The host runs only whitelisted
   operations through `$.global.AEMotionAgent.execute`; no `eval` of received
-  content. `ae_raw_script` exists only in developer mode, disabled by default.
+  content. There is no raw-script tool; `ae_raw_script` is refused as unknown.
 - One applied plan = one undo group. Partial failures report the failing
   operation index. `ae_undo_last` is a manual Ctrl+Z hint: never execute a
   generic Undo or claim the hint reverted the plan.
