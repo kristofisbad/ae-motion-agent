@@ -37,6 +37,8 @@ interface Model {
   vectors: VectorNode[] | "incomplete" | null;
   // Effects in native order; "incomplete" refuses effect edits, null: none possible.
   effects: EffectSlot[] | "incomplete" | null;
+  // A precomp layer created in this plan whose comp received non-owned layers.
+  userContent?: boolean;
 }
 // token: "i:<n>" for the n-th inspected effect, "r:<ref>" for addEffect refs.
 // params: settable params by matchName, null outside the catalog.
@@ -271,6 +273,8 @@ export function validatePlan(
               "UNSUPPORTED",
               "Precompose would break a parent link with the remaining comp; detach it first."
             );
+        // The container is owned, but deleting it must not remove moved user layers.
+        const userContent = targets.some((target) => !target.state.owned || target.userContent);
         for (const target of targets) target.alive = false;
         layerCount += 1 - targets.length;
         const center: [number, number] = [context.comp.width / 2, context.comp.height / 2];
@@ -280,6 +284,7 @@ export function validatePlan(
           matte: null,
           vectors: null,
           effects: [],
+          userContent,
           state: {
             id: 0,
             parentId: null,
@@ -388,6 +393,7 @@ export function validatePlan(
           parent: model.parent,
           matte: model.matte,
           alive: true,
+          userContent: model.userContent === true,
           vectors: structuredClone(model.vectors),
           effects:
             model.effects === null || model.effects === "incomplete"
@@ -444,6 +450,8 @@ export function validatePlan(
       if (op.op === "delete") {
         if (!model.state.owned)
           reject("UNSUPPORTED", "Delete is restricted to current-version owned layers.");
+        if (model.userContent)
+          reject("UNSUPPORTED", "Delete refuses a precomp layer whose comp holds user layers.");
         if ([...models.values()].some((entry) => entry.alive && entry.parent === identity))
           reject("INVALID_VALUE", "Explicitly detach or delete children before deleting a parent.");
         if ([...models.values()].some((entry) => entry.alive && entry.matte === identity))

@@ -80,6 +80,7 @@ export async function startBridge(options: BridgeOptions): Promise<BridgeHandle>
   const bridgeId = id();
   const peers = new Map<WebSocket, Peer>();
   const seen = new Set<string>();
+  const seenReads = new Set<string>();
   let panel: Peer | undefined;
   let active: ActiveRequest | undefined;
   let closing: Promise<void> | undefined;
@@ -113,9 +114,16 @@ export async function startBridge(options: BridgeOptions): Promise<BridgeHandle>
     // A disconnected requester does not cancel an already dispatched host call.
     // Keep the busy fence until its real reply or the panel disconnects.
   }
-  function remember(requestId: string): AgentError | undefined {
-    if (seen.has(requestId))
+  function remember(requestId: string, mutates: boolean): AgentError | undefined {
+    if (seen.has(requestId) || seenReads.has(requestId))
       return agentError("VALIDATION_FAILED", "Duplicate request ID; requests are never replayed.");
+    if (!mutates) {
+      // Replaying a read is harmless, so read IDs roll over instead of filling
+      // the fence and blocking a long session.
+      if (seenReads.size >= 8192) seenReads.delete(seenReads.values().next().value as string);
+      seenReads.add(requestId);
+      return undefined;
+    }
     // Never evict a mutation ID and accidentally permit its replay later.
     if (seen.size >= 8192)
       return agentError(
@@ -247,7 +255,10 @@ export async function startBridge(options: BridgeOptions): Promise<BridgeHandle>
         return;
       }
       if (message.kind === "request" && peer.role === "client") {
-        const duplicate = remember(message.id);
+        const duplicate = remember(
+          message.id,
+          HOST_CONTRACT.methods[message.payload.request.method].mutates
+        );
         if (duplicate !== undefined) {
           error(socket, duplicate, message.id);
           return;

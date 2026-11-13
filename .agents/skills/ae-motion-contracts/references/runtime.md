@@ -50,8 +50,8 @@ Read the section for the feature you change.
   Mutations require the inspected host-session pin and revision; reload/restart,
   native edits and Undo invalidate old state.
 - One host call is in flight. Timeout/requester disconnect does not release the
-  fence; actual callback or host disconnect does. Correlation/replay fences do
-  not evict IDs; capacity refuses new work. Reconnect only before a **new** call.
+  fence; actual callback or host disconnect does. Correlation/replay fences never
+  evict mutation IDs (capacity refuses new mutations); read IDs roll over. Reconnect only before a **new** call.
   Dispatched mutation uncertainty reports unknown changes and never retries.
 - JSON-only `$.global.AEMotionAgent.execute` rejects raw/unknown methods,
   duplicate/prototype keys, non-finite values and excessive nesting. No received

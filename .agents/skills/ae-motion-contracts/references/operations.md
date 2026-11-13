@@ -272,7 +272,10 @@ background?}`. Integer 4–30000 px sizes, 1–999 fps (fractional rates allowed
   without AE's implicit compensation/rewriting of user keys. Position values
   are in parent space. Detect cycles in the simulated complete parent graph.
   Delete refuses non-owned layers, use-after-delete, and parents with live
-  children; detach or delete children explicitly first. No plan-controlled
+  children; detach or delete children explicitly first. It also refuses an
+  owned precomp layer (or a copy of one) whose comp holds a non-owned layer at
+  any depth, so precomposing user layers never makes them deletable: core tracks
+  this within a plan, the host also checks the native comp for `{id}` targets. No plan-controlled
   user-layer deletion override. Restore the captured surviving selected IDs
   after every attempted batch inside its undo group, including property/key/text-
   only edits and partial failures. Native key writes can select an existing
@@ -477,8 +480,9 @@ above.
   their mutation safety. Reinstall/reopen matching panel and client together.
   Timeouts/disconnects/malformed callbacks mark an already dispatched mutation's
   outcome as uncertain (`partialChanges: true`); explicit pre-dispatch refusals
-  remain unchanged. No replay. Request IDs are never evicted within a bridge
-  lifetime; capacity exhaustion refuses new work and requires a new session.
+  remain unchanged. No replay. Mutation request IDs are never evicted within a
+  bridge lifetime; exhausting their capacity (8192) refuses new mutations and
+  requires a new session. Read request IDs keep a rolling window of 8192.
 - `ae:query` stays read-only. A single owner “ready” authorizes the current AE
   test session, with no repeated prompt or empty/clean/unsaved-project gate.
   Exactly one running AE 2027 and the shared desktop lease remain required.

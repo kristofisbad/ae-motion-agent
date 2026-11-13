@@ -233,6 +233,32 @@ for (const [label, operations, code, index] of [
     1
   ],
   [
+    "deleting a precomp layer that holds user layers",
+    [precompose([{ id: 502 }]), { op: "delete", layer: { ref: "group" } }],
+    "UNSUPPORTED",
+    1
+  ],
+  [
+    "deleting a copy of a precomp layer that holds user layers",
+    [
+      precompose([{ id: 502 }]),
+      { op: "duplicate", layer: { ref: "group" }, ref: "copy" },
+      { op: "delete", layer: { ref: "copy" } }
+    ],
+    "UNSUPPORTED",
+    2
+  ],
+  [
+    "deleting a precomp of a precomp that holds user layers",
+    [
+      precompose([{ id: 502 }]),
+      precompose([{ ref: "group" }], { ref: "outer" }),
+      { op: "delete", layer: { ref: "outer" } }
+    ],
+    "UNSUPPORTED",
+    2
+  ],
+  [
     "comp creation in a comp plan",
     [{ op: "rename", layer: { id: 502 }, name: "x" }, comp()],
     "VALIDATION_FAILED",
@@ -249,6 +275,8 @@ for (const [label, operations, code, index] of [
   });
 test("precompose moves whole hierarchies and exposes an owned centered precomp layer", () => {
   const context = hierarchyContext();
+  // Only a precomp of owned layers may be deleted again.
+  for (const layer of context.layers) layer.owned = true;
   assert.equal(
     validatePlan(
       editPlan(context, [
@@ -432,6 +460,47 @@ test("ES3 precompose maps old to new IDs, adds an owned comp layer and restores 
     f.evaluate<string>("comp.selectedLayers.map(function (l) { return l.id; }).join()"),
     "431"
   );
+});
+test("ES3 delete refuses a precomp layer that holds user layers, in the same and a later plan", () => {
+  const marker = "AEMotionAgent:v1 task=comp_check";
+  const same = native(),
+    refused = same.apply([
+      { op: "precompose", layers: [{ id: 502 }], ref: "g", name: "g" },
+      { op: "delete", layer: { ref: "g" } }
+    ]);
+  assert.equal(refused.error?.code, "UNSUPPORTED", JSON.stringify(refused));
+  assert.equal(refused.error?.partialChanges, false);
+  assert.equal(same.evaluate<number>("app.project.layerByID(502).id"), 502);
+
+  const later = native(),
+    made = later.apply([{ op: "precompose", layers: [{ id: 502 }], ref: "g", name: "g" }]);
+  assert.equal(made.status, "ok", JSON.stringify(made.error));
+  const container = (made.data as { createdRefs: Record<string, number> }).createdRefs.g!;
+  assert.equal(later.evaluate<string>("app.project.layerByID(" + container + ").comment"), marker);
+  for (const operations of [
+    [{ op: "delete", layer: { id: container } }],
+    [
+      { op: "duplicate", layer: { id: container }, ref: "copy", name: "copy" },
+      { op: "delete", layer: { ref: "copy" } }
+    ],
+    [
+      { op: "precompose", layers: [{ id: container }], ref: "outer", name: "outer" },
+      { op: "delete", layer: { ref: "outer" } }
+    ]
+  ]) {
+    const result = later.apply(operations);
+    assert.equal(result.error?.code, "UNSUPPORTED", JSON.stringify(result));
+    assert.equal(result.error?.partialChanges, false);
+  }
+  assert.notEqual(later.evaluate("app.project.layerByID(" + container + ")"), null);
+
+  const owned = native();
+  owned.evaluate("lone.comment = " + JSON.stringify(marker) + ";");
+  const removed = owned.apply([
+    { op: "precompose", layers: [{ id: 502 }], ref: "g", name: "g" },
+    { op: "delete", layer: { ref: "g" } }
+  ]);
+  assert.equal(removed.status, "ok", JSON.stringify(removed.error));
 });
 for (const [label, setup, operations, code, index] of [
   [

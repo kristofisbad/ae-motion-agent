@@ -1018,6 +1018,22 @@ function targetIdentity(target) {
 function ownedLayer(layer) {
   return ownedComment(layer.comment || "");
 }
+// A precomp layer is only as deletable as its contents: precompose may move user
+// layers, and deleting their owned container would remove them from the comp.
+function holdsUserLayers(layer, seen) {
+  var source = layer ? layer.source : null,
+    i,
+    inner;
+  if (!(source instanceof CompItem)) return false;
+  seen = seen || {};
+  if (own(seen, "$" + source.id)) return false;
+  seen["$" + source.id] = true;
+  for (i = 1; i <= source.numLayers; i += 1) {
+    inner = source.layer(i);
+    if (!ownedLayer(inner) || holdsUserLayers(inner, seen)) return true;
+  }
+  return false;
+}
 function nextBatchTiming(previous, patch, comp) {
   var start = previous.startTime,
     incoming,
@@ -1426,6 +1442,7 @@ function preflightBatch(batch) {
     graph = {},
     mattes = {},
     deleted = {},
+    userContent = {},
     selections = [],
     originalItems = null,
     layerCount = comp.numLayers,
@@ -1541,8 +1558,13 @@ function preflightBatch(batch) {
           fail("UNSUPPORTED", "Native precompose is unavailable.");
         moved = {};
         for (j = 0; j < op.layers.length; j += 1) {
-          resolve(op.layers[j]);
+          layer = resolve(op.layers[j]);
           moved[targetIdentity(op.layers[j])] = true;
+          if (
+            own(userContent, targetIdentity(op.layers[j])) ||
+            (own(op.layers[j], "id") && layer && (!ownedLayer(layer) || holdsUserLayers(layer)))
+          )
+            userContent["$ref:" + op.ref] = true;
         }
         for (key in mattes)
           if (
@@ -1619,6 +1641,8 @@ function preflightBatch(batch) {
         cloneIdentity = "$ref:" + op.ref;
         targets[cloneIdentity] = null;
         origins[cloneIdentity] = layer;
+        if (own(userContent, identity) || (own(op.layer, "id") && holdsUserLayers(layer)))
+          userContent[cloneIdentity] = true;
         graph[cloneIdentity] = graph[identity];
         if (own(mattes, identity)) mattes[cloneIdentity] = mattes[identity];
         createdTypes[cloneIdentity] = createdTypes[identity];
@@ -1680,6 +1704,8 @@ function preflightBatch(batch) {
       if (op.op === "delete") {
         if (own(op.layer, "id") && layer && !ownedLayer(layer))
           fail("UNSUPPORTED", "Delete requires a complete current-version ownership marker.");
+        if (own(userContent, identity) || (own(op.layer, "id") && holdsUserLayers(layer)))
+          fail("UNSUPPORTED", "Delete refuses a precomp layer whose comp holds user layers.");
         if (layer && typeof layer.remove !== "function")
           fail("UNSUPPORTED", "Layer deletion is unavailable.");
         for (key in graph)

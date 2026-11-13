@@ -405,7 +405,7 @@ test("explicit pre-dispatch mutation refusal remains partialChanges false", asyn
     (error) => code("AE_NOT_CONNECTED")(error) && !(error as MotionAgentError).detail.partialChanges
   );
 });
-test("request-ID capacity refuses new work without evicting an old replay fence", async (t) => {
+test("read request IDs roll over while a mutation replay fence is never evicted", async (t) => {
   const bridge = await setup(t),
     socket = new WebSocket("ws://127.0.0.1:" + bridge.port);
   t.after(() => socket.terminate());
@@ -422,6 +422,21 @@ test("request-ID capacity refuses new work without evicting an old replay fence"
     )
   );
   await registered;
+  const fenced = receive(socket, (item) => item.kind === "error" && item.replyTo === "fenced");
+  socket.send(
+    JSON.stringify(
+      frame("request", "fenced", {
+        request: {
+          schemaVersion: 1,
+          requestId: "fenced",
+          method: "applyBatch",
+          params: { batch: mutation }
+        },
+        hostSessionId: "panel-1"
+      })
+    )
+  );
+  await fenced;
   await new Promise<void>((resolve, reject) => {
     let replies = 0;
     const timer = setTimeout(() => reject(new Error("Capacity replies timed out")), 10000);
@@ -446,8 +461,12 @@ test("request-ID capacity refuses new work without evicting an old replay fence"
       );
   });
   for (const [requestId, expected] of [
+    // Still inside the read window: a duplicate.
     ["capacity-0", "VALIDATION_FAILED"],
-    ["capacity-new", "LIMIT_EXCEEDED"]
+    // A full read window rolls over instead of refusing new work.
+    ["capacity-new", "AE_NOT_CONNECTED"],
+    // The mutation sent before 8193 reads is still fenced.
+    ["fenced", "VALIDATION_FAILED"]
   ] as const) {
     const reply = receive(socket, (item) => item.kind === "error" && item.replyTo === requestId);
     socket.send(
