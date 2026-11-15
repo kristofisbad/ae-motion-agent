@@ -436,8 +436,7 @@ propertyIds)`: drivers, targets and reactions.
       leader's animation, ProxRig for reactions to a moving driver,
       AutoCarousel for four or more cards.
 
-Next candidates after the checkpoint: Layout+ (once built), Type+, Path+,
-Bounds+.
+Next candidates after the checkpoint: Path+, Bounds+.
 
 Tests: 🤖 validation, parameter bounds and fake-AE runs of each action; 🎬
 native suite per action in a scratch comp: one Ctrl+Z, selection restored, a
@@ -576,7 +575,7 @@ decision here: continue (with a new stage plan), park, or drop.
 2. Where do templates live for use across projects — repo only, or also a
    user folder? (Stage 13)
 3. Which owner scripts become owner actions after the first three (Stage 12
-   proposes Layout+, Type+, Path+, Bounds+)?
+   proposes Path+, Bounds+)?
 4. Which 10–20 SaaS moves should be captured as the first templates? (Stage 13)
 5. Should the project become public and free to install? (Later)
 6. Re-verify on AE 2027: CEP runtime versions (Node/Chromium; the engine is
