@@ -551,6 +551,25 @@ decision here: continue (with a new stage plan), park, or drop.
   default. Alternatives: typed rig recipes or owner actions (Stage 12).
 - Restricted expressions (wiggle, loopOut, time-based rotation).
 - More rigs, more templates.
+- **Ideas seen in other AE MCP servers** (reviewed 2026-11-16:
+  `a-y-ibrahim/after-effects-mcp`; ideas only, no code, per §1.1). Each would
+  be a typed, validated operation with fake and real-AE tests:
+  - Audio-reactive keys: the server analyses a WAV file from a user-selected
+    folder (amplitude per frame, optional beat detection) and the plan writes
+    ordinary keys on a chosen property. Analysis only, no audio generation.
+  - Data-driven keys: keys built from a CSV/JSON series for chart-style
+    animation, within the existing key limits.
+  - Markers: add comp and layer markers (frame, comment, duration); today
+    they are only counted in inspection.
+  - Animation presets (`.ffx`) from a user-selected folder. A preset can carry
+    expressions and third-party effects, so this needs the same decision as
+    AI-written expressions plus a readback that refuses what the catalog does
+    not know.
+
+  Already covered here, so not adopted: frame render-back (`ae_render_frame`,
+  1–6 frames), the panel/server version check (`BUILD_ID`), per-request IDs
+  and one undo step. Out by §1.3: cameras, macOS, raw ExtendScript.
+
 - Specialized agents (Director, Designer, Reviewer) on the same core. Only one
   agent ever writes to AE; the others produce plans or structured feedback.
 
