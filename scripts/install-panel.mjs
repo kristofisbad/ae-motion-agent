@@ -54,7 +54,14 @@ function agentConfig() {
       }
     }) + "\n"
   );
-  return { claude, mcpConfig, workdir };
+  // API-key backend (Stage 11-1): this Node runs scripts/api-agent.mjs.
+  return {
+    claude,
+    mcpConfig,
+    workdir,
+    node: process.execPath,
+    apiAgent: join(root, "scripts/api-agent.mjs")
+  };
 }
 const agent = agentConfig();
 const destination = await installPanel({

@@ -27,7 +27,13 @@ export async function installPanel({
   const wslPath = (value) => typeof value === "string" && /^\/[^\0\r\n]*$/.test(value);
   if (
     agent !== null &&
-    !(wslPath(agent.claude) && wslPath(agent.mcpConfig) && wslPath(agent.workdir))
+    !(
+      wslPath(agent.claude) &&
+      wslPath(agent.mcpConfig) &&
+      wslPath(agent.workdir) &&
+      (agent.node === undefined || wslPath(agent.node)) &&
+      (agent.apiAgent === undefined || wslPath(agent.apiAgent))
+    )
   )
     throw new Error("Invalid panel agent configuration.");
   for (const file of files)
@@ -98,6 +104,7 @@ export async function installPanel({
           claude: agent.claude,
           mcpConfig: agent.mcpConfig,
           workdir: agent.workdir,
+          ...(agent.node && agent.apiAgent ? { node: agent.node, apiAgent: agent.apiAgent } : {}),
           model: null
         }) + "\n"
       );

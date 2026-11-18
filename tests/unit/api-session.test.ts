@@ -1,0 +1,422 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import {
+  DEFAULT_API_MODEL,
+  MAX_ROUNDS,
+  createApiSession,
+  describeError,
+  pruneSessions,
+  NOT_RUN,
+  repairHistory,
+  toResultContent,
+  type MessagesApi,
+  type ToolHost
+} from "../../apps/ae-panel/src/agent/api-session";
+import { PANEL_PROMPT } from "../../apps/ae-panel/src/agent/runner";
+
+type Line = Record<string, any>;
+type Reply = { content: any[]; stop_reason: string } | Error;
+
+const FAKE_KEY = "sk-ant-FAKEKEY-do-not-leak";
+
+function fakeApi(replies: Reply[]) {
+  const seen: any[] = [];
+  const api = {
+    stream(params: any) {
+      // Snapshot: the session mutates its history array after the call.
+      seen.push(JSON.parse(JSON.stringify(params)));
+      const reply = replies.shift();
+      if (reply === undefined) throw new Error("no more replies");
+      return {
+        async *[Symbol.asyncIterator]() {
+          if (reply instanceof Error) throw reply;
+          yield { type: "message_start" };
+          yield { type: "content_block_delta", delta: { type: "text_delta", text: "hi" } };
+        },
+        async finalMessage() {
+          return reply;
+        }
+      };
+    }
+  } as unknown as MessagesApi;
+  return { api, seen };
+}
+function fakeHost(handler?: ToolHost["call"]) {
+  const calls: { name: string; input: Record<string, unknown> }[] = [];
+  const host: ToolHost = {
+    tools: [{ name: "ae_status", description: "Status", inputSchema: { type: "object" } }],
+    instructions: "HOST INSTRUCTIONS",
+    async call(name, input) {
+      calls.push({ name, input });
+      return handler
+        ? handler(name, input)
+        : { content: [{ type: "text", text: "ok" }], isError: false };
+    }
+  };
+  return { host, calls };
+}
+const text = (value: string, stop = "end_turn"): Reply => ({
+  content: [{ type: "text", text: value }],
+  stop_reason: stop
+});
+const toolUse = (id: string, input: object = { a: 1 }, stop = "tool_use"): Reply => ({
+  content: [{ type: "tool_use", id, name: "ae_status", input }],
+  stop_reason: stop
+});
+function setup(
+  replies: Reply[],
+  extra: Partial<Parameters<typeof createApiSession>[0]> = {},
+  handler?: ToolHost["call"]
+) {
+  const dir = mkdtempSync(join(tmpdir(), "api-session-"));
+  const { api, seen } = fakeApi(replies);
+  const { host, calls } = fakeHost(handler);
+  const lines: Line[] = [];
+  const session = createApiSession({
+    api,
+    host,
+    sessionsDir: dir,
+    model: null,
+    effort: null,
+    resume: null,
+    emit: (line) => lines.push(line),
+    ...extra
+  });
+  const stored = (id = session.id) => JSON.parse(readFileSync(join(dir, id + ".json"), "utf8"));
+  return { session, lines, seen, calls, dir, stored };
+}
+const result = (lines: Line[]) => lines.filter((l) => l.type === "result").at(-1)!;
+
+test("init line carries the session id and the model, defaulting to opus", () => {
+  const a = setup([]);
+  assert.deepEqual(a.lines, [
+    { type: "system", subtype: "init", session_id: a.session.id, model: DEFAULT_API_MODEL }
+  ]);
+  assert.equal(DEFAULT_API_MODEL, "claude-opus-5-5");
+  const b = setup([], { model: "claude-haiku-5-5" });
+  assert.equal(b.lines[0]!.model, "claude-haiku-5-5");
+  assert.equal(b.session.model, "claude-haiku-5-5");
+});
+
+test("a text turn emits stream events, the assistant message and a success result", async () => {
+  const s = setup([text("Done.")]);
+  await s.session.send("hello");
+  const types = s.lines.map((l) => l.type);
+  assert.deepEqual(types, ["system", "stream_event", "stream_event", "assistant", "result"]);
+  assert.equal(s.lines[1]!.session_id, s.session.id);
+  assert.deepEqual(s.lines[3]!.message, {
+    role: "assistant",
+    content: [{ type: "text", text: "Done." }]
+  });
+  assert.deepEqual(result(s.lines), {
+    type: "result",
+    subtype: "success",
+    is_error: false,
+    session_id: s.session.id
+  });
+  const saved = s.stored();
+  assert.equal(saved.schemaVersion, 1);
+  assert.deepEqual(
+    saved.messages.map((m: any) => m.role),
+    ["user", "assistant"]
+  );
+  assert.equal(saved.messages[0].content[0].text, "hello");
+});
+
+test("a tool turn calls the host, maps text and images, then loops to the answer", async () => {
+  const s = setup([toolUse("t1", { x: 2 }), text("All set.")], {}, async () => ({
+    content: [
+      { type: "text", text: "rendered" },
+      { type: "image", data: "AAAA", mimeType: "image/png" },
+      { type: "resource", uri: "ignored" }
+    ],
+    isError: false
+  }));
+  await s.session.send("go");
+  assert.deepEqual(s.calls, [{ name: "ae_status", input: { x: 2 } }]);
+  const user = s.lines.find((l) => l.type === "user")!;
+  assert.deepEqual(user.message.content, [
+    {
+      type: "tool_result",
+      tool_use_id: "t1",
+      is_error: false,
+      content: [
+        { type: "text", text: "rendered" },
+        { type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } }
+      ]
+    }
+  ]);
+  assert.equal(s.seen.length, 2);
+  assert.equal(result(s.lines).is_error, false);
+  assert.deepEqual(
+    s.stored().messages.map((m: any) => m.role),
+    ["user", "assistant", "user", "assistant"]
+  );
+});
+
+test("a host call that throws becomes an error result and the loop continues", async () => {
+  const s = setup([toolUse("t1"), text("Sorry.")], {}, async () => {
+    throw new Error("bridge down");
+  });
+  await s.session.send("go");
+  const user = s.lines.find((l) => l.type === "user")!;
+  assert.deepEqual(user.message.content[0], {
+    type: "tool_result",
+    tool_use_id: "t1",
+    is_error: true,
+    content: "bridge down"
+  });
+  assert.equal(result(s.lines).is_error, false);
+  assert.equal(s.seen.length, 2);
+});
+
+test("a host isError reply is passed on as an error result", async () => {
+  const s = setup([toolUse("t1"), text("ok")], {}, async () => ({
+    content: [{ type: "text", text: "nope" }],
+    isError: true
+  }));
+  await s.session.send("go");
+  assert.equal(s.lines.find((l) => l.type === "user")!.message.content[0].is_error, true);
+});
+
+test("a refusal ends with an error result and leaves valid history", async () => {
+  const s = setup([toolUse("t1", {}, "refusal")]);
+  await s.session.send("go");
+  assert.equal(s.calls.length, 0);
+  const r = result(s.lines);
+  assert.equal(r.is_error, true);
+  assert.equal(r.subtype, "error_during_execution");
+  assert.match(r.result, /declined/);
+  const messages = s.stored().messages;
+  assert.equal(messages.at(-1).role, "user");
+  assert.equal(messages.at(-1).content[0].tool_use_id, "t1");
+  assert.equal(messages.at(-1).content[0].is_error, true);
+});
+
+test("max_tokens with a dangling tool call does not run it and repairs history", async () => {
+  const s = setup([toolUse("t1", {}, "max_tokens")]);
+  await s.session.send("go");
+  assert.equal(s.calls.length, 0);
+  assert.match(result(s.lines).result, /output limit/);
+  const last = s.stored().messages.at(-1);
+  assert.equal(last.role, "user");
+  assert.equal(last.content[0].type, "tool_result");
+  assert.equal(last.content[0].tool_use_id, "t1");
+  assert.equal(last.content[0].is_error, true);
+});
+
+test("an API 401 explains the key fix and never contains the key", async () => {
+  const error = Object.assign(new Error("invalid x-api-key"), { status: 401 });
+  const s = setup([error]);
+  // The key lives only in the client the caller built; it must not reach output.
+  (s.session as unknown as { key: string }).key = FAKE_KEY;
+  await s.session.send("go");
+  const r = result(s.lines);
+  assert.equal(r.is_error, true);
+  assert.match(r.result, /panel:api-key/);
+  assert.ok(!JSON.stringify(s.lines).includes(FAKE_KEY));
+  assert.deepEqual(
+    s.stored().messages.map((m: any) => m.role),
+    ["user"]
+  );
+});
+
+test("describeError maps statuses and network failures", () => {
+  assert.match(describeError({ status: 403 }), /panel:api-key/);
+  assert.match(describeError({ status: 429 }), /rate limit/);
+  assert.match(describeError({ status: 529 }), /overloaded/);
+  assert.match(describeError({ status: 500 }), /overloaded/);
+  assert.match(
+    describeError(Object.assign(new Error("bad"), { status: 400 })),
+    /returned 400: bad/
+  );
+  assert.equal(
+    describeError(new Error("getaddrinfo ENOTFOUND x")),
+    "Could not reach the Anthropic API."
+  );
+  assert.equal(describeError("weird"), "The request failed.");
+  assert.equal(describeError(new Error("x".repeat(500))).length, 300);
+});
+
+test("resume loads the saved file and answers a trailing tool call", async () => {
+  const first = setup([text("one")]);
+  await first.session.send("hi");
+  const id = first.session.id;
+  // Simulate a process that died mid tool call.
+  const saved = first.stored();
+  saved.messages.push({
+    role: "assistant",
+    content: [{ type: "tool_use", id: "tX", name: "ae_status", input: {} }]
+  });
+  writeFileSync(join(first.dir, id + ".json"), JSON.stringify(saved));
+  const { api, seen } = fakeApi([text("back")]);
+  const lines: Line[] = [];
+  const resumed = createApiSession({
+    api,
+    host: fakeHost().host,
+    sessionsDir: first.dir,
+    model: null,
+    effort: null,
+    resume: id,
+    emit: (l) => lines.push(l)
+  });
+  assert.equal(resumed.id, id);
+  assert.equal(lines[0]!.session_id, id);
+  await resumed.send("again");
+  const messages = seen[0].messages;
+  assert.deepEqual(
+    messages.map((m: any) => m.role),
+    ["user", "assistant", "assistant", "user", "user"]
+  );
+  assert.deepEqual(messages[3].content[0], {
+    type: "tool_result",
+    tool_use_id: "tX",
+    is_error: true,
+    content: messages[3].content[0].content
+  });
+  assert.match(messages[3].content[0].content, /Stopped before this call returned/);
+});
+
+test("resume rejects invalid ids, missing files and unknown schemas", () => {
+  const dir = mkdtempSync(join(tmpdir(), "api-session-"));
+  const base = {
+    api: fakeApi([]).api,
+    host: fakeHost().host,
+    sessionsDir: dir,
+    model: null,
+    effort: null,
+    emit: () => undefined
+  };
+  assert.throws(
+    () => createApiSession({ ...base, resume: "../../etc/passwd" }),
+    /Invalid session id/
+  );
+  assert.throws(() => createApiSession({ ...base, resume: "not-a-uuid" }), /Invalid session id/);
+  const id = "11111111-2222-3333-4444-555555555555";
+  writeFileSync(join(dir, id + ".json"), JSON.stringify({ schemaVersion: 2, messages: [] }));
+  assert.throws(() => createApiSession({ ...base, resume: id }), /Unreadable conversation/);
+});
+
+test("unknown model or effort throws", () => {
+  assert.throws(() => setup([], { model: "gpt-9" }), /Unknown model/);
+  assert.throws(() => setup([], { effort: "huge" }), /Unknown effort/);
+});
+
+test("request params: fallbacks, effort, system prompt and cache control", async () => {
+  const opus = setup([text("a")], { effort: "high" });
+  await opus.session.send("x");
+  const p = opus.seen[0];
+  assert.equal(p.model, "claude-opus-5-5");
+  assert.equal(p.fallbacks, "default");
+  assert.equal(p.betas.length, 1);
+  assert.deepEqual(p.output_config, { effort: "high" });
+  assert.ok(p.system[0].text.startsWith(PANEL_PROMPT));
+  assert.ok(p.system[0].text.includes("HOST INSTRUCTIONS"));
+  assert.deepEqual(p.system[0].cache_control, { type: "ephemeral" });
+  assert.deepEqual(p.cache_control, { type: "ephemeral" });
+  assert.deepEqual(p.tools[0], {
+    name: "ae_status",
+    description: "Status",
+    input_schema: { type: "object" }
+  });
+  for (const model of ["claude-sonnet-5-5", "claude-fable-5-1"]) {
+    const s = setup([text("a")], { model });
+    await s.session.send("x");
+    assert.equal(s.seen[0].fallbacks, "default", model);
+    assert.ok(s.seen[0].betas, model);
+    assert.ok(!("output_config" in s.seen[0]), "no effort unless set");
+  }
+  const haiku = setup([text("a")], { model: "claude-haiku-5-5" });
+  await haiku.session.send("x");
+  assert.ok(!("betas" in haiku.seen[0]));
+  assert.ok(!("fallbacks" in haiku.seen[0]));
+});
+
+test("the round cap ends a runaway tool loop with an error result", async () => {
+  const replies = Array.from({ length: MAX_ROUNDS + 5 }, (_, i) => toolUse("t" + i));
+  const s = setup(replies);
+  await s.session.send("loop");
+  assert.equal(s.calls.length, MAX_ROUNDS);
+  assert.equal(s.seen.length, MAX_ROUNDS);
+  const r = result(s.lines);
+  assert.equal(r.is_error, true);
+  assert.match(r.result, new RegExp("Stopped after " + MAX_ROUNDS));
+});
+
+test("toResultContent and repairHistory handle edge cases", () => {
+  assert.deepEqual(toResultContent([]), [{ type: "text", text: "(no output)" }]);
+  assert.deepEqual(toResultContent([{ type: "image", data: "B", mimeType: "image/jpeg" }]), [
+    { type: "image", source: { type: "base64", media_type: "image/jpeg", data: "B" } }
+  ]);
+  const clean = [{ role: "user" as const, content: "hi" }];
+  assert.equal(repairHistory(clean), clean);
+});
+
+test("pruneSessions deletes only session files older than 14 days", () => {
+  const dir = mkdtempSync(join(tmpdir(), "api-session-"));
+  const now = Date.now();
+  const day = 24 * 3600 * 1000;
+  const make = (name: string, ageDays: number) => {
+    const path = join(dir, name);
+    writeFileSync(path, "{}");
+    const t = new Date(now - ageDays * day);
+    utimesSync(path, t, t);
+    return path;
+  };
+  const old = make("old.json", 15);
+  const fresh = make("fresh.json", 13);
+  const other = make("old.txt", 30);
+  pruneSessions(dir, now);
+  assert.equal(existsSync(old), false);
+  assert.equal(existsSync(fresh), true);
+  assert.equal(existsSync(other), true);
+  assert.doesNotThrow(() => pruneSessions(join(dir, "missing"), now));
+});
+
+test("a session is saved before init, and resuming an id without a file starts empty", async () => {
+  const a = setup([]);
+  assert.deepEqual(a.stored(), { schemaVersion: 1, messages: [] });
+  const id = "11111111-2222-3333-4444-555555555555";
+  const b = setup([text("fresh")], { resume: id });
+  assert.equal(b.session.id, id);
+  await b.session.send("hello");
+  assert.equal(b.seen[0].messages.length, 1);
+  assert.equal(result(b.lines).is_error, false);
+});
+
+test("a truncated tool call is answered as not run", async () => {
+  const s = setup([toolUse("t1", {}, "max_tokens")]);
+  await s.session.send("x");
+  const last = s.stored().messages.at(-1);
+  assert.equal(last.content[0].content, NOT_RUN);
+  assert.equal(s.calls.length, 0);
+});
+
+test("other stop reasons without tool calls end the turn with an error", async () => {
+  const s = setup([text("partial", "pause_turn")]);
+  await s.session.send("x");
+  assert.equal(result(s.lines).is_error, true);
+  assert.match(result(s.lines).result, /stopped early \(pause_turn\)/);
+});
+
+test("an empty assistant turn is not stored", async () => {
+  const s = setup([{ content: [], stop_reason: "refusal" }, text("ok")]);
+  await s.session.send("x");
+  assert.deepEqual(
+    s.stored().messages.map((m: Line) => m.role),
+    ["user"]
+  );
+  await s.session.send("y");
+  assert.equal(result(s.lines).is_error, false);
+});
+
+test("a failing save ends the turn with an error instead of rejecting", async () => {
+  const s = setup([text("ok")]);
+  const { rmSync } = await import("node:fs");
+  rmSync(s.dir, { recursive: true, force: true });
+  await s.session.send("x");
+  assert.equal(result(s.lines).is_error, true);
+});

@@ -14,7 +14,14 @@ export interface AgentConfig {
   model: string | null;
   // Claude Code --effort (thinking); absent in older agent.json files.
   effort?: string | null;
+  // API-key backend (Stage 11-1): WSL paths of Node and scripts/api-agent.mjs;
+  // absent in older agent.json files, which then offer only the subscription.
+  node?: string;
+  apiAgent?: string;
+  // Chosen in the panel, never stored in agent.json.
+  backend?: Backend;
 }
+export type Backend = "subscription" | "api";
 export type AgentEvent =
   // model: the model Claude Code reports for the session, when it does.
   | { type: "started"; sessionId: string; model: string | null }
@@ -81,12 +88,31 @@ export function readAgentConfig(extensionPath: string): AgentConfig {
       raw.effort === undefined ||
       raw.effort === null ||
       PANEL_EFFORTS.includes(raw.effort as string)
-    )
+    ) ||
+    (raw.node !== undefined && !path(raw.node)) ||
+    (raw.apiAgent !== undefined && !path(raw.apiAgent)) ||
+    raw.backend !== undefined
   )
     throw new Error("The panel agent is not configured. Reinstall the panel from WSL.");
   return raw as unknown as AgentConfig;
 }
-// Fixed, data-only command line: no shell, no user text in arguments.
+export function hasApiBackend(config: AgentConfig): boolean {
+  return typeof config.node === "string" && typeof config.apiAgent === "string";
+}
+// Fixed, data-only command lines: no shell, no user text in arguments.
+export function apiArgs(config: AgentConfig, sessionId: string | null): string[] {
+  if (!hasApiBackend(config)) throw new Error("Reinstall the panel to use an API key.");
+  return [
+    "--cd",
+    config.workdir,
+    "-e",
+    config.node!,
+    config.apiAgent!,
+    ...(config.model === null ? [] : ["--model", config.model]),
+    ...(config.effort ? ["--effort", config.effort] : []),
+    ...(sessionId === null ? [] : ["--resume", sessionId])
+  ];
+}
 export function claudeArgs(config: AgentConfig, sessionId: string | null): string[] {
   return [
     "--cd",
@@ -190,11 +216,14 @@ export interface Agent {
   readonly sessionId: string | null;
   readonly model: string | null;
   readonly effort: string | null;
+  readonly backend: Backend;
   send(text: string): void;
   // Both apply from the next message: the idle process ends and the next one
   // resumes the same session with the new model or effort.
   setModel(model: string | null): void;
   setEffort(effort: string | null): void;
+  // A new backend cannot read the other's conversation: it starts a new one.
+  setBackend(backend: Backend): void;
   cancel(): void;
   dispose(): void;
 }
@@ -323,7 +352,9 @@ export function createAgent(
     current?.kill();
   }
   function start(): ChildProcessWithoutNullStreams {
-    const process = spawn("wsl.exe", claudeArgs(config, sessionId), { windowsHide: true });
+    const args =
+      config.backend === "api" ? apiArgs(config, sessionId) : claudeArgs(config, sessionId);
+    const process = spawn("wsl.exe", args, { windowsHide: true });
     let buffer = "";
     let stderr = "";
     process.stdout.setEncoding("utf8");
@@ -349,7 +380,7 @@ export function createAgent(
         onEvent({
           type: "turn-end",
           ok: false,
-          error: "Could not start Claude Code: " + error.message
+          error: "Could not start the assistant: " + error.message
         });
       }
     });
@@ -357,7 +388,7 @@ export function createAgent(
       if (child === process) child = null;
       if (busy && !retired.has(process)) {
         busy = false;
-        onEvent({ type: "turn-end", ok: false, error: "Claude Code stopped before finishing." });
+        onEvent({ type: "turn-end", ok: false, error: "The assistant stopped before finishing." });
       }
       onEvent({ type: "exit", code, detail: stderr.trim() });
     });
@@ -375,6 +406,9 @@ export function createAgent(
     },
     get effort() {
       return config.effort ?? null;
+    },
+    get backend() {
+      return config.backend ?? "subscription";
     },
     send(text: string) {
       const message = text.trim();
@@ -398,6 +432,13 @@ export function createAgent(
       if (effort === (config.effort ?? null)) return;
       if (effort !== null && !PANEL_EFFORTS.includes(effort)) throw new Error("Unknown effort.");
       restartWith({ ...config, effort });
+    },
+    setBackend(backend: Backend) {
+      if (backend === (config.backend ?? "subscription")) return;
+      if (backend === "api" && !hasApiBackend(config))
+        throw new Error("Reinstall the panel to use an API key.");
+      restartWith({ ...config, backend });
+      sessionId = null;
     },
     // Stops the current turn; a plan already sent to AE still completes there.
     cancel() {

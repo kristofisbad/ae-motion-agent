@@ -336,7 +336,7 @@ test("chat sends requests and renders steps, plan results, warnings, renders and
     images: []
   });
   state.busy = false;
-  state.emit({ type: "turn-end", ok: false, error: "Claude Code stopped before finishing." });
+  state.emit({ type: "turn-end", ok: false, error: "The assistant stopped before finishing." });
   const last = thread.children.at(-1)!;
   assert.equal(last.children[0]!.children[0]!.className, "chip failed");
   assert.equal(last.children[0]!.textContent, "Not applied (error) · Bad plan");
@@ -344,7 +344,7 @@ test("chat sends requests and renders steps, plan results, warnings, renders and
     last.children[1]!.children.map((node) => node.className + ": " + node.textContent),
     [
       "undo: Stopped. A plan already sent to After Effects still completes there.",
-      "error: Claude Code stopped before finishing."
+      "error: The assistant stopped before finishing."
     ]
   );
   unload.forEach((listener) => listener());
@@ -646,7 +646,7 @@ test("a stopped turn does not leave running chips spinning", async () => {
   const chips = () => elements.thread!.children.at(-1)!.children[0]!;
   assert.equal(chips().children[0]!.className, "chip running");
   state.busy = false;
-  state.emit({ type: "turn-end", ok: false, error: "Claude Code stopped before finishing." });
+  state.emit({ type: "turn-end", ok: false, error: "The assistant stopped before finishing." });
   assert.equal(chips().children[0]!.className, "chip failed");
   assert.equal(chips().children[0]!.textContent, "Applying · Slide in");
   unload.forEach((listener) => listener());

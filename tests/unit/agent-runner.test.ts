@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import {
+  apiArgs,
   claudeArgs,
   createAgent,
   readAgentConfig,
@@ -16,6 +17,15 @@ import {
   type Spawn
 } from "../../apps/ae-panel/src/agent/runner";
 
+const apiConfig: AgentConfig = {
+  schemaVersion: 1,
+  claude: "/home/u/.local/bin/claude",
+  mcpConfig: "/home/u/.cache/ae-motion-agent/agent/mcp.json",
+  workdir: "/home/u/.cache/ae-motion-agent/agent",
+  node: "/home/u/.nvm/bin/node",
+  apiAgent: "/home/u/repo/scripts/api-agent.mjs",
+  model: null
+};
 const config: AgentConfig = {
   schemaVersion: 1,
   claude: "/home/u/.local/bin/claude",
@@ -203,7 +213,7 @@ test("cancel ends the turn and the next message resumes the session", async () =
   assert.equal(agent.busy, false);
   assert.deepEqual(
     events.filter((event) => event.type === "turn-end"),
-    [{ type: "turn-end", ok: false, error: "Claude Code stopped before finishing." }]
+    [{ type: "turn-end", ok: false, error: "The assistant stopped before finishing." }]
   );
   agent.send("second");
   assert.equal(calls.length, 2);
@@ -264,7 +274,7 @@ test("a failed turn and a spawn error both end the turn with a message", async (
   children[0]!.emit("error", new Error("wsl.exe not found"));
   assert.match(
     (events.at(-1) as { error: string }).error,
-    /Could not start Claude Code: wsl.exe not found/
+    /Could not start the assistant: wsl.exe not found/
   );
   assert.equal(agent.busy, false);
 });
@@ -374,4 +384,93 @@ test("only a plan that changed AE counts as an undo step", async () => {
   await tick();
   const steps = events.flatMap((event) => (event.type === "tool-result" ? [event.undoSteps] : []));
   assert.deepEqual(steps, [0, 1]);
+});
+
+test("api arguments are fixed and carry model, effort and resume", () => {
+  assert.deepEqual(apiArgs(apiConfig, null), [
+    "--cd",
+    apiConfig.workdir,
+    "-e",
+    apiConfig.node!,
+    apiConfig.apiAgent!
+  ]);
+  assert.deepEqual(
+    apiArgs({ ...apiConfig, model: "claude-opus-5-5", effort: "high" }, "abc").slice(5),
+    ["--model", "claude-opus-5-5", "--effort", "high", "--resume", "abc"]
+  );
+  const { node: _node, ...withoutNode } = apiConfig;
+  const { apiAgent: _apiAgent, ...withoutApiAgent } = apiConfig;
+  assert.throws(() => apiArgs(config, null), /Reinstall the panel/);
+  assert.throws(() => apiArgs(withoutNode, null), /Reinstall the panel/);
+  assert.throws(() => apiArgs(withoutApiAgent, null), /Reinstall the panel/);
+});
+
+test("switching to the api backend restarts the process and starts a new session", async () => {
+  const calls: { command: string; args: string[] }[] = [];
+  const children: FakeChild[] = [];
+  const spawn = ((command: string, args: string[]) => {
+    calls.push({ command, args });
+    const child = new FakeChild();
+    children.push(child);
+    return child;
+  }) as unknown as Spawn;
+  const agent = createAgent(apiConfig, () => undefined, spawn);
+  assert.equal(agent.backend, "subscription");
+  agent.send("first");
+  children[0]!.emitLines([
+    { type: "system", subtype: "init", session_id: "s1" },
+    { type: "result", subtype: "success", is_error: false, result: "ok" }
+  ]);
+  await tick();
+  assert.equal(agent.sessionId, "s1");
+  agent.setBackend("subscription");
+  assert.equal(children[0]!.killed, false, "the same backend is a no-op");
+  agent.setBackend("api");
+  assert.equal(agent.backend, "api");
+  assert.equal(children[0]!.killed, true);
+  assert.equal(agent.sessionId, null);
+  await tick();
+  agent.send("second");
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1]!.command, "wsl.exe");
+  assert.deepEqual(calls[1]!.args, apiArgs(apiConfig, null));
+  assert.ok(!calls[1]!.args.includes("--resume"));
+  // Back to the subscription: Claude Code arguments, again without --resume.
+  children[1]!.emitLines([{ type: "result", subtype: "success", is_error: false, result: "ok" }]);
+  await tick();
+  agent.setBackend("subscription");
+  agent.send("third");
+  assert.deepEqual(calls[2]!.args, claudeArgs(apiConfig, null));
+});
+
+test("a backend change is refused while busy and when the api is not configured", async () => {
+  const { agent, children } = harness();
+  assert.throws(() => agent.setBackend("api"), /Reinstall the panel/);
+  const calls: string[][] = [];
+  const spawn = ((_command: string, args: string[]) => {
+    calls.push(args);
+    return new FakeChild();
+  }) as unknown as Spawn;
+  const busy = createAgent(apiConfig, () => undefined, spawn);
+  busy.send("go");
+  assert.throws(() => busy.setBackend("api"), /after the current reply/);
+  assert.equal(busy.backend, "subscription");
+  assert.equal(children.length, 0);
+});
+
+test("agent config accepts node and apiAgent paths and rejects a stored backend", () => {
+  const dir = mkdtempSync(join(tmpdir(), "agent-config-"));
+  const write = (value: unknown) => writeFileSync(join(dir, "agent.json"), JSON.stringify(value));
+  write(apiConfig);
+  assert.deepEqual(readAgentConfig(dir), apiConfig);
+  for (const bad of [
+    { ...apiConfig, backend: "api" },
+    { ...apiConfig, backend: "subscription" },
+    { ...apiConfig, node: "node" },
+    { ...apiConfig, apiAgent: "scripts/api-agent.mjs" },
+    { ...apiConfig, node: "/usr/bin/node\nx".replace("\\n", "\n") }
+  ]) {
+    write(bad);
+    assert.throws(() => readAgentConfig(dir), /not configured/);
+  }
 });

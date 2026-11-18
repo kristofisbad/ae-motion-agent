@@ -21,6 +21,39 @@
   first request fell from 15.1k to 8.0k tokens; the MCP server instructions
   still reach the model). The prompt asks for one short line before each tool
   call. Cancel stops the process and the next message resumes its session id.
+- API-key backend (Stage 11-1, D10): the same runner starts
+  `wsl.exe --cd <workdir> -e <node> scripts/api-agent.mjs [--model] [--effort]
+[--resume]` instead of Claude Code (`apiArgs`; agent.json carries the WSL
+  `node` and `apiAgent` paths, older files offer only the subscription). The
+  launcher runs `dist/api-agent.cjs` in Windows Node 22 with only file paths:
+  the key file `~/.config/ae-motion-agent/anthropic-api-key` (0600, written by
+  `npm run panel:api-key`, never in the repo, never printed, logged, bundled or
+  passed as a value), the pairing token and the sessions folder
+  `~/.cache/ae-motion-agent/agent/api-sessions`. The process hosts
+  `createAeMcpServer` over an in-memory MCP transport (same tools, server
+  instructions appended to `PANEL_PROMPT`, audit log beside the token) and
+  speaks Claude Code's stream-json subset (`system/init`, `stream_event`,
+  `assistant`, `user` tool results, `result`), so chat events are identical.
+  Request: beta Messages stream, default model `claude-opus-5-5`, adaptive
+  thinking (no `thinking` field), `output_config.effort` only when chosen,
+  `max_tokens` 32000, a cache breakpoint on the system block plus top-level
+  automatic caching, `fallbacks: "default"` (beta
+  `server-side-fallback-2026-07-01`) except on Haiku. Tool calls run one by one;
+  a request stops after 40 tool rounds. The conversation is saved after every
+  consistent step (first at start, before `init` names the id) and resumed by
+  id; a missing file resumes empty. A dangling `tool_use` is answered with an
+  `is_error` result and never run: after a stop or error the text tells the
+  model to inspect again, after `max_tokens` it says the call was cut off and
+  not run. Stop reasons other than `end_turn`, `stop_sequence` and `tool_use`
+  end the turn with an error; an empty assistant turn is not stored. Stop
+  kills `wsl.exe`; the launcher then closes the process's stdin and the
+  process exits at once, so no further request or tool call runs (a plan
+  already sent still completes in AE). The SDK client gets a fixed base URL
+  and no auth token, so Windows environment variables cannot redirect the
+  key. Sessions older than 14 days are deleted on start. Errors are
+  status-based text (401/403 names `panel:api-key`, 429, 5xx/529,
+  connection); no request headers reach the panel. Switching backend
+  starts a new conversation (`setBackend`).
 - Models: Opus 5.5, Sonnet 5.5 and Haiku 5.5 run at every thinking level
   (low–max, verified 2026-10-28). Fable 5.1 needs usage credits on the owner's
   subscription; Claude Code then ends the turn with an error the panel shows.

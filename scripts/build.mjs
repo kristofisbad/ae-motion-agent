@@ -57,6 +57,16 @@ await Promise.all([
     legalComments: "linked"
   }),
   build({
+    entryPoints: [resolve(root, "apps/ae-panel/src/agent/api-agent.ts")],
+    bundle: true,
+    platform: "node",
+    target: "node22",
+    format: "cjs",
+    outfile: resolve(root, "dist/api-agent.cjs"),
+    loader: { ".md": "text" },
+    legalComments: "linked"
+  }),
+  build({
     entryPoints: [resolve(root, "scripts/query-client.ts")],
     bundle: true,
     platform: "node",

@@ -69,6 +69,9 @@ Read before running a real-AE suite. `PLAN.md` §8 holds the testing model.
 - `npm run panel:install` — pair and atomically install only our user-level CEP
   folder; refuses foreign/duplicate bundles.
 - `npm run panel:uninstall` — remove only our ownership-checked CEP folder.
+- `npm run panel:api-key` — store the Anthropic API key for the panel's
+  API-key backend (hidden input, `~/.config/ae-motion-agent/anthropic-api-key`,
+  0600); `-- --remove` deletes it.
 - `npm run mcp` — stdio MCP server (`claude mcp add ae-motion-agent -- node
 <repo>/scripts/mcp-server.mjs`); on WSL it runs `dist/mcp-server.cjs` with
   Windows Node and stdout is protocol only.

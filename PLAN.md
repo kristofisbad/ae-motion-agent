@@ -398,9 +398,14 @@ Rules for all of these are in `ae-motion-contracts`. Stage 6 was never used.
 
 - [x] 11-0 Lean polish (shipped; contract in panel.md "Lean polish")
 - [ ] **11-1 API-key backend.** Messages API tool loop over the same tools
-      (`createAeMcpServer` in process), chosen from the model menu (the
-      placeholder "API key" row was removed on 2026-11-12); the key lives in a user-level config file outside the repo and
-      is never logged, echoed or bundled.
+      (`createAeMcpServer` in process), chosen from the model menu; the key
+      lives in a user-level config file outside the repo and is never logged,
+      echoed or bundled.
+  - [x] Backend process, launcher, `panel:api-key`, runner `setBackend`
+        (contract: panel.md "API-key backend", D10).
+  - [ ] Model menu: one "API key" toggle row below a hairline; the model pill
+        shows a key icon when it is on (mock-ups sent 2026-11-18, waiting for
+        owner approval). Then README, and a real request with the owner's key.
 - [ ] **11-2 Checkpoint run.** S3 prompts and the self-check cases typed into
       the panel in real AE; the owner runs 3–5 real requests from the panel.
 
