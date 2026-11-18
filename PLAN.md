@@ -585,9 +585,9 @@ decision here: continue (with a new stage plan), park, or drop.
 4. Which 10–20 SaaS moves should be captured as the first templates? (Stage 13)
 5. Should the project become public and free to install? (Later)
 6. Re-verify on AE 2027: CEP runtime versions (Node/Chromium; the engine is
-   CEP 12), the installed panel and its bridge, effect catalog capture. Passed
-   on AE 27.0x78 (2026-11-12): read-only 8/8, batch 46/46, all ten plan
-   harnesses.
+   CEP 12), the installed panel and its bridge, effect catalog capture. The
+   real-AE suites pass on AE 27.0x78 and AE 26.5.3x9 (2026-11-18): read-only
+   8/8, batch 46/46, all ten plan harnesses.
 
 ## 12. Next action
 
