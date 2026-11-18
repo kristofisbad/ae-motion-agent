@@ -64,15 +64,27 @@ npm run panel:install
 ```
 
 In AE, open **Window → Extensions → AE Motion Agent**. Restart AE if the new
-panel is not listed. It shows the chat: a comp picker and a
-connection dot (green when connected; hover for the version or the error) at
-the top, a **Cancel plan** button while a plan runs, and the request field with
-**+** (attach a reference image, the current frame or the selected layers),
-**Tools** (starter phrases), the model picker and the thinking-level picker.
-Chat needs Claude Code in WSL;
-without it the panel says "Chat is off" and the connection still works. The installer
-leaves other tools alone and does not change Adobe preferences or folder
-permissions.
+panel is not listed. The panel is a plain chat: the comp picker and New chat
+at the top, your request at the bottom with **+** (attach a reference image,
+the current frame or the selected layers, or insert a starter phrase) and one
+settings pill for the account, model and thinking level. Each answer shows one
+line of what the AI did (click it for the steps), the reply, and which layers
+changed with the Ctrl+Z hint. A red line appears under the top bar only when
+the connection fails. Chat needs Claude Code in WSL; without it the panel says
+"Chat is off" and the connection still works. The installer leaves other tools
+alone and does not change Adobe preferences or folder permissions.
+
+### Using an Anthropic API key instead of the subscription
+
+```sh
+npm run panel:api-key          # paste the key; input is hidden
+npm run panel:api-key -- --remove
+```
+
+The key is stored in `~/.config/ae-motion-agent/anthropic-api-key`, readable
+only by you, never in the repository, logs or panel files. Then choose
+**API key** in the panel's settings menu. Requests are billed to that key;
+switching between Subscription and API key starts a new chat.
 
 You can check the connection without modifying your project:
 
@@ -224,7 +236,6 @@ matching entry in your client's config.
 
 ## Planned features
 
-- An API-key backend for the chat panel
 - A curated template library for good-looking motion
 
 No AI image or video generation is planned.

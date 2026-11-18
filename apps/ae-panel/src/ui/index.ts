@@ -228,7 +228,7 @@ async function connect(): Promise<void> {
       clearTimeout(handshake);
       if (socket === current) {
         socket = undefined;
-        status("● Disconnected");
+        status("● Disconnected", "error");
         scheduleReconnect();
       }
     });

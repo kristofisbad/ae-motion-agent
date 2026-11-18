@@ -17,6 +17,7 @@ class Node {
   type = "";
   src = "";
   alt = "";
+  title = "";
   scrollTop = 0;
   scrollHeight = 100;
   focused = 0;
@@ -88,12 +89,9 @@ const IDS = [
   "comp-button",
   "comp-label",
   "comp-menu",
-  "chat-size",
   "new-chat",
-  "long-note",
   "start",
   "headline",
-  "details",
   "thread",
   "composer",
   "popup",
@@ -101,11 +99,9 @@ const IDS = [
   "attachments",
   "prompt",
   "plus-button",
-  "tools-button",
-  "model-button",
-  "model-label",
-  "think-button",
-  "think-label",
+  "settings-button",
+  "settings-label",
+  "settings-key",
   "stop",
   "send"
 ];
@@ -115,6 +111,7 @@ function setup() {
   elements.stop!.hidden = true;
   elements.thread!.hidden = true;
   elements.popup!.hidden = true;
+  elements["settings-key"]!.hidden = true;
   const body = new Node("body");
   const unload: (() => void)[] = [];
   const documentListeners = new Map<string, (event: unknown) => void>();
@@ -130,10 +127,12 @@ function setup() {
   });
   return { elements, body, unload, documentListeners };
 }
-function fakeRunner() {
+function fakeRunner(api = true) {
   const state = {
+    backends: [] as string[],
+    api,
     sent: [] as string[],
-    configs: [] as { model: string | null; effort?: string | null }[],
+    configs: [] as { model: string | null; effort?: string | null; backend?: string }[],
     models: [] as (string | null)[],
     efforts: [] as (string | null)[],
     cancelled: 0,
@@ -143,15 +142,24 @@ function fakeRunner() {
   };
   const module = {
     readAgentConfig: () => ({ schemaVersion: 1, model: null }),
+    hasApiBackend: () => state.api,
     createAgent: (
-      config: { model: string | null; effort?: string | null },
+      config: { model: string | null; effort?: string | null; backend?: string },
       onEvent: (event: AgentEvent) => void
     ) => {
       state.configs.push(config);
       state.emit = onEvent;
       let model = config.model,
-        effort = config.effort ?? null;
+        effort = config.effort ?? null,
+        backend = config.backend ?? "subscription";
       return {
+        get backend() {
+          return backend;
+        },
+        setBackend(next: string) {
+          backend = next;
+          state.backends.push(next);
+        },
         get busy() {
           return state.busy;
         },
@@ -222,7 +230,7 @@ const texts = (node: Node) =>
   node.children.map((child) => child.className + ": " + child.textContent);
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
-test("chat sends requests and renders steps, plan results, warnings, renders and undo", async () => {
+test("chat sends requests and renders one activity line, the reply and one footer", async () => {
   const { module, state } = fakeRunner();
   const { elements, unload } = setup();
   const { startChat } = await import("../../apps/ae-panel/src/ui/chat");
@@ -291,24 +299,46 @@ test("chat sends requests and renders steps, plan results, warnings, renders and
   const thread = elements.thread!;
   assert.deepEqual(texts(thread), [
     "me: <b>fade in</b> the title",
-    "ai: Inspected the compApplied · Fade in the titleRendered framesFading in." +
-      'layer "T" (5) is mostly off-screenChanged: 1 layerCtrl+Z to undo'
+    "ai: Inspected, applied 1 plan, checked 1 frame" +
+      'Inspected the compApplied · Fade in the titlelayer "T" (5) is mostly off-screenRendered frames' +
+      "Fading in.Changed 1 layer · Ctrl+Z to undo"
   ]);
-  const [chips, body] = thread.children[1]!.children;
+  const body = thread.children[1]!.children[0]!;
   assert.deepEqual(
-    chips!.children.map((chip) => chip.className),
-    ["chip done", "chip done", "chip done"]
+    body.children.map((node) => node.className),
+    ["activity", "reply", "foot"]
   );
+  // Collapsed: the summary button and a hidden step list.
+  const [row, steps] = body.children[0]!.children;
+  assert.equal(row!.className, "act done");
+  const toggle = row!.children[0]!;
+  assert.equal(toggle.getAttribute("aria-expanded"), "false");
+  assert.equal(steps!.hidden, true);
+  toggle.click();
+  assert.equal(toggle.getAttribute("aria-expanded"), "true");
+  assert.equal(steps!.hidden, false);
   assert.deepEqual(
-    body!.children.map((node) => node.className || node.tag),
-    ["reply", "warn", "changed", "img", "undo"]
+    steps!.children.map((step) => step.className + ": " + step.textContent),
+    [
+      "step done: Inspected the comp",
+      'step done: Applied · Fade in the titlelayer "T" (5) is mostly off-screen',
+      "step done: Rendered frames"
+    ]
   );
-  assert.equal(body!.children[3]!.src, "data:image/png;base64,iVBOR");
+  // Warnings and renders live under their step; "Check:" notes only.
+  assert.deepEqual(
+    steps!.children[1]!.children.map((node) => node.className),
+    ["s", "w"]
+  );
+  assert.equal(steps!.children[2]!.children[1]!.src, "data:image/png;base64,iVBOR");
+  toggle.click();
+  assert.equal(steps!.hidden, true);
   // Once AE is idle the count becomes names that select the layer in AE.
   await tick();
   await tick();
-  assert.equal(body!.children[2]!.textContent, "Changed: Layer 5 (new)");
-  body!.children[2]!.children[1]!.click();
+  const foot = body.children[2]!;
+  assert.equal(foot.textContent, "Changed Layer 5 (new) · Ctrl+Z to undo");
+  foot.children[1]!.click();
   await tick();
   assert.ok(hostCalls.includes("select:12:5"));
   assert.equal(elements.send!.hidden, false);
@@ -337,13 +367,17 @@ test("chat sends requests and renders steps, plan results, warnings, renders and
   });
   state.busy = false;
   state.emit({ type: "turn-end", ok: false, error: "The assistant stopped before finishing." });
-  const last = thread.children.at(-1)!;
-  assert.equal(last.children[0]!.children[0]!.className, "chip failed");
-  assert.equal(last.children[0]!.textContent, "Not applied (error) · Bad plan");
+  const last = thread.children.at(-1)!.children[0]!;
+  // A failed step: red collapsed line naming it, starting expanded.
+  assert.equal(last.children[0]!.children[0]!.className, "act failed");
+  assert.equal(last.children[0]!.children[0]!.textContent, "Not applied (error) · Bad plan");
+  assert.equal(last.children[0]!.children[0]!.children[0]!.getAttribute("aria-expanded"), "true");
+  assert.equal(last.children[0]!.children[1]!.hidden, false);
+  assert.equal(last.children[0]!.children[1]!.children[0]!.className, "step failed");
   assert.deepEqual(
-    last.children[1]!.children.map((node) => node.className + ": " + node.textContent),
+    last.children.slice(1).map((node) => node.className + ": " + node.textContent),
     [
-      "undo: Stopped. A plan already sent to After Effects still completes there.",
+      "stopped: Stopped. A plan already sent to After Effects still completes there.",
       "error: The assistant stopped before finishing."
     ]
   );
@@ -365,7 +399,6 @@ test("comp pill, start screen and target comp context come from listComps", asyn
   assert.deepEqual(calls, ["listComps"]);
   assert.equal(elements["comp-label"]!.textContent, "Intro");
   assert.equal(elements.headline!.textContent, "What should move in Intro?");
-  assert.equal(elements.details!.textContent, "1920×1080 · 30 fps · 6 s · 5 layers");
   elements["comp-button"]!.click();
   const menu = elements["comp-menu"]!;
   assert.equal(menu.hidden, false);
@@ -382,82 +415,186 @@ test("comp pill, start screen and target comp context come from listComps", asyn
   assert.equal(elements.thread!.children[0]!.textContent, "fade out");
 });
 
-test("tools insert a starter phrase and the model menu switches the model", async () => {
+function storageOf(initial: [string, string][] = []) {
+  const map = new Map<string, string>(initial);
+  return {
+    map,
+    storage: {
+      getItem: (key: string) => map.get(key) ?? null,
+      setItem: (key: string, value: string) => void map.set(key, value)
+    }
+  };
+}
+
+test("+ holds the attach actions and the starters; a starter inserts its phrase", async () => {
+  const { module } = fakeRunner();
+  const { elements } = setup();
+  const { startChat } = await import("../../apps/ae-panel/src/ui/chat");
+  startChat(() => module, "C:/ext", { host: fakeHost().host });
+  elements.prompt!.value = "the logo";
+  elements["plus-button"]!.click();
+  const popup = elements.popup!;
+  assert.deepEqual(
+    popup.children.map((item) => item.className + ": " + item.textContent),
+    [
+      "item: Reference image",
+      "item: Current frame",
+      "item: Selected layers",
+      "hr: ",
+      "item: Animate in",
+      "item: Add an effect",
+      "item: Build a scene",
+      "item: Recreate an image",
+      "item: Render a frame"
+    ]
+  );
+  popup.children[4]!.click();
+  assert.equal(elements.prompt!.value, "Animate in the logo");
+  assert.equal(popup.hidden, true);
+});
+
+test("the settings pill shows Model · Level and its menu switches model and level", async () => {
   const { module, state } = fakeRunner();
   const { elements } = setup();
   const { startChat } = await import("../../apps/ae-panel/src/ui/chat");
-  const storage = new Map<string, string>([["ae-motion-agent.model", "claude-sonnet-5-5"]]);
-  startChat(() => module, "C:/ext", {
-    host: fakeHost().host,
-    storage: {
-      getItem: (key) => storage.get(key) ?? null,
-      setItem: (key, value) => void storage.set(key, value)
-    }
-  });
+  const { map, storage } = storageOf([["ae-motion-agent.model", "claude-sonnet-5-5"]]);
+  startChat(() => module, "C:/ext", { host: fakeHost().host, storage });
   assert.equal(state.configs[0]!.model, "claude-sonnet-5-5");
-  assert.equal(elements["model-label"]!.textContent, "Sonnet");
-  assert.equal(elements["think-label"]!.textContent, "Thinking");
-  elements.prompt!.value = "the logo";
-  elements["tools-button"]!.click();
+  const label = elements["settings-label"]!;
+  assert.equal(label.textContent, "Sonnet");
+  assert.equal(elements["settings-key"]!.hidden, true);
+  elements["settings-button"]!.click();
   const popup = elements.popup!;
+  assert.equal(popup.hidden, false);
+  assert.equal(elements["settings-button"]!.getAttribute("aria-expanded"), "true");
+  // [backend segments, hairline, four models, hairline, level row]
   assert.deepEqual(
-    popup.children.map((item) => item.textContent),
-    ["Animate in", "Add an effect", "Build a scene", "Recreate an image", "Render a frame"]
+    popup.children.map((item) => item.className),
+    ["seg", "hr", "item", "item on", "item", "item dim", "hr", "lv"]
   );
-  popup.children[0]!.click();
-  assert.equal(elements.prompt!.value, "Animate in the logo");
-  assert.equal(popup.hidden, true);
-  elements["model-button"]!.click();
   assert.deepEqual(
-    popup.children.map((item) => item.className + ": " + item.textContent),
-    ["item: Haiku 5.5", "item on: Sonnet 5.5", "item: Opus 5.5", "item dim: Fable 5.1"]
+    popup.children.slice(2, 6).map((item) => item.textContent),
+    ["Haiku 5.5", "Sonnet 5.5", "Opus 5.5", "Fable 5.1"]
   );
-  popup.children[2]!.click();
+  popup.children[4]!.click();
   assert.deepEqual(state.models, ["claude-opus-5-5"]);
-  assert.equal(storage.get("ae-motion-agent.model"), "claude-opus-5-5");
-  assert.equal(elements["model-label"]!.textContent, "Opus");
-  // Thinking: five levels without hints; pick High, then again for the default.
-  const filled = () =>
-    elements["think-button"]!.children[0]!.children.filter((bar) => bar.classList.contains("f"))
-      .length;
-  assert.equal(filled(), 0);
-  elements["think-button"]!.click();
-  assert.deepEqual(
-    popup.children.map((item) => item.textContent),
-    ["Low", "Medium", "High", "Extra high", "Max"]
-  );
-  assert.equal(popup.children[2]!.getAttribute("role"), "menuitemradio");
-  assert.equal(popup.children[2]!.getAttribute("aria-checked"), "false");
-  assert.equal(popup.children[2]!.children[0]!.children.length, 5);
-  popup.children[2]!.click();
+  assert.equal(map.get("ae-motion-agent.model"), "claude-opus-5-5");
   assert.equal(popup.hidden, true);
+  assert.equal(label.textContent, "Opus");
+  // Levels: five real buttons with aria-pressed; High, then High again for the default.
+  elements["settings-button"]!.click();
+  const levels = popup.children[7]!;
+  assert.deepEqual(
+    levels.children.map((button) => button.textContent),
+    ["Low", "Med", "High", "XHigh", "Max"]
+  );
+  assert.deepEqual(
+    levels.children.map((button) => button.tag),
+    ["button", "button", "button", "button", "button"]
+  );
+  assert.equal(levels.children[2]!.getAttribute("aria-pressed"), "false");
+  levels.children[2]!.click();
   assert.deepEqual(state.efforts, ["high"]);
-  assert.equal(storage.get("ae-motion-agent.effort"), "high");
-  assert.equal(elements["think-label"]!.textContent, "High");
-  assert.equal(elements["model-label"]!.textContent, "Opus");
-  assert.equal(filled(), 3);
-  elements["think-button"]!.click();
-  assert.equal(popup.children[2]!.className, "item on");
-  assert.equal(popup.children[2]!.getAttribute("aria-checked"), "true");
-  popup.children[2]!.click();
+  assert.equal(map.get("ae-motion-agent.effort"), "high");
+  assert.equal(label.textContent, "Opus · High");
+  elements["settings-button"]!.click();
+  assert.equal(popup.children[7]!.children[2]!.className, "on");
+  assert.equal(popup.children[7]!.children[2]!.getAttribute("aria-pressed"), "true");
+  popup.children[7]!.children[2]!.click();
   assert.deepEqual(state.efforts, ["high", null]);
-  assert.equal(elements["think-label"]!.textContent, "Thinking");
-  assert.equal(filled(), 0);
-  // While a reply is running the models are disabled.
+  assert.equal(label.textContent, "Opus");
+  // Extra high keeps its full name on the pill.
+  elements["settings-button"]!.click();
+  popup.children[7]!.children[3]!.click();
+  assert.equal(label.textContent, "Opus · Extra high");
+  // While a reply is running every control is disabled.
+  elements.prompt!.value = "go";
   elements.composer!.listeners.get("submit")!({ preventDefault() {} });
-  elements["model-button"]!.click();
-  assert.equal(popup.children[1]!.disabled, true);
-  elements["think-button"]!.click();
-  assert.equal(popup.children[1]!.disabled, true);
+  elements["settings-button"]!.click();
+  assert.equal(popup.children[3]!.disabled, true);
+  assert.ok(popup.children[0]!.children.every((button) => button.disabled));
+  assert.ok(popup.children[7]!.children.every((button) => button.disabled));
 });
 
-test("Tools is an icon-only button with an accessible name", () => {
-  const html = readFileSync("apps/ae-panel/src/ui/index.html", "utf8");
-  assert.match(
-    html,
-    /id="tools-button"\s+class="pill icon-only"\s+type="button"\s+aria-label="Tools"\s+title="Tools"[^>]*>\s*<\/button>/
+test("Escape and outside clicks close the settings menu", async () => {
+  const { module } = fakeRunner();
+  const { elements, documentListeners } = setup();
+  const { startChat } = await import("../../apps/ae-panel/src/ui/chat");
+  startChat(() => module, "C:/ext", { host: fakeHost().host });
+  elements["settings-button"]!.click();
+  assert.equal(elements.popup!.hidden, false);
+  documentListeners.get("keydown")!({ key: "Escape" });
+  assert.equal(elements.popup!.hidden, true);
+  assert.equal(elements["settings-button"]!.getAttribute("aria-expanded"), "false");
+  elements["settings-button"]!.click();
+  documentListeners.get("click")!({ target: new Node("body") });
+  assert.equal(elements.popup!.hidden, true);
+});
+
+test("the API key segment needs the api config; choosing it switches, persists and clears the thread", async () => {
+  const off = fakeRunner(false);
+  let page = setup();
+  const { startChat } = await import("../../apps/ae-panel/src/ui/chat");
+  startChat(() => off.module, "C:/ext", { host: fakeHost().host });
+  page.elements["settings-button"]!.click();
+  const segments = () => page.elements.popup!.children[0]!;
+  assert.deepEqual(
+    segments().children.map((button) => button.textContent + ":" + button.disabled),
+    ["Subscription:false", "API key:true"]
   );
-  assert.match(html, /id="think-button"[^>]*aria-label="Thinking level"/);
+  assert.equal(segments().children[0]!.getAttribute("aria-pressed"), "true");
+  segments().children[1]!.click();
+  assert.deepEqual(off.state.backends, []);
+
+  const { module, state } = fakeRunner(true);
+  const { map, storage } = storageOf();
+  page = setup();
+  startChat(() => module, "C:/ext", { host: fakeHost().host, storage });
+  const { elements } = page;
+  elements.prompt!.value = "hello";
+  elements.composer!.listeners.get("submit")!({ preventDefault() {} });
+  state.busy = false;
+  state.emit({ type: "turn-end", ok: true, error: null });
+  assert.equal(elements.thread!.children.length, 2);
+  elements["settings-button"]!.click();
+  assert.equal(segments().children[1]!.disabled, false);
+  segments().children[1]!.click();
+  assert.deepEqual(state.backends, ["api"]);
+  assert.equal(map.get("ae-motion-agent.backend"), "api");
+  assert.equal(elements.thread!.children.length, 0);
+  assert.equal(elements.start!.hidden, false);
+  // The same agent continues (setBackend starts its own new conversation).
+  assert.equal(state.disposed, 0);
+  assert.equal(elements["settings-key"]!.hidden, false);
+  assert.ok(elements["settings-key"]!.html[0]!.includes("<svg"));
+  elements["settings-button"]!.click();
+  assert.equal(segments().children[1]!.getAttribute("aria-pressed"), "true");
+  // Switching back with an empty thread still switches and persists.
+  segments().children[0]!.click();
+  assert.deepEqual(state.backends, ["api", "subscription"]);
+  assert.equal(map.get("ae-motion-agent.backend"), "subscription");
+  assert.equal(elements["settings-key"]!.hidden, true);
+});
+
+test("the remembered backend is restored only when the api config exists", async () => {
+  const { startChat } = await import("../../apps/ae-panel/src/ui/chat");
+  for (const api of [true, false]) {
+    const { module, state } = fakeRunner(api);
+    setup();
+    const { storage } = storageOf([["ae-motion-agent.backend", "api"]]);
+    startChat(() => module, "C:/ext", { host: fakeHost().host, storage });
+    assert.equal(state.configs[0]!.backend, api ? "api" : undefined);
+  }
+});
+
+test("the settings pill is a named control and the old tool, model and thinking pills are gone", () => {
+  const html = readFileSync("apps/ae-panel/src/ui/index.html", "utf8");
+  assert.match(html, /id="settings-button"[^>]*aria-haspopup="true"/);
+  assert.doesNotMatch(
+    html,
+    /tools-button|model-button|think-button|chat-size|long-note|id="details"/
+  );
+  assert.match(html, /id="status"[^>]*role="status"[^>]*aria-live="polite"/);
 });
 
 test("without a chosen model the pill names the model Claude Code reports", async () => {
@@ -465,11 +602,11 @@ test("without a chosen model the pill names the model Claude Code reports", asyn
   const { elements } = setup();
   const { startChat } = await import("../../apps/ae-panel/src/ui/chat");
   startChat(() => module, "C:/ext", { host: fakeHost().host });
-  assert.equal(elements["model-label"]!.textContent, "Default");
+  assert.equal(elements["settings-label"]!.textContent, "Default");
   state.emit({ type: "started", sessionId: "s1", model: "claude-opus-5-5[1m]" });
-  assert.equal(elements["model-label"]!.textContent, "Opus");
+  assert.equal(elements["settings-label"]!.textContent, "Opus");
   state.emit({ type: "started", sessionId: "s1", model: "some-new-model" });
-  assert.equal(elements["model-label"]!.textContent, "some-new-model");
+  assert.equal(elements["settings-label"]!.textContent, "some-new-model");
 });
 
 test("+ attaches a reference, the current frame and selected layers as context", async () => {
@@ -566,18 +703,18 @@ test("chat stays off with a clear note when the agent is not configured", async 
   );
   assert.equal(elements.send!.disabled, true);
   assert.equal(elements.prompt!.disabled, true);
-  assert.equal(elements["tools-button"]!.disabled, true);
+  assert.equal(elements["settings-button"]!.disabled, true);
 });
 
-test("a live status line says what the assistant is doing until the turn ends", async () => {
+test("one activity line says what the assistant is doing, then becomes a summary", async () => {
   const { module, state } = fakeRunner();
   const { elements, unload } = setup();
   const { startChat } = await import("../../apps/ae-panel/src/ui/chat");
   startChat(() => module, "C:/ext", { host: fakeHost().host });
   elements.prompt!.value = "pop the logo";
   elements.composer!.listeners.get("submit")!({ preventDefault() {} });
-  const body = () => elements.thread!.children.at(-1)!.children[1]!;
-  const status = () => body().children.find((node) => node.className === "status")?.textContent;
+  const body = () => elements.thread!.children.at(-1)!.children[0]!;
+  const status = () => body().children[0]?.children[0]?.textContent;
   assert.equal(status(), "Starting…");
   state.emit({ type: "activity", kind: "thinking", tool: null });
   assert.equal(status(), "Thinking…");
@@ -598,44 +735,99 @@ test("a live status line says what the assistant is doing until the turn ends", 
     warnings: ['Check: layer "Logo" (3) is mostly off-screen'],
     images: []
   });
-  // The status stays last, below the warning, while the model continues.
-  assert.equal(body().children.at(-1)!.className, "status");
   assert.equal(status(), "Thinking…");
+  // Warnings and renders show only in the expanded list, never as their own lines.
+  assert.deepEqual(
+    body().children.map((node) => node.className),
+    ["activity"]
+  );
   state.emit({ type: "text-delta", text: "Done." });
-  assert.equal(status(), undefined);
+  assert.equal(status(), "Writing…");
   state.busy = false;
   state.emit({ type: "turn-end", ok: true, error: null });
-  assert.equal(status(), undefined);
+  assert.equal(body().children[0]!.children[0]!.textContent, "Applied 1 plan");
   unload.forEach((listener) => listener());
 });
 
-test("a long conversation shows its size and a New chat link", async () => {
+test("the summary names inspections, plans, scenes and frames; no tools means no line", async () => {
   const { module, state } = fakeRunner();
   const { elements, unload } = setup();
   const { startChat } = await import("../../apps/ae-panel/src/ui/chat");
   startChat(() => module, "C:/ext", { host: fakeHost().host });
-  elements.prompt!.value = "hello";
-  elements.composer!.listeners.get("submit")!({ preventDefault() {} });
-  state.emit({ type: "usage", context: 12000 });
-  assert.equal(elements["chat-size"]!.hidden, true);
-  assert.equal(elements["long-note"]!.hidden, true);
-  state.emit({ type: "usage", context: 45200 });
-  assert.equal(elements["chat-size"]!.hidden, false);
-  assert.equal(elements["chat-size"]!.textContent, "45k");
-  assert.equal(elements["long-note"]!.hidden, false);
-  state.busy = false;
-  state.emit({ type: "turn-end", ok: true, error: null });
-  const link = new (elements.prompt!.constructor as new (tag: string) => typeof elements.prompt)(
-    "button"
+  const result = (
+    id: string,
+    name: string,
+    status: string | null,
+    images: string[] = []
+  ): AgentEvent => ({
+    type: "tool-result",
+    compId: null,
+    createdLayerIds: [],
+    changedLayerIds: [],
+    undoSteps: 0,
+    id,
+    name,
+    isError: false,
+    status,
+    warnings: [],
+    images
+  });
+  const run = (tools: [string, string | null, string[]?][]) => {
+    elements.prompt!.value = "go";
+    elements.composer!.listeners.get("submit")!({ preventDefault() {} });
+    tools.forEach(([name, status, images], index) => {
+      state.emit({ type: "tool-start", id: "t" + index, name, intent: "x" });
+      state.emit(result("t" + index, name, status, images));
+    });
+    state.busy = false;
+    state.emit({ type: "turn-end", ok: true, error: null });
+    return elements.thread!.children.at(-1)!.children[0]!.children[0];
+  };
+  const first = run([
+    ["ae_inspect_comp", null],
+    ["ae_inspect_layers", null],
+    ["ae_apply_plan", "ok"],
+    ["ae_apply_plan", "partial"],
+    ["ae_render_frame", null, ["a", "b"]],
+    ["ae_compare_frames", null, ["c"]]
+  ]);
+  assert.equal(first!.children[0]!.textContent, "Inspected, applied 2 plans, checked 3 frames");
+  assert.equal(
+    run([
+      ["ae_build_scene", "ok"],
+      ["ae_undo_last", null]
+    ])!.children[0]!.textContent,
+    "Built a scene, looked up undo"
   );
-  link!.className = "link";
-  elements["long-note"]!.listeners.get("click")!({ target: link });
-  assert.equal(state.disposed, 1);
-  assert.equal(elements["long-note"]!.hidden, true);
+  assert.equal(run([])?.className, undefined);
   unload.forEach((listener) => listener());
 });
 
-test("a stopped turn does not leave running chips spinning", async () => {
+test("a long conversation puts an amber dot on New chat and says why", async () => {
+  const { module, state } = fakeRunner();
+  const { elements, unload } = setup();
+  const { startChat } = await import("../../apps/ae-panel/src/ui/chat");
+  startChat(() => module, "C:/ext", { host: fakeHost().host });
+  const button = elements["new-chat"]!;
+  elements.prompt!.value = "hello";
+  elements.composer!.listeners.get("submit")!({ preventDefault() {} });
+  state.emit({ type: "usage", context: 12000 });
+  assert.equal(button.classList.contains("long-chat"), false);
+  assert.equal(button.getAttribute("aria-label"), "New chat");
+  state.emit({ type: "usage", context: 40000 });
+  assert.equal(button.classList.contains("long-chat"), true);
+  assert.equal(button.getAttribute("aria-label"), "New chat (long chat: each message costs more)");
+  assert.equal(button.title, "New chat (long chat: each message costs more)");
+  state.busy = false;
+  state.emit({ type: "turn-end", ok: true, error: null });
+  button.click();
+  assert.equal(state.disposed, 1);
+  assert.equal(button.classList.contains("long-chat"), false);
+  assert.equal(button.getAttribute("aria-label"), "New chat");
+  unload.forEach((listener) => listener());
+});
+
+test("a stopped turn shows its unfinished step as failed, expanded and red", async () => {
   const { module, state } = fakeRunner();
   const { elements, unload } = setup();
   const { startChat } = await import("../../apps/ae-panel/src/ui/chat");
@@ -643,12 +835,29 @@ test("a stopped turn does not leave running chips spinning", async () => {
   elements.prompt!.value = "go";
   elements.composer!.listeners.get("submit")!({ preventDefault() {} });
   state.emit({ type: "tool-start", id: "a", name: "ae_apply_plan", intent: "Slide in" });
-  const chips = () => elements.thread!.children.at(-1)!.children[0]!;
-  assert.equal(chips().children[0]!.className, "chip running");
   state.busy = false;
   state.emit({ type: "turn-end", ok: false, error: "The assistant stopped before finishing." });
-  assert.equal(chips().children[0]!.className, "chip failed");
-  assert.equal(chips().children[0]!.textContent, "Applying · Slide in");
+  const activity = elements.thread!.children.at(-1)!.children[0]!.children[0]!;
+  assert.equal(activity.children[0]!.className, "act failed");
+  // The plan may still have finished in AE: "not finished", never "Applying".
+  assert.equal(activity.children[0]!.textContent, "Not finished · Slide in");
+  assert.equal(activity.children[0]!.children[0]!.getAttribute("aria-expanded"), "true");
+  assert.equal(activity.children[1]!.children[0]!.className, "step failed");
+  unload.forEach((listener) => listener());
+});
+
+test("the exit note says the assistant exited", async () => {
+  const { module, state } = fakeRunner();
+  const { elements, unload } = setup();
+  const { startChat } = await import("../../apps/ae-panel/src/ui/chat");
+  startChat(() => module, "C:/ext", { host: fakeHost().host });
+  elements.prompt!.value = "go";
+  elements.composer!.listeners.get("submit")!({ preventDefault() {} });
+  state.emit({ type: "exit", code: 1, detail: "boom" } as AgentEvent);
+  assert.match(
+    texts(elements.thread!.children.at(-1)!.children[0]!).join("|"),
+    /error: The assistant exited: boom/
+  );
   unload.forEach((listener) => listener());
 });
 
@@ -677,14 +886,14 @@ test("layer names that AE could not give are retried at the next turn end", asyn
     warnings: [],
     images: []
   });
-  const body = elements.thread!.children.at(-1)!.children[1]!;
+  const body = elements.thread!.children.at(-1)!.children[0]!;
   state.busy = false;
   state.emit({ type: "turn-end", ok: true, error: null });
   await tick();
   await tick();
   assert.equal(
-    body.children.find((n) => n.className === "changed")!.textContent,
-    "Changed: 1 layer"
+    body.children.find((n) => n.className === "foot")!.textContent,
+    "Changed 1 layer · Ctrl+Z to undo"
   );
   busy = false;
   elements.prompt!.value = "again";
@@ -694,8 +903,85 @@ test("layer names that AE could not give are retried at the next turn end", asyn
   await tick();
   await tick();
   assert.equal(
-    body.children.find((n) => n.className === "changed")!.textContent,
-    "Changed: Layer 5 (new)"
+    body.children.find((n) => n.className === "foot")!.textContent,
+    "Changed Layer 5 (new) · Ctrl+Z to undo"
   );
+  unload.forEach((listener) => listener());
+});
+
+test("a failed read step is named as failed, not with its success label", async () => {
+  const { module, state } = fakeRunner();
+  const { elements, unload } = setup();
+  const { startChat } = await import("../../apps/ae-panel/src/ui/chat");
+  startChat(() => module, "C:/ext", { host: fakeHost().host });
+  elements.prompt!.value = "go";
+  elements.composer!.listeners.get("submit")!({ preventDefault() {} });
+  state.emit({ type: "tool-start", id: "a", name: "ae_inspect_layers", intent: null });
+  state.emit({
+    type: "tool-result",
+    compId: null,
+    createdLayerIds: [],
+    changedLayerIds: [],
+    undoSteps: 0,
+    id: "a",
+    name: "ae_inspect_layers",
+    isError: true,
+    status: "error",
+    warnings: [],
+    images: []
+  });
+  state.busy = false;
+  state.emit({ type: "turn-end", ok: true, error: null });
+  const activity = elements.thread!.children.at(-1)!.children[0]!.children[0]!;
+  assert.equal(activity.children[0]!.className, "act failed");
+  assert.match(activity.children[0]!.textContent!, /^Failed · /);
+  unload.forEach((listener) => listener());
+});
+
+test("a name lookup still running when New chat is clicked does not reach the new chat", async () => {
+  const { module, state } = fakeRunner();
+  const { elements, unload } = setup();
+  const { startChat } = await import("../../apps/ae-panel/src/ui/chat");
+  const { host } = fakeHost();
+  let release: (value: null) => void = () => undefined;
+  let lookups = 0;
+  host.layerNames = () => {
+    lookups++;
+    return new Promise((resolve) => (release = resolve));
+  };
+  startChat(() => module, "C:/ext", { host });
+  elements.prompt!.value = "go";
+  elements.composer!.listeners.get("submit")!({ preventDefault() {} });
+  state.emit({ type: "tool-start", id: "b", name: "ae_apply_plan", intent: "Add" });
+  state.emit({
+    type: "tool-result",
+    compId: 12,
+    createdLayerIds: [5],
+    changedLayerIds: [],
+    undoSteps: 1,
+    id: "b",
+    name: "ae_apply_plan",
+    isError: false,
+    status: "ok",
+    warnings: [],
+    images: []
+  });
+  state.busy = false;
+  state.emit({ type: "turn-end", ok: true, error: null });
+  await tick();
+  await tick();
+  assert.equal(lookups, 1);
+  elements["new-chat"]!.click();
+  // AE answers "busy" for the old chat's lookup after the reset.
+  release(null);
+  await tick();
+  // A turn in the new chat with no changes must not retry the old footer.
+  elements.prompt!.value = "again";
+  elements.composer!.listeners.get("submit")!({ preventDefault() {} });
+  state.busy = false;
+  state.emit({ type: "turn-end", ok: true, error: null });
+  await tick();
+  await tick();
+  assert.equal(lookups, 1);
   unload.forEach((listener) => listener());
 });

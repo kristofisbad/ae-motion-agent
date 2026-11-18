@@ -60,10 +60,10 @@
   Claude Code streams thinking blocks without their text.
 - Activity: the runner turns stream starts into `activity` events (message
   start and thinking → thinking, text → writing, tool_use → the tool being
-  written). The chat keeps one `.status` line at the end of the turn
-  ("Starting…", "Thinking…", "Writing the plan…", "Applying in After
-  Effects…") with the elapsed seconds from 3 s on; streamed text hides it and
-  the turn end removes it.
+  written). Each AI turn has one activity line (see Layout) that shows the
+  live status ("Starting…", "Thinking…", "Writing…", "Writing the plan…",
+  "Applying in After Effects…") with elapsed seconds from 3 s on, and becomes
+  the turn's summary when it ends.
 - One conversation at a time; cancel stops the current turn without replaying
   any plan; every applied plan stays one Ctrl+Z; the audit log records panel
   sessions like any client.
@@ -78,59 +78,66 @@ owner's Dribbble reference (shot 26918673).
 - **Icons.** Regular Phosphor (MIT) everywhere except Material Symbols
   Rounded (Apache-2.0) for the comp pill and "Animate in"; vendored as
   constant inline SVG strings with their licences, never fetched.
-- **Top bar.** Comp pill (Active comp or a comp from `listComps`; a chosen
-  comp is named in the request text with its ID), connection dot with the
-  status as its accessible label and tooltip, new-chat button (see Lean polish).
-- **Start screen.** No logo; "What should move in <comp>?" and
-  `W×H · fps · s · layers`; it gives way to the conversation on the first
-  request and returns with a new chat.
-- **Composer card.** Text field; a row with **+**, an icon-only **Tools**
-  button (aria-label "Tools"), the model pill, the thinking pill and a round
-  white send button that turns into Stop while working. Tools inserts a
-  starter phrase (Animate in, Add an effect, Build a scene, Recreate an
-  image, Render a frame). The model pill shows the short model name (order:
-  see Lean polish); the thinking pill shows level bars and the level name
-  ("Thinking" at the default) for Claude Code `--effort` (low, medium, high,
-  xhigh, max; its menu lists the five levels without hints and picking the
-  chosen level again returns to the default). Both apply from the next message and resume the same session, and without a chosen
-  model the pill names the model Claude Code reports. Composer menus float
-  above the card so opening one never moves the layout. **+** attaches a
-  reference image (CEP file dialog; its Windows path is named for
-  `ae_compare_frames`), the current frame or the selected layers (named by
-  ID and name). Menus open inside the card above the field, the active row
-  marked by a white bar; Escape and outside clicks close them.
-- **Conversation.** User messages as right-aligned bubbles; per AI turn a
-  row of step chips (running, done, failed), plan results with warnings as
-  yellow notes, render images, the reply and the Ctrl+Z note.
+- **Layout.** See "Decluttered layout (11-1b)" below; it replaced the
+  2026-10-27 top bar, start screen, composer and conversation design.
 - **Host read.** Current frame and selected layers come from a new
   read-only host method `panelContext` (active comp ID and name, current
   frame, selected layer IDs and names in click order), called by the panel
   only while no bridge request is in flight.
 
-## Lean polish (Stage 11-0)
+## Decluttered layout (11-1b, owner-approved mock-ups 2026-11-18)
 
-- **Top bar.** Comp pill, conversation size (`#chat-size`, shown only from
-  40k tokens, read from the stream's `message_start` usage: input plus cache
-  read and creation), connection dot, and a new-chat button (Phosphor
-  NotePencil) in place of the ⋯ menu.
-- **Long chat.** From 40k tokens `#long-note` above the composer: "Long chat:
-  each message costs more." with a New chat link.
-- **Model menu.** Only the four models: Haiku, Sonnet, Opus, Fable in that
-  order, without hints; Fable is dimmed but still selectable. No section headings and no API-key row. **Thinking menu.**
-  Five rows (Low, Medium, High, Extra high, Max), each with level bars
-  filled to that level and no hint; the chosen one is `on`.
+- **Top bar.** Comp pill (Active comp or a comp from `listComps`; a chosen
+  comp is named in the request text with its ID) and the New chat button
+  (Phosphor NotePencil) only; the `#cancel` "Cancel plan" pill appears only
+  while a host plan runs. From 40k context tokens (stream `message_start`
+  usage: input plus cache read and creation) a small amber dot sits on New
+  chat and its label becomes "New chat (long chat: each message costs
+  more)"; a new chat clears it. `#status` stays `role="status"` but is
+  visually hidden unless its kind is `error` ("● Disconnected" included),
+  then it shows as one red line under the top bar.
+- **Start screen.** Only "What should move in <comp>?"; it gives way to the
+  conversation on the first request and returns with a new chat.
+- **Composer card.** Text field; a row with **+**, one settings pill and a
+  round white send button that turns into Stop while working. **+** attaches
+  a reference image (CEP file dialog; its Windows path is named for
+  `ae_compare_frames`), the current frame or the selected layers (named by
+  ID and name), and below a hairline inserts a starter phrase (Animate in,
+  Add an effect, Build a scene, Recreate an image, Render a frame).
+- **Settings pill and menu.** The pill reads "<Model> · <Level>" (model short
+  name, else the model Claude Code reports, else "Default"; no level when
+  none is chosen) with a key icon while the API-key backend is on. Its menu,
+  without headings: a "Subscription | API key" segmented control (API key
+  disabled without `hasApiBackend`; a switch calls `setBackend`, is stored as
+  `ae-motion-agent.backend`, restored only when available, and clears a
+  non-empty thread like New chat); the four models Haiku, Sonnet, Opus,
+  Fable (dimmed, still selectable); a Low/Med/High/XHigh/Max segment row for
+  Claude Code `--effort` / API `effort` (choosing the active level returns to
+  the default). Model and level apply from the next message and resume the
+  same session. Every control is disabled while busy; choices close the
+  menu; menus float above the card, Escape and outside clicks close them.
+- **Conversation.** User messages as right-aligned bubbles. Per AI turn one
+  grey activity line: live status while working; at the end a collapsed
+  summary from the tool results ("Inspected, applied 1 plan, checked 1
+  frame"; a partial plan counts as applied) with a chevron (`aria-expanded`)
+  that opens the step list with plan warnings (yellow) and render
+  thumbnails, which appear nowhere else. A failed step turns the line red,
+  names that step and starts expanded. Then the reply, then one footer:
+  "Changed <names> · Ctrl+Z to undo" ("Ctrl+Z ×N" for the turn's applied plans
+  plus scene plans; "Changed N layers" until names resolve). No turn without
+  tools gets an activity line; no change and no undo step, no footer.
 - **Paste/drop.** A pasted or dropped PNG/JPEG (≤ 50 MB) is saved by CEP Node
   to `%TEMP%/ae-motion-agent-refs/ref-<time>.<ext>` (files older than a day
   are deleted on the next save) and attached as the reference with a
   thumbnail; the request names its Windows path for `ae_compare_frames`.
-- **Changed line.** Each plan or scene result with created or changed layer
-  IDs adds "Changed: N layers"; after the turn, when AE is idle, the panel
-  reads names with `inspectComp` and shows up to five as links (+N more,
+- **Changed names.** Created or changed layer IDs from the turn's plan and
+  scene results are merged; after the turn, when AE is idle, the panel reads
+  names with `inspectComp` and shows up to five as links (+N more,
   "(new)" for created). A link calls host `selectLayers {compId, layerIds}`:
   opens the comp in the viewer if it is not active and selects exactly those
   live layers. It opens no undo group and changes no project data; it is
   marked `mutates` so the read-only `ae:query` client refuses it.
-- **Undo line.** "Ctrl+Z to undo", or "Ctrl+Z ×N to undo" for the turn's
-  applied plans plus scene plans; `PANEL_PROMPT` tells the AI not to repeat it.
+- **Undo.** `PANEL_PROMPT` tells the AI not to repeat the footer's Ctrl+Z
+  hint.
 - **Non-goals (owner: no bloat).** No settings screen, history, thumbnails or
   quick actions.

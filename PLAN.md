@@ -396,16 +396,28 @@ Rules for all of these are in `ae-motion-contracts`. Stage 6 was never used.
 
 ### Stage 11 — Chat panel finish (M)
 
-- [x] 11-0 Lean polish (shipped; contract in panel.md "Lean polish")
+- [x] 11-0 Lean polish (shipped; superseded by 11-1b)
 - [ ] **11-1 API-key backend.** Messages API tool loop over the same tools
       (`createAeMcpServer` in process), chosen from the model menu; the key
       lives in a user-level config file outside the repo and is never logged,
       echoed or bundled.
   - [x] Backend process, launcher, `panel:api-key`, runner `setBackend`
         (contract: panel.md "API-key backend", D10).
-  - [ ] Model menu: one "API key" toggle row below a hairline; the model pill
-        shows a key icon when it is on (mock-ups sent 2026-11-18, waiting for
-        owner approval). Then README, and a real request with the owner's key.
+  - [x] Panel selection (settings menu, 11-1b).
+  - [ ] A real request with the owner's key.
+- [ ] **11-1b Decluttered panel** (owner approved mock-ups 2026-11-18,
+      `ae-panel-redesign-*`; built and installed, contract in panel.md
+      "Decluttered layout"; open: the owner's check in AE). Top bar: comp pill and New chat only (an amber
+      dot on New chat from 40k tokens replaces the size counter and long-chat
+      note; no connection dot while connected, one error line when not).
+      Start screen: the headline only. Composer: **+** (attachments plus the
+      former Tools starters), one settings pill "Model · Level" and Send/Stop.
+      Settings menu: Subscription | API key segments, the four models, a
+      Low–Max level row; no headings. Conversation: user bubble, one grey
+      activity line per AI turn (live status while working; collapsed summary
+      after, expanding to steps, warnings and renders), the reply, and one
+      footer "Changed <names> · Ctrl+Z to undo". A failed step shows in red
+      without expanding.
 - [ ] **11-2 Checkpoint run.** S3 prompts and the self-check cases typed into
       the panel in real AE; the owner runs 3–5 real requests from the panel.
 

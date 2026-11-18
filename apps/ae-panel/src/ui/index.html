@@ -28,21 +28,21 @@
       <span class="spacer"></span>
       <p id="task" class="visually-hidden" aria-live="polite">No tasks yet.</p>
       <button id="cancel" class="pill danger" type="button" hidden>Cancel plan</button>
-      <span id="chat-size" class="size" hidden></span>
-      <p id="status" role="status" aria-live="polite" data-kind="idle">Connecting…</p>
-      <button id="new-chat" class="pill icon-only" type="button" aria-label="New chat"></button>
+      <button
+        id="new-chat"
+        class="pill icon-only"
+        type="button"
+        aria-label="New chat"
+        title="New chat"
+      ></button>
     </header>
+    <p id="status" role="status" aria-live="polite" data-kind="idle">Connecting…</p>
     <main id="main" aria-label="Conversation">
       <section id="start" class="start" aria-label="Start">
         <h1 id="headline">What should move?</h1>
-        <p id="details"></p>
       </section>
       <ol id="thread" class="thread" aria-live="polite" hidden></ol>
     </main>
-    <p id="long-note" class="long" hidden>
-      <span>Long chat: each message costs more.</span>
-      <button type="button" class="link">New chat</button>
-    </p>
     <form id="composer" class="composer" aria-label="Request">
       <div id="popup" class="menu" role="menu" hidden></div>
       <p id="chat-note" class="note" hidden></p>
@@ -59,32 +59,15 @@
           aria-expanded="false"
         ></button>
         <button
-          id="tools-button"
-          class="pill icon-only"
-          type="button"
-          aria-label="Tools"
-          title="Tools"
-          aria-haspopup="true"
-          aria-expanded="false"
-        ></button>
-        <button
-          id="model-button"
+          id="settings-button"
           class="pill"
           type="button"
+          title="Model, thinking level and backend"
           aria-haspopup="true"
           aria-expanded="false"
         >
-          <span id="model-label">Default</span>
-        </button>
-        <button
-          id="think-button"
-          class="pill"
-          type="button"
-          aria-label="Thinking level"
-          aria-haspopup="true"
-          aria-expanded="false"
-        >
-          <span id="think-label">Thinking</span>
+          <span id="settings-label">Default</span>
+          <span id="settings-key" class="key" title="API key" hidden></span>
         </button>
         <span class="spacer"></span>
         <button id="stop" class="round" type="button" aria-label="Stop" hidden>

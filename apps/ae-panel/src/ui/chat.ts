@@ -96,15 +96,33 @@ const MODELS: [string, string][] = [
 // From this conversation size on, every message costs noticeably more.
 const LONG_CHAT_TOKENS = 40000;
 const MAX_IMAGE_BYTES = 50 * 1024 * 1024;
-const EFFORTS: [string, string][] = [
-  ["low", "Low"],
-  ["medium", "Medium"],
-  ["high", "High"],
-  ["xhigh", "Extra high"],
-  ["max", "Max"]
+// [id, name, short name on the segmented row]
+const EFFORTS: [string, string, string][] = [
+  ["low", "Low", "Low"],
+  ["medium", "Medium", "Med"],
+  ["high", "High", "High"],
+  ["xhigh", "Extra high", "XHigh"],
+  ["max", "Max", "Max"]
 ];
+const BACKENDS: [string, string][] = [
+  ["subscription", "Subscription"],
+  ["api", "API key"]
+];
+const INSPECT_TOOLS = new Set([
+  "ae_status",
+  "ae_capabilities",
+  "ae_list_comps",
+  "ae_inspect_comp",
+  "ae_explain_comp",
+  "ae_inspect_layers",
+  "ae_list_fonts",
+  "ae_list_effects",
+  "ae_describe_effect"
+]);
+const LONG_LABEL = "New chat (long chat: each message costs more)";
 const MODEL_KEY = "ae-motion-agent.model";
 const EFFORT_KEY = "ae-motion-agent.effort";
+const BACKEND_KEY = "ae-motion-agent.backend";
 
 type Attachment = { key: string; label: string; context: string; thumb?: string | undefined };
 type Item = HTMLElement;
@@ -118,40 +136,10 @@ function make(tag: string, className = "", text = ""): Item {
   if (text) node.textContent = text;
   return node;
 }
-// Level glyph: five bars, the first `level` filled.
-function bars(level: number): Item {
-  const node = make("span", "bars");
-  node.setAttribute("aria-hidden", "true");
-  for (let i = 0; i < 5; i++) node.appendChild(make("i"));
-  fill(node, level);
-  return node;
-}
-function fill(node: Item, level: number): void {
-  Array.from(node.children).forEach((bar, i) => {
-    if (i < level) bar.classList.add("f");
-    else bar.classList.remove("f");
-  });
-}
 function withIcon(node: Item, name: IconName): Item {
   node.insertAdjacentHTML("afterbegin", icon(name));
   return node;
 }
-function compDetails(comp: CompEntry): string {
-  const seconds = comp.durationFrames / comp.frameRate;
-  return (
-    comp.width +
-    "×" +
-    comp.height +
-    " · " +
-    Math.round(comp.frameRate * 100) / 100 +
-    " fps · " +
-    Math.round(seconds * 10) / 10 +
-    " s · " +
-    comp.layerCount +
-    (comp.layerCount === 1 ? " layer" : " layers")
-  );
-}
-
 export function startChat(
   requireNode: (name: string) => unknown,
   extensionPath: string,
@@ -161,12 +149,9 @@ export function startChat(
     "comp-button",
     "comp-label",
     "comp-menu",
-    "chat-size",
     "new-chat",
-    "long-note",
     "start",
     "headline",
-    "details",
     "thread",
     "composer",
     "popup",
@@ -174,11 +159,9 @@ export function startChat(
     "attachments",
     "prompt",
     "plus-button",
-    "tools-button",
-    "model-button",
-    "model-label",
-    "think-button",
-    "think-label",
+    "settings-button",
+    "settings-label",
+    "settings-key",
     "stop",
     "send"
   ] as const;
@@ -194,10 +177,8 @@ export function startChat(
   withIcon(el["comp-button"], "comp").insertAdjacentHTML("beforeend", icon("caret"));
   withIcon(el["new-chat"], "newChat");
   withIcon(el["plus-button"], "plus");
-  withIcon(el["tools-button"], "tools");
-  withIcon(el["model-button"], "model");
-  const glyph = bars(0);
-  el["think-button"].replaceChildren(glyph, el["think-label"]);
+  withIcon(el["settings-button"], "model");
+  withIcon(el["settings-key"], "key");
   withIcon(el.send, "send");
 
   // ---- Comps: the pill, the start screen and the request's comp context.
@@ -210,7 +191,6 @@ export function startChat(
     const comp = target();
     el["comp-label"].textContent = comp?.name ?? "Active comp";
     el.headline.textContent = comp ? "What should move in " + comp.name + "?" : "What should move?";
-    el.details.textContent = comp ? compDetails(comp) : "Open a comp in After Effects.";
   }
   async function refreshComps(): Promise<void> {
     const list = await host.listComps();
@@ -301,52 +281,101 @@ export function startChat(
     closeMenu();
     newConversation();
   });
-  el["long-note"].addEventListener("click", (event) => {
-    if ((event.target as Item | null)?.classList?.contains("link")) newConversation();
-  });
-  el["tools-button"].addEventListener("click", () =>
-    openMenu(el["tools-button"], el.popup, (panel) => {
-      for (const [name, label, phrase] of TOOLS)
-        choose(panel, item(name, label), () => {
-          input.value = phrase + input.value.trimStart();
-          input.focus();
-          input.setSelectionRange?.(phrase.length, phrase.length);
-        });
-    })
-  );
-  el["model-button"].addEventListener("click", () =>
-    openMenu(el["model-button"], el.popup, (panel) => {
-      for (const [id, label] of MODELS) {
-        const node = item("model", label);
-        if (agent?.model === id) node.classList.add("on");
-        if (id === "claude-fable-5-1") node.classList.add("dim");
-        (node as HTMLButtonElement).disabled = !agent || agent.busy;
-        choose(panel, node, () => setModel(id));
-      }
-    })
-  );
-  el["think-button"].addEventListener("click", () =>
-    openMenu(el["think-button"], el.popup, (panel) => {
-      EFFORTS.forEach(([id, label], index) => {
-        const node = make("button", "item") as HTMLButtonElement;
-        node.type = "button";
-        node.setAttribute("role", "menuitemradio");
-        node.setAttribute("aria-checked", String(agent?.effort === id));
-        if (agent?.effort === id) node.classList.add("on");
-        node.disabled = !agent || agent.busy;
-        node.appendChild(bars(index + 1));
-        node.appendChild(make("span", "label", label));
-        choose(panel, node, () => setEffort(agent?.effort === id ? null : id));
-      });
-    })
+  el["settings-button"].addEventListener("click", () =>
+    openMenu(
+      el["settings-button"],
+      el.popup,
+      (panel) => {
+        const locked = !agent || agent.busy;
+        const backend = agent?.backend ?? "subscription";
+        const apiAvailable = agentConfig !== null && runner!.hasApiBackend(agentConfig);
+        panel.appendChild(
+          segments(
+            BACKENDS.map(([id, label]) => ({
+              label,
+              on: backend === id,
+              disabled: locked || (id === "api" && !apiAvailable),
+              action: () => setBackend(id)
+            })),
+            "Backend",
+            "seg"
+          )
+        );
+        panel.appendChild(rule());
+        for (const [id, label] of MODELS) {
+          const node = item("model", label);
+          if (agent?.model === id) node.classList.add("on");
+          if (id === "claude-fable-5-1") node.classList.add("dim");
+          (node as HTMLButtonElement).disabled = locked;
+          choose(panel, node, () => setModel(id));
+        }
+        panel.appendChild(rule());
+        panel.appendChild(
+          segments(
+            EFFORTS.map(([id, name, short]) => ({
+              label: short,
+              name,
+              on: agent?.effort === id,
+              disabled: locked,
+              action: () => setEffort(agent?.effort === id ? null : id)
+            })),
+            "Thinking level",
+            "lv"
+          )
+        );
+      },
+      false
+    )
   );
   el["plus-button"].addEventListener("click", () =>
-    openMenu(el["plus-button"], el.popup, (panel) => {
-      choose(panel, item("image", "Reference image"), attachReference);
-      choose(panel, item("render", "Current frame"), () => void attachContext("frame"));
-      choose(panel, item("layers", "Selected layers"), () => void attachContext("layers"));
-    })
+    openMenu(
+      el["plus-button"],
+      el.popup,
+      (panel) => {
+        choose(panel, item("image", "Reference image"), attachReference);
+        choose(panel, item("render", "Current frame"), () => void attachContext("frame"));
+        choose(panel, item("layers", "Selected layers"), () => void attachContext("layers"));
+        panel.appendChild(rule());
+        for (const [name, label, phrase] of TOOLS)
+          choose(panel, item(name, label), () => {
+            input.value = phrase + input.value.trimStart();
+            input.focus();
+            input.setSelectionRange?.(phrase.length, phrase.length);
+          });
+      },
+      false
+    )
   );
+  function rule(): Item {
+    const node = make("div", "hr");
+    node.setAttribute("role", "separator");
+    return node;
+  }
+  // A row of real buttons that act as one choice; aria-pressed marks the active one.
+  function segments(
+    list: { label: string; name?: string; on: boolean; disabled: boolean; action: () => void }[],
+    name: string,
+    className: string
+  ): Item {
+    const row = make("div", className);
+    row.setAttribute("role", "group");
+    row.setAttribute("aria-label", name);
+    for (const entry of list) {
+      const button = make("button", entry.on ? "on" : "", entry.label) as HTMLButtonElement;
+      button.type = "button";
+      button.disabled = entry.disabled;
+      button.setAttribute("aria-pressed", String(entry.on));
+      if (entry.name) button.setAttribute("aria-label", entry.name);
+      button.addEventListener("click", (event) => {
+        event.stopPropagation();
+        if (button.disabled) return;
+        closeMenu();
+        entry.action();
+      });
+      row.appendChild(button);
+    }
+    return row;
+  }
 
   // ---- Attachments: chips in the composer, context lines in the request text.
   let attachments: Attachment[] = [];
@@ -427,10 +456,12 @@ export function startChat(
     el.composer.classList.remove("drop");
     attachImage((event as DragEvent).dataTransfer?.files?.[0] ?? null);
   });
+  let flashTimer: ReturnType<typeof setTimeout> | undefined;
   function flash(text: string): void {
     el["chat-note"].textContent = text;
     el["chat-note"].hidden = false;
-    setTimeout(() => {
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => {
       if (el["chat-note"].textContent === text && !chatOff) el["chat-note"].hidden = true;
     }, 4000);
   }
@@ -465,12 +496,37 @@ export function startChat(
   }
 
   // ---- Conversation rendering.
-  let turn: { body: Item; chips: Item; undo: number } | null = null;
-  // "Changed:" lines waiting for layer names, filled in when AE is idle.
-  let changes: { node: Item; compId: number; created: number[]; changed: number[] }[] = [];
+  interface Step {
+    name: string;
+    label: string;
+    intent: string;
+    state: "running" | "done" | "failed";
+    warnings: string[];
+    images: string[];
+  }
+  interface Change {
+    compId: number;
+    created: number[];
+    changed: number[];
+  }
+  interface Footer {
+    node: Item;
+    changes: Change[];
+    undo: number;
+  }
+  interface Turn {
+    body: Item;
+    activity: Item | null;
+    steps: Step[];
+    changes: Change[];
+    undo: number;
+  }
+  let turn: Turn | null = null;
+  // Footers waiting for layer names, filled in when AE is idle.
+  let footers: Footer[] = [];
   let contextTokens = 0;
   let live: Item | null = null;
-  const pending = new Map<string, Item>();
+  const pending = new Map<string, Step>();
   function scroll(): void {
     el.thread.scrollTop = el.thread.scrollHeight;
   }
@@ -478,28 +534,18 @@ export function startChat(
     el.start.hidden = true;
     el.thread.hidden = false;
   }
-  function chip(state: string, text: string, iconName: IconName | null = null): Item {
+  function chip(state: string, text: string): Item {
     const node = make("span", "chip " + state);
-    if (iconName) withIcon(node, iconName);
     node.appendChild(make("span", "text", text));
     return node;
   }
-  function setChip(node: Item, state: string, text: string): void {
-    node.className = "chip " + state;
-    node.replaceChildren();
-    if (state === "done") withIcon(node, "check");
-    if (state === "failed") withIcon(node, "warning");
-    node.appendChild(make("span", "text", text));
-  }
-  function currentTurn(): { body: Item; chips: Item; undo: number } {
+  function currentTurn(): Turn {
     if (turn) return turn;
     const li = make("li", "ai");
-    const chips = make("div", "chips");
     const body = make("div", "ai-body");
-    li.appendChild(chips);
     li.appendChild(body);
     el.thread.appendChild(li);
-    turn = { body, chips, undo: 0 };
+    turn = { body, activity: null, steps: [], changes: [], undo: 0 };
     return turn;
   }
   function line(className: string, text: string): Item {
@@ -508,25 +554,31 @@ export function startChat(
     scroll();
     return node;
   }
-  // One status line at the end of the turn with the elapsed time, so a long
-  // think or a large plan never looks like a crash.
-  let status: { node: Item; text: string; since: number } | null = null;
+  // One activity line at the top of the turn: the live status with the elapsed
+  // time, so a long think or a large plan never looks like a crash.
+  let status: { text: Item; label: string; since: number } | null = null;
   let ticker: ReturnType<typeof setInterval> | null = null;
   function paintStatus(): void {
     if (!status) return;
     const seconds = Math.floor((Date.now() - status.since) / 1000);
-    status.node.textContent = status.text + "…" + (seconds >= 3 ? " " + seconds + " s" : "");
+    status.text.textContent = status.label + "…" + (seconds >= 3 ? " " + seconds + " s" : "");
   }
-  function showStatus(text: string): void {
-    const body = currentTurn().body;
-    if (!status) {
-      status = { node: make("p", "status"), text, since: Date.now() };
-      status.node.setAttribute("role", "status");
-    } else if (status.text !== text) {
-      status.text = text;
+  function showStatus(label: string): void {
+    const t = currentTurn();
+    if (!status || !t.activity) {
+      const row = make("p", "act");
+      row.setAttribute("role", "status");
+      row.appendChild(make("span", "dot"));
+      const text = make("span", "text");
+      row.appendChild(text);
+      t.activity = make("div", "activity");
+      t.activity.appendChild(row);
+      t.body.appendChild(t.activity);
+      status = { text, label, since: Date.now() };
+    } else if (status.label !== label) {
+      status.label = label;
       status.since = Date.now();
     }
-    body.appendChild(status.node);
     paintStatus();
     if (ticker === null) {
       ticker = setInterval(paintStatus, 1000);
@@ -535,61 +587,175 @@ export function startChat(
     }
     scroll();
   }
-  function hideStatus(): void {
-    status?.node.remove();
+  function stopStatus(): void {
     status = null;
     if (ticker !== null) clearInterval(ticker);
     ticker = null;
   }
+  // "Inspected, applied 1 plan, checked 1 frame" from the turn's finished steps.
+  function summary(steps: Step[]): string {
+    const groups = new Map<string, number>();
+    const add = (key: string, n = 1) => groups.set(key, (groups.get(key) ?? 0) + n);
+    for (const step of steps) {
+      if (step.state === "failed") continue;
+      if (INSPECT_TOOLS.has(step.name)) add("inspect");
+      else if (step.name === "ae_apply_plan") add("plan");
+      else if (step.name === "ae_build_scene") add("scene");
+      else if (step.name === "ae_render_frame" || step.name === "ae_compare_frames")
+        add("frames", Math.max(step.images.length, 1));
+      else add(step.name, 0);
+    }
+    const parts: string[] = [];
+    groups.forEach((n, key) => {
+      if (key === "inspect") parts.push("Inspected");
+      else if (key === "plan") parts.push("applied " + n + (n === 1 ? " plan" : " plans"));
+      else if (key === "scene") parts.push(n === 1 ? "built a scene" : "built " + n + " scenes");
+      else if (key === "frames") parts.push("checked " + n + (n === 1 ? " frame" : " frames"));
+      else parts.push((TOOL_LABELS[key] ?? key).toLowerCase());
+    });
+    const text = parts.join(", ");
+    return text.charAt(0).toUpperCase() + text.slice(1);
+  }
+  function stepNode(step: Step): Item {
+    const node = make("div", "step " + step.state);
+    const head = withIcon(make("div", "s"), step.state === "failed" ? "warning" : "check");
+    head.appendChild(make("span", "text", step.label));
+    node.appendChild(head);
+    for (const warning of step.warnings) node.appendChild(make("p", "w", warning));
+    for (const data of step.images) {
+      const image = document.createElement("img");
+      image.alt = "Rendered frame";
+      image.src = "data:image/png;base64," + data;
+      node.appendChild(image);
+    }
+    return node;
+  }
+  // The finished turn: a collapsed summary that expands to the steps.
+  function finishActivity(t: Turn): void {
+    const wrap = t.activity;
+    t.activity = null;
+    if (!wrap) return;
+    if (t.steps.length === 0) {
+      wrap.remove();
+      return;
+    }
+    const failed = t.steps.find((step) => step.state === "failed");
+    const text = failed ? failed.label : summary(t.steps);
+    const toggle = make("button", "toggle") as HTMLButtonElement;
+    toggle.type = "button";
+    withIcon(toggle, failed ? "warning" : "check");
+    toggle.appendChild(make("span", "text", text));
+    toggle.insertAdjacentHTML("beforeend", icon("caret"));
+    const list = make("div", "steps");
+    for (const step of t.steps) list.appendChild(stepNode(step));
+    const show = (expanded: boolean): void => {
+      toggle.setAttribute("aria-expanded", String(expanded));
+      list.hidden = !expanded;
+    };
+    show(failed !== undefined);
+    toggle.addEventListener("click", () => {
+      show(toggle.getAttribute("aria-expanded") !== "true");
+    });
+    const row = make("p", failed ? "act failed" : "act done");
+    row.appendChild(toggle);
+    wrap.replaceChildren(row, list);
+  }
   function endTurn(): void {
-    hideStatus();
-    if (turn && turn.undo > 0)
-      withIcon(
-        line("undo", turn.undo === 1 ? "Ctrl+Z to undo" : "Ctrl+Z ×" + turn.undo + " to undo"),
-        "undo"
-      );
+    stopStatus();
+    const t = turn;
     turn = null;
     live = null;
+    if (!t) return;
+    finishActivity(t);
+    if (t.changes.length === 0 && t.undo === 0) return;
+    const footer = { node: make("p", "foot"), changes: t.changes, undo: t.undo };
+    t.body.appendChild(footer.node);
+    paintFooter(footer, null);
+    if (t.changes.length > 0) footers.push(footer);
   }
+  type Named = { compId: number; id: number; name: string; created: boolean };
+  // "Changed <names> · Ctrl+Z to undo"; a layer count while names are unknown.
+  function paintFooter(footer: Footer, names: Named[] | null): void {
+    const node = footer.node;
+    node.replaceChildren();
+    const span = (text: string) => node.appendChild(make("span", "", text));
+    if (footer.changes.length > 0) {
+      span("Changed ");
+      if (names === null) {
+        const count = new Set(
+          footer.changes.flatMap((c) =>
+            [...c.created, ...c.changed].map((id) => c.compId + ":" + id)
+          )
+        ).size;
+        span(count + (count === 1 ? " layer" : " layers"));
+      } else {
+        names.slice(0, 5).forEach((entry, index) => {
+          if (index > 0) span(", ");
+          const link = make("button", "link", entry.name) as HTMLButtonElement;
+          link.type = "button";
+          link.title = "Select in After Effects";
+          link.addEventListener("click", () => {
+            void host.selectLayers(entry.compId, [entry.id]).then((ok) => {
+              if (!ok) flash("After Effects is busy; try again in a moment.");
+            });
+          });
+          node.appendChild(link);
+          if (entry.created) span(" (new)");
+        });
+        if (names.length > 5) span(" +" + (names.length - 5) + " more");
+      }
+    }
+    if (footer.undo > 0) {
+      if (footer.changes.length > 0) span(" · ");
+      span(footer.undo === 1 ? "Ctrl+Z to undo" : "Ctrl+Z ×" + footer.undo + " to undo");
+    }
+  }
+  // Names as links that select the layer in AE.
+  // Bumped by a new chat: lookups still running for the old thread are dropped.
+  let nameGeneration = 0;
+  async function nameChanges(): Promise<void> {
+    const mine = nameGeneration;
+    const waiting = footers;
+    footers = [];
+    for (const footer of waiting) {
+      const names: Named[] = [];
+      let busy = false;
+      for (const change of footer.changes) {
+        const all = [
+          ...change.created,
+          ...change.changed.filter((id) => !change.created.includes(id))
+        ];
+        const found = await host.layerNames(change.compId, all);
+        if (mine !== nameGeneration) return;
+        if (found === null) {
+          busy = true;
+          break;
+        }
+        for (const id of all)
+          if (
+            found[id] !== undefined &&
+            !names.some((n) => n.compId === change.compId && n.id === id)
+          )
+            names.push({
+              compId: change.compId,
+              id,
+              name: found[id]!,
+              created: change.created.includes(id)
+            });
+      }
+      // AE is busy: keep the footer for the next turn end.
+      if (busy) footers.push(footer);
+      else if (names.length > 0) paintFooter(footer, names);
+    }
+  }
+  // From this size on, every message costs noticeably more: an amber dot on New chat.
   function showSize(): void {
     const long = contextTokens >= LONG_CHAT_TOKENS;
-    el["chat-size"].textContent = Math.round(contextTokens / 1000) + "k";
-    el["chat-size"].title = "Conversation size: every message re-sends it";
-    el["chat-size"].hidden = !long;
-    el["long-note"].hidden = !long;
-  }
-  // Names as links that select the layer in AE; a count when names are unknown.
-  async function nameChanges(): Promise<void> {
-    const pending = changes;
-    changes = [];
-    for (const entry of pending) {
-      const all = [...entry.created, ...entry.changed.filter((id) => !entry.created.includes(id))];
-      const names = await host.layerNames(entry.compId, all);
-      const live = all.filter((id) => names?.[id] !== undefined);
-      if (names === null) {
-        // AE is busy: keep the entry for the next turn end.
-        changes.push(entry);
-        continue;
-      }
-      if (live.length === 0) continue;
-      entry.node.replaceChildren();
-      entry.node.appendChild(make("span", "", "Changed: "));
-      live.slice(0, 5).forEach((id, index) => {
-        if (index > 0) entry.node.appendChild(make("span", "", ", "));
-        const link = make("button", "link", names[id]!) as HTMLButtonElement;
-        link.type = "button";
-        link.title = "Select in After Effects";
-        link.addEventListener("click", () => {
-          void host.selectLayers(entry.compId, [id]).then((ok) => {
-            if (!ok) flash("After Effects is busy; try again in a moment.");
-          });
-        });
-        entry.node.appendChild(link);
-        if (entry.created.includes(id)) entry.node.appendChild(make("span", "", " (new)"));
-      });
-      if (live.length > 5)
-        entry.node.appendChild(make("span", "", " +" + (live.length - 5) + " more"));
-    }
+    if (long) el["new-chat"].classList.add("long-chat");
+    else el["new-chat"].classList.remove("long-chat");
+    const label = long ? LONG_LABEL : "New chat";
+    el["new-chat"].setAttribute("aria-label", label);
+    el["new-chat"].title = label;
   }
   let generation = 0;
   function onEvent(event: AgentEvent): void {
@@ -598,10 +764,10 @@ export function startChat(
       showSize();
     } else if (event.type === "activity") {
       if (event.kind === "thinking") showStatus("Thinking");
-      else if (event.kind === "writing") hideStatus();
+      else if (event.kind === "writing") showStatus("Writing");
       else showStatus(RUNNING_LABELS[event.tool ?? ""]?.[0] ?? "Preparing a step");
     } else if (event.type === "text-delta") {
-      hideStatus();
+      showStatus("Writing");
       live ??= line("reply", "");
       live.textContent += event.text;
       scroll();
@@ -611,57 +777,81 @@ export function startChat(
       live = null;
     } else if (event.type === "tool-start") {
       live = null;
-      const label =
-        event.name === "ae_apply_plan"
-          ? "Applying · " + (event.intent ?? "plan")
-          : (TOOL_LABELS[event.name] ?? event.name);
-      const node = chip("running", label);
-      currentTurn().chips.appendChild(node);
-      pending.set(event.id, node);
+      const intent = event.intent ?? "plan";
+      const step: Step = {
+        name: event.name,
+        intent,
+        label:
+          event.name === "ae_apply_plan"
+            ? "Applying · " + intent
+            : (TOOL_LABELS[event.name] ?? event.name),
+        state: "running",
+        warnings: [],
+        images: []
+      };
+      currentTurn().steps.push(step);
+      pending.set(event.id, step);
       showStatus(RUNNING_LABELS[event.name]?.[1] ?? "Working");
     } else if (event.type === "tool-result") {
-      const node = pending.get(event.id) ?? chip("", "");
-      if (!node.parentNode) currentTurn().chips.appendChild(node);
+      const t = currentTurn();
+      let step = pending.get(event.id);
+      if (!step) {
+        step = {
+          name: event.name,
+          intent: "plan",
+          label: TOOL_LABELS[event.name] ?? event.name,
+          state: "running",
+          warnings: [],
+          images: []
+        };
+        t.steps.push(step);
+      }
       pending.delete(event.id);
-      const text = node.textContent ?? "";
       if (event.name === "ae_apply_plan") {
-        const failed = event.isError || (event.status !== null && event.status !== "ok");
-        const intent = text.replace(/^Applying · /, "");
-        setChip(
-          node,
-          failed ? "failed" : "done",
-          (failed ? "Not applied (" + (event.status ?? "error") + ") · " : "Applied · ") + intent
-        );
-        for (const warning of event.warnings)
-          if (warning.startsWith("Check:")) line("warn", warning.replace(/^Check: /, ""));
-      } else setChip(node, event.isError ? "failed" : "done", text);
-      currentTurn().undo += event.undoSteps;
-      const count = new Set([...event.createdLayerIds, ...event.changedLayerIds]).size;
-      if (event.compId !== null && count > 0)
-        changes.push({
-          node: line("changed", "Changed: " + count + (count === 1 ? " layer" : " layers")),
+        const outcome = event.status;
+        const failed =
+          event.isError || (outcome !== null && outcome !== "ok" && outcome !== "partial");
+        step.state = failed ? "failed" : "done";
+        step.label =
+          (failed
+            ? "Not applied (" + (outcome ?? "error") + ") · "
+            : outcome === "partial"
+              ? "Partly applied · "
+              : "Applied · ") + step.intent;
+        step.warnings = event.warnings
+          .filter((warning) => warning.startsWith("Check:"))
+          .map((warning) => warning.replace(/^Check: /, ""));
+      } else {
+        step.state = event.isError ? "failed" : "done";
+        if (event.isError) step.label = "Failed · " + step.label;
+      }
+      step.images = event.images;
+      t.undo += event.undoSteps;
+      if (
+        event.compId !== null &&
+        new Set([...event.createdLayerIds, ...event.changedLayerIds]).size > 0
+      )
+        t.changes.push({
           compId: event.compId,
           created: event.createdLayerIds,
           changed: event.changedLayerIds
         });
       showStatus("Thinking");
-      for (const data of event.images) {
-        const image = document.createElement("img");
-        image.alt = "Rendered frame";
-        image.src = "data:image/png;base64," + data;
-        currentTurn().body.appendChild(image);
-      }
       scroll();
     } else if (event.type === "turn-end") {
       if (!event.ok) line("error", event.error ?? "The assistant stopped.");
       // Steps that never got a result (Stop, crash) must not spin forever.
-      for (const node of pending.values()) setChip(node, "failed", node.textContent ?? "");
+      // A plan may still have finished in AE, so say "not finished", not "failed".
+      for (const step of pending.values()) {
+        step.state = "failed";
+        step.label = "Not finished · " + (step.name === "ae_apply_plan" ? step.intent : step.label);
+      }
       pending.clear();
       endTurn();
       setBusy(false);
       void refreshComps().then(nameChanges);
     } else if (event.type === "exit" && event.code !== 0 && event.code !== null && event.detail)
-      line("error", "Claude Code exited: " + event.detail.slice(-300));
+      line("error", "The assistant exited: " + event.detail.slice(-300));
   }
 
   // ---- Agent lifecycle.
@@ -684,25 +874,30 @@ export function startChat(
       // Not remembered for the next panel session.
     }
   }
-  // The chosen model, else the one Claude Code reported for the session.
+  // "Model · Level": the chosen model, else the one the assistant reported.
   function showModel(): void {
     const model = agent?.model ?? reported;
-    const name =
-      MODELS.find(([id]) => model !== null && model.startsWith(id))?.[1] ?? model ?? "Default";
-    el["model-label"].textContent = MODELS.some(([id]) => model !== null && model.startsWith(id))
-      ? name.split(" ")[0]!
-      : name;
-    const level = EFFORTS.findIndex(([id]) => id === agent?.effort);
-    el["think-label"].textContent = level < 0 ? "Thinking" : EFFORTS[level]![1];
-    fill(glyph, level + 1);
+    const known = MODELS.find(([id]) => model !== null && model.startsWith(id));
+    const name = known ? known[1].split(" ")[0]! : (model ?? "Default");
+    const level = EFFORTS.find(([id]) => id === agent?.effort);
+    el["settings-label"].textContent = level ? name + " · " + level[1] : name;
+    el["settings-key"].hidden = agent?.backend !== "api";
   }
+  let agentConfig: ReturnType<typeof RunnerModule.readAgentConfig> | null = null;
   function createAgent(): void {
     const mine = ++generation;
     const config = runner!.readAgentConfig(extensionPath);
+    agentConfig = config;
     const model = stored(MODEL_KEY, MODELS),
-      effort = stored(EFFORT_KEY, EFFORTS);
+      effort = stored(EFFORT_KEY, EFFORTS),
+      backend = stored(BACKEND_KEY, BACKENDS);
     agent = runner!.createAgent(
-      { ...config, ...(model === null ? {} : { model }), ...(effort === null ? {} : { effort }) },
+      {
+        ...config,
+        ...(model === null ? {} : { model }),
+        ...(effort === null ? {} : { effort }),
+        ...(backend === "api" && runner!.hasApiBackend(config) ? { backend: "api" as const } : {})
+      },
       (event) => {
         if (mine !== generation) return;
         if (event.type === "started") {
@@ -731,19 +926,31 @@ export function startChat(
     }
     showModel();
   }
+  // A new backend cannot read the other's conversation: the thread starts over.
+  function setBackend(backend: string): void {
+    if (backend === (agent?.backend ?? "subscription")) return;
+    try {
+      agent?.setBackend(backend as "subscription" | "api");
+      remember(BACKEND_KEY, backend);
+    } catch (error) {
+      flash(error instanceof Error ? error.message : "Could not change the backend.");
+      return;
+    }
+    reported = null;
+    if (el.thread.children.length > 0) resetThread();
+    showModel();
+  }
   function setBusy(busy: boolean): void {
     el.send.hidden = busy;
     el.stop.hidden = !busy;
     input.disabled = busy;
     if (!busy) input.focus();
   }
-  function newConversation(): void {
-    if (chatOff) return;
-    agent?.dispose();
-    createAgent();
+  function resetThread(): void {
+    nameGeneration++;
     pending.clear();
-    hideStatus();
-    changes = [];
+    stopStatus();
+    footers = [];
     contextTokens = 0;
     showSize();
     turn = null;
@@ -755,6 +962,12 @@ export function startChat(
     showAttachments();
     setBusy(false);
     void refreshComps();
+  }
+  function newConversation(): void {
+    if (chatOff) return;
+    agent?.dispose();
+    createAgent();
+    resetThread();
   }
   function submit(): void {
     const text = input.value.trim();
@@ -800,7 +1013,7 @@ export function startChat(
   });
   el.stop.addEventListener("click", () => {
     agent?.cancel();
-    line("undo", "Stopped. A plan already sent to After Effects still completes there.");
+    line("stopped", "Stopped. A plan already sent to After Effects still completes there.");
   });
   window.addEventListener("beforeunload", () => agent?.dispose());
 
@@ -813,13 +1026,7 @@ export function startChat(
     el["chat-note"].textContent =
       "Chat is off: " + (error instanceof Error ? error.message : "the agent could not start.");
     el["chat-note"].hidden = false;
-    for (const id of [
-      "send",
-      "plus-button",
-      "tools-button",
-      "model-button",
-      "think-button"
-    ] as const)
+    for (const id of ["send", "plus-button", "settings-button"] as const)
       (el[id] as HTMLButtonElement).disabled = true;
     input.disabled = true;
   }

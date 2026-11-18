@@ -226,12 +226,12 @@ test("panel forwards the actual fixed host call and reports last task", async ()
     assert.equal(f.task.textContent, "Last task: status.");
     const html = readFileSync("apps/ae-panel/src/ui/index.html", "utf8");
     assert.match(html, /aria-live="polite"/);
-    // The only controls: comp pill, panel menu (New conversation), Cancel plan and
-    // the composer (textarea, +, Tools, model, thinking, Stop, Send); no free-form inputs.
+    // The only controls: comp pill, New chat, Cancel plan and
+    // the composer (textarea, +, settings, Stop, Send); no free-form inputs.
     assert.doesNotMatch(html, /<input|<select|<iframe/i);
     assert.doesNotMatch(html, /style=/i);
     assert.equal(html.match(/<textarea/g)?.length, 1);
-    assert.equal(html.match(/<button/g)?.length, 10);
+    assert.equal(html.match(/<button/g)?.length, 7);
     assert.match(html, /img-src data:/);
     assert.match(html, /connect-src 'none'/);
   } finally {

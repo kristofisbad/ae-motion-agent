@@ -98,39 +98,6 @@ textarea:disabled {
   padding: 0;
   justify-content: center;
 }
-.bars {
-  display: inline-flex;
-  align-items: flex-end;
-  gap: 2px;
-  height: 11px;
-  flex: none;
-}
-.bars i {
-  width: 2.5px;
-  border-radius: 1px;
-  background: rgba(255, 255, 255, 0.22);
-}
-.bars i:nth-child(1) {
-  height: 3px;
-}
-.bars i:nth-child(2) {
-  height: 5px;
-}
-.bars i:nth-child(3) {
-  height: 7px;
-}
-.bars i:nth-child(4) {
-  height: 9px;
-}
-.bars i:nth-child(5) {
-  height: 11px;
-}
-.bars i.f {
-  background: #fff;
-}
-#think-button {
-  gap: 6px;
-}
 .pill.danger {
   color: var(--bad);
 }
@@ -171,21 +138,41 @@ textarea:disabled {
 #comp-button {
   max-width: 200px;
 }
+/* Connection: hidden while connected or connecting, one red line on failure. */
 #status {
-  flex: none;
-  width: 8px;
-  height: 8px;
+  margin: 0 12px 4px;
+  color: var(--bad);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+#status:not([data-kind="error"]) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
   overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+#new-chat {
+  position: relative;
+}
+#new-chat.long-chat::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
-  background: var(--dim);
-  color: transparent;
-  font-size: 0;
+  background: var(--warn);
 }
-#status[data-kind="ok"] {
-  background: var(--ok);
+.key {
+  display: inline-flex;
+  color: var(--dim);
 }
-#status[data-kind="error"] {
-  background: var(--bad);
+.key[hidden] {
+  display: none;
 }
 
 /* Menus */
@@ -265,6 +252,44 @@ textarea:disabled {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.hr {
+  height: 1px;
+  margin: 5px 4px;
+  background: var(--line);
+}
+.seg,
+.lv {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.06);
+}
+.seg button,
+.lv button {
+  flex: 1;
+  padding: 6px 4px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--dim);
+  text-align: center;
+}
+.lv button {
+  padding: 5px 0;
+  font-size: 11px;
+}
+.seg button.on,
+.lv button.on {
+  background: var(--accent);
+  color: #fff;
+}
+.seg {
+  margin-bottom: 5px;
+}
+.seg + .hr {
+  margin-top: 0;
+}
 .item .hint {
   color: var(--dim);
   font-size: 11px;
@@ -284,7 +309,6 @@ main {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 10px;
   padding: 0 24px;
   text-align: center;
 }
@@ -292,10 +316,6 @@ main {
   font-size: 16px;
   font-weight: 600;
   overflow-wrap: anywhere;
-}
-#details {
-  color: var(--dim);
-  font-size: 11px;
 }
 /* Conversation */
 .thread {
@@ -357,25 +377,6 @@ main {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.chip.done {
-  color: var(--ok);
-}
-.chip.failed {
-  color: var(--bad);
-}
-.chip.running {
-  color: var(--accent-text);
-}
-.chip.running::before {
-  content: "";
-  flex: none;
-  width: 9px;
-  height: 9px;
-  border: 1.5px solid rgba(143, 178, 245, 0.3);
-  border-top-color: var(--accent-text);
-  border-radius: 50%;
-  animation: spin 0.8s linear infinite;
-}
 .chip button {
   display: inline-flex;
   margin-right: -4px;
@@ -391,41 +392,6 @@ main {
 .reply:empty {
   display: none;
 }
-.status {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  color: var(--dim);
-  font-size: 11px;
-}
-.status::before {
-  content: "";
-  flex: none;
-  width: 9px;
-  height: 9px;
-  border: 1.5px solid rgba(143, 178, 245, 0.3);
-  border-top-color: var(--accent-text);
-  border-radius: 50%;
-  animation: spin 0.8s linear infinite;
-}
-.size {
-  color: var(--warn);
-  font-size: 11px;
-}
-.long {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0 12px 6px;
-  color: var(--warn);
-  font-size: 11px;
-}
-.long .link {
-  margin-left: auto;
-  flex: none;
-  color: var(--warn);
-  font-weight: 600;
-}
 .link {
   padding: 0;
   border: 0;
@@ -435,11 +401,6 @@ main {
   text-decoration: underline;
   text-decoration-color: rgba(255, 255, 255, 0.3);
   text-underline-offset: 2px;
-}
-.changed {
-  color: var(--dim);
-  font-size: 11px;
-  overflow-wrap: anywhere;
 }
 .item.dim .label {
   color: var(--dim);
@@ -455,14 +416,6 @@ main {
   border-color: var(--accent-text);
   background: rgba(36, 88, 198, 0.12);
 }
-.warn {
-  padding: 6px 9px;
-  border-radius: 8px;
-  background: rgba(236, 198, 83, 0.1);
-  color: var(--warn);
-  font-size: 11px;
-  overflow-wrap: anywhere;
-}
 .error {
   padding: 6px 9px;
   border-radius: 8px;
@@ -471,22 +424,94 @@ main {
   font-size: 11px;
   overflow-wrap: anywhere;
 }
-.undo {
+.stopped,
+.foot {
+  color: var(--dim);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.foot .link {
+  color: #c9cdd6;
+}
+.step img {
+  display: block;
+  width: 96px;
+  max-width: 100%;
+  margin: 5px 0 0 19px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+/* Activity line: live status, then a collapsed summary that expands to steps. */
+.act {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   color: var(--dim);
   font-size: 11px;
 }
-.undo .icon {
+.act .icon {
   width: 13px;
   height: 13px;
 }
-.ai img {
-  display: block;
+.act .dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid rgba(143, 178, 245, 0.3);
+  border-top-color: var(--accent-text);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+.act.failed {
+  color: var(--bad);
+}
+.toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   max-width: 100%;
-  border: 1px solid var(--line);
-  border-radius: 10px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: 11px;
+  text-align: left;
+}
+.toggle .icon:last-child {
+  width: 11px;
+  height: 11px;
+  margin-left: -1px;
+}
+.toggle[aria-expanded="true"] .icon:last-child {
+  transform: rotate(180deg);
+}
+.steps {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 6px 0 0 4px;
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
+  color: #c9cdd6;
+  font-size: 11px;
+}
+.step .s {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.step .s .icon {
+  color: var(--dim);
+}
+.step.failed .s,
+.step.failed .s .icon {
+  color: var(--bad);
+}
+.step .w {
+  margin-top: 2px;
+  padding-left: 19px;
+  color: var(--warn);
+  overflow-wrap: anywhere;
 }
 .note {
   padding: 2px 4px 8px;
