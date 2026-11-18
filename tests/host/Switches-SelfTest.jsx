@@ -189,6 +189,248 @@
       label + " refused before mutation: " + raw.substr(0, 300)
     );
   }
+  // [time, comment, duration, label, owned] of every native marker, in key order.
+  function markerRows(property) {
+    var rows = [],
+      i,
+      value,
+      parameters;
+    for (i = 1; i <= property.numKeys; i += 1) {
+      value = property.keyValue(i);
+      parameters = value.getParameters();
+      rows[rows.length] = [
+        property.keyTime(i),
+        value.comment,
+        value.duration,
+        value.label,
+        parameters["AEMotionAgent:v1"] === "1"
+      ];
+    }
+    return rows;
+  }
+  function seedMarker(property, time, comment, parameters) {
+    var value = new MarkerValue(comment);
+    if (parameters) value.setParameters(parameters);
+    writeFixture(function () {
+      property.setValueAtTime(time, value);
+    });
+  }
+  function markerRow(rows, index, frame, comment, duration, label, owned) {
+    var row = rows[index];
+    return (
+      !!row &&
+      near(row[0], frame / 30) &&
+      row[1] === comment &&
+      near(row[2], duration / 30) &&
+      row[3] === label &&
+      row[4] === owned
+    );
+  }
+  function markers() {
+    var compMarkers = comp.markerProperty,
+      holder,
+      count,
+      rows;
+    require(typeof MarkerValue === "function" && compMarkers, "Native marker APIs required");
+    writeFixture(function () {
+      holder = comp.layers.addShape();
+      holder.name = "Marker holder";
+      // Starts 10 frames late: layer marker times must still read as comp time.
+      holder.startTime = 10 / 30;
+      holder.selected = false;
+      sentinel.selected = true;
+    });
+    // Comp markers: tagged, durations and labels, no layer reported.
+    raw = handwritten(comp, [
+      {
+        op: "addMarkers",
+        target: { comp: true },
+        markers: [
+          { frame: 0, comment: "1.1", duration: 0, label: 1 },
+          { frame: 15, comment: "beat", duration: 5, label: 0 }
+        ],
+        replaceOwned: false
+      }
+    ]);
+    rows = markerRows(compMarkers);
+    check(
+      ok(raw) &&
+        rows.length === 2 &&
+        markerRow(rows, 0, 0, "1.1", 0, 1, true) &&
+        markerRow(rows, 1, 15, "beat", 5, 0, true) &&
+        /"changedLayerIds":\[\]/.test(raw),
+      "Comp markers written and tagged: " + raw.substr(0, 300)
+    );
+    raw = call("inspectComp", { compId: comp.id });
+    check(
+      raw.indexOf('"compMarkers":2') >= 0 && raw.indexOf('"ownedMarkers":2') >= 0,
+      "Inspection reports comp marker counts: " + raw.substr(0, 300)
+    );
+    // Layer markers on a layer that starts later: native key time is comp time.
+    raw = handwritten(comp, [
+      {
+        op: "addMarkers",
+        target: { layer: { id: holder.id } },
+        markers: [{ frame: 20, comment: "layer", duration: 4, label: 2 }],
+        replaceOwned: false
+      }
+    ]);
+    rows = markerRows(holder.property("ADBE Marker"));
+    observed[observed.length] =
+      "layer start " +
+      holder.startTime +
+      " marker key time for frame 20: " +
+      (rows.length > 0 ? rows[0][0] : "none");
+    check(
+      ok(raw) &&
+        near(holder.startTime, 10 / 30) &&
+        rows.length === 1 &&
+        markerRow(rows, 0, 20, "layer", 4, 2, true) &&
+        new RegExp('"changedLayerIds":\\[[0-9,]*\\b' + holder.id + "\\b").test(raw),
+      "Layer marker key time equals comp time with a late start: " + raw.substr(0, 300)
+    );
+    raw = detail(holder);
+    check(
+      raw.indexOf('"markers":1') >= 0 && raw.indexOf('"ownedMarkers":1') >= 0,
+      "Inspection reports layer marker counts: " + raw.substr(0, 200)
+    );
+    // Moving the layer moves its markers: frame 20 becomes frame 25.
+    raw = handwritten(comp, [
+      { op: "setTiming", layer: { id: holder.id }, timing: { startFrame: 15 } }
+    ]);
+    rows = markerRows(holder.property("ADBE Marker"));
+    check(
+      ok(raw) && rows.length === 1 && markerRow(rows, 0, 25, "layer", 4, 2, true),
+      "Layer markers follow a start change: " + raw.substr(0, 200)
+    );
+    refused(
+      [
+        { op: "setTiming", layer: { id: holder.id }, timing: { startFrame: 10 } },
+        {
+          op: "addMarkers",
+          target: { layer: { id: holder.id } },
+          markers: [{ frame: 20, comment: "", duration: 0, label: 0 }],
+          replaceOwned: false
+        }
+      ],
+      "INVALID_VALUE",
+      "Marker moved by an earlier setTiming collides at its new frame"
+    );
+    // replaceOwned removes every owned marker on the target first (both "1.1"
+    // and "beat"); user and foreign-tool markers are never replaced or removed.
+    seedMarker(compMarkers, 40 / 30, "mine");
+    seedMarker(compMarkers, 45 / 30, "beat", { "ideas-beat-markers": "1" });
+    raw = handwritten(comp, [
+      {
+        op: "addMarkers",
+        target: { comp: true },
+        markers: [
+          { frame: 15, comment: "again", duration: 0, label: 0 },
+          { frame: 50, comment: "late", duration: 0, label: 3 }
+        ],
+        replaceOwned: true
+      }
+    ]);
+    rows = markerRows(compMarkers);
+    check(
+      ok(raw) &&
+        rows.length === 4 &&
+        markerRow(rows, 0, 15, "again", 0, 0, true) &&
+        markerRow(rows, 1, 40, "mine", 0, 0, false) &&
+        markerRow(rows, 2, 45, "beat", 0, 0, false) &&
+        markerRow(rows, 3, 50, "late", 0, 3, true),
+      "replaceOwned keeps user and foreign markers: " + raw.substr(0, 300)
+    );
+    // Without replaceOwned an owned marker also blocks its frame.
+    count = markerRows(compMarkers).length;
+    refused(
+      [
+        {
+          op: "addMarkers",
+          target: { comp: true },
+          markers: [
+            { frame: 7, comment: "", duration: 0, label: 0 },
+            { frame: 40, comment: "clash", duration: 0, label: 0 }
+          ],
+          replaceOwned: true
+        }
+      ],
+      "INVALID_VALUE",
+      "A marker on a user marker's time"
+    );
+    check(markerRows(compMarkers).length === count, "Refused marker batch left markers unchanged");
+    refused(
+      [
+        {
+          op: "addMarkers",
+          target: { comp: true },
+          markers: [{ frame: 15, comment: "", duration: 0, label: 0 }],
+          replaceOwned: false
+        }
+      ],
+      "INVALID_VALUE",
+      "A marker on an owned marker's time without replaceOwned"
+    );
+    refused(
+      [
+        {
+          op: "addMarkers",
+          target: { comp: true },
+          markers: [{ frame: 60, comment: "", duration: 0, label: 0 }],
+          replaceOwned: false
+        }
+      ],
+      "INVALID_VALUE",
+      "A marker frame past the comp end"
+    );
+    refused(
+      [
+        {
+          op: "addMarkers",
+          target: { comp: true },
+          markers: [{ frame: 55, comment: "", duration: 6, label: 0 }],
+          replaceOwned: false
+        }
+      ],
+      "INVALID_VALUE",
+      "A marker duration past the comp end"
+    );
+    writeFixture(function () {
+      holder.locked = true;
+    });
+    refused(
+      [
+        {
+          op: "addMarkers",
+          target: { layer: { id: holder.id } },
+          markers: [{ frame: 1, comment: "", duration: 0, label: 0 }],
+          replaceOwned: false
+        }
+      ],
+      "LAYER_LOCKED",
+      "Markers on a locked layer"
+    );
+    writeFixture(function () {
+      holder.locked = false;
+    });
+    // removeOwnedMarkers removes only owned markers; zero owned is not an error.
+    raw = handwritten(comp, [
+      { op: "removeOwnedMarkers", target: { comp: true } },
+      { op: "removeOwnedMarkers", target: { layer: { id: holder.id } } },
+      { op: "removeOwnedMarkers", target: { comp: true } }
+    ]);
+    rows = markerRows(compMarkers);
+    check(
+      ok(raw) &&
+        rows.length === 2 &&
+        markerRow(rows, 0, 40, "mine", 0, 0, false) &&
+        markerRow(rows, 1, 45, "beat", 0, 0, false) &&
+        holder.property("ADBE Marker").numKeys === 0,
+      "removeOwnedMarkers removes only owned markers: " + raw.substr(0, 300)
+    );
+    raw = handwritten(comp, [{ op: "removeOwnedMarkers", target: { comp: true } }]);
+    check(ok(raw) && markerRows(compMarkers).length === 2, "No owned markers is not an error");
+  }
   try {
     require(runner &&
       runner.unattended &&
@@ -350,6 +592,10 @@
       ok(raw) && !grade.hasTrackMatte && app.project.layerByID(spareId) === null,
       "Matte removed then deleted in one batch"
     );
+
+    // Markers (comp and layer): tagging, comp-time mapping on a layer that
+    // starts later, replaceOwned scope, collisions and removal.
+    markers();
     check(sentinelPreserved(), "Selection and sentinel preserved at the end");
   } catch (error) {
     failed += 1;

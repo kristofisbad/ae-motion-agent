@@ -630,6 +630,7 @@
   function layerDetail(layer, comp) {
     var result = layerSummary(layer),
       properties = [],
+      counts,
       i,
       snapshot,
       source,
@@ -655,6 +656,9 @@
       );
     }
     result.properties = properties;
+    counts = markerCounts(layer.property("ADBE Marker"));
+    result.markers = counts.total;
+    result.ownedMarkers = counts.owned;
     result.vectors = null;
     if (layer instanceof ShapeLayer) result.vectors = vectorSnapshot(layer);
     result.effects = effectSnapshot(layer, comp);
@@ -697,11 +701,18 @@
   function inspectComp(params) {
     var comp = getComp(params.compId),
       layers = [],
+      summary,
+      counts,
       i;
     if (comp.numLayers > contract.limits.inspectLayers)
       fail("LIMIT_EXCEEDED", "Comp exceeds the current inspection limit.");
     for (i = 1; i <= comp.numLayers; i += 1) layers[layers.length] = layerSummary(comp.layer(i));
-    return { comp: compSummary(comp), layers: layers };
+    summary = compSummary(comp);
+    // Counts only; kept out of compSummary so the revision signature ignores them.
+    counts = markerCounts(comp.markerProperty);
+    summary.compMarkers = counts.total;
+    summary.ownedMarkers = counts.owned;
+    return { comp: summary, layers: layers };
   }
   function inspectLayers(params) {
     var comp = getComp(params.compId),
@@ -773,6 +784,7 @@
     var result = layerSummary(layer),
       walk = { keyed: [], expressions: [], truncated: false, incomplete: false },
       effects = [],
+      counts,
       group,
       source,
       i;
@@ -809,8 +821,9 @@
     result.effects = effects;
     group = layer.property("ADBE Mask Parade");
     result.masks = group ? group.numProperties : 0;
-    group = layer.property("ADBE Marker");
-    result.markers = group ? group.numKeys : 0;
+    counts = markerCounts(layer.property("ADBE Marker"));
+    result.markers = counts.total;
+    result.ownedMarkers = counts.owned;
     explainProperties(layer, [], walk);
     result.keyed = walk.keyed;
     result.expressions = walk.expressions;

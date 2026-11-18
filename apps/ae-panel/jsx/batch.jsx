@@ -216,6 +216,31 @@ function batchField(value, type) {
   )
     return effectField(value, type);
   if (type === "ref") return batchRef(value);
+  if (type === "markerTarget")
+    return (
+      (exactFields(value, ["comp"]) && value.comp === true) ||
+      (exactFields(value, ["layer"]) && batchField(value.layer, "layer"))
+    );
+  if (type === "markers") {
+    if (
+      !(value instanceof Array) ||
+      value.length < 1 ||
+      value.length > contract.batch.markers.perOperation
+    )
+      return false;
+    for (i = 0; i < value.length; i += 1)
+      if (
+        !exactFields(value[i], ["frame", "comment", "duration", "label"]) ||
+        !integer(value[i].frame, 0) ||
+        typeof value[i].comment !== "string" ||
+        value[i].comment.length > contract.batch.markers.commentLength ||
+        /[\x00]/.test(value[i].comment) ||
+        !integer(value[i].duration, 0) ||
+        !integer(value[i].label, 0, contract.batch.markers.labels)
+      )
+        return false;
+    return true;
+  }
   if (type === "name") return boundedText(value, 256);
   if (type === "blendMode")
     return typeof value === "string" && own(contract.batch.blendModes, value);
@@ -628,6 +653,23 @@ function validateBatch(batch) {
       if (created > contract.batch.limits.createdLayers)
         batchFail("LIMIT_EXCEEDED", "Too many layers or comps created by one batch.", i);
     } else {
+      if (op.op === "addMarkers" || op.op === "removeOwnedMarkers") {
+        if (
+          own(op.target, "layer") &&
+          own(op.target.layer, "ref") &&
+          !own(refs, "$" + op.target.layer.ref)
+        )
+          batchFail("VALIDATION_FAILED", "Layer reference must be created before use.", i);
+        if (op.op === "addMarkers") {
+          names = {};
+          for (j = 0; j < op.markers.length; j += 1) {
+            if (own(names, "$" + op.markers[j].frame))
+              batchFail("INVALID_VALUE", "Two markers in one operation share a frame.", i);
+            names["$" + op.markers[j].frame] = true;
+          }
+        }
+        continue;
+      }
       if (own(op.layer, "ref") && !own(refs, "$" + op.layer.ref))
         batchFail("VALIDATION_FAILED", "Layer reference must be created before use.", i);
       if (op.op === "setParent") {
@@ -758,7 +800,7 @@ function installedFont(name) {
     }
   fail("FONT_MISSING", "The requested PostScript font is not installed.");
 }
-function targetLayer(comp, target) {
+function targetLayer(comp, target, anyKind) {
   var layer;
   if (typeof project().layerByID !== "function")
     fail("UNSUPPORTED", "Native layer ID lookup is unavailable.");
@@ -766,9 +808,157 @@ function targetLayer(comp, target) {
   if (!layer || !layer.containingComp || layer.containingComp.id !== comp.id)
     fail("LAYER_NOT_FOUND", "A target layer is missing from the requested comp.");
   if (layer.locked) fail("LAYER_LOCKED", "The target layer is locked.");
-  if (layer.threeDLayer || layer instanceof CameraLayer || layer instanceof LightLayer)
+  if (
+    !anyKind &&
+    (layer.threeDLayer || layer instanceof CameraLayer || layer instanceof LightLayer)
+  )
     fail("UNSUPPORTED", "Writes support 2D layers only.");
   return layer;
+}
+// Markers. The ownership parameter is the only thing that identifies the
+// agent's own markers; user and other tools' markers never carry it.
+function markerValueOwned(value) {
+  var parameters;
+  try {
+    parameters = value.getParameters();
+  } catch (readError) {
+    return false;
+  }
+  return (
+    !!parameters &&
+    parameters[contract.batch.markers.ownerKey] === contract.batch.markers.ownerValue
+  );
+}
+function markerProperty(comp, layer) {
+  var property;
+  if (layer) property = layer.property("ADBE Marker");
+  else property = comp.markerProperty;
+  if (!property || typeof property.setValueAtTime !== "function")
+    fail("UNSUPPORTED", "Native markers are unavailable on this target.");
+  return property;
+}
+// {total, owned} counts for inspection; read-only.
+function markerCounts(property) {
+  var total = 0,
+    owned = 0,
+    i;
+  if (property && typeof property.numKeys === "number") {
+    total = property.numKeys;
+    for (i = 1; i <= total; i += 1) if (markerValueOwned(property.keyValue(i))) owned += 1;
+  }
+  return { total: total, owned: owned };
+}
+// Ordered preflight model of one target's markers: [{time, owned}] in comp seconds.
+function nativeMarkerModel(property, shift) {
+  var list = [],
+    i;
+  if (property.numKeys > contract.batch.markers.preflightMarkers)
+    fail("LIMIT_EXCEEDED", "The target has too many markers for safe preflight.");
+  for (i = 1; i <= property.numKeys; i += 1)
+    list[list.length] = {
+      time: property.keyTime(i) + shift,
+      owned: markerValueOwned(property.keyValue(i))
+    };
+  return list;
+}
+function copyMarkerModel(model) {
+  var copy = [],
+    i;
+  for (i = 0; i < model.length; i += 1)
+    copy[copy.length] = { time: model[i].time, owned: model[i].owned };
+  return copy;
+}
+function markerIndexAt(model, time) {
+  var i;
+  for (i = 0; i < model.length; i += 1) if (Math.abs(model[i].time - time) < 0.0000001) return i;
+  return -1;
+}
+function dropOwnedMarkers(model) {
+  var kept = [],
+    i;
+  for (i = 0; i < model.length; i += 1) if (!model[i].owned) kept[kept.length] = model[i];
+  model.length = 0;
+  for (i = 0; i < kept.length; i += 1) model[model.length] = kept[i];
+}
+function preflightMarkerSupport(op) {
+  var probe,
+    duration = false,
+    label = false,
+    i;
+  if (typeof MarkerValue !== "function")
+    fail("UNSUPPORTED", "Native marker values are unavailable.");
+  probe = new MarkerValue("");
+  if (typeof probe.getParameters !== "function")
+    fail("UNSUPPORTED", "Native marker parameters are unavailable.");
+  if (op.op === "removeOwnedMarkers") return;
+  if (typeof probe.setParameters !== "function")
+    fail("UNSUPPORTED", "Native marker parameters are unavailable.");
+  for (i = 0; i < op.markers.length; i += 1) {
+    if (op.markers[i].duration > 0) duration = true;
+    if (op.markers[i].label > 0) label = true;
+  }
+  if (duration && typeof probe.duration !== "number")
+    fail("UNSUPPORTED", "Native marker durations are unavailable.");
+  if (label && typeof probe.label !== "number")
+    fail("UNSUPPORTED", "Native marker labels are unavailable.");
+}
+// Mutates the target's model like the real write would; refuses before any write.
+function preflightMarkerOperation(op, comp, model) {
+  var frames = Math.round(comp.duration / comp.frameDuration),
+    i,
+    marker,
+    time;
+  preflightMarkerSupport(op);
+  if (op.op === "removeOwnedMarkers" || op.replaceOwned) dropOwnedMarkers(model);
+  if (op.op === "removeOwnedMarkers") return;
+  for (i = 0; i < op.markers.length; i += 1) {
+    marker = op.markers[i];
+    if (marker.frame >= frames)
+      fail("INVALID_VALUE", "Marker frame must fall inside the target composition.");
+    if (marker.frame + marker.duration > frames)
+      fail("INVALID_VALUE", "A marker must end inside the target composition.");
+    time = marker.frame * comp.frameDuration;
+    if (markerIndexAt(model, time) >= 0)
+      fail(
+        "INVALID_VALUE",
+        "A marker already exists at frame " +
+          marker.frame +
+          " of the target; replaceOwned removes only the agent's own markers."
+      );
+    model[model.length] = { time: time, owned: true };
+  }
+  if (model.length > contract.batch.markers.preflightMarkers)
+    fail("LIMIT_EXCEEDED", "The target would hold too many markers.");
+}
+function applyMarkerOperation(op, layer, comp) {
+  var property = markerProperty(comp, layer),
+    parameters = {},
+    i,
+    marker,
+    time,
+    value,
+    index;
+  if (op.op === "removeOwnedMarkers" || op.replaceOwned)
+    for (i = property.numKeys; i >= 1; i -= 1)
+      if (markerValueOwned(property.keyValue(i))) property.removeKey(i);
+  if (op.op === "removeOwnedMarkers") return;
+  parameters[contract.batch.markers.ownerKey] = contract.batch.markers.ownerValue;
+  for (i = 0; i < op.markers.length; i += 1) {
+    marker = op.markers[i];
+    // Layer property key times are comp time, like every other key written here.
+    time = marker.frame * comp.frameDuration;
+    value = new MarkerValue(marker.comment);
+    if (marker.duration > 0) value.duration = marker.duration * comp.frameDuration;
+    if (marker.label > 0) value.label = marker.label;
+    value.setParameters(parameters);
+    property.setValueAtTime(time, value);
+    index = property.nearestKeyIndex(time);
+    if (
+      Math.abs(property.keyTime(index) - time) >= 0.0000001 ||
+      !markerValueOwned(property.keyValue(index))
+    )
+      fail("HOST_EXCEPTION", "Native marker readback did not match the requested marker.");
+  }
 }
 function targetProperty(layer, path, animated) {
   var property = layer,
@@ -1438,6 +1628,7 @@ function preflightBatch(batch) {
     timingModels = {},
     vectorModels = {},
     effectModels = {},
+    markerModels = {},
     installed = null,
     graph = {},
     mattes = {},
@@ -1483,13 +1674,13 @@ function preflightBatch(batch) {
         ? "$id:" + layer.trackMatteLayer.id
         : "$native";
   }
-  function resolve(target) {
+  function resolve(target, anyKind) {
     var identity = targetIdentity(target),
       layer = null;
     if (own(deleted, identity))
       fail("LAYER_NOT_FOUND", "A layer was deleted or precomposed earlier in this batch.");
     if (own(target, "id")) {
-      layer = targetLayer(comp, target);
+      layer = targetLayer(comp, target, anyKind);
       targets[identity] = layer;
     } else {
       if (!own(targets, identity)) fail("LAYER_NOT_FOUND", "Unknown created-layer reference.");
@@ -1604,6 +1795,30 @@ function preflightBatch(batch) {
         };
         continue;
       }
+      if (op.op === "addMarkers" || op.op === "removeOwnedMarkers") {
+        if (own(op.target, "comp")) {
+          identity = "$comp";
+          layer = null;
+        } else {
+          identity = targetIdentity(op.target.layer);
+          layer = resolve(op.target.layer, true);
+        }
+        if (!own(markerModels, identity)) {
+          markerModels[identity] = [];
+          if (own(op.target, "comp"))
+            markerModels[identity] = nativeMarkerModel(markerProperty(comp, null), 0);
+          else if (layer) {
+            // Marker key times on stretched layers are not modelled: refuse them.
+            if (layer.stretch !== 100)
+              fail("UNSUPPORTED", "Markers on time-stretched layers are unsupported.");
+            property = 0;
+            if (own(timingModels, identity)) property = timingModels[identity].shift;
+            markerModels[identity] = nativeMarkerModel(markerProperty(comp, layer), property);
+          }
+        }
+        preflightMarkerOperation(op, comp, markerModels[identity]);
+        continue;
+      }
       identity = targetIdentity(op.layer);
       layer = resolve(op.layer);
       if (op.op === "offsetKeys" || op.op === "scaleKeyTiming") {
@@ -1650,6 +1865,8 @@ function preflightBatch(batch) {
         // Without an ordered model, the clone reads its unchanged native origin.
         if (own(vectorModels, identity))
           vectorModels[cloneIdentity] = copyVectorNodes(vectorModels[identity]);
+        if (own(markerModels, identity))
+          markerModels[cloneIdentity] = copyMarkerModel(markerModels[identity]);
         // Copied effects are addressable by later addEffect refs only.
         if (own(effectModels, identity)) {
           effectModels[cloneIdentity] = [];
@@ -1735,6 +1952,10 @@ function preflightBatch(batch) {
         timing = nextBatchTiming(timingModels[identity], op.timing, comp);
         timing.shift = timingModels[identity].shift + timing.delta;
         timingModels[identity] = timing;
+        // Native start changes move layer markers along with the keys.
+        if (own(markerModels, identity))
+          for (j = 0; j < markerModels[identity].length; j += 1)
+            markerModels[identity][j].time += timing.delta;
         for (propertyIdentity in models)
           if (own(models, propertyIdentity) && propertyIdentity.indexOf(identity + "/") === 0) {
             for (j = 0; j < models[propertyIdentity].length; j += 1)
@@ -2557,6 +2778,16 @@ function applyBatch(batch, result) {
       }
       if (op.op === "precompose") {
         precomposeBatchLayers(op, batch, context, result, refs, compRefs, movedIds, itemIds);
+        completed += 1;
+        continue;
+      }
+      if (op.op === "addMarkers" || op.op === "removeOwnedMarkers") {
+        layer = null;
+        if (own(op.target, "layer")) {
+          layer = context.targets[targetIdentity(op.target.layer)];
+          uniqueId(result.changedLayerIds, layer.id);
+        }
+        applyMarkerOperation(op, layer, comp);
         completed += 1;
         continue;
       }

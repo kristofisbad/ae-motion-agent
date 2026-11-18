@@ -91,7 +91,7 @@ test("lists exactly the Stage 3-4 tools with the contracts' EditPlan schema and 
         '{op: "' + (schema as { properties: { op: { const: string } } }).properties.op.const + '"'
       )
     );
-  assert.ok(JSON.stringify(tools).length < 16000, "tool definitions stay compact");
+  assert.ok(JSON.stringify(tools).length < 16500, "tool definitions stay compact");
   assert.ok(TOOLS.every((tool) => tool.inputSchema.type === "object"));
   assert.ok(!tools.some((tool) => /raw/.test(tool.name)));
   assert.match(client.getInstructions()!, /never send scripts/);
@@ -332,7 +332,7 @@ test("capabilities come from the contracts and need no AE call", async () => {
   const { call } = await connect(ae);
   const capabilities = await call("ae_capabilities");
   assert.equal(capabilities.isError, false);
-  assert.equal(capabilities.data.operations.length, 33);
+  assert.equal(capabilities.data.operations.length, 35);
   assert.ok(capabilities.data.operations.includes("precompose"));
   assert.deepEqual(capabilities.data.properties, [
     "anchorPoint",

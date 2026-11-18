@@ -83,6 +83,7 @@ Workflow: find the comp with ae_list_comps when the user names one, call ae_insp
 - Fill/stroke address shape contents by the vectors paths from ae_inspect_layers; precompose returns movedLayerIds (old -> new ids).
 - Effects: addEffect with a matchName from ae_list_effects and params checked with ae_describe_effect (native units and ranges); later operations name it by effectRef, or an inspected effect by {"index", "matchName"}. setEffectParams writes static values (replacing keys); setEffectKeys replaces a parameter's keys.
 - Every applied plan is one undo step: tell the user one Ctrl+Z in After Effects reverts it. If a result says partialChanges or the outcome is unknown, inspect again and never repeat the same plan blindly.
+- Markers: addMarkers / removeOwnedMarkers on {"comp": true} or {"layer": ...}; frames are comp frames. Only markers this tool created are replaced or removed; inspections report marker counts (compMarkers, markers, ownedMarkers).
 - Stagger: one stagger operation (layers, stepFrames, order). Only delete layers this tool created unless the user explicitly asked.`;
 
 // The compare reference path is the owner's private file: never logged.
@@ -126,6 +127,7 @@ const PLAN_DESCRIPTION =
   "plan = {schemaVersion: 1, target: {compId, expectRevision} | {project: true, expectRevision}, intent: string (≤200 chars), assumptions: string[] (required, may be []), operations: Op[] (≤300)}. Project targets take only createComp.\n" +
   "Names: Layer = {id} of an inspected layer | {ref} created earlier in this plan. Effect = {ref} from an earlier addEffect on the same layer | {index, matchName} from ae_inspect_layers. Prop = anchorPoint|position|scale|rotation|opacity. Ease = linear|hold|ease|easeIn|easeOut.\n" +
   "Units: position/anchorPoint [x,y] px in parent space; scale [x,y] %; rotation degrees; opacity 0-100; frames are integers at the comp's frame rate; colors #RRGGBB; fonts exact PostScript names. Custom ease: incoming/outgoing hold one {speed, influence} per side, three for scale; the first key's incoming and last key's outgoing speed must be 0. Remove keys before setting a static value. Effect params: matchName or exact name -> value (dropdown 1-based index or item name, color #RRGGBB, point [x,y], layer {id}|{ref}); check ranges with ae_describe_effect. setFill/setStroke with vector patch an inspected item path; with group+index add a new one.\n" +
+  "Markers: target {comp: true} or one {layer}; frame/duration are comp frames, label 0-16. Replacing/removing touches only markers this tool created; a frame holding another marker refuses.\n" +
   "Op is one of:\n" +
   PLAN_OPERATIONS.map((item) => abbreviate(schemaSignature(item), PLAN_NAMES)).join("\n");
 const SCENE_DESCRIPTION =

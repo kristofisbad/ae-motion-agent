@@ -32,11 +32,14 @@ function LightLayer() {}
 var KeyframeInterpolationType = { LINEAR: "linear", HOLD: "hold", BEZIER: "bezier" };
 var PropertyType = { PROPERTY: "property", INDEXED_GROUP: "indexed", NAMED_GROUP: "named" };
 var PropertyValueType = { OneD: "1d", TwoD: "2d", TwoD_SPATIAL: "2ds", ThreeD: "3d", ThreeD_SPATIAL: "3ds", COLOR: "color", SHAPE: "shape", TEXT_DOCUMENT: "text", CUSTOM_VALUE: "custom", NO_VALUE: "none", LAYER_INDEX: "layer", MASK_INDEX: "mask" };
+// MarkerValue as AE exposes it: copyable parameters, seconds duration, label colour.
+function MarkerValue(comment) { var parameters = {}; this.comment = comment; this.duration = 0; this.label = 0; this.setParameters = function (value) { parameters = JSON.parse(JSON.stringify(value)); }; this.getParameters = function () { return JSON.parse(JSON.stringify(parameters)); }; }
 function KeyframeEase(speed, influence) { this.speed = speed; this.influence = influence; }
 var comp = new CompItem();
 comp.id = 12; comp.name = "Test comp"; comp.width = 3840; comp.height = 2160;
 comp.frameRate = 30; comp.frameDuration = 1 / 30; comp.duration = 2; comp.time = 0; comp.pixelAspect = 1; comp.usedIn = [];
 comp.bgColor = [0.1, 0.2, 0.3]; comp.saveFrameToPng = function (time, file) { renders.push({ time: time, path: file.fsName }); };
+comp.markerProperty = null;
 var nativeItems = [comp], nextItemId = 1000, solidFolder = null;
 var rootFolder = new FolderItem(); rootFolder.id = 1; rootFolder.comment = 'Owner root';
 var app = { version: "27.0-stub", project: { revision: 1, numItems: 1, rootFolder: rootFolder, dirty: false, file: null, activeItem: comp, renderQueue: { numItems: 0 }, item: function (i) { return nativeItems[i-1]; }, layerByID: function (id) { var every = allLayers.concat(otherLayers); for (var i = 0; i < every.length; i++) if (every[i].id === id) return every[i]; return null; } },
@@ -220,7 +223,7 @@ function makeLayer(type) {
   layer.fixtureTiming = function(start, incoming, outgoing) {startTime=start;inPoint=incoming;outPoint=outgoing;};
   Object.defineProperty(layer, 'startTime', {get: function() {return startTime;}, set: function(value) {
     write('timing:start'); var delta = value - startTime; startTime = value; inPoint += delta; outPoint += delta;
-    Object.values(layer.transforms).concat([layer.sourceText]).forEach(function(p) {p.keys.forEach(function(k) {k.time += delta;});});
+    Object.values(layer.transforms).concat([layer.sourceText, marker]).forEach(function(p) {p.keys.forEach(function(k) {k.time += delta;});});
     eachVectorProperty(layer.root.groups, function(p) {p.keys.forEach(function(k) {k.time += delta;});});
   }});
   Object.defineProperty(layer, 'inPoint', {get: function() {return inPoint;}, set: function(value) {write('timing:in'); inPoint=value; if(outPoint<inPoint)outPoint=inPoint;}});
@@ -243,7 +246,7 @@ function makeLayer(type) {
   function topLevel() { var list = [marker, group(PropertyType.NAMED_GROUP, Object.values(layer.transforms), "Transform")]; if (layer instanceof TextLayer) list.push(group(PropertyType.NAMED_GROUP, [layer.sourceText], "Text")); list.push(group(PropertyType.INDEXED_GROUP, [], "Contents")); return list; }
   Object.defineProperty(layer, "numProperties", {get: function() { return topLevel().length; }});
   layer.marker = marker;
-  layer.property = function(name) { if (typeof name === "number") return topLevel()[name-1] || null; if (name === "ADBE Transform Group") return {property: function(key) {return layer.transforms[key] || null;}}; if (name === "ADBE Text Properties") return {property: function(key) {return key === "ADBE Text Document" ? layer.sourceText : null;}}; if (name === "ADBE Root Vectors Group") return layer.root; if (name === "ADBE Effect Parade") return layer.effects; return null; };
+  layer.property = function(name) { if (typeof name === "number") return topLevel()[name-1] || null; if (name === "ADBE Marker") return marker; if (name === "ADBE Transform Group") return {property: function(key) {return layer.transforms[key] || null;}}; if (name === "ADBE Text Properties") return {property: function(key) {return key === "ADBE Text Document" ? layer.sourceText : null;}}; if (name === "ADBE Root Vectors Group") return layer.root; if (name === "ADBE Effect Parade") return layer.effects; return null; };
   layer.sourceRectAtTime = function () { return {left:0, top:0, width:100, height:100}; };
   layer.setParentWithJump = function (parent) { write("parent"); layer.parent = parent; };
   layer.remove = function () { write("delete"); allLayers.splice(allLayers.indexOf(layer), 1); };
@@ -302,5 +305,6 @@ Object.defineProperty(comp, "numLayers", {get: function() {return allLayers.leng
 comp.openInViewer = function () { app.project.activeItem = comp; return null; };
 Object.defineProperty(comp, "selectedLayers", {get: function() {return allLayers.filter(function(l) {return l.selected;});}});
 var user = makeLayer("text"); user.name="User artwork"; user.comment="Never change this"; user.id = 431; allLayers.push(user);
+comp.markerProperty = nativeProperty(0, "compmarker"); comp.markerProperty.matchName = "ADBE Marker";
 var $ = {global:{}};
 `;

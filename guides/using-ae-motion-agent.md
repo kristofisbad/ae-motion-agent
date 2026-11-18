@@ -107,6 +107,20 @@ and `ae_describe_effect` describe built-in effects and their parameters
   and snaps them to whole frames; add a trim-only `setTiming` (`inFrame`,
   `outFrame`) for the same layer if its bar should shrink too. A retimed layer
   takes no other key, start-time, duplicate or delete edit in the same plan.
+- Markers: `{"op": "addMarkers", "target": {"comp": true}, "markers": [{"frame":
+0, "comment": "1.1", "label": 1}, {"frame": 24, "comment": "1.2"}]}` adds comp
+  markers; `"target": {"layer": {"id": 12}}` (or `{"ref"}`) adds layer markers.
+  `frame` and `duration` are comp frames (frame + duration inside the comp),
+  `comment` up to 255 characters, `label` 0-16 (AE label color). The inspection
+  shows counts only: `compMarkers`, `markers`, `ownedMarkers`. Markers you add
+  are tagged as yours: `replaceOwned: true` replaces only those first and
+  `removeOwnedMarkers` removes only those; markers made by the user or other
+  tools are never touched, and a new marker on a frame that already holds one
+  of theirs is refused. Beats: with BPM `b`, the first downbeat at `t0`
+  seconds and comp frame rate `f`, beat `n` (0-based) sits at frame
+  `round((t0+n*60/b)*f)`. Name markers `bar.beat` (for example "3.1"), give
+  downbeats label 1 (red) as the owner's beat tool does, and use
+  `replaceOwned: true` to redo a grid.
 - Recolor a shape: `setFill`/`setStroke` with the `vector` path from the
   layer's inspected `vectors`.
 - Add an effect: `{"op": "addEffect", "layer": {"ref": "card"}, "effect":

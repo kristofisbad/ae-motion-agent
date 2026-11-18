@@ -376,6 +376,29 @@ export function validatePlan(
         });
         continue;
       }
+      if (op.op === "addMarkers" || op.op === "removeOwnedMarkers") {
+        // Markers also work on 3D layers, cameras and lights; only locks refuse.
+        if ("layer" in op.target) {
+          const holder = models.get(layerIdentity(op.target.layer));
+          if (!holder?.alive)
+            reject(
+              "LAYER_NOT_FOUND",
+              "The inspected layer is missing or was deleted earlier in the plan."
+            );
+          if (holder.state.locked) reject("LAYER_LOCKED", "The inspected target is locked.");
+        }
+        if (op.op === "addMarkers") {
+          const frames = Math.round(context.comp.durationSeconds / context.comp.frameDuration);
+          for (const marker of op.markers) {
+            const duration = marker.duration ?? 0;
+            if (marker.frame >= frames)
+              reject("INVALID_VALUE", "Marker frame must be inside the actual comp duration.");
+            if (marker.frame + duration > frames)
+              reject("INVALID_VALUE", "A marker must end inside the actual comp duration.");
+          }
+        }
+        continue;
+      }
       const model = resolve(op.layer);
       const identity = layerIdentity(op.layer);
       if (op.op === "duplicate") {

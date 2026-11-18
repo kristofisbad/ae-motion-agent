@@ -393,6 +393,58 @@ background?}`. Integer 4–30000 px sizes, 1–999 fps (fractional rates allowed
   precompose refuses either end of a link (`UNSUPPORTED`), now in core as well
   as the native preflight. `duplicate` copies keep the source's matte link.
 
+### Marker operations
+
+- `addMarkers {target, markers, replaceOwned?}` and `removeOwnedMarkers
+{target}`. `target` is `{comp: true}` (comp markers, `comp.markerProperty`,
+  AE 17.1+; older builds refuse `UNSUPPORTED`) or `{layer: LayerRef}` (an
+  inspected `{id}` or a same-plan `{ref}`; the layer's `ADBE Marker`
+  property). Cameras, lights and 3D layers are allowed (a marker is not a
+  transform edit); locked layers refuse `LAYER_LOCKED`, missing or deleted ones
+  `LAYER_NOT_FOUND`.
+- `markers`: 1-1000 `{frame, comment?, duration?, label?}`. `frame` is an
+  integer comp frame, `0 <= frame < durationFrames` (`round(duration /
+frameDuration)`); `duration` integer frames >= 0 (default 0) with
+  `frame + duration <= durationFrames`; `comment` string <= 255 characters
+  without NUL (default `""`); `label` integer 0-16, AE's label colour (default
+  0). Wrong type or range refuses `INVALID_VALUE`; two markers on one frame in
+  one operation refuse `INVALID_VALUE`. The host batch carries every field
+  (the plan's defaults are applied by `planOperations`) and `replaceOwned`
+  (default `false`); a missing one is `VALIDATION_FAILED`.
+- Time mapping: a marker lands at `frame * frameDuration` as comp time, written
+  with `setValueAtTime` like every other key. Layer marker key times are comp
+  time (they follow `setTiming` start changes, native-verified by Timing and
+  Switches harnesses), so a layer whose start is not 0 needs no correction; the
+  host reads each written marker back and fails `HOST_EXCEPTION` if its key time
+  differs. `offsetKeys`/`scaleKeyTiming` do not move markers. Markers on layers
+  with time stretch other than 100 refuse `UNSUPPORTED` (their key times are not
+  modelled).
+- Ownership: every created marker carries `MarkerValue.setParameters({"AEMotionAgent:v1":
+"1"})`, separate from the layer comment marker. A marker is owned only if
+  `getParameters()["AEMotionAgent:v1"] === "1"`. Markers of the user or other
+  tools (for example `ae-auto-beats.jsx`, parameter key `ideas-beat-markers`)
+  never carry it and are never replaced or removed.
+- `replaceOwned: true` first removes the target's owned markers, then adds.
+  `removeOwnedMarkers` removes only owned markers; none present is not an error.
+- Collisions: a new marker whose time equals an existing marker's time on the
+  target (within 1e-7 s) refuses `INVALID_VALUE`, because `setValueAtTime`
+  would silently replace it. Only an owned marker that `replaceOwned` or an
+  earlier `removeOwnedMarkers` in the plan removes first frees its frame. The
+  native preflight models each target's markers in operation order (including
+  start shifts from an earlier `setTiming`, clones, created layers) and refuses
+  before any write; Node validation cannot see existing markers, so it checks
+  only frames, durations and the layer. More than 10000 markers on a target
+  refuse `LIMIT_EXCEEDED`.
+- Result: a layer target is in `changedLayerIds` (also for a no-op
+  `removeOwnedMarkers`); comp markers change no layer. Part of the plan's one
+  undo group.
+- Inspection: counts only. `ae_inspect_comp` `comp` carries `compMarkers` (all
+  comp markers) and `ownedMarkers`; `ae_inspect_layers` and `ae_explain_comp`
+  layers carry `markers` and `ownedMarkers`; the plan context mirrors them as
+  optional fields (both present or both absent, `ownedMarkers <= total`). They
+  stay out of the revision signature, so a user adding markers does not make a
+  plan stale; the native collision check is the authority.
+
 ### Macro operations
 
 - Macros exist only in submitted plans. `expandPlan` in core rewrites them from

@@ -175,6 +175,9 @@ export async function capturePlanContext(host: PlanHost, compId: number): Promis
       locked: entry.locked,
       threeD: entry.threeD,
       owned: entry.owned,
+      ...(entry.markers === undefined
+        ? {}
+        : { markers: entry.markers, ownedMarkers: entry.ownedMarkers }),
       trackMatte:
         entry.trackMatte === undefined
           ? fail("PROTOCOL_MISMATCH", "Missing track matte inspection.")
@@ -257,7 +260,10 @@ export async function capturePlanContext(host: PlanHost, compId: number): Promis
       frameRate: comp.frameRate,
       frameDuration: comp.frameDuration,
       durationSeconds: comp.durationSeconds,
-      layerCount: comp.layerCount
+      layerCount: comp.layerCount,
+      ...(comp.compMarkers === undefined
+        ? {}
+        : { compMarkers: comp.compMarkers, ownedMarkers: comp.ownedMarkers })
     },
     layers,
     fonts
@@ -464,6 +470,12 @@ export async function applyPlan(
           allowedChanges.add(op.layer.id);
         if (op.op === "precompose")
           for (const target of op.layers) if ("id" in target) allowedChanges.add(target.id);
+        if (
+          (op.op === "addMarkers" || op.op === "removeOwnedMarkers") &&
+          "layer" in op.target &&
+          "id" in op.target.layer
+        )
+          allowedChanges.add(op.target.layer.id);
         // Linking a matte also turns the matte layer's video off.
         if (op.op === "setTrackMatte" && op.matte !== null && "id" in op.matte)
           allowedChanges.add(op.matte.id);

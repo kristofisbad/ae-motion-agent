@@ -64,6 +64,9 @@ export interface LayerState {
   effects: EffectsState | null;
   // Stage 9b-4: this layer's track matte (a layer of the same comp). Older builds omit it and fail.
   trackMatte: { layerId: number; type: MatteType } | null;
+  // Marker counts (all, and those the agent created); absent from older hosts.
+  markers?: number;
+  ownedMarkers?: number;
 }
 export interface PlanContext {
   schemaVersion: 1;
@@ -77,6 +80,9 @@ export interface PlanContext {
     frameDuration: number;
     durationSeconds: number;
     layerCount: number;
+    // Comp marker counts (all, and those the agent created); absent from older hosts.
+    compMarkers?: number;
+    ownedMarkers?: number;
   };
   layers: LayerState[];
   fonts: string[];
@@ -122,6 +128,20 @@ function positive(value: unknown): value is number {
 }
 function id(value: unknown): value is number {
   return positive(value) && Number.isSafeInteger(value);
+}
+// Optional marker counts: both absent, or integers with owned <= total.
+function markerCounts(value: Record<string, unknown>, total: string): boolean {
+  const all = value[total],
+    owned = value.ownedMarkers;
+  if (all === undefined && owned === undefined) return true;
+  return (
+    typeof all === "number" &&
+    typeof owned === "number" &&
+    Number.isSafeInteger(all) &&
+    Number.isSafeInteger(owned) &&
+    owned >= 0 &&
+    all >= owned
+  );
 }
 function paintState(value: unknown, color: boolean): boolean {
   return (
@@ -247,6 +267,7 @@ export function contextProblem(value: unknown): AgentError | undefined {
     !positive(value.comp.durationSeconds) ||
     value.comp.durationSeconds > 10000000 ||
     !Number.isSafeInteger(value.comp.layerCount) ||
+    !markerCounts(value.comp, "compMarkers") ||
     !Array.isArray(value.layers) ||
     value.layers.length > LIMITS.inspectLayers ||
     value.layers.length !== value.comp.layerCount ||
@@ -268,6 +289,7 @@ export function contextProblem(value: unknown): AgentError | undefined {
       typeof layer.locked !== "boolean" ||
       typeof layer.threeD !== "boolean" ||
       typeof layer.owned !== "boolean" ||
+      !markerCounts(layer, "markers") ||
       !object(layer.timing) ||
       ![layer.timing.startSeconds, layer.timing.inSeconds, layer.timing.outSeconds].every(
         (time) => typeof time === "number" && Number.isFinite(time)

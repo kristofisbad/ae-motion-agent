@@ -17,6 +17,7 @@ import {
   type VectorPath,
   type EffectTarget,
   type EffectValue,
+  type MarkerTarget,
   type BlendMode,
   type MatteType
 } from "./batch";
@@ -167,7 +168,17 @@ export type PlanOperation =
   | { op: "setBlendMode"; layer: LayerTarget; mode: BlendMode }
   | { op: "setLayerEnabled"; layer: LayerTarget; enabled: boolean }
   | { op: "setTrackMatte"; layer: LayerTarget; matte: LayerTarget; type: MatteType }
-  | { op: "setTrackMatte"; layer: LayerTarget; matte: null };
+  | { op: "setTrackMatte"; layer: LayerTarget; matte: null }
+  // Marker operations (operations contract): comp markers or one layer's.
+  | { op: "addMarkers"; target: MarkerTarget; markers: PlanMarker[]; replaceOwned?: boolean }
+  | { op: "removeOwnedMarkers"; target: MarkerTarget };
+// frame: integer comp frame; comment "", duration 0 frames and label 0 by default.
+export interface PlanMarker {
+  frame: number;
+  comment?: string;
+  duration?: number;
+  label?: number;
+}
 export type PlanTarget =
   { compId: number; expectRevision: string } | { project: true; expectRevision: string };
 export interface EditPlan {
@@ -311,6 +322,19 @@ export function planOperations(plan: EditPlan): BatchOperation[] {
       op.op === "precompose"
     )
       return { ...op, name: op.name ?? op.ref };
+    if (op.op === "addMarkers")
+      return {
+        op: op.op,
+        target: op.target,
+        markers: op.markers.map((marker) => ({
+          frame: marker.frame,
+          comment: marker.comment ?? "",
+          duration: marker.duration ?? 0,
+          label: marker.label ?? 0
+        })),
+        replaceOwned: op.replaceOwned ?? false
+      };
+    if (op.op === "removeOwnedMarkers") return { op: op.op, target: op.target };
     if (op.op === "setTrackMatte")
       return op.matte === null
         ? { op: op.op, layer: op.layer, matte: null, type: null }
@@ -479,7 +503,9 @@ export function planProblem(value: unknown): AgentError | undefined {
       setEffectOrder: ["layer", "effect", "index"],
       setBlendMode: ["layer", "mode"],
       setLayerEnabled: ["layer", "enabled"],
-      setTrackMatte: op.matte === null ? ["layer", "matte"] : ["layer", "matte", "type"]
+      setTrackMatte: op.matte === null ? ["layer", "matte"] : ["layer", "matte", "type"],
+      addMarkers: ["target", "markers"],
+      removeOwnedMarkers: ["target"]
     };
     if (op.op === "createShape") {
       if (typeof op.shape !== "string" || !own(BATCH_CONTRACT.shapeFields, op.shape))
@@ -497,10 +523,16 @@ export function planProblem(value: unknown): AgentError | undefined {
           ? ["name", "size"]
           : op.op === "addEffect"
             ? ["effectRef", "name", "params"]
-            : ["name"];
+            : op.op === "addMarkers"
+              ? ["replaceOwned"]
+              : ["name"];
     if (
       !own(fields, op.op) ||
-      !exact(op, ["op", ...fields[op.op]!], creation || op.op === "addEffect" ? optional : [])
+      !exact(
+        op,
+        ["op", ...fields[op.op]!],
+        creation || op.op === "addEffect" || op.op === "addMarkers" ? optional : []
+      )
     )
       return issue(
         "VALIDATION_FAILED",
@@ -573,6 +605,20 @@ export function planProblem(value: unknown): AgentError | undefined {
           own(op, "group")
             ? "An added fill needs color; an added stroke needs color and width."
             : "Expected a nonempty " + names.join("/") + " paint patch with #RRGGBB colors.",
+          index
+        );
+    }
+    if (op.op === "addMarkers") {
+      if (
+        !Array.isArray(op.markers) ||
+        !op.markers.every(
+          (marker) => record(marker) && exact(marker, ["frame"], ["comment", "duration", "label"])
+        ) ||
+        (own(op, "replaceOwned") && typeof op.replaceOwned !== "boolean")
+      )
+        return issue(
+          "INVALID_VALUE",
+          "addMarkers needs markers [{frame, comment?, duration?, label?}] and optional replaceOwned boolean.",
           index
         );
     }
@@ -728,6 +774,19 @@ function paintSchemas(op: "setFill" | "setStroke") {
     })
   ];
 }
+const markerTargetSchema = {
+  oneOf: [objectSchema({ comp: { const: true } }), objectSchema({ layer: targetSchema })],
+  description: "{comp: true} for comp markers or {layer} for one layer's markers."
+};
+const markerSchema = objectSchema(
+  {
+    frame: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+    comment: { type: "string", maxLength: BATCH_CONTRACT.markers.commentLength },
+    duration: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+    label: { type: "integer", minimum: 0, maximum: BATCH_CONTRACT.markers.labels }
+  },
+  ["comment", "duration", "label"]
+);
 const valueSchema = {
   oneOf: [
     { type: "number", minimum: -1000000, maximum: 1000000 },
@@ -1110,6 +1169,21 @@ const operationSchemas = [
     type: { type: "string", enum: Object.keys(BATCH_CONTRACT.matteTypes) }
   }),
   objectSchema({ op: { const: "setTrackMatte" }, layer: targetSchema, matte: { type: "null" } }),
+  objectSchema(
+    {
+      op: { const: "addMarkers" },
+      target: markerTargetSchema,
+      markers: {
+        type: "array",
+        minItems: 1,
+        maxItems: BATCH_CONTRACT.markers.perOperation,
+        items: markerSchema
+      },
+      replaceOwned: { type: "boolean" }
+    },
+    ["replaceOwned"]
+  ),
+  objectSchema({ op: { const: "removeOwnedMarkers" }, target: markerTargetSchema }),
   objectSchema({
     op: { const: "stagger" },
     layers: {

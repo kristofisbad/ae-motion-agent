@@ -377,21 +377,22 @@ action, a template or a recreation needs them, not to widen coverage.
 
 ### Shipped
 
-| Stage  | Tag        | Delivered                                                                                                |
-| ------ | ---------- | -------------------------------------------------------------------------------------------------------- |
-| 0      | `stage-0`  | Verified foundation: WSL↔Windows transport, IDs, frame render, undo (D1–D6)                              |
-| 1      | `stage-1`  | Typed AE engine: bridge, pairing, panel install, low-level batch, revisions, recovery                    |
-| 2      | `stage-2`  | EditPlan v1: nineteen operations, validator, compiler, executor, fake AE                                 |
-| 3      | `stage-3`  | MCP server, usage guide, audit log                                                                       |
-| 4      | `stage-4`  | Editing: `stagger`, key retiming, `ae_explain_comp`, `ae_list_comps`, paged inspection                   |
-| 5      | `stage-5`  | Self-check: `ae_render_frame`, `Check:` warnings, self-check guide                                       |
-| 7      | `stage-7`  | Scenes: SceneSpec, `ae_build_scene`, curves, rigs, image import, text fit                                |
-| 8      | —          | Hardening: build check, cancel, large comps, log rotation, uninstall (desktop checks waived)             |
-| 9      | `stage-9`  | Image recreation: `ae_compare_frames`, recreation guide                                                  |
-| 9b-1–4 | —          | Scene fixes, effect catalog, effect operations, layer switches and track mattes                          |
-| 10     | `stage-10` | Efficiency: compact schemas, lean panel session, live progress, −69% tokens                              |
-| Panel  | —          | Chat panel with Claude Code backend, redesign, model/thinking menus, `+` attachments, lean polish (11-0) |
-| 11     | `stage-11` | Panel finish: API-key backend (D10), decluttered layout, plain replies; S3 10/10 through the panel       |
+| Stage  | Tag        | Delivered                                                                                                 |
+| ------ | ---------- | --------------------------------------------------------------------------------------------------------- |
+| 0      | `stage-0`  | Verified foundation: WSL↔Windows transport, IDs, frame render, undo (D1–D6)                               |
+| 1      | `stage-1`  | Typed AE engine: bridge, pairing, panel install, low-level batch, revisions, recovery                     |
+| 2      | `stage-2`  | EditPlan v1: nineteen operations, validator, compiler, executor, fake AE                                  |
+| 3      | `stage-3`  | MCP server, usage guide, audit log                                                                        |
+| 4      | `stage-4`  | Editing: `stagger`, key retiming, `ae_explain_comp`, `ae_list_comps`, paged inspection                    |
+| 5      | `stage-5`  | Self-check: `ae_render_frame`, `Check:` warnings, self-check guide                                        |
+| 7      | `stage-7`  | Scenes: SceneSpec, `ae_build_scene`, curves, rigs, image import, text fit                                 |
+| 8      | —          | Hardening: build check, cancel, large comps, log rotation, uninstall (desktop checks waived)              |
+| 9      | `stage-9`  | Image recreation: `ae_compare_frames`, recreation guide                                                   |
+| 9b-1–4 | —          | Scene fixes, effect catalog, effect operations, layer switches and track mattes                           |
+| 10     | `stage-10` | Efficiency: compact schemas, lean panel session, live progress, −69% tokens                               |
+| Panel  | —          | Chat panel with Claude Code backend, redesign, model/thinking menus, `+` attachments, lean polish (11-0)  |
+| 11     | `stage-11` | Panel finish: API-key backend (D10), decluttered layout, plain replies; S3 10/10 through the panel        |
+| —      | —          | Markers: `addMarkers`, `removeOwnedMarkers` (owner request 2026-11-18, for beat grids from video-scripts) |
 
 Rules for all of these are in `ae-motion-contracts`. Stage 6 was never used.
 
@@ -546,8 +547,6 @@ decision here: continue (with a new stage plan), park, or drop.
     ordinary keys on a chosen property. Analysis only, no audio generation.
   - Data-driven keys: keys built from a CSV/JSON series for chart-style
     animation, within the existing key limits.
-  - Markers: add comp and layer markers (frame, comment, duration); today
-    they are only counted in inspection.
   - Animation presets (`.ffx`) from a user-selected folder. A preset can carry
     expressions and third-party effects, so this needs the same decision as
     AI-written expressions plus a readback that refuses what the catalog does

@@ -228,6 +228,45 @@ function effectsData(layer: FakeLayer, frameDuration: number): JsonValue {
     }))
   };
 }
+// A native marker: times in comp seconds, parameters like MarkerValue.getParameters().
+export interface FakeMarker {
+  time: number;
+  comment: string;
+  duration: number;
+  label: number;
+  parameters: Record<string, string>;
+}
+const MARKERS = BATCH_CONTRACT.markers;
+const ownedMarker = (marker: FakeMarker) =>
+  marker.parameters[MARKERS.ownerKey] === MARKERS.ownerValue;
+const ownedMarkerCount = (markers: FakeMarker[] | undefined) =>
+  (markers ?? []).filter(ownedMarker).length;
+type MarkerOperation = Extract<BatchOperation, { op: "addMarkers" | "removeOwnedMarkers" }>;
+// Like the host: owned markers go first when asked, then every new marker must
+// land on a free time; the list is edited in place.
+function editMarkers(op: MarkerOperation, markers: FakeMarker[], comp: FakeComp) {
+  const frames = Math.round(comp.durationSeconds / comp.frameDuration);
+  if (op.op === "removeOwnedMarkers" || op.replaceOwned)
+    for (let index = markers.length - 1; index >= 0; index--)
+      if (ownedMarker(markers[index]!)) markers.splice(index, 1);
+  if (op.op === "removeOwnedMarkers") return;
+  for (const marker of op.markers) {
+    if (marker.frame >= frames) reject("INVALID_VALUE", "Marker frame outside the comp.");
+    if (marker.frame + marker.duration > frames)
+      reject("INVALID_VALUE", "Marker ends after the comp.");
+    const time = marker.frame * comp.frameDuration;
+    if (markers.some((entry) => Math.abs(entry.time - time) < 0.0000001))
+      reject("INVALID_VALUE", "A marker already exists at frame " + marker.frame + ".");
+    markers.push({
+      time,
+      comment: marker.comment,
+      duration: marker.duration * comp.frameDuration,
+      label: marker.label,
+      parameters: { [MARKERS.ownerKey]: MARKERS.ownerValue }
+    });
+  }
+  markers.sort((a, b) => a.time - b.time);
+}
 export interface FakeLayer {
   id: number;
   name: string;
@@ -251,6 +290,8 @@ export interface FakeLayer {
   trackMatte?: { layerId: number; type: MatteType };
   // Effects in native order. params null: outside the catalog (read-only values).
   effects?: FakeEffect[];
+  // Layer markers in time order; absent means none.
+  markers?: FakeMarker[];
   // Read-only structure only explainLayers reports (masks, expressions).
   masks?: number;
   expressions?: Record<string, string>;
@@ -281,6 +322,8 @@ export interface FakeComp {
   durationSeconds: number;
   // Comp time indicator in seconds (panelContext); 0 when unset.
   time?: number;
+  // Comp markers in time order; absent means none.
+  markers?: FakeMarker[];
   layers: FakeLayer[];
 }
 interface Shadow {
@@ -440,6 +483,7 @@ function retime(layer: FakeLayer, patch: TimingPatch, frameDuration: number) {
     reject("INVALID_VALUE", "Empty timing interval or native time overflow.");
   layer.timing = { startTime: start, inPoint: leading, outPoint: trailing };
   for (const property of layer.properties) for (const key of property.keys) key.time += offset;
+  for (const marker of layer.markers ?? []) marker.time += offset;
 }
 // Independent mirror of the host's per-key easing report and planEase.
 function fakeKeyEasing(
@@ -697,7 +741,8 @@ export class FakeAe implements PlanHost {
         enabled: effect.enabled
       })),
       masks: layer.masks ?? 0,
-      markers: 0,
+      markers: (layer.markers ?? []).length,
+      ownedMarkers: ownedMarkerCount(layer.markers),
       keyed: layer.properties
         .filter((property) => property.keys.length > 0)
         .map((property) => ({
@@ -734,6 +779,8 @@ export class FakeAe implements PlanHost {
       ...layer.timing,
       ...(detail
         ? {
+            markers: (layer.markers ?? []).length,
+            ownedMarkers: ownedMarkerCount(layer.markers),
             properties: layer.properties.map((property) => ({
               path: [...property.path],
               value: property.value,
@@ -805,8 +852,19 @@ export class FakeAe implements PlanHost {
         reject("INVALID_VALUE", "Frame outside comp.");
       return time;
     }
+    const shadowComp: { markers: FakeMarker[] } = { markers: structuredClone(comp.markers ?? []) };
     for (const [operationIndex, op] of batch.operations.entries()) {
       try {
+        if (op.op === "addMarkers" || op.op === "removeOwnedMarkers") {
+          if ("comp" in op.target) editMarkers(op, shadowComp.markers, comp);
+          else {
+            const holder = models.get(identity(op.target.layer));
+            if (!holder?.alive) reject("LAYER_NOT_FOUND", "Target missing or deleted.");
+            if (holder.layer.locked) reject("LAYER_LOCKED", "Target is locked.");
+            editMarkers(op, (holder.layer.markers ??= []), comp);
+          }
+          continue;
+        }
         if (op.op === "precompose") {
           const ids = new Set(op.layers.map(identity));
           op.layers.forEach(target);
@@ -1230,6 +1288,13 @@ export class FakeAe implements PlanHost {
           comp.layers.splice(comp.layers.indexOf(source), 0, clone);
         } else if (op.op === "createComp") {
           reject("VALIDATION_FAILED", "Comp batches cannot create comps.");
+        } else if (op.op === "addMarkers" || op.op === "removeOwnedMarkers") {
+          if ("comp" in op.target) editMarkers(op, (comp.markers ??= []), comp);
+          else {
+            const holder = layer(op.target.layer);
+            if (!changed.includes(holder.id)) changed.push(holder.id);
+            editMarkers(op, (holder.markers ??= []), comp);
+          }
         } else if ("ref" in op) {
           const createdLayer = newLayer(
             this.nextId++,
@@ -1627,7 +1692,11 @@ export class FakeAe implements PlanHost {
         revision = this.revision(comp.id);
         if (request.method === "inspectComp")
           data = {
-            comp: this.summary(comp),
+            comp: {
+              ...(this.summary(comp) as Record<string, JsonValue>),
+              compMarkers: (comp.markers ?? []).length,
+              ownedMarkers: ownedMarkerCount(comp.markers)
+            },
             layers: comp.layers.map((layer) => this.layerData(layer, comp))
           };
         else if (request.method === "explainLayers") {

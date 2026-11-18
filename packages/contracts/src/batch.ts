@@ -250,7 +250,11 @@ export const BATCH_CONTRACT = {
     // Stage 9b-4 layer switches. matte null removes the link (type null with it).
     setBlendMode: { layer: "layer", mode: "blendMode" },
     setLayerEnabled: { layer: "layer", enabled: "boolean" },
-    setTrackMatte: { layer: "layer", matte: "parent", type: "matteType" }
+    setTrackMatte: { layer: "layer", matte: "parent", type: "matteType" },
+    // Markers on the comp ({comp: true}) or one layer ({layer}); replaceOwned
+    // first removes the target's owned markers (and nothing else).
+    addMarkers: { target: "markerTarget", markers: "markers", replaceOwned: "boolean" },
+    removeOwnedMarkers: { target: "markerTarget" }
   },
   effectOperations: [
     "addEffect",
@@ -277,11 +281,30 @@ export const BATCH_CONTRACT = {
     "setEffectParams",
     "setEffectKeys"
   ],
-  timeFactor: { min: 0.01, max: 100 }
+  timeFactor: { min: 0.01, max: 100 },
+  // Marker operations: markers per operation, comment length, AE label colours
+  // (0 none, 1-16), the ownership parameter every created marker carries
+  // (MarkerValue.setParameters) and the most markers one preflight models.
+  markers: {
+    perOperation: 1000,
+    commentLength: 255,
+    labels: 16,
+    ownerKey: "AEMotionAgent:v1",
+    ownerValue: "1",
+    preflightMarkers: 10000
+  }
 } as const;
 export type Pair = [number, number];
 export type Rgb = [number, number, number];
 export type LayerTarget = { id: number } | { ref: string };
+export type MarkerTarget = { comp: true } | { layer: LayerTarget };
+// frame: comp frame; duration: frames; label: AE label colour 0-16.
+export interface BatchMarker {
+  frame: number;
+  comment: string;
+  duration: number;
+  label: number;
+}
 export type PropertyPath = (typeof BATCH_CONTRACT.properties)[number]["path"];
 export type PropertyValue = number | Pair;
 export interface BezierGeometry {
@@ -430,7 +453,9 @@ export type BatchOperation =
   // The video switch; hidden layers still serve as mattes and effect layer inputs.
   | { op: "setLayerEnabled"; layer: LayerTarget; enabled: boolean }
   | { op: "setTrackMatte"; layer: LayerTarget; matte: LayerTarget; type: MatteType }
-  | { op: "setTrackMatte"; layer: LayerTarget; matte: null; type: null };
+  | { op: "setTrackMatte"; layer: LayerTarget; matte: null; type: null }
+  | { op: "addMarkers"; target: MarkerTarget; markers: BatchMarker[]; replaceOwned: boolean }
+  | { op: "removeOwnedMarkers"; target: MarkerTarget };
 export type BlendMode = keyof typeof BATCH_CONTRACT.blendModes;
 export type MatteType = keyof typeof BATCH_CONTRACT.matteTypes;
 export interface HostBatch {
@@ -620,6 +645,30 @@ function field(value: unknown, kind: string): boolean {
       );
     case "parent":
       return value === null || field(value, "layer");
+    case "markerTarget":
+      return (
+        record(value) &&
+        ((exact(value, ["comp"]) && value.comp === true) ||
+          (exact(value, ["layer"]) && field(value.layer, "layer")))
+      );
+    case "markers":
+      return (
+        Array.isArray(value) &&
+        value.length >= 1 &&
+        value.length <= BATCH_CONTRACT.markers.perOperation &&
+        Array.from(value).every(
+          (marker) =>
+            record(marker) &&
+            exact(marker, ["frame", "comment", "duration", "label"]) &&
+            integer(marker.frame, 0) &&
+            typeof marker.comment === "string" &&
+            marker.comment.length <= BATCH_CONTRACT.markers.commentLength &&
+            !marker.comment.includes("\0") &&
+            integer(marker.duration, 0) &&
+            number(marker.label, 0, BATCH_CONTRACT.markers.labels) &&
+            Number.isInteger(marker.label)
+        )
+      );
     case "blendMode":
       return typeof value === "string" && own(BATCH_CONTRACT.blendModes, value);
     case "matteType":
@@ -876,6 +925,15 @@ export function batchProblem(batch: unknown): AgentError | undefined {
       if (++created > BATCH_CONTRACT.limits.createdLayers)
         return problem("LIMIT_EXCEEDED", "Too many layers or comps created by one batch.", index);
     } else {
+      if (op.op === "addMarkers" || op.op === "removeOwnedMarkers") {
+        const target = op.target as { layer?: LayerTarget };
+        if (target.layer !== undefined && "ref" in target.layer && !refs.has(target.layer.ref))
+          return problem("VALIDATION_FAILED", "Layer reference must be created before use.", index);
+        const frames = op.op === "addMarkers" ? (op.markers as BatchMarker[]) : [];
+        if (new Set(frames.map((marker) => marker.frame)).size !== frames.length)
+          return problem("INVALID_VALUE", "Two markers in one operation share a frame.", index);
+        continue;
+      }
       const layer = op.layer as LayerTarget;
       if ("ref" in layer && !refs.has(layer.ref))
         return problem("VALIDATION_FAILED", "Layer reference must be created before use.", index);
