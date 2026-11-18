@@ -404,7 +404,8 @@ Rules for all of these are in `ae-motion-contracts`. Stage 6 was never used.
   - [x] Backend process, launcher, `panel:api-key`, runner `setBackend`
         (contract: panel.md "API-key backend", D10).
   - [x] Panel selection (settings menu, 11-1b).
-  - [ ] A real request with the owner's key.
+  - [ ] A real request with a key: only if the owner supplies one (owner
+        declined paid API use on 2026-11-18; the subscription stays default).
 - [ ] **11-1b Decluttered panel** (owner approved mock-ups 2026-11-18,
       `ae-panel-redesign-*`; built and installed, contract in panel.md
       "Decluttered layout"; open: the owner's check in AE). Top bar: comp pill and New chat only (an amber
