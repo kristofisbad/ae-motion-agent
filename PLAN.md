@@ -421,6 +421,14 @@ Rules for all of these are in `ae-motion-contracts`. Stage 6 was never used.
       without expanding.
 - [ ] **11-2 Checkpoint run.** S3 prompts and the self-check cases typed into
       the panel in real AE; the owner runs 3–5 real requests from the panel.
+      2026-11-18, run by the agent at the owner's request (no manual run)
+      through the installed panel's runner, subscription, Sonnet 5.5, AE
+      27.0x78: S3 10/10 (each change one plan, one undo step; "the logo"
+      asked instead of guessing), self-check cases 3–6 as expected (cases 1–2
+      need a deliberately broken setup and were not run); the recorded events
+      replayed into the built UI. Fixed from it: no tool narration, plain-text
+      replies, no repeated Ctrl+Z. Open: cases 1–2 and the owner's decision
+      whether this agent run replaces their own requests for Checkpoint 11.
 
 ✅ **Checkpoint 11:** the owner completes real requests from the panel with the
 subscription backend (and the API-key backend if a key is supplied), every

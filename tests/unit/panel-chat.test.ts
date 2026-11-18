@@ -294,14 +294,15 @@ test("chat sends requests and renders one activity line, the reply and one foote
     warnings: [],
     images: ["iVBOR"]
   });
+  state.emit({ type: "assistant-text", text: "The title fades in." });
   state.busy = false;
   state.emit({ type: "turn-end", ok: true, error: null });
   const thread = elements.thread!;
   assert.deepEqual(texts(thread), [
     "me: <b>fade in</b> the title",
     "ai: Inspected, applied 1 plan, checked 1 frame" +
-      'Inspected the compApplied · Fade in the titlelayer "T" (5) is mostly off-screenRendered frames' +
-      "Fading in.Changed 1 layer · Ctrl+Z to undo"
+      'Inspected the compFading in.Applied · Fade in the titlelayer "T" (5) is mostly off-screen' +
+      "Rendered framesThe title fades in.Changed 1 layer · Ctrl+Z to undo"
   ]);
   const body = thread.children[1]!.children[0]!;
   assert.deepEqual(
@@ -320,7 +321,8 @@ test("chat sends requests and renders one activity line, the reply and one foote
   assert.deepEqual(
     steps!.children.map((step) => step.className + ": " + step.textContent),
     [
-      "step done: Inspected the comp",
+      // Text written before the call is the step's note, not the reply.
+      "step done: Inspected the compFading in.",
       'step done: Applied · Fade in the titlelayer "T" (5) is mostly off-screen',
       "step done: Rendered frames"
     ]
@@ -984,4 +986,51 @@ test("a name lookup still running when New chat is clicked does not reach the ne
   await tick();
   assert.equal(lookups, 1);
   unload.forEach((listener) => listener());
+});
+
+test("text written right before a tool call becomes that step's note, not the reply", async () => {
+  const { module, state } = fakeRunner();
+  const { elements, unload } = setup();
+  const { startChat } = await import("../../apps/ae-panel/src/ui/chat");
+  startChat(() => module, "C:/ext", { host: fakeHost().host });
+  elements.prompt!.value = "go";
+  elements.composer!.listeners.get("submit")!({ preventDefault() {} });
+  state.emit({ type: "text-delta", text: "Checking the " });
+  state.emit({ type: "text-delta", text: "comp." });
+  state.emit({ type: "assistant-text", text: "Checking the comp." });
+  state.emit({ type: "tool-start", id: "a", name: "ae_inspect_comp", intent: null });
+  state.emit({
+    type: "tool-result",
+    compId: null,
+    createdLayerIds: [],
+    changedLayerIds: [],
+    undoSteps: 0,
+    id: "a",
+    name: "ae_inspect_comp",
+    isError: false,
+    status: null,
+    warnings: [],
+    images: []
+  });
+  state.emit({ type: "assistant-text", text: "The comp has two layers." });
+  state.busy = false;
+  state.emit({ type: "turn-end", ok: true, error: null });
+  const body = elements.thread!.children.at(-1)!.children[0]!;
+  const replies = body.children.filter((node) => node.className === "reply");
+  assert.deepEqual(
+    replies.map((node) => node.textContent),
+    ["The comp has two layers."]
+  );
+  const steps = body.children[0]!.children[1]!;
+  assert.equal(steps.children[0]!.children[1]!.className, "n");
+  assert.equal(steps.children[0]!.children[1]!.textContent, "Checking the comp.");
+  unload.forEach((listener) => listener());
+});
+
+test("replies drop Markdown bold and list markers", async () => {
+  const { plain } = await import("../../apps/ae-panel/src/ui/chat");
+  assert.equal(
+    plain("Done.\n\n- **Fade in:** 0 to 100.\n* item\nKeep 2 * 3 and a-b."),
+    "Done.\n\nFade in: 0 to 100.\nitem\nKeep 2 * 3 and a-b."
+  );
 });

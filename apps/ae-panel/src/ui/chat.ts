@@ -127,6 +127,11 @@ const BACKEND_KEY = "ae-motion-agent.backend";
 type Attachment = { key: string; label: string; context: string; thumb?: string | undefined };
 type Item = HTMLElement;
 
+// The panel shows plain text: drop Markdown bold and list markers the model
+// may still write, keeping the words.
+export function plain(text: string): string {
+  return text.replace(/\*\*(.+?)\*\*/g, "$1").replace(/^[ \t]*[-*] +/gm, "");
+}
 function byId(id: string): Item | null {
   return document.querySelector<HTMLElement>("#" + id);
 }
@@ -503,6 +508,8 @@ export function startChat(
     state: "running" | "done" | "failed";
     warnings: string[];
     images: string[];
+    // Text the model wrote just before this call: shown with the step only.
+    note: string;
   }
   interface Change {
     compId: number;
@@ -520,6 +527,8 @@ export function startChat(
     steps: Step[];
     changes: Change[];
     undo: number;
+    // Reply lines since the last tool call; a tool call turns them into its note.
+    said: Item[];
   }
   let turn: Turn | null = null;
   // Footers waiting for layer names, filled in when AE is idle.
@@ -545,7 +554,7 @@ export function startChat(
     const body = make("div", "ai-body");
     li.appendChild(body);
     el.thread.appendChild(li);
-    turn = { body, activity: null, steps: [], changes: [], undo: 0 };
+    turn = { body, activity: null, steps: [], changes: [], undo: 0, said: [] };
     return turn;
   }
   function line(className: string, text: string): Item {
@@ -621,6 +630,7 @@ export function startChat(
     const head = withIcon(make("div", "s"), step.state === "failed" ? "warning" : "check");
     head.appendChild(make("span", "text", step.label));
     node.appendChild(head);
+    if (step.note) node.appendChild(make("p", "n", step.note));
     for (const warning of step.warnings) node.appendChild(make("p", "w", warning));
     for (const data of step.images) {
       const image = document.createElement("img");
@@ -768,15 +778,27 @@ export function startChat(
       else showStatus(RUNNING_LABELS[event.tool ?? ""]?.[0] ?? "Preparing a step");
     } else if (event.type === "text-delta") {
       showStatus("Writing");
-      live ??= line("reply", "");
+      if (!live) {
+        live = line("reply", "");
+        currentTurn().said.push(live);
+      }
       live.textContent += event.text;
       scroll();
     } else if (event.type === "assistant-text") {
-      if (live) live.textContent = event.text;
-      else line("reply", event.text);
+      if (live) live.textContent = plain(event.text);
+      else currentTurn().said.push(line("reply", plain(event.text)));
       live = null;
     } else if (event.type === "tool-start") {
       live = null;
+      // Text right before a tool call is progress, not the answer: keep it
+      // with the step and out of the reply.
+      const t = currentTurn();
+      const note = t.said
+        .map((node) => node.textContent ?? "")
+        .join(" ")
+        .trim();
+      for (const node of t.said) node.remove();
+      t.said = [];
       const intent = event.intent ?? "plan";
       const step: Step = {
         name: event.name,
@@ -787,9 +809,10 @@ export function startChat(
             : (TOOL_LABELS[event.name] ?? event.name),
         state: "running",
         warnings: [],
-        images: []
+        images: [],
+        note
       };
-      currentTurn().steps.push(step);
+      t.steps.push(step);
       pending.set(event.id, step);
       showStatus(RUNNING_LABELS[event.name]?.[1] ?? "Working");
     } else if (event.type === "tool-result") {
@@ -802,7 +825,8 @@ export function startChat(
           label: TOOL_LABELS[event.name] ?? event.name,
           state: "running",
           warnings: [],
-          images: []
+          images: [],
+          note: ""
         };
         t.steps.push(step);
       }

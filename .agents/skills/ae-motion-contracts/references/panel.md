@@ -19,8 +19,10 @@
   in the empty working directory loads no user settings, `CLAUDE.md` or
   memory, and `--disable-slash-commands` drops skills (measured 2026-10-28: a
   first request fell from 15.1k to 8.0k tokens; the MCP server instructions
-  still reach the model). The prompt asks for one short line before each tool
-  call. Cancel stops the process and the next message resumes its session id.
+  still reach the model). The prompt tells the model not to narrate tool
+  calls (the activity line shows them); text it still writes right before a
+  tool call becomes that step's note in the expanded list, never the reply. Replies are plain text: the prompt forbids Markdown and the
+  panel drops `**bold**` markers and leading list markers (`plain`). Cancel stops the process and the next message resumes its session id.
 - API-key backend (Stage 11-1, D10): the same runner starts
   `wsl.exe --cd <workdir> -e <node> scripts/api-agent.mjs [--model] [--effort]
 [--resume]` instead of Claude Code (`apiArgs`; agent.json carries the WSL

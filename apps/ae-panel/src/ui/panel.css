@@ -507,6 +507,12 @@ main {
 .step.failed .s .icon {
   color: var(--bad);
 }
+.step .n {
+  margin-top: 2px;
+  padding-left: 19px;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
 .step .w {
   margin-top: 2px;
   padding-left: 19px;
