@@ -413,8 +413,9 @@ frameDuration)`); `duration` integer frames >= 0 (default 0) with
   (default `false`); a missing one is `VALIDATION_FAILED`.
 - Time mapping: a marker lands at `frame * frameDuration` as comp time, written
   with `setValueAtTime` like every other key. Layer marker key times are comp
-  time (they follow `setTiming` start changes, native-verified by Timing and
-  Switches harnesses), so a layer whose start is not 0 needs no correction; the
+  time (they follow `setTiming` start changes; native-verified 2026-11-18 in AE
+  26.5.3x9 and 27.0x78: a layer starting at frame 10 gets frame 20 at 0.667 s),
+  so a layer whose start is not 0 needs no correction; the
   host reads each written marker back and fails `HOST_EXCEPTION` if its key time
   differs. `offsetKeys`/`scaleKeyTiming` do not move markers. Markers on layers
   with time stretch other than 100 refuse `UNSUPPORTED` (their key times are not
