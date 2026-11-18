@@ -26,8 +26,9 @@ MCP tools or the panel.
 
 ## Stack and runtime constraints
 
-- Windows 11 + **After Effects 2027** is the only developed and tested version
-  until v1.0; the manifest lets the panel load in AE 2024 or newer, untested.
+- Windows 11 + **After Effects 2027** (primary) and **2026** are the supported,
+  tested versions; the manifest lets the panel load in AE 2024 or newer,
+  untested below 2026. The real-AE suites run in whichever one is open.
   Development in WSL.
 - TypeScript (strict), Node 22+, npm workspaces with a committed lockfile.
 - MCP server: `@modelcontextprotocol/sdk`, stdio transport.
@@ -118,7 +119,7 @@ product content for the MCP client AI, not agent skills.
 
 ## Verification
 
-Every stage needs automatic, real AE 2027 and, where marked, owner checks
+Every stage needs automatic, real AE 2027 (2026 too when it is the open one) and, where marked, owner checks
 (`PLAN.md` §8). Fake-AE or typecheck success never proves AE behavior; say which
 checks ran and which remain manual. Never commit renders, reference images,
 audit logs, tokens, or `.aep` files containing owner content. Tag `stage-N` when

@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
-import { withAeSession } from "./ae-session.mjs";
+import { requireRunningAe, withAeSession } from "./ae-session.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 if (process.argv.slice(2).length !== 1 || process.argv[2] !== "--owner-ready")
@@ -15,20 +15,7 @@ const runner = resolve(root, ".agents/skills/ae-extendscript-wsl/scripts/run-ae-
 const host = resolve(root, "dist/ae-panel/jsx/host.jsx");
 if (!existsSync(runner) || !existsSync(host))
   throw new Error("Build first and link the required ae-extendscript-wsl skill.");
-const check = spawnSync(
-  "powershell.exe",
-  [
-    "-NoProfile",
-    "-NonInteractive",
-    "-Command",
-    'ConvertTo-Json -InputObject @(Get-CimInstance Win32_Process | Where-Object {$_.Name -eq "AfterFX.exe"} | ForEach-Object {$_.ProcessId})'
-  ],
-  { encoding: "utf8", timeout: 15000 }
-);
-if (check.error || check.status !== 0 || JSON.parse(check.stdout).length !== 1)
-  throw new Error(
-    "Exactly one already-running AE 2027 session is required; the runner never launches or kills AE."
-  );
+requireRunningAe();
 await withAeSession("ae-motion-agent-batch", async (session) => {
   const source = await readFile(host, "utf8"),
     marker = "/* @HOST_TEST_OPERATION_BOUNDARY@ */";

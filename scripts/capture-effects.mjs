@@ -8,7 +8,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { withAeSession } from "./ae-session.mjs";
+import { requireRunningAe, withAeSession } from "./ae-session.mjs";
 import {
   BUILT_IN_CATEGORIES,
   EXCLUDED_MATCH_NAMES,
@@ -62,18 +62,8 @@ for (let i = 1; i < args.length; i += 2) {
 }
 const runner = resolve(root, ".agents/skills/ae-extendscript-wsl/scripts/run-ae-selftest.mjs");
 if (!existsSync(runner)) throw new Error("Link the required ae-extendscript-wsl skill first.");
-const processes = spawnSync(
-  "powershell.exe",
-  [
-    "-NoProfile",
-    "-NonInteractive",
-    "-Command",
-    'ConvertTo-Json -InputObject @(Get-CimInstance Win32_Process | Where-Object {$_.Name -eq "AfterFX.exe"} | ForEach-Object {$_.ProcessId})'
-  ],
-  { encoding: "utf8", timeout: 15_000 }
-);
-if (processes.error || processes.status !== 0 || JSON.parse(processes.stdout).length !== 1)
-  throw new Error("Exactly one already-running AE 2027 session is required.");
+if (requireRunningAe().year !== "2027")
+  throw new Error("Capture the effect catalog in AE 2027 only: the catalog is per-version data.");
 await mkdir(local, { recursive: true });
 
 await withAeSession("ae-motion-agent-effect-capture", async (session) => {

@@ -146,6 +146,8 @@ for (const [label, output, complete, failed] of [
         dispatched.push(args);
         return { status: failed ? 1 : 0, stdout: output, stderr: "" };
       },
+      // The running-AE check lives in ae-session.mjs; the coordinator only calls it.
+      requireRunningAe: () => ({ year: "2027", pid: 4312 }),
       async withAeSession(_label: string, run: (session: object) => Promise<void>) {
         const session = {
           owner,

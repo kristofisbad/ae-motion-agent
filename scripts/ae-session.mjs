@@ -6,11 +6,41 @@ import { spawnSync } from "node:child_process";
 import { mkdir, open, rm, lstat, writeFile } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 
-// This project supports AE 2027 only. The shared runner otherwise sends
-// scripts to the newest installed AE; pin it so a later install cannot change
-// the target.
+// Supported and tested: AE 2027 (primary) and AE 2026 (the owner still uses
+// it). The shared runner otherwise sends scripts to the newest installed AE,
+// so requireRunningAe() pins it to the one AE that is actually running.
+export const SUPPORTED_AE = ["2026", "2027"];
 process.env.AE_AFTERFX ??=
   "/mnt/c/Program Files/Adobe/Adobe After Effects 2027/Support Files/AfterFX.com";
+
+// Exactly one running AfterFX.exe from a supported install; returns its year
+// and process ID and points the runner at that install's AfterFX.com. Never
+// launches or kills AE and has no project-state gate.
+export function requireRunningAe() {
+  const check = spawnSync(
+    "powershell.exe",
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      'ConvertTo-Json -InputObject @(Get-CimInstance Win32_Process | Where-Object {$_.Name -eq "AfterFX.exe"} | ForEach-Object {@{pid=$_.ProcessId; path=$_.ExecutablePath}})'
+    ],
+    { encoding: "utf8", timeout: 15_000 }
+  );
+  const found = check.error || check.status !== 0 ? [] : JSON.parse(check.stdout || "[]");
+  const year = /\\Adobe After Effects (\d{4})\\Support Files\\AfterFX\.exe$/i.exec(
+    String(found[0]?.path ?? "")
+  )?.[1];
+  if (found.length !== 1 || year === undefined || !SUPPORTED_AE.includes(year))
+    throw new Error(
+      "Exactly one already-running AE " +
+        SUPPORTED_AE.join(" or ") +
+        " session is required; no project-state gate."
+    );
+  process.env.AE_AFTERFX =
+    "/mnt/c/Program Files/Adobe/Adobe After Effects " + year + "/Support Files/AfterFX.com";
+  return { year, pid: found[0].pid };
+}
 
 export function windowsTemp(useOverride = true) {
   function command(name, args) {

@@ -27,3 +27,5 @@ export function withAeSession<T>(
   run: (session: AeSession) => Promise<T>,
   temp?: AeTemp
 ): Promise<T>;
+export const SUPPORTED_AE: string[];
+export function requireRunningAe(): { year: string; pid: number };

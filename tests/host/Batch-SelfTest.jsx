@@ -174,7 +174,7 @@
   }
   try {
     require(runner && runner.unattended, "Use the guarded runner for the authorized session.");
-    require(/^27\./.test(app.version), "After Effects 2027 is required.");
+    require(/^2[67]\./.test(app.version), "After Effects 2026 or 2027 is required.");
     require(app.project, "AE project API is unavailable.");
     originalItems = itemIds();
     originalQueue = app.project.renderQueue.numItems;

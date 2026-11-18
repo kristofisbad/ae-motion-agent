@@ -3,7 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import { build } from "esbuild";
-import { withAeSession } from "./ae-session.mjs";
+import { requireRunningAe, withAeSession } from "./ae-session.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 if (process.argv.slice(2).length !== 1 || process.argv[2] !== "--owner-ready")
@@ -27,20 +27,7 @@ const harnesses = [
 ];
 if (!existsSync(runner) || !existsSync(resolve(root, "dist/ae-panel/jsx/host.jsx")))
   throw new Error("Build first and link the required ae-extendscript-wsl skill.");
-const processes = spawnSync(
-  "powershell.exe",
-  [
-    "-NoProfile",
-    "-NonInteractive",
-    "-Command",
-    'ConvertTo-Json -InputObject @(Get-CimInstance Win32_Process | Where-Object {$_.Name -eq "AfterFX.exe"} | ForEach-Object {$_.ProcessId})'
-  ],
-  { encoding: "utf8", timeout: 15000 }
-);
-if (processes.error || processes.status !== 0 || JSON.parse(processes.stdout).length !== 1)
-  throw new Error(
-    "Exactly one already-running AE 2027 session is required; no project-state gate."
-  );
+const ae = requireRunningAe();
 let review;
 try {
   await withAeSession("ae-motion-agent-compiled-plans", async (session) => {
@@ -69,7 +56,7 @@ try {
         session.temp.leaseRoot ?? session.temp.wsl,
         "figma-to-ae-auto-session.lock"
       ),
-      aePid: JSON.parse(processes.stdout)[0],
+      aePid: ae.pid,
       harnesses,
       phase: "dispatching",
       knownHostCompletion: false,
