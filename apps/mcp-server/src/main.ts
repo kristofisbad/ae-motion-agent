@@ -19,6 +19,11 @@ async function main(): Promise<void> {
   });
   server.onclose = () => void client.close();
   await server.connect(new StdioServerTransport());
+  // The client is gone when stdin ends (Claude Code stopped, a panel chat
+  // ended, the WSL launcher was killed): exit instead of lingering with an
+  // open bridge connection.
+  process.stdin.on("end", () => process.exit(0));
+  process.stdin.on("close", () => process.exit(0));
 }
 void main().catch((error: unknown) => {
   // stdout carries the MCP protocol; report startup failures on stderr only.
