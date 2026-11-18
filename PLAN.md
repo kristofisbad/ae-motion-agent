@@ -1,7 +1,7 @@
 # AE Motion Agent — Plan
 
-Current stage: **Stage 11 — Chat panel finish** (Checkpoint 10 passed
-2026-10-28, tag `stage-10`).
+Current stage: **Stage 12 — Owner actions v1** (Checkpoint 11 passed
+2026-11-18, tag `stage-11`).
 Target: Windows 11 + **Adobe After Effects 2027**, developed from WSL.
 Quality target: editable, good-looking, approximately correct motion graphics,
 not pixel-perfect reconstruction.
@@ -110,7 +110,7 @@ competes on depth of AE control:
 | Scene generation | "5-second kinetic typography intro, blue palette"      | Shipped           |
 | Image recreation | "Rebuild this style frame in AE"                       | Shipped           |
 | Effects          | "Add a soft glow and a displacement-map wobble"        | Shipped           |
-| Chat in AE       | Any of these typed into the AE panel                   | Shipped (beta)    |
+| Chat in AE       | Any of these typed into the AE panel                   | Shipped           |
 | Owner tools      | "Make these six cards a carousel"                      | Stage 12          |
 | Template motion  | "Pop in the logo with a bounce, then a lower third"    | Stage 13          |
 | Video recreation | "Roughly recreate this 4-second clip"                  | Stage 15 (decide) |
@@ -391,48 +391,9 @@ action, a template or a recreation needs them, not to widen coverage.
 | 9b-1–4 | —          | Scene fixes, effect catalog, effect operations, layer switches and track mattes                          |
 | 10     | `stage-10` | Efficiency: compact schemas, lean panel session, live progress, −69% tokens                              |
 | Panel  | —          | Chat panel with Claude Code backend, redesign, model/thinking menus, `+` attachments, lean polish (11-0) |
+| 11     | `stage-11` | Panel finish: API-key backend (D10), decluttered layout, plain replies; S3 10/10 through the panel       |
 
 Rules for all of these are in `ae-motion-contracts`. Stage 6 was never used.
-
-### Stage 11 — Chat panel finish (M)
-
-- [x] 11-0 Lean polish (shipped; superseded by 11-1b)
-- [ ] **11-1 API-key backend.** Messages API tool loop over the same tools
-      (`createAeMcpServer` in process), chosen from the model menu; the key
-      lives in a user-level config file outside the repo and is never logged,
-      echoed or bundled.
-  - [x] Backend process, launcher, `panel:api-key`, runner `setBackend`
-        (contract: panel.md "API-key backend", D10).
-  - [x] Panel selection (settings menu, 11-1b).
-  - [ ] A real request with a key: only if the owner supplies one (owner
-        declined paid API use on 2026-11-18; the subscription stays default).
-- [ ] **11-1b Decluttered panel** (owner approved mock-ups 2026-11-18,
-      `ae-panel-redesign-*`; built and installed, contract in panel.md
-      "Decluttered layout"; open: the owner's check in AE). Top bar: comp pill and New chat only (an amber
-      dot on New chat from 40k tokens replaces the size counter and long-chat
-      note; no connection dot while connected, one error line when not).
-      Start screen: the headline only. Composer: **+** (attachments plus the
-      former Tools starters), one settings pill "Model · Level" and Send/Stop.
-      Settings menu: Subscription | API key segments, the four models, a
-      Low–Max level row; no headings. Conversation: user bubble, one grey
-      activity line per AI turn (live status while working; collapsed summary
-      after, expanding to steps, warnings and renders), the reply, and one
-      footer "Changed <names> · Ctrl+Z to undo". A failed step shows in red
-      without expanding.
-- [ ] **11-2 Checkpoint run.** S3 prompts and the self-check cases typed into
-      the panel in real AE; the owner runs 3–5 real requests from the panel.
-      2026-11-18, run by the agent at the owner's request (no manual run)
-      through the installed panel's runner, subscription, Sonnet 5.5, AE
-      27.0x78: S3 10/10 (each change one plan, one undo step; "the logo"
-      asked instead of guessing), self-check cases 3–6 as expected (cases 1–2
-      need a deliberately broken setup and were not run); the recorded events
-      replayed into the built UI. Fixed from it: no tool narration, plain-text
-      replies, no repeated Ctrl+Z. Open: cases 1–2 and the owner's decision
-      whether this agent run replaces their own requests for Checkpoint 11.
-
-✅ **Checkpoint 11:** the owner completes real requests from the panel with the
-subscription backend (and the API-key backend if a key is supplied), every
-plan one Ctrl+Z, no tools beyond ae-motion-agent. Tag `stage-11`.
 
 ### Stage 12 — Owner actions v1 (M–L)
 
@@ -630,6 +591,6 @@ decision here: continue (with a new stage plan), park, or drop.
 
 ## 12. Next action
 
-Stage 11: 11-1 API-key backend behind the model menu, then the 11-2
-checkpoint run from the panel. After Checkpoint 11: Stage 12 owner actions,
-starting with 12-1.
+Stage 12 owner actions, starting with 12-1. Left from Stage 11 (not
+blocking): a live API-key request if the owner ever supplies a key, and
+self-check cases 1–2 through the panel.

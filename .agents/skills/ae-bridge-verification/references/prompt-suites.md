@@ -59,3 +59,18 @@ Six fresh comps, self-check guide workflow (at most two fixes):
 
 Owner rates results: Unusable / Rough but recognizable / Usable starting
 point / Strong.
+
+## Running suites through the panel without typing (Checkpoint 11)
+
+When the owner does not want to type prompts, drive the **installed** panel's
+own runner: `require(<CEP ext>/agent/runner.cjs)`, `readAgentConfig(<ext>)`,
+`createAgent({...config, model}, onEvent)` from WSL Node (it spawns `wsl.exe`
+exactly as the panel). Send each prompt as the panel does: the text plus its
+context lines (`Target comp: "<name>" (id N).`, and for "selected" prompts the
+`Selected layers in comp … in click order: "<name>" (id N).` line the + menu
+builds). Drop events from a disposed agent with a generation counter, as the
+panel does, or a retired process's exit ends the next turn. Snapshot layers
+with read-only `ae:query` after each turn. Replay the recorded events into the
+built UI (`dist/ae-panel/ui.js` with a stub runner) in headless Chromium at
+360×540 to check the layout with real data. Use Sonnet to spare the owner's
+usage; the S3 suite plus four self-check cases cost about 15 short requests.

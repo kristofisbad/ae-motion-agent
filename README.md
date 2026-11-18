@@ -42,7 +42,8 @@ The MCP server is usable from Claude Code. Checkpoints 0–5, 7 (scenes from
 a prompt), 9 (recreating a scene from an image) and 10 (token efficiency)
 passed in real After Effects; Stage 8 (hardening: build check, cancel,
 large-comp inspection, log retention and the uninstaller) is done, and the
-chat panel inside AE is in beta (Stage 11).
+chat panel inside AE is finished (Stage 11), with your Claude subscription or
+an optional Anthropic API key.
 See [PLAN.md](PLAN.md) for scope and checkpoints.
 
 ## Requirements
