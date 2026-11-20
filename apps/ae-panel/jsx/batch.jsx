@@ -623,6 +623,78 @@ ownerActionHandlers["autocarousel.create"] = function (comp, targets, op) {
     changedLayers: created.cardLayers
   };
 };
+ownerActionHandlers["cascade.create"] = function (comp, targets, op) {
+  var params = op.params || {},
+    orderId = typeof params.order === "string" ? params.order : "left",
+    loopId = typeof params.loop === "string" ? params.loop : "off",
+    delayFrames = typeof params.delayFrames === "number" ? params.delayFrames : 4,
+    created,
+    delayEffect,
+    errMessage;
+  try {
+    created = CASCADE_LIBRARY.createRigCore(comp, targets, orderId, loopId);
+  } catch (error) {
+    if (error && typeof error.description === "string") errMessage = error.description;
+    else if (error && typeof error.message === "string") errMessage = error.message;
+    else errMessage = "Cascade create failed.";
+    fail(error && error.agentCode ? error.agentCode : "HOST_EXCEPTION", errMessage);
+  }
+  delayEffect = created.controller.property("ADBE Effect Parade").property("Delay");
+  if (delayEffect && delayEffect.property(1)) delayEffect.property(1).setValue(delayFrames);
+  if (op.name !== null && op.name !== "") created.controller.name = op.name;
+  return {
+    controlLayer: created.controller,
+    changedLayers: created.layers
+  };
+};
+ownerActionHandlers["proxrig.create"] = function (comp, targets, op) {
+  var params = op.params || {},
+    driverCount = typeof params.driverCount === "number" ? params.driverCount : 1,
+    propertyIds = [],
+    drivers,
+    reactTargets,
+    created,
+    errMessage;
+  if (driverCount < 1 || driverCount >= targets.length)
+    fail(
+      "INVALID_VALUE",
+      "ProxRig driverCount must be less than the number of targets (at least one reacting target is required)."
+    );
+  if (params.position === true) propertyIds[propertyIds.length] = "position";
+  if (params.scale === true || !own(params, "scale")) propertyIds[propertyIds.length] = "scale";
+  if (params.rotation === true) propertyIds[propertyIds.length] = "rotation";
+  if (params.opacity === true) propertyIds[propertyIds.length] = "opacity";
+  if (propertyIds.length === 0)
+    fail(
+      "INVALID_VALUE",
+      "ProxRig requires at least one reaction (position, scale, rotation, or opacity)."
+    );
+  drivers = targets.slice(0, driverCount);
+  reactTargets = targets.slice(driverCount);
+  if (
+    typeof $ !== "undefined" &&
+    $.global &&
+    $.global.AE_SELFTEST &&
+    typeof $.global.__PROXRIG_TEST_FAIL__ === "string" &&
+    $.global.__PROXRIG_TEST_FAIL__
+  )
+    PROXRIG_LIBRARY.setFault($.global.__PROXRIG_TEST_FAIL__);
+  try {
+    created = PROXRIG_LIBRARY.createRigCore(comp, drivers, reactTargets, propertyIds, null);
+  } catch (error) {
+    if (error && typeof error.description === "string") errMessage = error.description;
+    else if (error && typeof error.message === "string") errMessage = error.message;
+    else errMessage = "ProxRig create failed.";
+    fail(error && error.agentCode ? error.agentCode : "HOST_EXCEPTION", errMessage);
+  } finally {
+    PROXRIG_LIBRARY.setFault("");
+  }
+  if (op.name !== null && op.name !== "") created.controller.name = op.name;
+  return {
+    controlLayer: created.controller,
+    changedLayers: created.targets
+  };
+};
 function findContractOwnerAction(id) {
   var list = contract.ownerActions,
     i;
@@ -752,6 +824,36 @@ function validateOwnerAction(op, refs, index) {
       batchFail(
         "INVALID_VALUE",
         "Unsupported parameter type for " + action.id + "." + param.name + ".",
+        index
+      );
+  }
+  if (action.id === "autocarousel.create") {
+    val = own(op.params, "mode") ? op.params.mode : "3D";
+    if (val === "2D" && (own(op.params, "shape") ? op.params.shape : "ellipse") === "sphere")
+      batchFail("INVALID_VALUE", "AutoCarousel sphere shape requires 3D mode.", index);
+    if (val === "2D" && own(op.params, "autoOrient") && op.params.autoOrient > 2)
+      batchFail(
+        "INVALID_VALUE",
+        "AutoCarousel 2D mode only supports autoOrient 1 (Off) or 2 (Path).",
+        index
+      );
+  } else if (action.id === "proxrig.create") {
+    val = own(op.params, "driverCount") ? op.params.driverCount : 1;
+    if (val >= op.targets.length)
+      batchFail(
+        "INVALID_VALUE",
+        "ProxRig driverCount must be less than the number of targets (at least one reacting target is required).",
+        index
+      );
+    if (
+      (own(op.params, "position") ? op.params.position : false) !== true &&
+      (own(op.params, "scale") ? op.params.scale : true) !== true &&
+      (own(op.params, "rotation") ? op.params.rotation : false) !== true &&
+      (own(op.params, "opacity") ? op.params.opacity : false) !== true
+    )
+      batchFail(
+        "INVALID_VALUE",
+        "ProxRig requires at least one reaction (position, scale, rotation, or opacity).",
         index
       );
   }

@@ -335,7 +335,7 @@ test("capabilities come from the contracts and need no AE call", async () => {
   assert.equal(capabilities.data.operations.length, 36);
   assert.deepEqual(
     capabilities.data.ownerActions.map((action: { id: string }) => action.id),
-    ["autocarousel.create"]
+    ["autocarousel.create", "cascade.create", "proxrig.create"]
   );
   assert.ok(capabilities.data.operations.includes("precompose"));
   assert.deepEqual(capabilities.data.properties, [

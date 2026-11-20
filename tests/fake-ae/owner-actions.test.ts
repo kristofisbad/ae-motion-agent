@@ -318,6 +318,146 @@ test("autocarousel.create executes in FakeAe, updates cards and refuses invalid 
   assert.equal(c5.selected, false);
 });
 
+test("cascade.create executes in FakeAe, updates followers and restores selection", async () => {
+  const ae = new FakeAe();
+  const baseAction = findOwnerAction("cascade.create")!;
+  ae.ownerActions = [{ ...baseAction, covered: true }];
+  ae.ownerActionHandlers.set("cascade.create", ({ comp, op, allocateLayerId }) => {
+    const controlLayer = {
+      id: allocateLayerId(),
+      name: op.name ?? "Cascade Controls",
+      type: "shape" as const,
+      locked: false,
+      threeD: false,
+      selected: false,
+      parentId: null,
+      comment: "CascadeRig:v9;id=cas_test;role=controller;END",
+      timing: { startTime: 0, inPoint: 0, outPoint: comp.durationSeconds },
+      properties: [
+        {
+          path: ["ADBE Transform Group", "ADBE Opacity"] as const,
+          value: 100,
+          keys: [],
+          expressionEnabled: false,
+          dimensionsSeparated: false,
+          canVaryOverTime: true,
+          rovingKeys: false
+        }
+      ],
+      effects: []
+    };
+    return { controlLayer };
+  });
+
+  const l1 = ae.addLayer("shape", "Leader");
+  const l2 = ae.addLayer("shape", "Follower 1");
+  const l3 = ae.addLayer("shape", "Follower 2");
+  l2.selected = true;
+
+  const ok = await apply(ae, [
+    {
+      op: "ownerAction",
+      action: "cascade.create",
+      targets: [{ id: l1.id }, { id: l2.id }, { id: l3.id }],
+      ref: "cascadeCtrl",
+      name: "Hero Cascade",
+      params: { order: "left", loop: "wave", delayFrames: 6 }
+    },
+    { op: "setProperty", layer: { ref: "cascadeCtrl" }, property: "opacity", value: 85 }
+  ]);
+  assert.equal(ok.status, "ok", ok.error?.message);
+  assert.equal(ae.undoGroups, 1);
+  assert.equal(ae.undoDepth, 0);
+  assert.equal(ok.createdLayerIds.length, 1);
+  assert.ok(ok.changedLayerIds.includes(l1.id));
+  assert.ok(ok.changedLayerIds.includes(l2.id));
+  assert.ok(ok.changedLayerIds.includes(l3.id));
+  assert.equal(l2.selected, true);
+  assert.equal(l1.selected, false);
+});
+
+test("proxrig.create executes in FakeAe, refuses invalid combinations and restores selection", async () => {
+  const ae = new FakeAe();
+  const baseAction = findOwnerAction("proxrig.create")!;
+  ae.ownerActions = [{ ...baseAction, covered: true }];
+  ae.ownerActionHandlers.set("proxrig.create", ({ comp, op, allocateLayerId }) => {
+    const controlLayer = {
+      id: allocateLayerId(),
+      name: op.name ?? "ProxRig Guide",
+      type: "shape" as const,
+      locked: false,
+      threeD: false,
+      selected: false,
+      parentId: null,
+      comment: "ProxRig:v10;id=pr_test;role=controller;END",
+      timing: { startTime: 0, inPoint: 0, outPoint: comp.durationSeconds },
+      properties: [
+        {
+          path: ["ADBE Transform Group", "ADBE Opacity"] as const,
+          value: 100,
+          keys: [],
+          expressionEnabled: false,
+          dimensionsSeparated: false,
+          canVaryOverTime: true,
+          rovingKeys: false
+        }
+      ],
+      effects: []
+    };
+    return { controlLayer };
+  });
+
+  const d1 = ae.addLayer("shape", "Driver");
+  const t1 = ae.addLayer("shape", "Target 1");
+  const t2 = ae.addLayer("shape", "Target 2");
+  d1.selected = true;
+  t2.selected = true;
+
+  const ok = await apply(ae, [
+    {
+      op: "ownerAction",
+      action: "proxrig.create",
+      targets: [{ id: d1.id }, { id: t1.id }, { id: t2.id }],
+      ref: "proxCtrl",
+      name: "Hero ProxRig",
+      params: { driverCount: 1, position: true, scale: true, rotation: false, opacity: true }
+    },
+    { op: "setProperty", layer: { ref: "proxCtrl" }, property: "opacity", value: 80 }
+  ]);
+  assert.equal(ok.status, "ok", ok.error?.message);
+  assert.equal(ae.undoGroups, 1);
+  assert.equal(ae.undoDepth, 0);
+  assert.equal(ok.createdLayerIds.length, 1);
+  assert.ok(ok.changedLayerIds.includes(d1.id));
+  assert.ok(ok.changedLayerIds.includes(t1.id));
+  assert.ok(ok.changedLayerIds.includes(t2.id));
+  assert.equal(d1.selected, true);
+  assert.equal(t1.selected, false);
+  assert.equal(t2.selected, true);
+
+  const noReactions = await apply(ae, [
+    {
+      op: "ownerAction",
+      action: "proxrig.create",
+      targets: [{ id: d1.id }, { id: t1.id }],
+      params: { position: false, scale: false, rotation: false, opacity: false }
+    }
+  ]);
+  assert.equal(noReactions.status, "error");
+  assert.equal(noReactions.error?.code, "INVALID_VALUE");
+
+  const noTargets = await apply(ae, [
+    {
+      op: "ownerAction",
+      action: "proxrig.create",
+      targets: [{ id: d1.id }, { id: t1.id }],
+      params: { driverCount: 2, scale: true }
+    }
+  ]);
+  assert.equal(noTargets.status, "error");
+  assert.equal(noTargets.error?.code, "INVALID_VALUE");
+});
+
 test("ownerAction partial failure reports indexed error inside one closed undo group", async () => {
   const ae = setupFakeAe();
   const c1 = ae.addLayer("shape", "Card 1");

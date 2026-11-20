@@ -27,6 +27,8 @@
     "test:ae:batch": "node scripts/run-ae-batch.mjs",
     "test:ae:plans": "node scripts/run-ae-plans.mjs",
     "test:ae:autocarousel": "node scripts/run-ae-autocarousel.mjs",
+    "test:ae:cascade": "node scripts/run-ae-cascade.mjs",
+    "test:ae:proxrig": "node scripts/run-ae-proxrig.mjs",
     "clean": "node scripts/clean.mjs",
     "logs:clean": "node scripts/logs-clean.mjs",
     "fixture:s4": "node scripts/make-s4-fixture.mjs",

@@ -63,6 +63,18 @@ export const OWNER_ACTION_BUNDLES: readonly OwnerActionBundle[] = [
       "AutoCarousel-CEP/ffx/Carousel 3D Path.ffx",
       "AutoCarousel-CEP/ffx/Carousel 3D Sphere.ffx"
     ]
+  },
+  {
+    id: "cascade",
+    repo: "cascade",
+    commit: "cf554d6564b4defe5c3fcd98f3a10eff0166a9cd",
+    files: ["Cascade.jsx"]
+  },
+  {
+    id: "proxrig",
+    repo: "proxrig",
+    commit: "e7a75281e543de5b2c5b14fbedfdddd05b8672bf",
+    files: ["ProxRig.jsx"]
   }
 ];
 
@@ -209,6 +221,94 @@ export const OWNER_ACTIONS: readonly OwnerAction[] = [
     minTargets: 4,
     maxTargets: 50,
     covered: true
+  },
+  {
+    id: "cascade.create",
+    version: 1,
+    source: {
+      repo: "cascade",
+      commit: "cf554d6564b4defe5c3fcd98f3a10eff0166a9cd",
+      files: ["Cascade.jsx"]
+    },
+    description:
+      "Build a Cascade rig so follower layers copy a leader layer's existing keyed animation with a frame delay (creates a Cascade Controls layer and links/expressions on member layers). Use when followers should copy a leader layer's existing keyed animation with a delay; not for plain timing offsets of independent layers (use stagger), and the leader must already be animated.",
+    params: [
+      {
+        name: "order",
+        type: "enum",
+        description:
+          "Follower stagger order (left, right, center, edges, top, bottom, leader, or random).",
+        default: "left",
+        options: ["left", "right", "center", "edges", "top", "bottom", "leader", "random"]
+      },
+      {
+        name: "loop",
+        type: "enum",
+        description: "Loop mode for the cascaded animation (off, wave, or seq).",
+        default: "off",
+        options: ["off", "wave", "seq"]
+      },
+      {
+        name: "delayFrames",
+        type: "number",
+        description: "Delay between consecutive follower steps in frames.",
+        default: 4,
+        min: 0,
+        max: 1000
+      }
+    ],
+    minTargets: 2,
+    maxTargets: 50,
+    covered: true
+  },
+  {
+    id: "proxrig.create",
+    version: 1,
+    source: {
+      repo: "proxrig",
+      commit: "e7a75281e543de5b2c5b14fbedfdddd05b8672bf",
+      files: ["ProxRig.jsx"]
+    },
+    description:
+      "Build a ProxRig proximity reaction rig where the first driverCount layers in targets act as drivers and the remaining layers react to the nearest driver's proximity (creates a ProxRig guide controller and reaction expressions). Use when layers should react to a moving driver's proximity; not for plain timing offsets.",
+    params: [
+      {
+        name: "driverCount",
+        type: "integer",
+        description:
+          "Number of leading layers in targets that act as proximity drivers (remaining targets react; must be < targets.length).",
+        default: 1,
+        min: 1,
+        max: 49
+      },
+      {
+        name: "position",
+        type: "boolean",
+        description: "Enable Move (position) proximity reaction.",
+        default: false
+      },
+      {
+        name: "scale",
+        type: "boolean",
+        description: "Enable Scale proximity reaction.",
+        default: true
+      },
+      {
+        name: "rotation",
+        type: "boolean",
+        description: "Enable Rotate (rotation) proximity reaction.",
+        default: false
+      },
+      {
+        name: "opacity",
+        type: "boolean",
+        description: "Enable Opacity proximity reaction.",
+        default: false
+      }
+    ],
+    minTargets: 2,
+    maxTargets: 50,
+    covered: true
   }
 ];
 
@@ -304,7 +404,8 @@ export function ownerActionParamProblem(
 export function ownerActionParamsProblem(
   action: OwnerAction,
   params: unknown,
-  operationIndex?: number
+  operationIndex?: number,
+  targetCount?: number
 ): AgentError | null {
   if (!isPlainRecord(params))
     return paramIssue(`Owner action ${action.id} params must be an object.`, operationIndex);
@@ -322,7 +423,8 @@ export function ownerActionParamsProblem(
     if (problem) return problem;
   }
   const combination = OWNER_ACTION_COMBINATIONS[action.id]?.(
-    normalizeOwnerActionParams(action, params)
+    normalizeOwnerActionParams(action, params),
+    targetCount
   );
   return combination ? paramIssue(combination, operationIndex) : null;
 }
@@ -331,13 +433,29 @@ export function ownerActionParamsProblem(
 // refuses a valid-looking combination partway through a plan.
 const OWNER_ACTION_COMBINATIONS: Record<
   string,
-  (params: Record<string, OwnerActionParamValue>) => string | null
+  (params: Record<string, OwnerActionParamValue>, targetCount?: number) => string | null
 > = {
   "autocarousel.create": (params) => {
     if (params.mode === "2D" && params.shape === "sphere")
       return "AutoCarousel sphere shape requires 3D mode.";
     if (params.mode === "2D" && typeof params.autoOrient === "number" && params.autoOrient > 2)
       return "AutoCarousel 2D mode only supports autoOrient 1 (Off) or 2 (Path).";
+    return null;
+  },
+  "proxrig.create": (params, targetCount) => {
+    if (
+      params.position !== true &&
+      params.scale !== true &&
+      params.rotation !== true &&
+      params.opacity !== true
+    )
+      return "ProxRig requires at least one reaction (position, scale, rotation, or opacity).";
+    if (
+      targetCount !== undefined &&
+      typeof params.driverCount === "number" &&
+      params.driverCount >= targetCount
+    )
+      return "ProxRig driverCount must be less than the number of targets (at least one reacting target is required).";
     return null;
   }
 };

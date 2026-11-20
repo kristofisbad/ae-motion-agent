@@ -1161,6 +1161,8 @@
     }
     return "";
   })();
+  var CASCADE_LIBRARY = {};
+  var PROXRIG_LIBRARY = {};
   /* @OWNER_ACTIONS@ */
   /* @BATCH_ENGINE@ */
   function execute(json) {

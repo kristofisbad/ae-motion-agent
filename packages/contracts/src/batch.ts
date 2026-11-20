@@ -984,7 +984,12 @@ export function batchProblem(
           `Owner action ${action.id} requires ${action.minTargets}..${action.maxTargets} target layers.`,
           index
         );
-      const paramIssue = ownerActionParamsProblem(action, op.params, index);
+      const paramIssue = ownerActionParamsProblem(
+        action,
+        op.params,
+        index,
+        (op.targets as LayerTarget[]).length
+      );
       if (paramIssue) return paramIssue;
       continue;
     }

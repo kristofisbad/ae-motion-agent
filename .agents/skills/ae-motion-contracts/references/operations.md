@@ -485,6 +485,25 @@ changedLayers: cardLayers}`. Shapes are `linear`, `ellipse`, `sphere`;
   `path` is not offered (it needs a path layer). The 2D combination rules are
   checked in contracts before anything runs (the host keeps the same refusal).
   Covered since its native suite passed (`test:ae:autocarousel`, AE 27.0x78).
+- `cascade.create` (pinned to `cascade@cf554d6564b4defe5c3fcd98f3a10eff0166a9cd`):
+  wraps `CASCADE_LIBRARY.createRigCore(comp, layers, orderId, loopId)` on 2–50
+  targets (Cascade chooses the leader from the animated layer in `targets`),
+  forwarding `order` (`left`, `right`, `center`, `edges`, `top`, `bottom`,
+  `leader`, `random`), `loop` (`off`, `wave`, `seq`) and applying `delayFrames`
+  (0–1000, default 4) to the controller's `Delay` slider in the same plan,
+  returning `{controlLayer, changedLayers: memberLayers}`. Covered since
+  `test:ae:cascade` passed (AE 27.0x78).
+- `proxrig.create` (pinned to `proxrig@e7a75281e543de5b2c5b14fbedfdddd05b8672bf`):
+  wraps `PROXRIG_LIBRARY.createRigCore(comp, drivers, targets, propertyIds, null)`
+  on 2–50 targets where the first `driverCount` (1–49, default 1, must be
+  `< targets.length`) layers are drivers and the rest are reacting targets,
+  forwarding boolean reaction flags (`position`, `scale` default `true`,
+  `rotation`, `opacity`; `pose` is not offered). Contracts and host refuse
+  `driverCount >= targets.length` or all reactions `false` with
+  `INVALID_VALUE` before anything runs. Returns `{controlLayer, changedLayers:
+targets}`. Covered since `test:ae:proxrig` passed (AE 27.0x78). The host
+  reads `$.global.__PROXRIG_TEST_FAIL__` only while `AE_SELFTEST` is set, to
+  force the suite's rollback case.
 
 ### Macro operations
 

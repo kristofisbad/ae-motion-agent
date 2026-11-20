@@ -164,6 +164,137 @@ test("autocarousel.create parameter validation enforces mode, shape, bounds and 
   );
 });
 
+test("cascade.create is registered and validates order, loop, delayFrames and targets", async () => {
+  const action = findOwnerAction("cascade.create")!;
+  assert.ok(action, "cascade.create should be registered in OWNER_ACTIONS");
+  assert.equal(action.minTargets, 2);
+  assert.equal(action.maxTargets, 50);
+  assert.equal(action.covered, true);
+  assert.match(action.description, /stagger/);
+
+  const coveredAction: OwnerAction = { ...action, covered: true };
+  assert.equal(ownerActionParamsProblem(coveredAction, {}), null);
+  assert.equal(
+    ownerActionParamsProblem(coveredAction, { order: "center", loop: "wave", delayFrames: 6 }),
+    null
+  );
+  assert.equal(ownerActionParamsProblem(coveredAction, { order: "spiral" })?.code, "INVALID_VALUE");
+  assert.equal(ownerActionParamsProblem(coveredAction, { loop: "bounce" })?.code, "INVALID_VALUE");
+  assert.equal(ownerActionParamsProblem(coveredAction, { delayFrames: -1 })?.code, "INVALID_VALUE");
+  assert.equal(
+    ownerActionParamsProblem(coveredAction, { delayFrames: 1001 })?.code,
+    "INVALID_VALUE"
+  );
+  assert.equal(ownerActionParamsProblem(coveredAction, { unknown: 1 })?.code, "INVALID_VALUE");
+
+  const ae = new FakeAe();
+  const l1 = ae.addLayer("shape", "Leader");
+  const l2 = ae.addLayer("shape", "Follower");
+  const planContext = await (await import("@ae-motion-agent/core")).capturePlanContext(ae, 12);
+  const registry = [coveredAction];
+
+  const tooFew = editPlan(planContext, [
+    { op: "ownerAction", action: "cascade.create", targets: [{ id: l1.id }] }
+  ]);
+  assert.equal(planProblem(tooFew, registry)?.code, "INVALID_VALUE");
+
+  const valid = editPlan(planContext, [
+    {
+      op: "ownerAction",
+      action: "cascade.create",
+      targets: [{ id: l1.id }, { id: l2.id }],
+      ref: "cascade",
+      params: { order: "right", loop: "seq", delayFrames: 8 }
+    }
+  ]);
+  assert.equal(planProblem(valid, registry), undefined);
+  assert.equal(validatePlan(valid, planContext, registry), undefined);
+  const compiled = compilePlan(valid, planContext, registry);
+  assert.deepEqual((compiled.batch.operations[0] as { params: Record<string, unknown> }).params, {
+    delayFrames: 8,
+    loop: "seq",
+    order: "right"
+  });
+});
+
+test("proxrig.create is registered and enforces driverCount and at-least-one-reaction rules", async () => {
+  const action = findOwnerAction("proxrig.create")!;
+  assert.ok(action, "proxrig.create should be registered in OWNER_ACTIONS");
+  assert.equal(action.minTargets, 2);
+  assert.equal(action.maxTargets, 50);
+  assert.equal(action.covered, true);
+  assert.match(action.description, /proximity/);
+
+  const coveredAction: OwnerAction = { ...action, covered: true };
+  assert.equal(ownerActionParamsProblem(coveredAction, {}), null);
+  assert.equal(
+    ownerActionParamsProblem(
+      coveredAction,
+      { driverCount: 1, position: true, scale: false, rotation: true, opacity: false },
+      0,
+      3
+    ),
+    null
+  );
+  // All reactions false refused before anything runs.
+  assert.equal(
+    ownerActionParamsProblem(coveredAction, {
+      position: false,
+      scale: false,
+      rotation: false,
+      opacity: false
+    })?.code,
+    "INVALID_VALUE"
+  );
+  // driverCount >= targetCount refused before anything runs.
+  assert.equal(
+    ownerActionParamsProblem(coveredAction, { driverCount: 2, scale: true }, 0, 2)?.code,
+    "INVALID_VALUE"
+  );
+  assert.equal(ownerActionParamsProblem(coveredAction, { driverCount: 0 })?.code, "INVALID_VALUE");
+  assert.equal(
+    ownerActionParamsProblem(coveredAction, { driverCount: 1.5 })?.code,
+    "INVALID_VALUE"
+  );
+
+  const ae = new FakeAe();
+  const d1 = ae.addLayer("shape", "Driver 1");
+  const d2 = ae.addLayer("shape", "Driver 2");
+  const t1 = ae.addLayer("shape", "Target 1");
+  const planContext = await (await import("@ae-motion-agent/core")).capturePlanContext(ae, 12);
+  const registry = [coveredAction];
+
+  const noTargetsLeft = editPlan(planContext, [
+    {
+      op: "ownerAction",
+      action: "proxrig.create",
+      targets: [{ id: d1.id }, { id: d2.id }],
+      params: { driverCount: 2, scale: true }
+    }
+  ]);
+  assert.equal(planProblem(noTargetsLeft, registry)?.code, "INVALID_VALUE");
+
+  const valid = editPlan(planContext, [
+    {
+      op: "ownerAction",
+      action: "proxrig.create",
+      targets: [{ id: d1.id }, { id: d2.id }, { id: t1.id }],
+      ref: "prox",
+      params: { driverCount: 2, position: true, scale: false }
+    }
+  ]);
+  assert.equal(planProblem(valid, registry), undefined);
+  assert.equal(validatePlan(valid, planContext, registry), undefined);
+  const compiled = compilePlan(valid, planContext, registry);
+  assert.deepEqual((compiled.batch.operations[0] as { params: Record<string, unknown> }).params, {
+    driverCount: 2,
+    opacity: false,
+    position: true,
+    rotation: false,
+    scale: false
+  });
+});
+
 test("ownerAction parameter validation enforces types, bounds, options and unknowns", () => {
   assert.equal(ownerActionParamsProblem(TEST_ACTION, {}), null);
   assert.equal(
@@ -327,6 +458,10 @@ test("pinned AutoCarousel core bundle matches git show at pinned commit and is i
   const bundled = await loadOwnerActionBundles(root, OWNER_ACTION_BUNDLES);
   assert.match(bundled, /function acCreateCarouselCore\(comp, cards, options\)/);
   assert.match(bundled, /43815fd1de75992a009cf55a37be10e1023f1d53/);
+  assert.match(bundled, /CASCADE_LIBRARY\.createRigCore = createRigCore/);
+  assert.match(bundled, /cf554d6564b4defe5c3fcd98f3a10eff0166a9cd/);
+  assert.match(bundled, /PROXRIG_LIBRARY\.createRigCore = createRigCore/);
+  assert.match(bundled, /e7a75281e543de5b2c5b14fbedfdddd05b8672bf/);
   const builtHostPath = resolve(root, "dist/ae-panel/jsx/host.jsx");
   if (existsSync(builtHostPath)) {
     const builtHost = await readFile(builtHostPath, "utf8");

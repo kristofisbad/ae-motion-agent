@@ -86,6 +86,22 @@ Read before running a real-AE suite. `PLAN.md` §8 holds the testing model.
   - follow-up `setProperty` in one undo group, selection restoration, standalone
     `acFindManagedCarousels`/`acResolveInstance` health recognition, forced
     failure leaving no partial rig behind, and exact scratch cleanup.
+- `npm run test:ae:cascade -- --owner-ready` — runs
+  `tests/host/Cascade-SelfTest.jsx` in a marked scratch comp against
+  `.local/stage-12/jsx/host.jsx` (with `cascade.create` enabled for the run).
+  Verifies `cascade.create` + follow-up `setProperty` in one undo group,
+  `Delay` slider application, selection restoration, standalone
+  `CASCADE_LIBRARY.validateRig` health recognition, forced failure via
+  `$.global.__CASCADE_TEST_FAIL__` leaving no partial rig behind, and exact
+  scratch cleanup.
+- `npm run test:ae:proxrig -- --owner-ready` — runs
+  `tests/host/ProxRig-SelfTest.jsx` in a marked scratch comp against
+  `.local/stage-12/jsx/host.jsx` (with `proxrig.create` enabled for the run).
+  Verifies `proxrig.create` + follow-up `setProperty` in one undo group,
+  selection restoration, standalone `PROXRIG_LIBRARY.rigStructureIsComplete`
+  health recognition, forced failure via `$.global.__PROXRIG_TEST_FAIL__` ->
+  `PROXRIG_LIBRARY.setFault("create")` leaving no partial rig behind, and exact
+  scratch cleanup.
 - `npm run fixture:s4 -- --owner-ready` — builds the 20-layer S4 fixture comp in
   the open project through the MCP server plus a test-only native harness.
 - `npm run capture:effects -- --owner-ready [--skip <matchName>]` — dev capture
