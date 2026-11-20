@@ -1,7 +1,7 @@
 # AE Motion Agent — Plan
 
-Current stage: **Stage 14 — Shape, text and effect features** (Checkpoint 12
-passed 2026-11-20, tag `stage-12`). Stage 14 runs before Stage 13 (owner,
+Current stage: **Stage 13 — Template library v1** (Checkpoint 14 passed
+2026-11-20, tag `stage-14`). Stage 14 ran before Stage 13 (owner,
 2026-11-20); the numbers are kept.
 Target: Windows 11 + **Adobe After Effects 2027**, also tested on **2026**, developed from WSL.
 Quality target: editable, good-looking, approximately correct motion graphics,
@@ -400,6 +400,7 @@ paths. The order is now 12, 14, 13, 15.
 | 11     | `stage-11` | Panel finish: API-key backend (D10), decluttered layout, plain replies; S3 10/10 through the panel               |
 | —      | —          | Markers: `addMarkers`, `removeOwnedMarkers` (owner request 2026-11-18, for beat grids from video-scripts)        |
 | 12     | `stage-12` | Owner actions: `autocarousel.create`, `cascade.create`, `proxrig.create`, owner-tools guide; leaner panel prompt |
+| 14     | `stage-14` | Trim paths, roundness, colour keys, text tracking/justify, SceneSpec effects, effects guide                      |
 
 Rules for all of these are in `ae-motion-contracts`. Stage 6 was never used.
 
@@ -431,34 +432,6 @@ template's motion — **the most important review in the project**.
 
 ✅ **Checkpoint 13:** all 8 templates approved by the owner. Tag `stage-13`.
 
-### Stage 14 — Shape, text and effect features (L)
-
-The primitives Stage 12, the coming templates and the recreation experiments
-asked for. Reorder or cut items by what those showed was missing.
-
-- [x] **14-1 Shape and text.** Trim paths (start/end/offset keys) for draw-on,
-      keyed fill/stroke colour on shapes, rectangle roundness (corner radius),
-      text tracking and left/center/right justification. Gradients come from
-      the Gradient Ramp / 4-Color Gradient effects because shape gradient
-      colours are not reliably scriptable. Shipped 2026-11-20: `setTrimPaths`,
-      `setRoundness`, colour keys on `setFill`/`setStroke`, `tracking` and
-      `justify` on text styles; native harness 21/21 on AE 27.0x78.
-- [x] **14-2 SceneSpec and guide.** `effects` per SceneSpec element with
-      parameter keys; guide resource `effects` with recipes (soft glow, drop
-      shadow, gradient background, displacement-map distortion, Colorama
-      colour cycle, motion blur look, light sweep) and when to use each. Say
-      that comp-sized text layers map Linear Wipe completion to comp x.
-      Shipped 2026-11-20; native harness 19/19 on AE 27.0x78.
-
-Tests: 🤖 validation and fake-AE runs of every new operation; 🎬 native suite
-for trim paths, colour keys, roundness, tracking/justification, Displacement
-Map with a hidden map layer and a Colorama preset on an adjustment layer, one
-Ctrl+Z each, selection restored; 👀 rebuild the three video-experiment clips
-and the image-recreation effect reference, rated against the earlier builds.
-
-✅ **Checkpoint 14:** suites pass in AE 2027 and the owner rates the rebuilt
-clips better than before. Tag `stage-14`.
-
 ### Stage 15 — Video recreation decision (research)
 
 Two experiment runs (2026-10-26 and, with effects and mattes, 2026-10-27;
@@ -474,6 +447,13 @@ decision here: continue (with a new stage plan), park, or drop.
 
 ### Backlog (fix when a stage touches the area)
 
+- Shapes: `setStroke` has no line cap or join (the Coeh logo uses round caps).
+- Effects guide: add a soft ambient-light recipe (blurred soft shape, not Glow
+  on an opaque fill); Gemini builds made the effect still's glow a hard
+  ellipse.
+- agy clients: quote effect-param object keys and break on tool replies over
+  about 1 MB; brief agy builders to render one frame at 512 px or less and
+  compare with `image: false`.
 - Owner actions: AutoCarousel's `path` shape and ProxRig's pose reaction need
   a path-layer or pose-layer parameter; rig controls are `Pseudo/...` effects
   that later plans cannot edit (settings are chosen at create). Next
@@ -566,37 +546,20 @@ decision here: continue (with a new stage plan), park, or drop.
 
 ## 12. Next action
 
-Checkpoint 14 run 2026-11-20 (not passed yet). Gemini 4 Hydrogen rebuilt the
-three video clips and the effect reference through the MCP tools (no Claude
-usage), one scene build plus at most two correction plans each, compared at
-landmarks with `ae_compare_frames` (references now under
-`C:\Studio\Motion\Projects\Shorts`, frames in `%TEMP%\aema-s14`):
+Stage 13 templates, starting with the template format and expansion engine.
+Checkpoint 14 passed 2026-11-20 (run by Claude; the owner delegated the
+ratings and asked for strong builder models): rebuilt in AE 27.0x78, landmark
+similarity vs the earlier pre-Stage-14 builds:
 
-| Reference      | Stage 14 rebuild (Gemini)        | Earlier build (Claude, pre-14)   |
-| -------------- | -------------------------------- | -------------------------------- |
-| Title entrance | 98.1 / 98.1 / 98.1               | 98.8 / 98.5 / 98.8               |
-| Explainer      | 98.2 / 97.6 / 96.9 / 98.3 / 98.5 | 98.9 / 98.8 / 96.7 / 98.8 / 98.9 |
-| Coeh logo      | 99.1 / 95.4 / 97.0 / 98.8        | 99.1 / 99.4 / 97.6 / 99.2        |
-| Effect still   | 86.3                             | 95.2                             |
+| Reference      | Stage 14 build                   | Earlier build                    | Builder                |
+| -------------- | -------------------------------- | -------------------------------- | ---------------------- |
+| Effect still   | 95.9                             | 95.2                             | Claude Opus 5.5 medium |
+| Title entrance | 98.9 / 98.8 / 98.9               | 98.8 / 98.5 / 98.8               | Claude Opus 5.5 medium |
+| Explainer      | 99.0 / 97.6 / 98.4 / 98.9 / 99.0 | 98.9 / 98.8 / 96.7 / 98.8 / 98.9 | Claude Opus 5.5 medium |
+| Coeh logo      | 99.4 / 98.1 / 99.5 / 99.1        | 99.1 / 97.6 / 99.4 / 99.2        | Gemini 4 Neon medium   |
 
-What it shows: the Stage 14 features work in real builds (Coeh draws its
-ring and letters on with keyed trim paths and keyed stroke colours instead of
-layer sets; title and explainer use roundness, tracking/justify, Ramp, glow,
-drop shadow, directional blur, Linear Wipe), and the Coeh landmark renders
-match the reference's draw-on states visually. Scores are lower mainly from
-placement (the Coeh logo sits smaller and left; thin strokes punish small
-offsets) and a weaker builder model; the effect still regressed because the
-ambient glow became an opaque ellipse with Glow instead of a blurred soft
-shape.
-
-Found and fixed during the run: plans were refused in any comp with trim
-paths (e1cc22c). Open: `setStroke` has no line cap (Coeh uses round caps);
-the effects guide needs a soft-ambient-light recipe (blurred shape, not Glow
-on an opaque fill); agy's MCP client quotes effect-param object keys and
-fails on very large image replies (client issues, not the server).
-
-Decision before tagging `stage-14`: rate these builds as better (features
-present, motion closer) despite lower scores, or rebuild with a stronger
-builder and the two open fixes first. Then Stage 13 templates. Left from
-Stage 11 (not blocking): a live API-key request if the owner ever supplies a
-key, and self-check cases 1–2 through the panel.
+Landmark frames were re-picked, so rows compare by position. Comps `S14b …`
+are in the open unsaved project (`S14 …` are the weaker Gemini Hydrogen
+builds). The run found and fixed plans being refused in comps with trim
+paths (e1cc22c). Left from Stage 11 (not blocking): a live API-key request if
+the owner ever supplies a key, and self-check cases 1–2 through the panel.
