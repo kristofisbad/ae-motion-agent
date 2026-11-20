@@ -591,6 +591,9 @@ decision here: continue (with a new stage plan), park, or drop.
 
 ## 12. Next action
 
-Stage 12 owner actions, starting with 12-1. Left from Stage 11 (not
-blocking): a live API-key request if the owner ever supplies a key, and
-self-check cases 1–2 through the panel.
+Checkpoint 12: 12-1 to 12-5 shipped and the three native suites pass on AE
+27.0x78. Left: the owner types the carousel, cascade and proximity requests
+into the panel and rates each against a plan-only build of the same request,
+with `npm run usage:measure` totals for both; then tag `stage-12`. Left from
+Stage 11 (not blocking): a live API-key request if the owner ever supplies a
+key, and self-check cases 1–2 through the panel.
