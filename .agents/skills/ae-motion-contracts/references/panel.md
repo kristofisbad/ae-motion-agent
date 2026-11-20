@@ -16,10 +16,22 @@
   messages) with only this project's MCP server and only
   `mcp__ae-motion-agent__*` tools (no shell, file or web tools). `PANEL_PROMPT`
   is the whole system prompt (`--system-prompt`); `--setting-sources project`
-  in the empty working directory loads no user settings, `CLAUDE.md` or
-  memory, and `--disable-slash-commands` drops skills (measured 2026-10-28: a
-  first request fell from 15.1k to 8.0k tokens; the MCP server instructions
-  still reach the model). The prompt tells the model not to narrate tool
+  loads no user settings or memory, and `--disable-slash-commands` drops
+  skills (measured 2026-10-28: a first request fell from 15.1k to 8.0k
+  tokens; the MCP server instructions still reach the model). Claude Code
+  still reads `.claude/CLAUDE.md` in every parent folder (the user's home
+  included), so the installer writes `<workdir>/.claude/settings.json` with
+  `claudeMdExcludes` for every `CLAUDE.md` (2026-11-20: the home file had
+  added ~4k tokens to every first request; first request now ~9.2k on Haiku).
+  `PANEL_PROMPT` also lists every covered owner action with its params and
+  defaults (`ownerActionsLine()`, generated from the contracts; a test keeps
+  it complete) so the model needs no `ae_capabilities` call, names the
+  situations that call for them (follow a leader, react to a layer passing
+  near, carousel), says to apply plans without a dry run (`ae_apply_plan`
+  validates first), and skips the self-check render after an owner action
+  with no `Check:` warnings unless the user asks. Panel sessions cannot read
+  MCP resources (`ReadMcpResourceTool` is not allowed), so guides reach the
+  panel model only through this prompt and the server instructions. The prompt tells the model not to narrate tool
   calls (the activity line shows them); text it still writes right before a
   tool call becomes that step's note in the expanded list, never the reply. Replies are plain text: the prompt forbids Markdown and the
   panel drops `**bold**` markers and leading list markers (`plain`). Cancel stops the process and the next message resumes its session id.

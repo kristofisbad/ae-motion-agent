@@ -54,6 +54,17 @@ function agentConfig() {
       }
     }) + "\n"
   );
+  // The panel session loads "project" settings, and Claude Code also reads
+  // .claude/CLAUDE.md in every parent folder, including the user's home: that
+  // leaked ~4k tokens of unrelated instructions into every request. Exclude
+  // every CLAUDE.md so the panel prompt is the whole system context.
+  mkdirSync(join(workdir, ".claude"), { recursive: true });
+  writeFileSync(
+    join(workdir, ".claude/settings.json"),
+    JSON.stringify({
+      claudeMdExcludes: ["**/CLAUDE.md", "**/.claude/CLAUDE.md", "**/CLAUDE.local.md"]
+    }) + "\n"
+  );
   // API-key backend (Stage 11-1): this Node runs scripts/api-agent.mjs.
   return {
     claude,

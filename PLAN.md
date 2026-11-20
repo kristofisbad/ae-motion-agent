@@ -1,7 +1,7 @@
 # AE Motion Agent — Plan
 
-Current stage: **Stage 12 — Owner actions v1** (Checkpoint 11 passed
-2026-11-18, tag `stage-11`).
+Current stage: **Stage 13 — Template library v1** (Checkpoint 12 passed
+2026-11-20, tag `stage-12`).
 Target: Windows 11 + **Adobe After Effects 2027**, also tested on **2026**, developed from WSL.
 Quality target: editable, good-looking, approximately correct motion graphics,
 not pixel-perfect reconstruction.
@@ -377,66 +377,25 @@ action, a template or a recreation needs them, not to widen coverage.
 
 ### Shipped
 
-| Stage  | Tag        | Delivered                                                                                                 |
-| ------ | ---------- | --------------------------------------------------------------------------------------------------------- |
-| 0      | `stage-0`  | Verified foundation: WSL↔Windows transport, IDs, frame render, undo (D1–D6)                               |
-| 1      | `stage-1`  | Typed AE engine: bridge, pairing, panel install, low-level batch, revisions, recovery                     |
-| 2      | `stage-2`  | EditPlan v1: nineteen operations, validator, compiler, executor, fake AE                                  |
-| 3      | `stage-3`  | MCP server, usage guide, audit log                                                                        |
-| 4      | `stage-4`  | Editing: `stagger`, key retiming, `ae_explain_comp`, `ae_list_comps`, paged inspection                    |
-| 5      | `stage-5`  | Self-check: `ae_render_frame`, `Check:` warnings, self-check guide                                        |
-| 7      | `stage-7`  | Scenes: SceneSpec, `ae_build_scene`, curves, rigs, image import, text fit                                 |
-| 8      | —          | Hardening: build check, cancel, large comps, log rotation, uninstall (desktop checks waived)              |
-| 9      | `stage-9`  | Image recreation: `ae_compare_frames`, recreation guide                                                   |
-| 9b-1–4 | —          | Scene fixes, effect catalog, effect operations, layer switches and track mattes                           |
-| 10     | `stage-10` | Efficiency: compact schemas, lean panel session, live progress, −69% tokens                               |
-| Panel  | —          | Chat panel with Claude Code backend, redesign, model/thinking menus, `+` attachments, lean polish (11-0)  |
-| 11     | `stage-11` | Panel finish: API-key backend (D10), decluttered layout, plain replies; S3 10/10 through the panel        |
-| —      | —          | Markers: `addMarkers`, `removeOwnedMarkers` (owner request 2026-11-18, for beat grids from video-scripts) |
+| Stage  | Tag        | Delivered                                                                                                        |
+| ------ | ---------- | ---------------------------------------------------------------------------------------------------------------- |
+| 0      | `stage-0`  | Verified foundation: WSL↔Windows transport, IDs, frame render, undo (D1–D6)                                      |
+| 1      | `stage-1`  | Typed AE engine: bridge, pairing, panel install, low-level batch, revisions, recovery                            |
+| 2      | `stage-2`  | EditPlan v1: nineteen operations, validator, compiler, executor, fake AE                                         |
+| 3      | `stage-3`  | MCP server, usage guide, audit log                                                                               |
+| 4      | `stage-4`  | Editing: `stagger`, key retiming, `ae_explain_comp`, `ae_list_comps`, paged inspection                           |
+| 5      | `stage-5`  | Self-check: `ae_render_frame`, `Check:` warnings, self-check guide                                               |
+| 7      | `stage-7`  | Scenes: SceneSpec, `ae_build_scene`, curves, rigs, image import, text fit                                        |
+| 8      | —          | Hardening: build check, cancel, large comps, log rotation, uninstall (desktop checks waived)                     |
+| 9      | `stage-9`  | Image recreation: `ae_compare_frames`, recreation guide                                                          |
+| 9b-1–4 | —          | Scene fixes, effect catalog, effect operations, layer switches and track mattes                                  |
+| 10     | `stage-10` | Efficiency: compact schemas, lean panel session, live progress, −69% tokens                                      |
+| Panel  | —          | Chat panel with Claude Code backend, redesign, model/thinking menus, `+` attachments, lean polish (11-0)         |
+| 11     | `stage-11` | Panel finish: API-key backend (D10), decluttered layout, plain replies; S3 10/10 through the panel               |
+| —      | —          | Markers: `addMarkers`, `removeOwnedMarkers` (owner request 2026-11-18, for beat grids from video-scripts)        |
+| 12     | `stage-12` | Owner actions: `autocarousel.create`, `cascade.create`, `proxrig.create`, owner-tools guide; leaner panel prompt |
 
 Rules for all of these are in `ae-motion-contracts`. Stage 6 was never used.
-
-### Stage 12 — Owner actions v1 (M–L)
-
-Goal: the AI reaches for the owner's tools instead of hand-keying. "Make these
-cards a carousel" or "make the icons follow the first one" becomes one
-validated operation that builds the same rig the script's own panel builds.
-
-Each source repo first exposes its core without its panel, as its own task in
-that repo (AutoCarousel already has `CarouselShared.jsx`; Cascade and ProxRig
-keep `createRig` in the panel file).
-
-- [x] **12-1 Contract and plumbing.** `OwnerAction` (§4.3) in
-      `packages/contracts`; an `ownerAction` EditPlan operation; a build step
-      that bundles each action's core from its source repo at a pinned commit
-      into the host, under the ES3 lint; `ae_capabilities` lists an action only
-      once its coverage exists. The result names created and changed layer IDs
-      and the rig's control layer, so follow-up plans set its controls with
-      the existing effect operations.
-- [x] **12-2 AutoCarousel create.** Wraps `acCreateCarouselCore`: shape,
-      key settings and 2D/3D on four or more layers; `path` shape waits for a
-      path-layer parameter. Native suite 17/17 on AE 27.0x78 (2026-11-20).
-- [x] **12-3 Cascade create.** Wraps `createRig(comp, layers, orderId,
-loopId)`: leader plus followers, From, Loop, Delay. Native suite 16/16 on AE 27.0x78 (2026-11-20).
-- [x] **12-4 ProxRig create.** Wraps `createRig(comp, drivers, targets,
-propertyIds)`: drivers, targets and reactions. Pose waits for a pose-layer parameter. Native suite 15/15 on AE 27.0x78 (2026-11-20).
-- [x] **12-5 Guide resource "owner tools".** When to use each action and when
-      not: `stagger` for plain timing offsets, Cascade when followers copy a
-      leader's animation, ProxRig for reactions to a moving driver,
-      AutoCarousel for four or more cards.
-
-Next candidates after the checkpoint: Path+, Bounds+.
-
-Tests: 🤖 validation, parameter bounds and fake-AE runs of each action; 🎬
-native suite per action in a scratch comp: one Ctrl+Z, selection restored, a
-forced failure leaves nothing behind, and the standalone script's panel
-recognises and edits the rig the agent made; 👀 the owner types three requests
-into the panel (carousel, cascade, proximity) and rates them against plan-only
-builds of the same requests, with `npm run usage:measure` totals for both.
-
-✅ **Checkpoint 12:** the three actions pass their native suites in AE 2027,
-and the owner rates each action build above its plan-only build at fewer
-tokens. Tag `stage-12`.
 
 ### Stage 13 — Template library v1 (M–L)
 
@@ -506,6 +465,13 @@ decision here: continue (with a new stage plan), park, or drop.
 
 ### Backlog (fix when a stage touches the area)
 
+- Owner actions: AutoCarousel's `path` shape and ProxRig's pose reaction need
+  a path-layer or pose-layer parameter; rig controls are `Pseudo/...` effects
+  that later plans cannot edit (settings are chosen at create). Next
+  candidates: Path+, Bounds+ (§11 question 3).
+- Tokens (Checkpoint 12 study, `.local/stage-12/token-study/report.md`):
+  pre-loading the inspected comp into the panel request (~14k per request)
+  and compacting inspect/apply results (~3–12k) are not done yet.
 - Text: one style per text layer; `createText` positions the baseline, so
   "centered" text needs an anchor from the inspected `sourceRect`;
   `ae_build_scene` text estimates run ~25% large at 125–165 px.
@@ -591,27 +557,11 @@ decision here: continue (with a new stage plan), park, or drop.
 
 ## 12. Next action
 
-Checkpoint 12 run 2026-11-20 by Claude (the owner delegated the ratings):
-the three requests went through the installed panel's runner (Sonnet 5.5,
-fresh sessions, AE 27.0x78), once with owner actions (A) and once plan-only
-(B), in scratch comps `S12 …` left in the open unsaved project.
-
-| Request   | A rating                    | B rating                  | Tokens A / B (in+out) |
-| --------- | --------------------------- | ------------------------- | --------------------- |
-| Carousel  | Usable: real 3D rig         | Rough: faked depth, sorts | 102.5k / 131.2k       |
-| Cascade   | Usable: live rig, same look | Usable: copied keys       | 87.0k / 59.7k         |
-| Proximity | Usable: live falloff field  | Rough: 12 tiles keyed     | 96.0k / 109.5k        |
-
-Carousel and proximity pass. Cascade rates above its plan-only build but
-used more tokens: an `ae_capabilities` call and a self-check render that the
-plan-only build skipped, on a five-icon fixture where hand keys cost little.
-Open decision before tagging `stage-12`: accept cascade as is, or measure it
-again on a larger fixture or with the action list in the panel prompt.
-
-Fixed during the run: the installed panel could not find AutoCarousel's
-presets (`$.fileName` is empty under `ScriptPath`); the facing parameter and
-the guide now say rig controls are chosen in params; the panel prompt names
-the situations (follow a leader, react to a moving layer, carousel) and
-points at `ae_capabilities`, since panel sessions cannot read MCP resources.
-Left from Stage 11 (not blocking): a live API-key request if the owner ever
-supplies a key, and self-check cases 1–2 through the panel.
+Stage 13 templates, starting with the template format and expansion engine.
+Checkpoint 12 passed 2026-11-20 (run by Claude; the owner delegated the
+ratings): through the installed panel on Haiku 5.5, each owner-action build
+rated above its plan-only build at fewer tokens: carousel 42.0k vs 131.9k,
+cascade 44.6k vs 49.5k, proximity 83.8k vs 126.0k (Sonnet on the first run:
+102.5k, 87.0k, 96.0k). Left from Stage 11 (not blocking): a live API-key
+request if the owner ever supplies a key, and self-check cases 1–2 through
+the panel.

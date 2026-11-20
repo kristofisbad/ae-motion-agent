@@ -4,6 +4,7 @@
 import { spawn as nodeSpawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { listCoveredOwnerActions } from "@ae-motion-agent/contracts";
 
 export interface AgentConfig {
   schemaVersion: 1;
@@ -57,6 +58,26 @@ export type Spawn = (
 ) => ChildProcessWithoutNullStreams;
 
 export const TOOL_PREFIX = "mcp__ae-motion-agent__";
+// Covered owner actions, generated from the contracts so the prompt cannot
+// drift: "id (targets min-max): param a|b=default, ...". The model needs no
+// ae_capabilities round trip for them (Checkpoint 12 token study).
+export function ownerActionsLine(): string {
+  return listCoveredOwnerActions()
+    .map(
+      (action) =>
+        `${action.id} (targets ${action.minTargets}-${action.maxTargets}): ` +
+        action.params
+          .map(
+            (param) =>
+              param.name +
+              (param.options ? " " + param.options.join("|") : "") +
+              "=" +
+              String(param.default)
+          )
+          .join(", ")
+    )
+    .join("; ");
+}
 // The whole system prompt (Stage 10): it replaces Claude Code's coding-agent
 // prompt, which the panel never needs. The MCP server's instructions and tool
 // descriptions still reach the model.
@@ -66,8 +87,11 @@ export const PANEL_PROMPT =
   "Do not narrate tool calls: the panel shows each step. " +
   "Inspect before changing anything. Prefer one plan per request; for a follow-up plan in the same comp use the revision the last result returned. " +
   "If a tool fails, read its hint and fix the cause; never repeat the same failing call. " +
-  "When layers should follow a leader's animation, react to a moving layer, or move as a carousel, use the matching owner action listed by ae_capabilities (ownerActions); never key it by hand. " +
-  "After visual changes follow the self-check guide: read Check warnings, render only the frames you need, fix at most twice, then stop. " +
+  "Apply plans directly: ae_apply_plan validates before it changes anything, so do not dry-run first. " +
+  "When layers should follow a leader's animation (cascade), react to a moving layer, such as growing, fading or turning when another layer passes near (proxrig), or move as a carousel, use that owner action in one ownerAction operation; never key it by hand. Covered owner actions: " +
+  ownerActionsLine() +
+  ". Cascade picks the animated leader itself; in proxrig the first driverCount targets drive and the rest react; autoOrient 1 keeps cards flat to the viewer (3D: 2 Camera, 3 Path, 4 Center, 5 Outward). Choose every setting in params: later plans cannot edit a rig's controls. " +
+  "After visual changes follow the self-check guide: read Check warnings, render only the frames you need, fix at most twice, then stop. After an owner action with no Check warnings, skip the render unless the user asks to see it. " +
   "The panel shows which layers changed and how to undo, so never mention Ctrl+Z or undo steps, even where tool instructions say to tell the user.";
 
 export function readAgentConfig(extensionPath: string): AgentConfig {
@@ -136,8 +160,9 @@ export function claudeArgs(config: AgentConfig, sessionId: string | null): strin
     TOOL_PREFIX + "*",
     "--permission-mode",
     "dontAsk",
-    // No user settings, CLAUDE.md, memory or skills: the working directory is
-    // empty, so "project" loads nothing.
+    // No user settings, memory or skills. "project" loads only the working
+    // directory's .claude/settings.json, which the installer writes to exclude
+    // every CLAUDE.md (parent folders' .claude/CLAUDE.md would load otherwise).
     "--setting-sources",
     "project",
     "--disable-slash-commands",

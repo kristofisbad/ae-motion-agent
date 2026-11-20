@@ -16,6 +16,7 @@ import {
   type AgentEvent,
   type Spawn
 } from "../../apps/ae-panel/src/agent/runner";
+import { listCoveredOwnerActions } from "@ae-motion-agent/contracts";
 
 const apiConfig: AgentConfig = {
   schemaVersion: 1,
@@ -473,4 +474,18 @@ test("agent config accepts node and apiAgent paths and rejects a stored backend"
     write(bad);
     assert.throws(() => readAgentConfig(dir), /not configured/);
   }
+});
+
+test("the panel prompt lists every covered owner action, so no capabilities lookup is needed", () => {
+  const covered = listCoveredOwnerActions();
+  assert.ok(covered.length > 0);
+  for (const action of covered) {
+    assert.ok(PANEL_PROMPT.includes(action.id + " (targets "), action.id);
+    for (const param of action.params)
+      assert.ok(
+        PANEL_PROMPT.includes(param.name + " ") || PANEL_PROMPT.includes(param.name + "="),
+        `${action.id}.${param.name}`
+      );
+  }
+  assert.ok(PANEL_PROMPT.includes("do not dry-run"));
 });
