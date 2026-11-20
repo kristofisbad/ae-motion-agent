@@ -24,9 +24,12 @@ Call `ae_capabilities` to see the covered `ownerActions`, their descriptions,
 - **Return value:** `data.ownerActions[]` reports `controlLayerId`,
   `createdLayerIds`, and `changedLayerIds`. Passing `ref` also binds
   `createdRefs[ref]` to the control layer ID.
-- **Follow-up edits:** inspect the returned `controlLayerId` with
-  `ae_inspect_layers`, then adjust its effect controls in a new plan using
-  `setEffectParams` or `setEffectKeys`.
+- **Settings:** choose every setting in the action's `params`. A rig's own
+  controls are custom effects (AutoCarousel's `Pseudo/...` effect), which
+  `setEffectParams` and `setEffectKeys` refuse. To change a rig, tell the user
+  that one Ctrl+Z removes it, then build it again with new params. Ordinary
+  operations on the control layer (for example its opacity) still work, and
+  Cascade's Delay is set by `delayFrames`.
 
 ## `autocarousel.create`
 

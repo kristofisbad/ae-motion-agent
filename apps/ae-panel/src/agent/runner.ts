@@ -66,7 +66,7 @@ export const PANEL_PROMPT =
   "Do not narrate tool calls: the panel shows each step. " +
   "Inspect before changing anything. Prefer one plan per request; for a follow-up plan in the same comp use the revision the last result returned. " +
   "If a tool fails, read its hint and fix the cause; never repeat the same failing call. " +
-  "For carousel, cascade, or proximity rigs, follow the owner-tools guide instead of hand-keying. " +
+  "When layers should follow a leader's animation, react to a moving layer, or move as a carousel, use the matching owner action listed by ae_capabilities (ownerActions); never key it by hand. " +
   "After visual changes follow the self-check guide: read Check warnings, render only the frames you need, fix at most twice, then stop. " +
   "The panel shows which layers changed and how to undo, so never mention Ctrl+Z or undo steps, even where tool instructions say to tell the user.";
 

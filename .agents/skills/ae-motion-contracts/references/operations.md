@@ -476,7 +476,13 @@ changedLayerIds}`.
   under `apps/ae-panel/ffx/` (copied to `dist/ae-panel/ffx/`).
 - `autocarousel.create` (pinned to `autocarousel@43815fd1de75992a009cf55a37be10e1023f1d53`):
   wraps `acCreateCarouselCore(comp, cards, options)` on 4–50 targets, setting
-  `AC_FFX_ROOT` in `host.jsx` from `$.fileName` to the panel's `ffx/` folder,
+  `AC_FFX_ROOT` in `host.jsx` to the first folder that holds `Carousel 3D
+Ellipse.ffx`: beside `$.fileName` (hosts loaded with `$.evalFile`, as the
+  native suites do), else the installer's user, then all-users CEP folder
+  `.../Adobe/CEP/extensions/local.ae-motion-agent/ffx`. The manifest's
+  `ScriptPath` load leaves `$.fileName` empty, so the installed panel relies on
+  the CEP folders. The rig's controls are a `Pseudo/...` effect outside the
+  catalog: every setting is chosen in params (later plans cannot edit them),
   forwarding schema-valid params (`mode`, `shape`, `spacing`, `width`, `height`,
   `depth`, `arc`, `radius`, `frontCard`, `speed`, `otherScale`, `otherOpacity`,
   `otherZ`, `range`, `autoOrient`), refusing `2D` + `sphere` or `2D` +

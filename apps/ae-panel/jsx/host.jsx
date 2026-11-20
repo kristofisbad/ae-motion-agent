@@ -1147,17 +1147,34 @@
       if (typeof effects[i].matchName === "string") names[names.length] = effects[i].matchName;
     return { matchNames: names };
   }
+  // AutoCarousel's presets ship in the panel's ffx/ folder. A host loaded with
+  // $.evalFile knows its own file; the manifest's ScriptPath load leaves
+  // $.fileName empty, so then look in the installer's CEP folders (user, then
+  // all users). A folder counts only if it holds a known preset.
   var AC_FFX_ROOT = (function () {
-    var jsxFile;
-    if (
-      typeof $ === "object" &&
-      $ &&
-      typeof $.fileName === "string" &&
-      $.fileName &&
-      typeof File === "function"
-    ) {
-      jsxFile = new File($.fileName);
-      if (jsxFile.parent && jsxFile.parent.parent) return jsxFile.parent.parent.fsName + "/ffx";
+    var candidates = [],
+      jsxFile,
+      folder,
+      i;
+    try {
+      if (typeof $.fileName === "string" && $.fileName) {
+        jsxFile = new File($.fileName);
+        if (jsxFile.parent && jsxFile.parent.parent)
+          candidates[candidates.length] = jsxFile.parent.parent.fsName + "/ffx";
+      }
+    } catch (fileNameError) {}
+    try {
+      candidates[candidates.length] =
+        Folder.userData.fsName + "/Adobe/CEP/extensions/local.ae-motion-agent/ffx";
+    } catch (userDataError) {}
+    try {
+      candidates[candidates.length] =
+        Folder.commonFiles.fsName + "/Adobe/CEP/extensions/local.ae-motion-agent/ffx";
+    } catch (commonFilesError) {}
+    for (i = 0; i < candidates.length; i += 1) {
+      folder = new Folder(candidates[i]);
+      if (folder.exists && new File(candidates[i] + "/Carousel 3D Ellipse.ffx").exists)
+        return folder.fsName;
     }
     return "";
   })();

@@ -95,7 +95,7 @@ export const OWNER_ACTIONS: readonly OwnerAction[] = [
       ]
     },
     description:
-      "Build an AutoCarousel 2D or 3D rig on 4 or more visual card layers (creates a controller shape layer with the Carousel effect and card expressions). Use when 4+ card layers should move as a carousel; use stagger for plain timing offsets. Follow-up operations can adjust the returned control layer's effect parameters.",
+      "Build an AutoCarousel 2D or 3D rig on 4 or more visual card layers (creates a controller shape layer with the Carousel effect and card expressions). Use when 4+ card layers should move as a carousel; use stagger for plain timing offsets. Choose every setting here: the rig's controls are a custom effect that later plans cannot edit.",
     params: [
       {
         name: "mode",
@@ -212,7 +212,7 @@ export const OWNER_ACTIONS: readonly OwnerAction[] = [
         name: "autoOrient",
         type: "integer",
         description:
-          "Card facing popup index (2D: 1=Off, 2=Path; 3D: 1=Off, 2=Camera, 3=Path, 4=Center, 5=Outward).",
+          "Card facing (2D: 1=Off, 2=Path; 3D: 1=Off, 2=Camera, 3=Path, 4=Center, 5=Outward). 1=Off keeps cards flat to the viewer; 2=Camera turns them toward an active camera.",
         default: 1,
         min: 1,
         max: 5

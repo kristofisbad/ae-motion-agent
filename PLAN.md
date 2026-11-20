@@ -591,9 +591,27 @@ decision here: continue (with a new stage plan), park, or drop.
 
 ## 12. Next action
 
-Checkpoint 12: 12-1 to 12-5 shipped and the three native suites pass on AE
-27.0x78. Left: the owner types the carousel, cascade and proximity requests
-into the panel and rates each against a plan-only build of the same request,
-with `npm run usage:measure` totals for both; then tag `stage-12`. Left from
-Stage 11 (not blocking): a live API-key request if the owner ever supplies a
-key, and self-check cases 1–2 through the panel.
+Checkpoint 12 run 2026-11-20 by Claude (the owner delegated the ratings):
+the three requests went through the installed panel's runner (Sonnet 5.5,
+fresh sessions, AE 27.0x78), once with owner actions (A) and once plan-only
+(B), in scratch comps `S12 …` left in the open unsaved project.
+
+| Request   | A rating                    | B rating                  | Tokens A / B (in+out) |
+| --------- | --------------------------- | ------------------------- | --------------------- |
+| Carousel  | Usable: real 3D rig         | Rough: faked depth, sorts | 102.5k / 131.2k       |
+| Cascade   | Usable: live rig, same look | Usable: copied keys       | 87.0k / 59.7k         |
+| Proximity | Usable: live falloff field  | Rough: 12 tiles keyed     | 96.0k / 109.5k        |
+
+Carousel and proximity pass. Cascade rates above its plan-only build but
+used more tokens: an `ae_capabilities` call and a self-check render that the
+plan-only build skipped, on a five-icon fixture where hand keys cost little.
+Open decision before tagging `stage-12`: accept cascade as is, or measure it
+again on a larger fixture or with the action list in the panel prompt.
+
+Fixed during the run: the installed panel could not find AutoCarousel's
+presets (`$.fileName` is empty under `ScriptPath`); the facing parameter and
+the guide now say rig controls are chosen in params; the panel prompt names
+the situations (follow a leader, react to a moving layer, carousel) and
+points at `ae_capabilities`, since panel sessions cannot read MCP resources.
+Left from Stage 11 (not blocking): a live API-key request if the owner ever
+supplies a key, and self-check cases 1–2 through the panel.
