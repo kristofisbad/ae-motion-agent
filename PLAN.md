@@ -1,7 +1,8 @@
 # AE Motion Agent — Plan
 
-Current stage: **Stage 13 — Template library v1** (Checkpoint 12 passed
-2026-11-20, tag `stage-12`).
+Current stage: **Stage 14 — Shape, text and effect features** (Checkpoint 12
+passed 2026-11-20, tag `stage-12`). Stage 14 runs before Stage 13 (owner,
+2026-11-20); the numbers are kept.
 Target: Windows 11 + **Adobe After Effects 2027**, also tested on **2026**, developed from WSL.
 Quality target: editable, good-looking, approximately correct motion graphics,
 not pixel-perfect reconstruction.
@@ -375,6 +376,11 @@ taste are what no other tool has, and one action call replaces dozens of
 hand-written key operations. New primitives (Stage 14) are added because an
 action, a template or a recreation needs them, not to widen coverage.
 
+Reordered 2026-11-20 by the owner: Stage 14 (shape, text and effect
+features) runs before Stage 13 (templates). Reason: the owner wants the
+primitives first, and draw-on templates already depend on Stage 14's trim
+paths. The order is now 12, 14, 13, 15.
+
 ### Shipped
 
 | Stage  | Tag        | Delivered                                                                                                        |
@@ -427,8 +433,8 @@ template's motion — **the most important review in the project**.
 
 ### Stage 14 — Shape, text and effect features (L)
 
-The primitives Stages 12–13 and the recreation experiments asked for. Reorder
-or cut items by what those stages showed was missing.
+The primitives Stage 12, the coming templates and the recreation experiments
+asked for. Reorder or cut items by what those showed was missing.
 
 - [ ] **14-1 Shape and text.** Trim paths (start/end/offset keys) for draw-on,
       keyed fill/stroke colour on shapes, rectangle roundness (corner radius),
@@ -557,7 +563,8 @@ decision here: continue (with a new stage plan), park, or drop.
 
 ## 12. Next action
 
-Stage 13 templates, starting with the template format and expansion engine.
+Stage 14, starting with 14-1 shape and text features; Stage 13 templates follow
+Checkpoint 14.
 Checkpoint 12 passed 2026-11-20 (run by Claude; the owner delegated the
 ratings): through the installed panel on Haiku 5.5, each owner-action build
 rated above its plan-only build at fewer tokens: carousel 42.0k vs 131.9k,
