@@ -471,7 +471,20 @@ changedLayerIds}`.
   reads `git -C <repo> show <commit>:<path>` when the sibling repo is present
   and verifies parity with the ES3-linted snapshots under
   `apps/ae-panel/jsx/owner-actions/` (injected at `/* @OWNER_ACTIONS@ */`
-  inside `host.jsx`'s private closure).
+  inside `host.jsx`'s private closure, with a build-time top-level name
+  collision check against `host.jsx` and `batch.jsx`) and binary `.ffx` presets
+  under `apps/ae-panel/ffx/` (copied to `dist/ae-panel/ffx/`).
+- `autocarousel.create` (pinned to `autocarousel@43815fd1de75992a009cf55a37be10e1023f1d53`):
+  wraps `acCreateCarouselCore(comp, cards, options)` on 4–50 targets, setting
+  `AC_FFX_ROOT` in `host.jsx` from `$.fileName` to the panel's `ffx/` folder,
+  forwarding schema-valid params (`mode`, `shape`, `spacing`, `width`, `height`,
+  `depth`, `arc`, `radius`, `frontCard`, `speed`, `otherScale`, `otherOpacity`,
+  `otherZ`, `range`, `autoOrient`), refusing `2D` + `sphere` or `2D` +
+  `autoOrient > 2` with `INVALID_VALUE`, and returning `{controlLayer,
+changedLayers: cardLayers}`. Shapes are `linear`, `ellipse`, `sphere`;
+  `path` is not offered (it needs a path layer). The 2D combination rules are
+  checked in contracts before anything runs (the host keeps the same refusal).
+  Covered since its native suite passed (`test:ae:autocarousel`, AE 27.0x78).
 
 ### Macro operations
 

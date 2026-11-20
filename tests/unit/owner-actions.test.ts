@@ -80,10 +80,88 @@ function runHostBatch(batch: unknown, actions: readonly OwnerAction[] = REGISTRY
   ) as { status: string; error?: { code: string; operationIndex?: number } };
 }
 
-test("default registry has no covered actions until 12-2..12-4 ship coverage", () => {
-  assert.deepEqual(listCoveredOwnerActions(), []);
-  assert.equal(findOwnerAction("autocarousel.create"), null);
-  assert.equal(OWNER_ACTIONS.length, 0);
+test("autocarousel.create is registered with bounds and AI-facing description", () => {
+  assert.ok(OWNER_ACTIONS.some((a) => a.id === "autocarousel.create"));
+  const action = findOwnerAction("autocarousel.create");
+  assert.ok(action, "autocarousel.create should be registered in OWNER_ACTIONS");
+  assert.equal(action.minTargets, 4);
+  assert.equal(action.maxTargets, 50);
+  assert.match(action.description, /stagger/);
+  assert.equal(typeof action.covered, "boolean");
+  assert.equal(
+    listCoveredOwnerActions([TEST_ACTION, UNCOVERED_ACTION])
+      .map((a) => a.id)
+      .join(","),
+    "test.rig"
+  );
+});
+
+test("autocarousel.create parameter validation enforces mode, shape, bounds and target count", async () => {
+  const action = findOwnerAction("autocarousel.create")!;
+  const coveredAction: OwnerAction = { ...action, covered: true };
+  assert.equal(ownerActionParamsProblem(coveredAction, {}), null);
+  assert.equal(
+    ownerActionParamsProblem(coveredAction, {
+      mode: "2D",
+      shape: "ellipse",
+      width: 1300,
+      height: 520,
+      arc: 180,
+      otherScale: 80,
+      otherOpacity: 60,
+      autoOrient: 2
+    }),
+    null
+  );
+  assert.equal(ownerActionParamsProblem(coveredAction, { mode: "4D" })?.code, "INVALID_VALUE");
+  assert.equal(ownerActionParamsProblem(coveredAction, { shape: "spiral" })?.code, "INVALID_VALUE");
+  assert.equal(ownerActionParamsProblem(coveredAction, { arc: 361 })?.code, "INVALID_VALUE");
+  assert.equal(ownerActionParamsProblem(coveredAction, { width: -1 })?.code, "INVALID_VALUE");
+  assert.equal(
+    ownerActionParamsProblem(coveredAction, { otherOpacity: 101 })?.code,
+    "INVALID_VALUE"
+  );
+  assert.equal(ownerActionParamsProblem(coveredAction, { autoOrient: 6 })?.code, "INVALID_VALUE");
+  assert.equal(ownerActionParamsProblem(coveredAction, { autoOrient: 1.5 })?.code, "INVALID_VALUE");
+  assert.equal(ownerActionParamsProblem(coveredAction, { unknown: 1 })?.code, "INVALID_VALUE");
+
+  const ae = new FakeAe();
+  const c1 = ae.addLayer("shape", "Card 1");
+  const c2 = ae.addLayer("shape", "Card 2");
+  const c3 = ae.addLayer("shape", "Card 3");
+  const c4 = ae.addLayer("shape", "Card 4");
+  const planContext = await (await import("@ae-motion-agent/core")).capturePlanContext(ae, 12);
+  const registry = [coveredAction];
+
+  const tooFew = editPlan(planContext, [
+    {
+      op: "ownerAction",
+      action: "autocarousel.create",
+      targets: [{ id: c1.id }, { id: c2.id }, { id: c3.id }]
+    }
+  ]);
+  assert.equal(planProblem(tooFew, registry)?.code, "INVALID_VALUE");
+
+  const valid = editPlan(planContext, [
+    {
+      op: "ownerAction",
+      action: "autocarousel.create",
+      targets: [{ id: c1.id }, { id: c2.id }, { id: c3.id }, { id: c4.id }],
+      ref: "carousel",
+      params: { mode: "2D", shape: "linear", spacing: 540 }
+    }
+  ]);
+  assert.equal(planProblem(valid, registry), undefined);
+  assert.equal(validatePlan(valid, planContext, registry), undefined);
+  const compiled = compilePlan(valid, planContext, registry);
+  assert.equal(
+    (compiled.batch.operations[0] as { params: Record<string, unknown> }).params.spacing,
+    540
+  );
+  assert.equal(
+    (compiled.batch.operations[0] as { params: Record<string, unknown> }).params.mode,
+    "2D"
+  );
 });
 
 test("ownerAction parameter validation enforces types, bounds, options and unknowns", () => {
@@ -247,13 +325,23 @@ test("Node batchProblem and ES3 host validateBatch agree on ownerAction structur
 test("pinned AutoCarousel core bundle matches git show at pinned commit and is in built host", async () => {
   const root = process.cwd();
   const bundled = await loadOwnerActionBundles(root, OWNER_ACTION_BUNDLES);
-  assert.match(bundled, /function acCreateCarousel\(options\)/);
-  assert.match(bundled, /18db151a98cef6182885b1eb75e9e2c266f68fb7/);
+  assert.match(bundled, /function acCreateCarouselCore\(comp, cards, options\)/);
+  assert.match(bundled, /43815fd1de75992a009cf55a37be10e1023f1d53/);
   const builtHostPath = resolve(root, "dist/ae-panel/jsx/host.jsx");
   if (existsSync(builtHostPath)) {
     const builtHost = await readFile(builtHostPath, "utf8");
-    assert.ok(builtHost.includes("function acCreateCarousel(options)"));
+    assert.ok(builtHost.includes("function acCreateCarouselCore(comp, cards, options)"));
+    assert.ok(builtHost.includes("AC_FFX_ROOT"));
+    assert.ok(existsSync(resolve(root, "dist/ae-panel/ffx/Carousel 3D Ellipse.ffx")));
   }
+  const { checkOwnerActionCollisions } = await import("../../scripts/owner-actions.mjs");
+  assert.throws(
+    () =>
+      checkOwnerActionCollisions("(function(contract){ var x = 1; })();", "function fail(){}", [
+        { id: "bad", source: "function fail(){}" }
+      ]),
+    /collides with host\/batch/
+  );
   await assert.rejects(
     loadOwnerActionBundles(root, [
       {

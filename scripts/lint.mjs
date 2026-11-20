@@ -100,10 +100,11 @@ async function check(directory) {
       await check(path);
       continue;
     }
-    if (!item.name.endsWith(".jsx")) continue;
+    const label = relative(root, path);
+    const inOwnerActions = label.replace(/\\/g, "/").startsWith("apps/ae-panel/jsx/owner-actions/");
+    if (!item.name.endsWith(".jsx") && !(inOwnerActions && item.name.endsWith(".js"))) continue;
     const text = await readFile(path, "utf8");
     const source = ts.createSourceFile(path, text, ts.ScriptTarget.ESNext, true, ts.ScriptKind.JS);
-    const label = relative(root, path);
     function error(node, message) {
       const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
       errors.push(label + ":" + (line + 1) + ": " + message);

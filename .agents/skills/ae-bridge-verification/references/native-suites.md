@@ -79,6 +79,13 @@ Read before running a real-AE suite. `PLAN.md` §8 holds the testing model.
   `inspectComp`, `inspectLayers`, `explainLayers`, `listComps`, `listFonts`,
   `listEffects`, `panelContext` with a JSON params argument.
 - `npm run test:ae:read-only` — eight read-only checks against the one running AE.
+- `npm run test:ae:autocarousel -- --owner-ready` — runs
+  `tests/host/AutoCarousel-SelfTest.jsx` in a marked scratch comp against
+  `.local/stage-12/jsx/host.jsx` (with `autocarousel.create` enabled for the
+  run and `dist/ae-panel/ffx/` copied beside it). Verifies `autocarousel.create`
+  - follow-up `setProperty` in one undo group, selection restoration, standalone
+    `acFindManagedCarousels`/`acResolveInstance` health recognition, forced
+    failure leaving no partial rig behind, and exact scratch cleanup.
 - `npm run fixture:s4 -- --owner-ready` — builds the 20-layer S4 fixture comp in
   the open project through the MCP server plus a test-only native harness.
 - `npm run capture:effects -- --owner-ready [--skip <matchName>]` — dev capture

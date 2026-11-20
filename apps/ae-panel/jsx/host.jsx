@@ -1147,6 +1147,20 @@
       if (typeof effects[i].matchName === "string") names[names.length] = effects[i].matchName;
     return { matchNames: names };
   }
+  var AC_FFX_ROOT = (function () {
+    var jsxFile;
+    if (
+      typeof $ === "object" &&
+      $ &&
+      typeof $.fileName === "string" &&
+      $.fileName &&
+      typeof File === "function"
+    ) {
+      jsxFile = new File($.fileName);
+      if (jsxFile.parent && jsxFile.parent.parent) return jsxFile.parent.parent.fsName + "/ffx";
+    }
+    return "";
+  })();
   /* @OWNER_ACTIONS@ */
   /* @BATCH_ENGINE@ */
   function execute(json) {

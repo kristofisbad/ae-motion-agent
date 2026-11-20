@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  findOwnerAction,
   validateToolResult,
   type OwnerAction,
   type PlanOperation
@@ -187,11 +188,134 @@ test("ownerAction works without ref and refuses missing, locked or uncovered tar
   assert.equal(missing.status, "error");
   assert.equal(missing.error?.code, "LAYER_NOT_FOUND");
 
-  const uncovered = await apply(ae, [
-    { op: "ownerAction", action: "autocarousel.create", targets: [{ id: c1.id }, { id: c2.id }] }
+  const unregistered = await apply(ae, [
+    { op: "ownerAction", action: "unknown.action", targets: [{ id: c1.id }, { id: c2.id }] }
   ]);
-  assert.equal(uncovered.status, "error");
-  assert.equal(uncovered.error?.code, "UNSUPPORTED");
+  assert.equal(unregistered.status, "error");
+  assert.equal(unregistered.error?.code, "UNSUPPORTED");
+});
+
+test("autocarousel.create executes in FakeAe, updates cards and refuses invalid mode/shape", async () => {
+  const ae = new FakeAe();
+  const baseAction = findOwnerAction("autocarousel.create")!;
+  const coveredAutoCarousel: OwnerAction = { ...baseAction, covered: true };
+  ae.ownerActions = [coveredAutoCarousel];
+  ae.ownerActionHandlers.set("autocarousel.create", ({ comp, targets, op, allocateLayerId }) => {
+    const mode = op.params.mode === "2D" ? "2D" : "3D";
+    const shape = String(op.params.shape ?? "ellipse");
+    if (mode === "2D" && shape === "sphere") {
+      throw new Error("AutoCarousel sphere shape requires 3D mode.");
+    }
+    if (mode === "2D" && typeof op.params.autoOrient === "number" && op.params.autoOrient > 2) {
+      throw new Error("AutoCarousel 2D mode only supports autoOrient 1 (Off) or 2 (Path).");
+    }
+    if (mode === "3D") {
+      for (const card of targets) card.threeD = true;
+    }
+    const controlLayer = {
+      id: allocateLayerId(),
+      name: op.name ?? "Carousel Controller",
+      type: "shape" as const,
+      locked: false,
+      threeD: mode === "3D",
+      selected: false,
+      parentId: null,
+      comment: "AC11|id=ac_test|mode=" + mode + "|shape=" + shape + "|role=Controller|sum=0|END",
+      timing: { startTime: 0, inPoint: 0, outPoint: comp.durationSeconds },
+      properties: [
+        {
+          path: ["ADBE Transform Group", "ADBE Anchor Point"] as const,
+          value: [0, 0] as [number, number],
+          keys: [],
+          expressionEnabled: false,
+          dimensionsSeparated: false,
+          canVaryOverTime: true,
+          rovingKeys: false
+        },
+        {
+          path: ["ADBE Transform Group", "ADBE Position"] as const,
+          value: [comp.width / 2, comp.height / 2] as [number, number],
+          keys: [],
+          expressionEnabled: false,
+          dimensionsSeparated: false,
+          canVaryOverTime: true,
+          rovingKeys: false
+        },
+        {
+          path: ["ADBE Transform Group", "ADBE Scale"] as const,
+          value: [100, 100] as [number, number],
+          keys: [],
+          expressionEnabled: false,
+          dimensionsSeparated: false,
+          canVaryOverTime: true,
+          rovingKeys: false
+        },
+        {
+          path: ["ADBE Transform Group", "ADBE Rotate Z"] as const,
+          value: 0,
+          keys: [],
+          expressionEnabled: false,
+          dimensionsSeparated: false,
+          canVaryOverTime: true,
+          rovingKeys: false
+        },
+        {
+          path: ["ADBE Transform Group", "ADBE Opacity"] as const,
+          value: 100,
+          keys: [],
+          expressionEnabled: false,
+          dimensionsSeparated: false,
+          canVaryOverTime: true,
+          rovingKeys: false
+        }
+      ],
+      effects: []
+    };
+    return { controlLayer, changedLayers: targets };
+  });
+
+  const c1 = ae.addLayer("shape", "Card 1");
+  const c2 = ae.addLayer("shape", "Card 2");
+  const c3 = ae.addLayer("shape", "Card 3");
+  const c4 = ae.addLayer("shape", "Card 4");
+  c2.selected = true;
+
+  const ok = await apply(ae, [
+    {
+      op: "ownerAction",
+      action: "autocarousel.create",
+      targets: [{ id: c1.id }, { id: c2.id }, { id: c3.id }, { id: c4.id }],
+      ref: "carouselCtrl",
+      name: "Cards Carousel",
+      params: { mode: "3D", shape: "ellipse", width: 1200, depth: 800 }
+    },
+    { op: "setProperty", layer: { ref: "carouselCtrl" }, property: "opacity", value: 90 }
+  ]);
+  assert.equal(ok.status, "ok", ok.error?.message);
+  assert.equal(ae.undoGroups, 1);
+  assert.equal(ae.undoDepth, 0);
+  assert.equal(ok.createdLayerIds.length, 1);
+  assert.equal(c1.threeD, true);
+  assert.equal(c4.threeD, true);
+  assert.equal(c2.selected, true);
+  assert.equal(c1.selected, false);
+
+  const c5 = ae.addLayer("shape", "Card 5");
+  const c6 = ae.addLayer("shape", "Card 6");
+  const c7 = ae.addLayer("shape", "Card 7");
+  const c8 = ae.addLayer("shape", "Card 8");
+  const badShape = await apply(ae, [
+    {
+      op: "ownerAction",
+      action: "autocarousel.create",
+      targets: [{ id: c5.id }, { id: c6.id }, { id: c7.id }, { id: c8.id }],
+      params: { mode: "2D", shape: "sphere" }
+    }
+  ]);
+  // Refused by validation before anything runs, not by the host mid-plan.
+  assert.equal(badShape.status, "error");
+  assert.equal(badShape.error?.code, "INVALID_VALUE");
+  assert.equal(c5.selected, false);
 });
 
 test("ownerAction partial failure reports indexed error inside one closed undo group", async () => {

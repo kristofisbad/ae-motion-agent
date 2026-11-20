@@ -582,6 +582,47 @@ function validateEffectOperation(op, refs, effectRefs, index) {
     );
 }
 var ownerActionHandlers = {};
+ownerActionHandlers["autocarousel.create"] = function (comp, targets, op) {
+  var params = op.params || {},
+    mode = params.mode === "2D" ? "2D" : "3D",
+    shape = String(params.shape || "ellipse"),
+    schema,
+    byKey = {},
+    values = {},
+    i,
+    key,
+    created,
+    errMessage;
+  if (mode === "2D" && shape === "sphere")
+    fail("INVALID_VALUE", "AutoCarousel sphere shape requires 3D mode.");
+  if (mode === "2D" && typeof params.autoOrient === "number" && params.autoOrient > 2)
+    fail("INVALID_VALUE", "AutoCarousel 2D mode only supports autoOrient 1 (Off) or 2 (Path).");
+  if (!AC_FFX_ROOT)
+    fail("HOST_EXCEPTION", "AutoCarousel preset folder (AC_FFX_ROOT) is unavailable.");
+  schema = acSchema(mode, shape);
+  for (i = 0; i < schema.length; i += 1) if (schema[i].key) byKey[schema[i].key] = schema[i].type;
+  for (key in params) {
+    if (!own(params, key) || key === "mode" || key === "shape") continue;
+    if (own(byKey, key) && byKey[key] !== "layer") values[key] = params[key];
+  }
+  try {
+    created = acCreateCarouselCore(comp, targets, {
+      mode: mode,
+      shape: shape,
+      values: values
+    });
+  } catch (error) {
+    if (error && typeof error.description === "string") errMessage = error.description;
+    else if (error && typeof error.message === "string") errMessage = error.message;
+    else errMessage = "AutoCarousel create failed.";
+    fail(error && error.agentCode ? error.agentCode : "HOST_EXCEPTION", errMessage);
+  }
+  if (op.name !== null && op.name !== "") created.controller.name = op.name;
+  return {
+    controlLayer: created.controller,
+    changedLayers: created.cardLayers
+  };
+};
 function findContractOwnerAction(id) {
   var list = contract.ownerActions,
     i;

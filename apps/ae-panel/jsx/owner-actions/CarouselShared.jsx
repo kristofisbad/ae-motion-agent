@@ -519,6 +519,12 @@ function acRestoreSelection(comp, indexes) {
     for (var j = 0; j < indexes.length; j++) if (indexes[j] <= comp.numLayers) comp.layer(indexes[j]).selected = true;
 }
 
+function acSameSelection(a, b) {
+    if (a.length !== b.length) return false;
+    for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+}
+
 function acSelectOnly(comp, layer) {
     for (var i = 1; i <= comp.numLayers; i++) comp.layer(i).selected = false;
     layer.selected = true;
@@ -605,14 +611,19 @@ function acCleanValues(mode, shape, values) {
 
 function acApplyEffect(controller, mode, shape) {
     var comp = controller.containingComp;
+    var selection = acCaptureSelection(comp);
     acSelectOnly(comp, controller);
-    var before = acEffects(controller).numProperties;
-    controller.applyPreset(acFfxFile(mode, shape));
-    var effects = acEffects(controller);
-    if (effects.numProperties !== before + 1) throw new Error("The carousel effect could not be applied.");
-    var effect = acRigEffect(controller, mode, shape);
-    if (!effect || effect.numProperties !== acSchema(mode, shape).length + 1) throw new Error("The carousel effect does not match this version.");
-    return effect;
+    try {
+        var before = acEffects(controller).numProperties;
+        controller.applyPreset(acFfxFile(mode, shape));
+        var effects = acEffects(controller);
+        if (effects.numProperties !== before + 1) throw new Error("The carousel effect could not be applied.");
+        var effect = acRigEffect(controller, mode, shape);
+        if (!effect || effect.numProperties !== acSchema(mode, shape).length + 1) throw new Error("The carousel effect does not match this version.");
+        return effect;
+    } finally {
+        acRestoreSelection(comp, selection);
+    }
 }
 
 function acSetEffectValues(controller, mode, shape, values) {
@@ -723,26 +734,36 @@ function acRewriteCards(info, cards) {
 // ---------------------------------------------------------------------------
 // Create.
 
+// Undo-free core create for callers that manage their own undo group and
+// explicit card layer targets. Does not read comp.selectedLayers or leave
+// layer selection changed.
 // options: {mode, shape, values, transform, instanceId}
-function acCreateCarousel(options) {
+function acCreateCarouselCore(comp, cards, options) {
+    if (!comp || !(comp instanceof CompItem)) throw new Error("Open an active composition first.");
     var opts = options || {};
     var mode = opts.mode === "2D" ? "2D" : "3D";
     var shape = String(opts.shape || "linear");
     if (!acContains(AC_SHAPES[mode], shape)) throw new Error("Choose a shape for " + mode + ".");
-    var comp = acActiveComp();
     acRequireJavaScriptEngine();
     var values = acCleanValues(mode, shape, opts.values);
     var transform = acCleanTransform(mode, opts.transform);
-    var cards = acSelectedCards(comp, mode);
-    if (cards.length < AC_MIN_CARDS) throw new Error(mode === "2D" ? "Select at least four unlocked 2D visual layers." : "Select at least four unlocked visual layers.");
+    if (!(cards instanceof Array) || cards.length < AC_MIN_CARDS) {
+        throw new Error(mode === "2D" ? "Select at least four unlocked 2D visual layers." : "Select at least four unlocked visual layers.");
+    }
+    for (var v = 0; v < cards.length; v++) {
+        if (!acIsVisualLayer(cards[v]) || (mode === "2D" && cards[v].threeDLayer)) {
+            throw new Error(mode === "2D" ? "Select at least four unlocked 2D visual layers." : "Select at least four unlocked visual layers.");
+        }
+        for (var d = 0; d < v; d++) {
+            if (cards[d] === cards[v]) throw new Error(mode === "2D" ? "Select at least four unlocked 2D visual layers." : "Select at least four unlocked visual layers.");
+        }
+    }
     acValidateCardsForExpressions(cards, mode);
     acFfxFile(mode, shape);
     var instanceId = opts.instanceId ? acValidateInstanceId(opts.instanceId) : acGenerateInstanceId(comp);
     if (acFindControllerById(comp, instanceId)) throw new Error("That carousel ID already exists.");
-    var selection = acCaptureSelection(comp);
     var controller = null;
     var applied = [];
-    app.beginUndoGroup("AutoCarousel Create");
     try {
         controller = comp.layers.addShape();
         controller.name = acUniqueControllerName(comp);
@@ -760,19 +781,38 @@ function acCreateCarousel(options) {
         }
         for (var c = 0; c < cards.length; c++) acWriteCard(cards[c], mode, shape, instanceId, c, cards.length, acCardSeed(cards[c]), controller.index);
         if (mode === "2D") acStackCards(acResolveInstance(comp, instanceId), comp.time);
-        acSelectOnly(comp, controller);
     } catch (error) {
         for (var r = 0; r < applied.length; r++) {
             acClearOwnedExpressions(applied[r], mode, instanceId);
             acRestoreCardMetadata(applied[r], instanceId, true);
         }
         if (controller) try { controller.remove(); } catch (removeError) {}
-        acRestoreSelection(comp, selection);
+        throw error;
+    }
+    return {id: instanceId, name: controller.name, mode: mode, shape: shape, cards: cards.length, controller: controller, cardLayers: cards.slice()};
+}
+
+// options: {mode, shape, values, transform, instanceId}
+function acCreateCarousel(options) {
+    var opts = options || {};
+    var mode = opts.mode === "2D" ? "2D" : "3D";
+    var comp = acActiveComp();
+    var cards = acSelectedCards(comp, mode);
+    var selection = acCaptureSelection(comp);
+    var result;
+    app.beginUndoGroup("AutoCarousel Create");
+    try {
+        result = acCreateCarouselCore(comp, cards, opts);
+        acSelectOnly(comp, result.controller);
+    } catch (error) {
+        // Restore only when the selection changed: re-selecting by index loses
+        // the user's selection order, which sets the card order of a retry.
+        if (!acSameSelection(acCaptureSelection(comp), selection)) acRestoreSelection(comp, selection);
         throw error;
     } finally {
         app.endUndoGroup();
     }
-    return {id: instanceId, name: controller.name, mode: mode, shape: shape, cards: cards.length};
+    return {id: result.id, name: result.name, mode: result.mode, shape: result.shape, cards: result.cards};
 }
 
 // ---------------------------------------------------------------------------

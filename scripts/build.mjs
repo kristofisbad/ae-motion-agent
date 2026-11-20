@@ -3,7 +3,11 @@ import { build } from "esbuild";
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { loadOwnerActionBundles } from "./owner-actions.mjs";
+import {
+  checkOwnerActionCollisions,
+  copyOwnerActionFfx,
+  loadOwnerActionBundles
+} from "./owner-actions.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 await rm(resolve(root, "dist"), { recursive: true, force: true });
@@ -88,10 +92,17 @@ if (host.split(placeholder).length !== 2)
   throw new Error("Host contract placeholder must occur exactly once.");
 const ownerMarker = "/* @OWNER_ACTIONS@ */";
 if (host.split(ownerMarker).length !== 2) throw new Error("Owner actions marker must occur once.");
-const ownerActionsJsx = await loadOwnerActionBundles(root, OWNER_ACTION_BUNDLES);
+const sync = process.argv.includes("--sync");
+const { text: ownerActionsJsx, entries: ownerActionEntries } = await loadOwnerActionBundles(
+  root,
+  OWNER_ACTION_BUNDLES,
+  { entries: true, sync }
+);
 const engineMarker = "/* @BATCH_ENGINE@ */";
 if (host.split(engineMarker).length !== 2) throw new Error("Batch engine marker must occur once.");
 const batchEngine = await readFile(resolve(root, "apps/ae-panel/jsx/batch.jsx"), "utf8");
+checkOwnerActionCollisions(host, batchEngine, ownerActionEntries);
+await copyOwnerActionFfx(root, OWNER_ACTION_BUNDLES, resolve(panel, "ffx"), { sync });
 // Concatenate handwritten ES3 and trusted schema DATA, never transpile or eval JSX.
 const builtHost = host
   .replace(ownerMarker, () => ownerActionsJsx)

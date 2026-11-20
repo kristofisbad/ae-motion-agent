@@ -413,12 +413,9 @@ keep `createRig` in the panel file).
       once its coverage exists. The result names created and changed layer IDs
       and the rig's control layer, so follow-up plans set its controls with
       the existing effect operations.
-- [ ] **12-2 AutoCarousel create.** Wraps `acCreateCarousel(options)`: shape,
-      preset and 2D/3D on four or more layers. Prerequisite: at the pinned
-      `18db151`, `acCreateCarousel` opens its own undo group and needs
-      `Carousel2D.jsx`, `Carousel3D.jsx`, `carouselMath.js` and
-      `carouselSchema.js`, so AutoCarousel first exposes an undo-free create
-      core (a task in that repo), then the pin and bundle files move to it.
+- [x] **12-2 AutoCarousel create.** Wraps `acCreateCarouselCore`: shape,
+      key settings and 2D/3D on four or more layers; `path` shape waits for a
+      path-layer parameter. Native suite 17/17 on AE 27.0x78 (2026-11-20).
 - [ ] **12-3 Cascade create.** Wraps `createRig(comp, layers, orderId,
 loopId)`: leader plus followers, From, Loop, Delay.
 - [ ] **12-4 ProxRig create.** Wraps `createRig(comp, drivers, targets,
