@@ -7,6 +7,7 @@ const nativeEnum = (keys: string[]) =>
 export const nativeStub = `
 var BlendingMode = ${nativeEnum(Object.values(BATCH_CONTRACT.blendModes))};
 var TrackMatteType = ${nativeEnum([...Object.values(BATCH_CONTRACT.matteTypes), "NO_TRACK_MATTE"])};
+var ParagraphJustification = { LEFT_JUSTIFY: 1, CENTER_JUSTIFY: 2, RIGHT_JUSTIFY: 3, FULL_JUSTIFY_LASTLINE_LEFT: 4 };
 var events = [], groupDepth = 0, nextLayerId = 100, failAt = "";
 function CompItem() {}
 function TextLayer() {}
@@ -102,7 +103,7 @@ function nativeProperty(initial, label) {
   };
   Object.defineProperty(p, "numKeys", { get: function () { return p.keys.length; } }); return p;
 }
-var verifiedVectors = ["ADBE Vector Group", "ADBE Vector Shape - Rect", "ADBE Vector Shape - Ellipse", "ADBE Vector Graphic - Fill", "ADBE Vector Graphic - Stroke", "ADBE Vector Shape - Star", "ADBE Vector Shape - Group"];
+var verifiedVectors = ["ADBE Vector Group", "ADBE Vector Shape - Rect", "ADBE Vector Shape - Ellipse", "ADBE Vector Graphic - Fill", "ADBE Vector Graphic - Stroke", "ADBE Vector Shape - Star", "ADBE Vector Shape - Group", "ADBE Vector Filter - Trim"];
 function vectorNode(name) {
   var node = {name: name, label: name.replace("ADBE Vector ", ""), enabled: true, generation: 0, properties: {}, children: null};
   if (name === "ADBE Vector Group") node.children = [];
@@ -122,7 +123,14 @@ function vectorNode(name) {
     node.properties["ADBE Vector Star Position"] = nativeProperty([0,0], "polygon:position");
     node.properties["ADBE Vector Star Rotation"] = nativeProperty(0, "polygon:rotation");
     node.properties["ADBE Vector Star Outer Roundess"] = nativeProperty(0, "polygon:roundness");
-  } else node.properties[name === "ADBE Vector Shape - Rect" ? "ADBE Vector Rect Size" : "ADBE Vector Ellipse Size"] = nativeProperty([100,100], "size");
+  } else if (name === "ADBE Vector Filter - Trim") {
+    node.properties["ADBE Vector Trim Start"] = nativeProperty(0, "trim:start");
+    node.properties["ADBE Vector Trim End"] = nativeProperty(100, "trim:end");
+    node.properties["ADBE Vector Trim Offset"] = nativeProperty(0, "trim:offset");
+  } else if (name === "ADBE Vector Shape - Rect") {
+    node.properties["ADBE Vector Rect Size"] = nativeProperty([100,100], "size");
+    node.properties["ADBE Vector Rect Roundness"] = nativeProperty(0, "rect:roundness");
+  } else node.properties["ADBE Vector Ellipse Size"] = nativeProperty([100,100], "size");
   return node;
 }
 // Item wrappers and Contents wrappers go stale when their list changes, like AE.
@@ -236,7 +244,7 @@ function makeLayer(type) {
   layer.setTrackMatte = function (matte, type) { write("matte:set"); layer.hasTrackMatte = true; layer.trackMatteLayer = matte; layer.trackMatteType = type; matte.isTrackMatte = true; matte.enabled = false; };
   layer.removeTrackMatte = function () { write("matte:remove"); layer.hasTrackMatte = false; layer.trackMatteLayer = null; layer.trackMatteType = TrackMatteType.NO_TRACK_MATTE; };
   layer.transforms = { "ADBE Anchor Point": nativeProperty([0,0,0], "anchor"), "ADBE Position": nativeProperty([0,0,0], "position"), "ADBE Scale": nativeProperty([100,100,100], "scale"), "ADBE Rotate Z": nativeProperty(0, "rotation"), "ADBE Opacity": nativeProperty(100, "opacity") };
-  var doc = {text: "", font: "ArialMT", fontSize: 12, applyFill: true, fillColor: [1,1,1]};
+  var doc = {text: "", font: "ArialMT", fontSize: 12, applyFill: true, fillColor: [1,1,1], tracking: 0, justification: 1};
   Object.defineProperty(doc, "fontObject", {get: function () {return {postScriptName: doc.font};}, set: function(font) {doc.font = font.postScriptName;}});
   layer.sourceText = nativeProperty(doc, "text"); layer.root = shapeRoot(layer); layer.effects = effectParade(layer);
   // Generic enumeration for key retiming: Marker, Transform, Text. Shape

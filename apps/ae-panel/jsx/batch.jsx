@@ -264,13 +264,9 @@ function batchField(value, type) {
     return integer(value, 3) && value <= contract.batch.limits.polygonPoints;
   if (type === "radius") return boundedNumber(value, 1, contract.batch.geometryCoordinate);
   if (type === "geometry") return validShapeGeometry(value);
-  if (type === "style")
-    return (
-      exactFields(value, ["font", "size", "fill"]) &&
-      boundedText(value.font, 256) &&
-      boundedNumber(value.size, 1, 1296) &&
-      vectorMatches(value.fill, 3, 0, 1)
-    );
+  if (type === "style") return validTextStyle(value, true);
+  if (type === "roundness") return boundedNumber(value, 0, contract.batch.geometryCoordinate);
+  if (type === "trimPatch") return validTrimPatch(value);
   if (type === "imageFile") return validImageFile(value);
   if (type === "fitSize")
     return vectorMatches(value, 2, 0, 32000) && (value[0] === 0) === (value[1] === 0);
@@ -351,15 +347,7 @@ function batchField(value, type) {
     type === "strokeStyle"
   )
     return validPaint(value, type);
-  if (type === "stylePatch")
-    return (
-      record(value) &&
-      (own(value, "font") || own(value, "size") || own(value, "fill")) &&
-      exactStylePatch(value) &&
-      (!own(value, "font") || boundedText(value.font, 256)) &&
-      (!own(value, "size") || boundedNumber(value.size, 1, 1296)) &&
-      (!own(value, "fill") || vectorMatches(value.fill, 3, 0, 1))
-    );
+  if (type === "stylePatch") return validTextStyle(value, false);
   if (type === "layer")
     return (
       (exactFields(value, ["id"]) && integer(value.id, 1)) ||
@@ -484,13 +472,63 @@ function validShapeGeometry(value) {
   }
   return true;
 }
+function validNamedKeys(value, checkValue) {
+  var i, key;
+  if (!(value instanceof Array) || value.length < 1 || value.length > contract.batch.limits.keys)
+    return false;
+  for (i = 0; i < value.length; i += 1) {
+    key = value[i];
+    if (
+      !exactFields(key, ["frame", "value", "ease"]) ||
+      !integer(key.frame, 0) ||
+      !checkValue(key.value) ||
+      !effectEase(key.ease) ||
+      (i > 0 && key.frame <= value[i - 1].frame)
+    )
+      return false;
+  }
+  return true;
+}
+function validRgb(value) {
+  return vectorMatches(value, 3, 0, 1);
+}
+function validTrimField(value, min, max) {
+  if (boundedNumber(value, min, max)) return true;
+  return validNamedKeys(value, function (v) {
+    return boundedNumber(v, min, max);
+  });
+}
+function validTrimPatch(value) {
+  var key, count;
+  if (!record(value)) return false;
+  count = 0;
+  for (key in value)
+    if (own(value, key)) {
+      if (key !== "start" && key !== "end" && key !== "offset") return false;
+      count += 1;
+    }
+  if (count === 0) return false;
+  return (
+    (!own(value, "start") || validTrimField(value.start, 0, 100)) &&
+    (!own(value, "end") || validTrimField(value.end, 0, 100)) &&
+    (!own(value, "offset") ||
+      validTrimField(value.offset, -contract.batch.trimOffset, contract.batch.trimOffset))
+  );
+}
 function validPaint(value, type) {
-  var names = ["color", "opacity"],
+  var isStroke = type === "strokePatch" || type === "strokeStyle",
+    isPatch = type === "fillPatch" || type === "strokePatch",
+    names = ["color", "opacity"],
+    required = ["color", "opacity"],
     key,
     i,
     count = 0,
     found;
-  if (type === "strokePatch" || type === "strokeStyle") names[names.length] = "width";
+  if (isPatch) names[names.length] = "colorKeys";
+  if (isStroke) {
+    names[names.length] = "width";
+    required[required.length] = "width";
+  }
   if (!record(value)) return false;
   for (key in value)
     if (own(value, key)) {
@@ -499,20 +537,51 @@ function validPaint(value, type) {
       if (!found) return false;
       count += 1;
     }
-  if (type === "fillStyle" || type === "strokeStyle") {
-    if (count !== names.length) return false;
+  if (!isPatch) {
+    if (count !== required.length) return false;
   } else if (count === 0) return false;
+  if (isPatch && own(value, "color") && own(value, "colorKeys")) return false;
   return (
     (!own(value, "color") || vectorMatches(value.color, 3, 0, 1)) &&
+    (!own(value, "colorKeys") || validNamedKeys(value.colorKeys, validRgb)) &&
     (!own(value, "opacity") || boundedNumber(value.opacity, 0, 100)) &&
     (!own(value, "width") || boundedNumber(value.width, 0, contract.batch.strokeWidth))
   );
 }
-function exactStylePatch(value) {
-  var key;
+function validTextStyle(value, create) {
+  var key,
+    count = 0;
+  if (!record(value)) return false;
   for (key in value)
-    if (own(value, key) && key !== "font" && key !== "size" && key !== "fill") return false;
-  return true;
+    if (own(value, key)) {
+      if (
+        key !== "font" &&
+        key !== "size" &&
+        key !== "fill" &&
+        key !== "tracking" &&
+        key !== "justify"
+      )
+        return false;
+      count += 1;
+    }
+  if (create) {
+    if (!own(value, "font") || !own(value, "size") || !own(value, "fill")) return false;
+  } else if (count === 0) return false;
+  return (
+    (!own(value, "font") || boundedText(value.font, 256)) &&
+    (!own(value, "size") || boundedNumber(value.size, 1, 1296)) &&
+    (!own(value, "fill") || vectorMatches(value.fill, 3, 0, 1)) &&
+    (!own(value, "tracking") ||
+      boundedNumber(
+        value.tracking,
+        contract.batch.textTracking.min,
+        contract.batch.textTracking.max
+      )) &&
+    (!own(value, "justify") ||
+      value.justify === "left" ||
+      value.justify === "center" ||
+      value.justify === "right")
+  );
 }
 function validTemporalArray(value) {
   var i, ease;
@@ -919,6 +988,11 @@ function validateBatch(batch) {
       );
     names = ["op"];
     for (key in fields) if (own(fields, key)) names[names.length] = key;
+    if (op.op === "createShape" && op.shape === "rect" && own(op, "roundness")) {
+      names[names.length] = "roundness";
+      if (!batchField(op.roundness, "roundness"))
+        batchFail("INVALID_VALUE", "Invalid roundness for createShape.", i);
+    }
     if (!exactFields(op, names))
       batchFail("VALIDATION_FAILED", "Missing or unexpected operation field.", i);
     for (key in fields)
@@ -1016,6 +1090,9 @@ function validateBatch(batch) {
         op.op === "addFill" ||
         op.op === "setStroke" ||
         op.op === "addStroke" ||
+        op.op === "setRoundness" ||
+        op.op === "setTrimPaths" ||
+        op.op === "addTrimPaths" ||
         op.op === "setBlendMode" ||
         op.op === "setLayerEnabled"
       )
@@ -1077,6 +1154,15 @@ function validateKeyRetimeConflicts(operations) {
     if (!listed(contract.batch.keyRetimeConflicts, op.op)) continue;
     // Trim-only timing never moves keys, so it may accompany a retime.
     if (op.op === "setTiming" && !own(op.timing, "startFrame")) continue;
+    if (op.op === "setFill" && !own(op.fill, "colorKeys")) continue;
+    if (op.op === "setStroke" && !own(op.stroke, "colorKeys")) continue;
+    if (
+      (op.op === "setTrimPaths" || op.op === "addTrimPaths") &&
+      !(op["trim"].start instanceof Array) &&
+      !(op["trim"].end instanceof Array) &&
+      !(op["trim"].offset instanceof Array)
+    )
+      continue;
     targets = [op.layer];
     if (op.op === "precompose") targets = op.layers;
     for (j = 0; j < targets.length; j += 1) {
@@ -1594,10 +1680,26 @@ function paintVectorNode(matchName) {
   if (matchName === contract.batch.shapes.stroke) node.paint.width = flags;
   return node;
 }
+function trimVectorNode(trim) {
+  var sKeyed = trim && trim.start instanceof Array,
+    eKeyed = trim && trim.end instanceof Array,
+    oKeyed = trim && trim.offset instanceof Array;
+  return {
+    matchName: contract.batch.shapes.trimPaths,
+    children: null,
+    paint: {
+      start: { keyed: sKeyed, expressionEnabled: false },
+      end: { keyed: eKeyed, expressionEnabled: false },
+      offset: { keyed: oKeyed, expressionEnabled: false }
+    }
+  };
+}
 function createdVectorNodes(op) {
   var shapes = contract.batch.shapes,
-    geometry = shapes.rect;
+    geometry = shapes.rect,
+    geomPaint = null;
   if (op.op !== "createShape") return null;
+  if (op.shape === "rect") geomPaint = { roundness: { keyed: false, expressionEnabled: false } };
   if (op.shape === "ellipse") geometry = shapes.ellipse;
   if (op.shape === "polygon") geometry = shapes.polygon;
   if (op.shape === "path") geometry = shapes.pathGroup;
@@ -1605,7 +1707,7 @@ function createdVectorNodes(op) {
     {
       matchName: shapes.group,
       children: [
-        { matchName: geometry, children: null, paint: null },
+        { matchName: geometry, children: null, paint: geomPaint },
         paintVectorNode(shapes.fill)
       ],
       paint: null
@@ -1657,6 +1759,14 @@ function nativeVectorNodes(layer) {
           opacity: flags(item, shapes.strokeOpacity),
           width: flags(item, shapes.strokeWidth)
         };
+      if (item.matchName === shapes.rect)
+        node.paint = { roundness: flags(item, shapes.rectRoundness) };
+      if (item.matchName === shapes.trimPaths)
+        node.paint = {
+          start: flags(item, shapes.trimPathsStart),
+          end: flags(item, shapes.trimPathsEnd),
+          offset: flags(item, shapes.trimPathsOffset)
+        };
       if (item.matchName === shapes.group) {
         contents = item.property(shapes.contents);
         if (!contents) fail("PROPERTY_NOT_FOUND", "A vector group has no contents.");
@@ -1682,14 +1792,16 @@ function vectorGroupNodes(nodes, path) {
   }
   return nodes;
 }
-function preflightPaint(nodes, op) {
+function preflightPaint(nodes, op, comp) {
   var shapes = contract.batch.shapes,
     kind = "fill",
     gradient = shapes.gradientFill,
     style = op.fill,
     group,
     node,
-    key;
+    key,
+    paintKey,
+    i;
   if (op.op === "setStroke" || op.op === "addStroke") {
     kind = "stroke";
     gradient = shapes.gradientStroke;
@@ -1710,11 +1822,62 @@ function preflightPaint(nodes, op) {
     fail("INVALID_VALUE", "The addressed vector item is not a solid " + kind + ".");
   for (key in style)
     if (own(style, key)) {
-      if (!node.paint[key]) fail("PROPERTY_NOT_FOUND", "The paint property is unavailable.");
-      if (node.paint[key].expressionEnabled)
+      paintKey = key === "colorKeys" ? "color" : key;
+      if (!node.paint[paintKey]) fail("PROPERTY_NOT_FOUND", "The paint property is unavailable.");
+      if (node.paint[paintKey].expressionEnabled)
         fail("UNSUPPORTED", "Expression-driven paint properties are not writable.");
-      if (node.paint[key].keyed)
+      if (key === "colorKeys") {
+        for (i = 0; i < style.colorKeys.length; i += 1) frameTime(comp, style.colorKeys[i].frame);
+        node.paint[paintKey].keyed = true;
+      } else if (node.paint[paintKey].keyed)
         fail("INVALID_VALUE", "Static paint edits refuse keyed paint properties.");
+    }
+}
+function preflightRoundness(nodes, op) {
+  var shapes = contract.batch.shapes,
+    group = vectorGroupNodes(nodes, op.vector.slice(0, op.vector.length - 1)),
+    node = group[op.vector[op.vector.length - 1] - 1];
+  if (!node) fail("PROPERTY_NOT_FOUND", "The vector item does not exist.");
+  if (node.matchName !== shapes.rect)
+    fail("INVALID_VALUE", "The addressed vector item is not a rectangle.");
+  if (!node.paint || !node.paint.roundness)
+    fail("PROPERTY_NOT_FOUND", "The roundness property is unavailable.");
+  if (node.paint.roundness.expressionEnabled)
+    fail("UNSUPPORTED", "Expression-driven roundness is not writable.");
+  if (node.paint.roundness.keyed)
+    fail("INVALID_VALUE", "Static roundness edits refuse keyed roundness.");
+}
+function preflightTrim(nodes, op, comp) {
+  var shapes = contract.batch.shapes,
+    trimPatch = op["trim"],
+    group,
+    node,
+    key,
+    i;
+  for (key in trimPatch)
+    if (own(trimPatch, key) && trimPatch[key] instanceof Array)
+      for (i = 0; i < trimPatch[key].length; i += 1) frameTime(comp, trimPatch[key][i].frame);
+  if (op.op === "addTrimPaths") {
+    group = vectorGroupNodes(nodes, op.group);
+    if (op.index > group.length + 1)
+      fail("INVALID_VALUE", "The added item's index exceeds the group's item count.");
+    group.splice(op.index - 1, 0, trimVectorNode(trimPatch));
+    return;
+  }
+  group = vectorGroupNodes(nodes, op.vector.slice(0, op.vector.length - 1));
+  node = group[op.vector[op.vector.length - 1] - 1];
+  if (!node) fail("PROPERTY_NOT_FOUND", "The vector item does not exist.");
+  if (node.matchName !== shapes.trimPaths)
+    fail("INVALID_VALUE", "The addressed vector item is not Trim Paths.");
+  for (key in trimPatch)
+    if (own(trimPatch, key)) {
+      if (!node.paint || !node.paint[key])
+        fail("PROPERTY_NOT_FOUND", "The trim property is unavailable.");
+      if (node.paint[key].expressionEnabled)
+        fail("UNSUPPORTED", "Expression-driven trim properties are not writable.");
+      if (trimPatch[key] instanceof Array) node.paint[key].keyed = true;
+      else if (node.paint[key].keyed)
+        fail("INVALID_VALUE", "Static trim edits refuse keyed trim properties.");
     }
 }
 // In-place key retiming (Stage 4a probe contract). Value types AE scripting
@@ -2046,7 +2209,10 @@ function preflightBatch(batch) {
           outPoint: comp.duration,
           shift: 0
         };
-        if (op.op === "createText") fonts["$" + op.ref] = installedFont(op.style.font);
+        if (op.op === "createText") {
+          fonts["$" + op.ref] = installedFont(op.style.font);
+          if (own(op.style, "justify")) justifyEnum(op.style.justify);
+        }
         continue;
       }
       if (op.op === "ownerAction") {
@@ -2330,15 +2496,21 @@ function preflightBatch(batch) {
         op.op === "setFill" ||
         op.op === "addFill" ||
         op.op === "setStroke" ||
-        op.op === "addStroke"
+        op.op === "addStroke" ||
+        op.op === "setRoundness" ||
+        op.op === "setTrimPaths" ||
+        op.op === "addTrimPaths"
       ) {
         if (!own(vectorModels, identity)) {
-          if (!layer) fail("UNSUPPORTED", "Fill and stroke edits require a shape layer.");
+          if (!layer) fail("UNSUPPORTED", "Vector edits require a shape layer.");
           vectorModels[identity] = nativeVectorNodes(layer);
         }
         if (vectorModels[identity] === null)
-          fail("UNSUPPORTED", "Fill and stroke edits require a shape layer.");
-        preflightPaint(vectorModels[identity], op);
+          fail("UNSUPPORTED", "Vector edits require a shape layer.");
+        if (op.op === "setRoundness") preflightRoundness(vectorModels[identity], op);
+        else if (op.op === "setTrimPaths" || op.op === "addTrimPaths")
+          preflightTrim(vectorModels[identity], op, comp);
+        else preflightPaint(vectorModels[identity], op, comp);
         continue;
       }
       if (op.op === "setOrder") {
@@ -2355,8 +2527,10 @@ function preflightBatch(batch) {
         if (layer) targetText(layer);
         else if (createdTypes[identity] !== "createText")
           fail("UNSUPPORTED", "Text edits require a text layer.");
-        if (op.op === "setTextStyle" && own(op.style, "font"))
-          fonts["$op:" + i] = installedFont(op.style.font);
+        if (op.op === "setTextStyle") {
+          if (own(op.style, "font")) fonts["$op:" + i] = installedFont(op.style.font);
+          if (own(op.style, "justify")) justifyEnum(op.style.justify);
+        }
         continue;
       }
       property = null;
@@ -2584,6 +2758,14 @@ function recordBatchSource(layer, op, taskId, context, sourceRefs, itemIds, fold
   markCreated(source, taskId);
   if (newFolder) markCreated(folder, taskId);
 }
+function justifyEnum(name) {
+  if (typeof ParagraphJustification === "undefined")
+    fail("UNSUPPORTED", "Text justification is unavailable in this AE build.");
+  if (name === "left") return ParagraphJustification.LEFT_JUSTIFY;
+  if (name === "center") return ParagraphJustification.CENTER_JUSTIFY;
+  if (name === "right") return ParagraphJustification.RIGHT_JUSTIFY;
+  fail("INVALID_VALUE", "Unsupported text justification.");
+}
 function configureBatchLayer(layer, op, font) {
   var source,
     doc,
@@ -2603,6 +2785,8 @@ function configureBatchLayer(layer, op, font) {
     doc.applyFill = true;
     doc.fillColor = op.style.fill;
     doc.applyStroke = false;
+    if (own(op.style, "tracking")) doc.tracking = op.style.tracking;
+    if (own(op.style, "justify")) doc.justification = justifyEnum(op.style.justify);
     source.setValue(doc);
   } else if (op.op === "createShape") {
     root = layer.property(shapes.root);
@@ -2631,7 +2815,10 @@ function configureBatchLayer(layer, op, font) {
         geometry = shapes.ellipse;
         sizeName = shapes.ellipseSize;
       }
-      contents.addProperty(geometry).property(sizeName).setValue(op.size);
+      path = contents.addProperty(geometry);
+      path.property(sizeName).setValue(op.size);
+      if (op.shape === "rect" && own(op, "roundness"))
+        path.property(shapes.rectRoundness).setValue(op.roundness);
     }
     // Adding to an indexed group invalidates held wrappers: reacquire every time.
     contents = root.property(groupIndex).property(shapes.contents);
@@ -2671,6 +2858,8 @@ function editBatchText(layer, op, font) {
       doc.applyFill = true;
       doc.fillColor = op.style.fill;
     }
+    if (own(op.style, "tracking")) doc.tracking = op.style.tracking;
+    if (own(op.style, "justify")) doc.justification = justifyEnum(op.style.justify);
   }
   source.setValue(doc);
   // AE may rename implicitly named text when content changes. Text edits do
@@ -2703,7 +2892,18 @@ function vectorItem(layer, path, matchName) {
   if (item.matchName !== matchName) fail("INVALID_VALUE", "A vector item changed after preflight.");
   return item;
 }
-function editBatchPaint(layer, op) {
+function writeNamedKeys(property, keys, comp) {
+  var i, time, keyIndex;
+  clearEffectKeys(property);
+  for (i = 0; i < keys.length; i += 1)
+    property.setValueAtTime(frameTime(comp, keys[i].frame), keys[i].value);
+  for (i = 0; i < keys.length; i += 1) {
+    time = frameTime(comp, keys[i].frame);
+    keyIndex = property.nearestKeyIndex(time);
+    easeEffectKey(property, keyIndex, keys[i].ease);
+  }
+}
+function editBatchPaint(layer, op, comp) {
   var shapes = contract.batch.shapes,
     name = shapes.fill,
     style = op.fill,
@@ -2733,10 +2933,48 @@ function editBatchPaint(layer, op) {
   }
   // Static writes: only requested fields; AE keeps the unrequested alpha/modes.
   if (own(style, "color")) vectorItem(layer, path, name).property(color).setValue(style.color);
+  if (own(style, "colorKeys"))
+    writeNamedKeys(vectorItem(layer, path, name).property(color), style.colorKeys, comp);
   if (own(style, "opacity"))
     vectorItem(layer, path, name).property(opacity).setValue(style.opacity);
   if (own(style, "width"))
     vectorItem(layer, path, name).property(shapes.strokeWidth).setValue(style.width);
+}
+function editBatchRoundness(layer, op) {
+  var shapes = contract.batch.shapes;
+  vectorItem(layer, op.vector, shapes.rect).property(shapes.rectRoundness).setValue(op.roundness);
+}
+function editBatchTrim(layer, op, comp) {
+  var shapes = contract.batch.shapes,
+    trimPatch = op["trim"],
+    path = op.vector,
+    group,
+    count,
+    item,
+    writeField = function (propName, val) {
+      var prop = item.property(propName);
+      if (val instanceof Array) writeNamedKeys(prop, val, comp);
+      else prop.setValue(val);
+    };
+  if (op.op === "addTrimPaths") {
+    group = vectorContents(layer, op.group);
+    if (typeof group.canAddProperty !== "function" || !group.canAddProperty(shapes.trimPaths))
+      fail("UNSUPPORTED", "The target vector group cannot hold Trim Paths.");
+    count = group.numProperties;
+    group.addProperty(shapes.trimPaths);
+    group = vectorContents(layer, op.group);
+    if (
+      group.numProperties !== count + 1 ||
+      group.property(count + 1).matchName !== shapes.trimPaths
+    )
+      fail("HOST_EXCEPTION", "Native Trim Paths addition did not append exactly one item.");
+    if (op.index !== count + 1) group.property(count + 1).moveTo(op.index);
+    path = op.group.concat([op.index]);
+  }
+  item = vectorItem(layer, path, shapes.trimPaths);
+  if (own(trimPatch, "start")) writeField(shapes.trimPathsStart, trimPatch.start);
+  if (own(trimPatch, "end")) writeField(shapes.trimPathsEnd, trimPatch.end);
+  if (own(trimPatch, "offset")) writeField(shapes.trimPathsOffset, trimPatch.offset);
 }
 function restoreBatchSelection(comp, ids) {
   var i,
@@ -3244,7 +3482,10 @@ function applyBatch(batch, result) {
           op.op === "setStroke" ||
           op.op === "addStroke"
         )
-          editBatchPaint(layer, op);
+          editBatchPaint(layer, op, comp);
+        else if (op.op === "setRoundness") editBatchRoundness(layer, op);
+        else if (op.op === "setTrimPaths" || op.op === "addTrimPaths")
+          editBatchTrim(layer, op, comp);
         else if (op.op === "setOrder") {
           if (layer.index > op.index) layer.moveBefore(comp.layer(op.index));
           else if (layer.index < op.index) layer.moveAfter(comp.layer(op.index));

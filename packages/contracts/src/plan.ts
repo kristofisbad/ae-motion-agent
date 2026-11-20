@@ -1,8 +1,11 @@
 import {
   BATCH_CONTRACT,
+  TEXT_JUSTIFICATIONS,
   batchProblem,
   propertySpec,
   temporalArray,
+  type TextJustification,
+  type TrimPatch,
   type TemporalEase,
   type TimingPatch,
   type BatchOperation,
@@ -61,12 +64,28 @@ export type PlanKey = {
 } & (
   { ease: NamedEaseClass } | { ease: "custom"; incoming: TemporalEase[]; outgoing: TemporalEase[] }
 );
+export interface PlanColorKey {
+  frame: number;
+  value: string;
+  ease: NamedEaseClass;
+}
 export interface PlanFillPatch {
   color?: string;
+  colorKeys?: PlanColorKey[];
   opacity?: number;
 }
 export interface PlanStrokePatch extends PlanFillPatch {
   width?: number;
+}
+export interface PlanTrimKey {
+  frame: number;
+  value: number;
+  ease: NamedEaseClass;
+}
+export interface PlanTrimPatch {
+  start?: number | PlanTrimKey[];
+  end?: number | PlanTrimKey[];
+  offset?: number | PlanTrimKey[];
 }
 // Effect parameters by matchName or exact name (ae_describe_effect); values as
 // in EffectValue, plus dropdown item names. The core resolves names first.
@@ -80,6 +99,8 @@ export interface PlanTextStylePatch {
   font?: string;
   size?: number;
   fill?: string;
+  tracking?: number;
+  justify?: TextJustification;
 }
 export type PlanOperation =
   | {
@@ -87,7 +108,13 @@ export type PlanOperation =
       ref: string;
       name?: string;
       text: string;
-      style: { font: string; size: number; fill: string };
+      style: {
+        font: string;
+        size: number;
+        fill: string;
+        tracking?: number;
+        justify?: TextJustification;
+      };
       position: Pair;
     }
   | ({
@@ -131,6 +158,15 @@ export type PlanOperation =
       group: VectorPath;
       index: number;
       stroke: PlanStrokePatch & { color: string; width: number };
+    }
+  | { op: "setRoundness"; layer: LayerTarget; vector: VectorPath; roundness: number }
+  | { op: "setTrimPaths"; layer: LayerTarget; vector: VectorPath; trim: PlanTrimPatch }
+  | {
+      op: "setTrimPaths";
+      layer: LayerTarget;
+      group: VectorPath;
+      index: number;
+      trim: PlanTrimPatch;
     }
   // Project plans only. Settings are explicit; PAR defaults to 1, background to black.
   | {
@@ -394,14 +430,32 @@ export function planOperations(
         style: {
           ...(op.style.font === undefined ? {} : { font: op.style.font }),
           ...(op.style.size === undefined ? {} : { size: op.style.size }),
-          ...(op.style.fill === undefined ? {} : { fill: colorRgb(op.style.fill) })
+          ...(op.style.fill === undefined ? {} : { fill: colorRgb(op.style.fill) }),
+          ...(op.style.tracking === undefined ? {} : { tracking: op.style.tracking }),
+          ...(op.style.justify === undefined ? {} : { justify: op.style.justify })
         }
       };
+    if (op.op === "setRoundness") return { ...op };
+    if (op.op === "setTrimPaths") {
+      const trim = op.trim as TrimPatch;
+      return "vector" in op
+        ? { op: "setTrimPaths", layer: op.layer, vector: op.vector, trim }
+        : { op: "addTrimPaths", layer: op.layer, group: op.group, index: op.index, trim };
+    }
     if (op.op === "setFill" || op.op === "setStroke") {
       const style = op.op === "setFill" ? op.fill : op.stroke;
       // An added item writes every supported field; opacity defaults to AE's 100.
       const converted = {
         ...(style.color === undefined ? {} : { color: colorRgb(style.color) }),
+        ...(style.colorKeys === undefined
+          ? {}
+          : {
+              colorKeys: style.colorKeys.map((key) => ({
+                frame: key.frame,
+                value: colorRgb(key.value),
+                ease: key.ease
+              }))
+            }),
         ...(style.opacity !== undefined || "group" in op ? { opacity: style.opacity ?? 100 } : {}),
         ...(op.op === "setStroke" && op.stroke.width !== undefined
           ? { width: op.stroke.width }
@@ -531,6 +585,10 @@ export function planProblem(
       setStroke: own(op, "group")
         ? ["layer", "group", "index", "stroke"]
         : ["layer", "vector", "stroke"],
+      setRoundness: ["layer", "vector", "roundness"],
+      setTrimPaths: own(op, "group")
+        ? ["layer", "group", "index", "trim"]
+        : ["layer", "vector", "trim"],
       addEffect: ["layer", "effect"],
       setEffectParams: ["layer", "effect", "params"],
       setEffectKeys: ["layer", "effect", "param", "keys"],
@@ -558,13 +616,15 @@ export function planProblem(
         ? ["name", "pixelAspect", "background"]
         : op.op === "createImage"
           ? ["name", "size"]
-          : op.op === "addEffect"
-            ? ["effectRef", "name", "params"]
-            : op.op === "addMarkers"
-              ? ["replaceOwned"]
-              : op.op === "ownerAction"
-                ? ["ref", "name", "params"]
-                : ["name"];
+          : op.op === "createShape" && op.shape === "rect"
+            ? ["name", "roundness"]
+            : op.op === "addEffect"
+              ? ["effectRef", "name", "params"]
+              : op.op === "addMarkers"
+                ? ["replaceOwned"]
+                : op.op === "ownerAction"
+                  ? ["ref", "name", "params"]
+                  : ["name"];
     if (
       !own(fields, op.op) ||
       !exact(
@@ -614,40 +674,85 @@ export function planProblem(
       (typeof op.background !== "string" || !/^#[0-9a-fA-F]{6}$/.test(op.background))
     )
       return issue("INVALID_VALUE", "Comp backgrounds must be #RRGGBB.", index);
-    if (op.op === "createText" && (!record(op.style) || !exact(op.style, ["font", "size", "fill"])))
+    if (
+      op.op === "createText" &&
+      (!record(op.style) || !exact(op.style, ["font", "size", "fill"], ["tracking", "justify"]))
+    )
       return issue("INVALID_VALUE", "Invalid text style.", index);
     if (op.op === "setTextStyle") {
       if (
         !record(op.style) ||
         Object.keys(op.style).length === 0 ||
-        !exact(op.style, [], ["font", "size", "fill"]) ||
+        !exact(op.style, [], ["font", "size", "fill", "tracking", "justify"]) ||
         (own(op.style, "fill") &&
           (typeof op.style.fill !== "string" || !/^#[0-9a-fA-F]{6}$/.test(op.style.fill)))
       )
-        return issue("INVALID_VALUE", "Expected a nonempty font/size/fill style patch.", index);
+        return issue(
+          "INVALID_VALUE",
+          "Expected a nonempty font/size/fill/tracking/justify style patch.",
+          index
+        );
     }
     if (op.op === "setFill" || op.op === "setStroke") {
       const style = op.op === "setFill" ? op.fill : op.stroke;
-      const names = op.op === "setFill" ? ["color", "opacity"] : ["color", "opacity", "width"];
-      const required = !own(op, "group")
-        ? []
-        : op.op === "setFill"
-          ? ["color"]
-          : ["color", "width"];
+      const isAdd = own(op, "group");
+      const names =
+        op.op === "setFill"
+          ? isAdd
+            ? ["color", "opacity"]
+            : ["color", "colorKeys", "opacity"]
+          : isAdd
+            ? ["color", "opacity", "width"]
+            : ["color", "colorKeys", "opacity", "width"];
+      const required = !isAdd ? [] : op.op === "setFill" ? ["color"] : ["color", "width"];
       if (
         !record(style) ||
         Object.keys(style).length === 0 ||
         !exact(style, required, names) ||
+        (own(style, "color") && own(style, "colorKeys")) ||
         (own(style, "color") &&
-          (typeof style.color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(style.color)))
+          (typeof style.color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(style.color))) ||
+        (own(style, "colorKeys") &&
+          (!Array.isArray(style.colorKeys) ||
+            style.colorKeys.length === 0 ||
+            !style.colorKeys.every(
+              (key) =>
+                record(key) &&
+                exact(key, ["frame", "value", "ease"]) &&
+                typeof key.value === "string" &&
+                /^#[0-9a-fA-F]{6}$/.test(key.value) &&
+                typeof key.ease === "string" &&
+                (NAMED_EASE_CLASSES as readonly string[]).includes(key.ease)
+            )))
       )
         return issue(
           "INVALID_VALUE",
-          own(op, "group")
+          isAdd
             ? "An added fill needs color; an added stroke needs color and width."
             : "Expected a nonempty " + names.join("/") + " paint patch with #RRGGBB colors.",
           index
         );
+    }
+    if (op.op === "setTrimPaths") {
+      if (
+        !record(op.trim) ||
+        Object.keys(op.trim).length === 0 ||
+        !exact(op.trim, [], ["start", "end", "offset"]) ||
+        Object.values(op.trim).some(
+          (val) =>
+            typeof val !== "number" &&
+            (!Array.isArray(val) ||
+              val.length === 0 ||
+              !val.every(
+                (key) =>
+                  record(key) &&
+                  exact(key, ["frame", "value", "ease"]) &&
+                  typeof key.ease === "string" &&
+                  (NAMED_EASE_CLASSES as readonly string[]).includes(key.ease)
+              ))
+        )
+      )
+        return issue("INVALID_VALUE", "Expected a nonempty start/end/offset trim patch.", index);
     }
     if (op.op === "addMarkers") {
       if (
@@ -834,24 +939,66 @@ const groupPathSchema = {
 };
 const opacitySchema = { type: "number", minimum: 0, maximum: 100 };
 const strokeWidthSchema = { type: "number", minimum: 0, maximum: BATCH_CONTRACT.strokeWidth };
+const trackingSchema = {
+  type: "number",
+  minimum: BATCH_CONTRACT.textTracking.min,
+  maximum: BATCH_CONTRACT.textTracking.max
+};
+const justifySchema = { type: "string", enum: [...TEXT_JUSTIFICATIONS] };
+const roundnessSchema = { type: "number", minimum: 0, maximum: BATCH_CONTRACT.geometryCoordinate };
+function namedKeyArraySchema(valueSchema: Record<string, unknown>) {
+  return {
+    type: "array",
+    minItems: 1,
+    maxItems: PLAN_LIMITS.keys,
+    items: objectSchema({
+      frame: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+      value: valueSchema,
+      ease: { enum: NAMED_EASE_CLASSES }
+    })
+  };
+}
+const colorKeysSchema = namedKeyArraySchema(colorSchema);
+function trimValueSchema(min: number, max: number) {
+  const num = { type: "number", minimum: min, maximum: max };
+  return { oneOf: [num, namedKeyArraySchema(num)] };
+}
+const trimPatchSchema = {
+  ...objectSchema(
+    {
+      start: trimValueSchema(0, 100),
+      end: trimValueSchema(0, 100),
+      offset: trimValueSchema(-BATCH_CONTRACT.trimOffset, BATCH_CONTRACT.trimOffset)
+    },
+    ["start", "end", "offset"]
+  ),
+  minProperties: 1
+};
 function paintSchemas(op: "setFill" | "setStroke") {
   const key = op === "setFill" ? "fill" : "stroke";
-  const fields: Record<string, unknown> = { color: colorSchema, opacity: opacitySchema };
-  if (op === "setStroke") fields.width = strokeWidthSchema;
-  const optional = Object.keys(fields);
+  const patchFields: Record<string, unknown> = {
+    color: colorSchema,
+    colorKeys: colorKeysSchema,
+    opacity: opacitySchema
+  };
+  const addFields: Record<string, unknown> = { color: colorSchema, opacity: opacitySchema };
+  if (op === "setStroke") {
+    patchFields.width = strokeWidthSchema;
+    addFields.width = strokeWidthSchema;
+  }
   return [
     objectSchema({
       op: { const: op },
       layer: targetSchema,
       vector: vectorPathSchema,
-      [key]: { ...objectSchema(fields, optional), minProperties: 1 }
+      [key]: { ...objectSchema(patchFields, Object.keys(patchFields)), minProperties: 1 }
     }),
     objectSchema({
       op: { const: op },
       layer: targetSchema,
       group: groupPathSchema,
       index: vectorIndexSchema,
-      [key]: objectSchema(fields, ["opacity"])
+      [key]: objectSchema(addFields, ["opacity"])
     })
   ];
 }
@@ -935,11 +1082,16 @@ const operationSchemas = [
       ref: refSchema,
       name: nameSchema,
       text: stringSchema(PLAN_LIMITS.textLength),
-      style: objectSchema({
-        font: nameSchema,
-        size: { type: "number", minimum: 1, maximum: 1296 },
-        fill: colorSchema
-      }),
+      style: objectSchema(
+        {
+          font: nameSchema,
+          size: { type: "number", minimum: 1, maximum: 1296 },
+          fill: colorSchema,
+          tracking: trackingSchema,
+          justify: justifySchema
+        },
+        ["tracking", "justify"]
+      ),
       position: vectorSchema(2, -100000, 100000)
     },
     ["name"]
@@ -949,7 +1101,20 @@ const operationSchemas = [
       op: { const: "createShape" },
       ref: refSchema,
       name: nameSchema,
-      shape: { enum: ["rect", "ellipse"] },
+      shape: { const: "rect" },
+      size: vectorSchema(2, 1, 32000),
+      roundness: roundnessSchema,
+      fill: colorSchema,
+      position: vectorSchema(2, -100000, 100000)
+    },
+    ["name", "roundness"]
+  ),
+  objectSchema(
+    {
+      op: { const: "createShape" },
+      ref: refSchema,
+      name: nameSchema,
+      shape: { const: "ellipse" },
       size: vectorSchema(2, 1, 32000),
       fill: colorSchema,
       position: vectorSchema(2, -100000, 100000)
@@ -1097,9 +1262,11 @@ const operationSchemas = [
         {
           font: nameSchema,
           size: { type: "number", minimum: 1, maximum: 1296 },
-          fill: colorSchema
+          fill: colorSchema,
+          tracking: trackingSchema,
+          justify: justifySchema
         },
-        ["font", "size", "fill"]
+        ["font", "size", "fill", "tracking", "justify"]
       ),
       minProperties: 1
     }
@@ -1136,6 +1303,25 @@ const operationSchemas = [
   ),
   ...paintSchemas("setFill"),
   ...paintSchemas("setStroke"),
+  objectSchema({
+    op: { const: "setRoundness" },
+    layer: targetSchema,
+    vector: vectorPathSchema,
+    roundness: roundnessSchema
+  }),
+  objectSchema({
+    op: { const: "setTrimPaths" },
+    layer: targetSchema,
+    vector: vectorPathSchema,
+    trim: trimPatchSchema
+  }),
+  objectSchema({
+    op: { const: "setTrimPaths" },
+    layer: targetSchema,
+    group: groupPathSchema,
+    index: vectorIndexSchema,
+    trim: trimPatchSchema
+  }),
   objectSchema(
     {
       op: { const: "createComp" },

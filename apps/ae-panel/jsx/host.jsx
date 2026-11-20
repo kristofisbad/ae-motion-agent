@@ -458,16 +458,19 @@
   }
   function paintSnapshot(item, name, dimensions) {
     var property = item.property(name),
-      value;
+      value,
+      snap;
     if (!property) return null;
     value = propertyValue(property.value, dimensions);
     if (dimensions === 3 && !(value instanceof Array && value.length === 3)) return null;
     if (dimensions === 0 && (typeof value !== "number" || !isFinite(value))) return null;
-    return {
+    snap = {
       value: value,
       keyed: property.numKeys > 0,
       expressionEnabled: !!property.expressionEnabled
     };
+    if (property.numKeys > 0) snap.keys = property.numKeys;
+    return snap;
   }
   // Bounded pre-order shape contents. Native indices address items; names and
   // enabled flags are hints only. Unreadable/oversized contents report incomplete.
@@ -508,6 +511,24 @@
           }
           entry.color = color;
           entry.opacity = opacity;
+        } else if (item.matchName === shapes.rect) {
+          color = paintSnapshot(item, shapes.rectRoundness, 0);
+          if (!color) {
+            complete = false;
+            return;
+          }
+          entry.roundness = color;
+        } else if (item.matchName === shapes.trimPaths) {
+          color = paintSnapshot(item, shapes.trimPathsStart, 0);
+          opacity = paintSnapshot(item, shapes.trimPathsEnd, 0);
+          width = paintSnapshot(item, shapes.trimPathsOffset, 0);
+          if (!color || !opacity || !width) {
+            complete = false;
+            return;
+          }
+          entry.start = color;
+          entry.end = opacity;
+          entry.offset = width;
         }
         items[items.length] = entry;
         if (item.matchName === shapes.group) {
@@ -627,6 +648,13 @@
     }
     return { complete: true, items: items };
   }
+  function textJustification(value) {
+    if (typeof ParagraphJustification === "undefined") return null;
+    if (value === ParagraphJustification.LEFT_JUSTIFY) return "left";
+    if (value === ParagraphJustification.CENTER_JUSTIFY) return "center";
+    if (value === ParagraphJustification.RIGHT_JUSTIFY) return "right";
+    return null;
+  }
   function layerDetail(layer, comp) {
     var result = layerSummary(layer),
       properties = [],
@@ -647,7 +675,9 @@
         text: doc.text,
         font: doc.font,
         size: doc.fontSize,
-        fill: doc.applyFill ? propertyValue(doc.fillColor, 3) : null
+        fill: doc.applyFill ? propertyValue(doc.fillColor, 3) : null,
+        tracking: typeof doc.tracking === "number" && isFinite(doc.tracking) ? doc.tracking : null,
+        justify: textJustification(doc.justification)
       };
       properties[properties.length] = propertySnapshot(
         layer,

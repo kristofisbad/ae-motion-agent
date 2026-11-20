@@ -15,6 +15,7 @@ import {
   vectorStylePlans,
   effectPlans,
   layerSwitchPlans,
+  shapeTextPlans,
   compositionPlans,
   projectContext,
   projectPlans
@@ -134,6 +135,20 @@ writeFileSync(
     .replace(switchMarker, () => JSON.stringify(switches))
     .replace("/* @BLEND_MODES@ */ {}", () => JSON.stringify(BATCH_CONTRACT.blendModes))
     .replace("/* @MATTE_TYPES@ */ {}", () => JSON.stringify(BATCH_CONTRACT.matteTypes)),
+  "utf8"
+);
+// Stage 14-1 shape and text features on created layers.
+const shapeTexts = Object.entries(shapeTextPlans(context)).map(([name, plan]) => ({
+  name,
+  batch: compilePlan(plan, context).batch
+}));
+const shapeTextSource = readFileSync("tests/host/ShapeText-SelfTest.jsx", "utf8"),
+  shapeTextMarker = "/* @SHAPE_TEXT_PLANS@ */ []";
+if (shapeTextSource.split(shapeTextMarker).length !== 2)
+  throw new Error("Expected one shape-text fixture marker.");
+writeFileSync(
+  ".local/stage-2/CompiledShapeText-SelfTest.jsx",
+  shapeTextSource.replace(shapeTextMarker, () => JSON.stringify(shapeTexts)),
   "utf8"
 );
 // Project-scoped comp creation first, then comp-scoped precompose fixtures.

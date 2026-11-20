@@ -14,6 +14,7 @@ export interface PropertyState {
 export interface VectorPaintState {
   value: JsonValue;
   keyed: boolean;
+  keys?: number;
   expressionEnabled: boolean;
 }
 // One inspected shape-contents item. Paths are one-based native indices (see
@@ -24,6 +25,10 @@ export interface VectorItemState {
   color?: VectorPaintState;
   opacity?: VectorPaintState;
   width?: VectorPaintState;
+  roundness?: VectorPaintState;
+  start?: VectorPaintState;
+  end?: VectorPaintState;
+  offset?: VectorPaintState;
 }
 // Pre-order, bounded inspection. Incomplete layers report no items and refuse
 // vector paint edits rather than guessing beyond the inspected bound.
@@ -144,9 +149,20 @@ function markerCounts(value: Record<string, unknown>, total: string): boolean {
   );
 }
 function paintState(value: unknown, color: boolean): boolean {
+  if (!object(value)) return false;
+  const keysCount = Object.keys(value).length;
+  if (
+    keysCount !== 3 &&
+    !(
+      keysCount === 4 &&
+      typeof value.keys === "number" &&
+      Number.isSafeInteger(value.keys) &&
+      value.keys >= 0 &&
+      value.keys > 0 === value.keyed
+    )
+  )
+    return false;
   return (
-    object(value) &&
-    Object.keys(value).length === 3 &&
     typeof value.keyed === "boolean" &&
     typeof value.expressionEnabled === "boolean" &&
     (color
@@ -229,7 +245,13 @@ export function vectorsProblem(type: unknown, value: unknown): boolean {
         ? ["color", "opacity"]
         : item.matchName === shapes.stroke
           ? ["color", "opacity", "width"]
-          : [];
+          : item.matchName === shapes.rect
+            ? item.roundness !== undefined
+              ? ["roundness"]
+              : []
+            : item.matchName === shapes.trimPaths
+              ? ["start", "end", "offset"]
+              : [];
     if (
       !Object.keys(item).every((key) => ["path", "matchName", ...fields].includes(key)) ||
       !fields.every((field) => paintState(item[field], field === "color"))

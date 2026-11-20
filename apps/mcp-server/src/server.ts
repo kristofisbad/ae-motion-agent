@@ -114,7 +114,11 @@ const PLAN_NAMES = {
   "{ref: string} | {index: int 1..32, matchName: string}": "Effect",
   "anchorPoint|position|scale|rotation|opacity": "Prop",
   "linear|hold|ease|easeIn|easeOut": "Ease",
-  "{[name]: number | bool | string}": "Params"
+  "{[name]: number | bool | string}": "Params",
+  "{frame: int, value: #RRGGBB, ease: Ease}[]": "ColorKeys",
+  "{frame: int, value: number 0..100, ease: Ease}[]": "PctKeys",
+  "{frame: int, value: number -360000..360000, ease: Ease}[]": "DegKeys",
+  "left|center|right": "Justify"
 };
 const PLAN_OPERATIONS = (EDIT_PLAN_SCHEMA.properties.operations as { items: { oneOf: unknown[] } })
   .items.oneOf;
@@ -126,12 +130,12 @@ export const OPERATION_NAMES = [
   )
 ];
 const PLAN_DESCRIPTION =
-  "Validate, compile and apply one EditPlan in AE as a single undo step. Refuses stale or unsafe plans before mutating; errors name the failing operationIndex and a hint. dryRun compiles only.\n" +
-  "Revisions: an applied plan returns `revision` (the comp's new expectRevision); any applied plan changes all other comps' revisions, so inspect another comp again before planning there.\n" +
-  "plan = {schemaVersion: 1, target: {compId, expectRevision} | {project: true, expectRevision}, intent: string (≤200 chars), assumptions: string[] (required, may be []), operations: Op[] (≤300)}. Project targets take only createComp.\n" +
-  "Names: Layer = {id} of an inspected layer | {ref} created earlier in this plan. Effect = {ref} from an earlier addEffect on the same layer | {index, matchName} from ae_inspect_layers. Prop = anchorPoint|position|scale|rotation|opacity. Ease = linear|hold|ease|easeIn|easeOut.\n" +
-  "Units: position/anchorPoint [x,y] px in parent space; scale [x,y] %; rotation degrees; opacity 0-100; frames are integers at the comp's frame rate; colors #RRGGBB; fonts exact PostScript names. Custom ease: incoming/outgoing hold one {speed, influence} per side, three for scale; the first key's incoming and last key's outgoing speed must be 0. Remove keys before setting a static value. Effect params: matchName or exact name -> value (dropdown 1-based index or item name, color #RRGGBB, point [x,y], layer {id}|{ref}); check ranges with ae_describe_effect. setFill/setStroke with vector patch an inspected item path; with group+index add a new one.\n" +
-  "Markers: target {comp: true} or one {layer}; frame/duration are comp frames, label 0-16. Replacing/removing touches only markers this tool created; a frame holding another marker refuses.\n" +
+  "Validate, compile and apply one EditPlan in AE as one undo step. Refuses stale/unsafe plans before mutating; errors name failing operationIndex and hint. dryRun compiles only.\n" +
+  "Revisions: applied plan returns `revision` (comp's new expectRevision) and invalidates all other comps' revisions.\n" +
+  "plan = {schemaVersion: 1, target: {compId, expectRevision} | {project: true, expectRevision}, intent: string (≤200 chars), assumptions: string[], operations: Op[] (≤300)}. Project targets take only createComp.\n" +
+  "Names: Layer = {id} inspected | {ref} created earlier. Effect = {ref} from addEffect | {index, matchName} inspected. Prop = anchorPoint|position|scale|rotation|opacity. Ease = linear|hold|ease|easeIn|easeOut. Justify = left|center|right. ColorKeys = {frame, value: #RRGGBB, ease}[]; PctKeys = {frame, value: 0..100, ease}[]; DegKeys = {frame, value: -360000..360000, ease}[].\n" +
+  "Units: position/anchorPoint [x,y] px; scale [x,y] %; rotation deg; opacity/trim 0-100; frames integers at comp fps; colors #RRGGBB; fonts exact PostScript. Custom ease: incoming/outgoing hold 1 {speed, influence}/side (3 for scale); first incoming/last outgoing speed 0. Remove keys before static writes. Effect params: matchName/exact name -> value (check ae_describe_effect). setFill/setStroke/setTrimPaths with vector patch an inspected path; group+index add one.\n" +
+  "Markers: target {comp: true} or {layer}; comp frames, label 0-16. Replaces/removes only owned markers; frame collision refuses.\n" +
   "Op is one of:\n" +
   PLAN_OPERATIONS.map((item) => abbreviate(schemaSignature(item), PLAN_NAMES)).join("\n");
 const SCENE_DESCRIPTION =
@@ -155,19 +159,19 @@ export const TOOLS = [
   {
     name: "ae_status",
     description:
-      "Check the After Effects connection: AE version, open project, active comp and the projectRevision needed for project-targeted (createComp) plans. Read-only.",
+      "Check AE connection: version, open project, active comp and projectRevision for createComp plans. Read-only.",
     inputSchema: emptySchema
   },
   {
     name: "ae_capabilities",
     description:
-      "List what plans can do: EditPlan operations, animatable properties, ease classes, limits and template count. Read-only; no After Effects call.",
+      "List EditPlan operations, animatable properties, ease classes, limits and template count. Read-only; no AE call.",
     inputSchema: emptySchema
   },
   {
     name: "ae_inspect_comp",
     description:
-      "Inspect a comp (the active comp when compId is omitted): settings, revision and a compact layer list with id, name, type, parent, selection, timing, keyed property counts and text. Pages large comps (offset, limit; default 200 layers). Read-only. Call before writing a plan.",
+      "Inspect a comp (active when compId omitted): settings, revision and layer summaries (id, name, type, parent, selection, timing, key counts, text). Pages large comps (offset, limit; default 200). Read-only. Call before planning.",
     inputSchema: {
       type: "object",
       properties: {
@@ -181,7 +185,7 @@ export const TOOLS = [
   {
     name: "ae_explain_comp",
     description:
-      "Explain how a comp is built (the active comp when compId is omitted): parenting hierarchy, every keyed property, expressions, effects, masks, track mattes, precomp sources and what plans cannot edit on each layer. Pages layers (offset, limit; up to 50). Read-only.",
+      "Explain a comp (active when compId omitted): hierarchy, keyed properties, expressions, effects, masks, track mattes, precomp sources and uneditable items. Pages layers (offset, limit ≤50). Read-only.",
     inputSchema: {
       type: "object",
       properties: {
@@ -195,7 +199,7 @@ export const TOOLS = [
   {
     name: "ae_list_comps",
     description:
-      "List the project's comps with id, name, folder, size, frame rate, duration, layer count, whether it is active and how many comps use it (usedIn 0 = top-level). Optionally filter by a case-insensitive name/folder substring. Read-only. Use it to find the comp the user means.",
+      "List project comps: id, name, folder, size, fps, duration, layer count, active, usedIn (0 = top-level). Optional case-insensitive name/folder query. Read-only.",
     inputSchema: {
       type: "object",
       properties: {
@@ -208,7 +212,7 @@ export const TOOLS = [
   {
     name: "ae_inspect_layers",
     description:
-      "Detailed state of layers in a comp (the active comp when compId is omitted): transform values and keyframes, text style, shape vector paths and fills/strokes, effects (index, matchName, enabled, parameter values and keys), source rect. Pass layerIds from ae_inspect_comp, or omit them for the selected layers. Read-only.",
+      "Detailed layer state (active comp when compId omitted): transforms/keys, text style (tracking, justify), vector paths/paint/roundness/trim, effects (index, matchName, enabled, params/keys), sourceRect. Pass layerIds or omit for selection. Read-only.",
     inputSchema: {
       type: "object",
       properties: {
@@ -221,7 +225,7 @@ export const TOOLS = [
   {
     name: "ae_render_frame",
     description:
-      "Render frames of a comp (the active comp when compId is omitted) and return them as images so you can check your work: by frame number, or fromLastPlan for the key frames of the last applied plan; default is the comp's current frame. maxSize defaults to 768 px; images cost tokens, so render only the frames you need. Rendering the same frames of an unchanged comp again returns no new images. Read-only; temporary files are deleted.",
+      "Render comp frames (active when compId omitted) as images: by frames or fromLastPlan (last plan's key frames), else current frame. maxSize defaults to 768 px; render only needed frames. Unchanged frames return no new images. Read-only.",
     inputSchema: {
       type: "object",
       properties: {
@@ -241,7 +245,7 @@ export const TOOLS = [
   {
     name: "ae_compare_frames",
     description:
-      "Compare a reference image (the style frame you are recreating) with a rendered frame of a comp (the active comp when compId is omitted; default its current frame). Returns similarity, the largest difference regions in comp pixels with a kind hint and reference/render colors, and one image: reference | render | differences in red (image: false returns the numbers only; an unchanged comp compared again returns no new image). Read-only. Follow the recreation-workflow guide.",
+      "Compare a reference image with a comp frame (active comp/current frame by default): similarity, largest diff regions (bounds, kind, colors) and reference|render|diff image (image: false for numbers only; unchanged comp returns no new image). Read-only. Follow recreation-workflow guide.",
     inputSchema: {
       type: "object",
       properties: {
@@ -263,7 +267,7 @@ export const TOOLS = [
   {
     name: "ae_list_fonts",
     description:
-      'Find installed fonts: families with their styles mapped to the exact PostScript names createText/setTextStyle need. query matches family, style or PostScript name ignoring case, spaces and hyphens; separate alternatives with | to check several candidates in one call (e.g. "optima|marcellus|gill sans"). With no match, suggestions lists similar family names. limit counts families (default 30). Read-only.',
+      "Find installed fonts mapped to exact PostScript names for createText/setTextStyle. query matches family/style/PostScript ignoring case/spaces/hyphens; use | for alternatives. Unmatched queries return suggestions. limit = families (default 30). Read-only.",
     inputSchema: {
       type: "object",
       properties: {
@@ -276,13 +280,13 @@ export const TOOLS = [
   {
     name: "ae_list_effects",
     description:
-      "List built-in After Effects effects this AE offers (matchName, display name, category), filtered by a case-insensitive query and/or exact category, plus every category with its count. Read-only. Call ae_describe_effect for parameters.",
+      "List built-in AE effects (matchName, name, category) filtered by query and/or category, plus category counts. Read-only. Call ae_describe_effect for params.",
     inputSchema: LIST_EFFECTS_SCHEMA
   },
   {
     name: "ae_describe_effect",
     description:
-      "Describe one built-in effect by matchName (or exact display name): every parameter with matchName, type (number, checkbox, dropdown, point2, point3, color, layer, mask, custom, button), group, units, min/max, dropdown items, default and whether it is keyable. Read-only.",
+      "Describe one built-in effect by matchName or exact name: params (matchName, type, group, units, min/max, dropdown items, default, keyable). Read-only.",
     inputSchema: DESCRIBE_EFFECT_SCHEMA
   },
   {

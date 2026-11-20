@@ -18,6 +18,7 @@ const compositionReport = "PASS CompiledComposition-SelfTest.jsx: 90 passed, 0 f
 const retimeReport = "PASS CompiledRetime-SelfTest.jsx: 1298 passed, 0 failed; AE 27.0\n";
 const effectReport = "PASS CompiledEffects-SelfTest.jsx: 40 passed, 0 failed; AE 27.0\n";
 const switchReport = "PASS CompiledSwitches-SelfTest.jsx: 60 passed, 0 failed; AE 27.0\n";
+const shapeTextReport = "PASS CompiledShapeText-SelfTest.jsx: 80 passed, 0 failed; AE 27.0\n";
 const allReports =
   planReport +
   resourceReport +
@@ -28,7 +29,8 @@ const allReports =
   compositionReport +
   retimeReport +
   effectReport +
-  switchReport;
+  switchReport +
+  shapeTextReport;
 for (const [label, output, complete, failed] of [
   ["all complete", allReports, true, false],
   ["only baseline", planReport, false, true],
@@ -45,6 +47,14 @@ for (const [label, output, complete, failed] of [
   ["missing effects", allReports.replace(effectReport, ""), false, true],
   ["only switches", switchReport, false, true],
   ["missing switches", allReports.replace(switchReport, ""), false, true],
+  ["only shape text", shapeTextReport, false, true],
+  ["missing shape text", allReports.replace(shapeTextReport, ""), false, true],
+  [
+    "trusted shape text FAIL",
+    allReports.replace("PASS CompiledShapeText", "FAIL CompiledShapeText"),
+    true,
+    true
+  ],
   [
     "trusted effects FAIL",
     allReports.replace("PASS CompiledEffects", "FAIL CompiledEffects"),
@@ -180,7 +190,7 @@ for (const [label, output, complete, failed] of [
     assert.equal(released, complete);
     assert.equal(launched, true);
     assert.equal(dispatched.length, 1);
-    assert.equal(dispatched[0]!.filter((arg) => arg.endsWith("-SelfTest.jsx")).length, 10);
+    assert.equal(dispatched[0]!.filter((arg) => arg.endsWith("-SelfTest.jsx")).length, 11);
     assert.deepEqual(JSON.parse(writes.get("/fixture/.local/stage-2/selftest-owner.json")!), owner);
     const review = JSON.parse(writes.get("/fixture/.local/stage-2/native-session.json")!) as {
       knownHostCompletion: boolean;

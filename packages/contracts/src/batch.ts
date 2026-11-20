@@ -8,6 +8,8 @@ import {
   type OwnerActionParamValue
 } from "./owner-actions";
 
+export const TEXT_JUSTIFICATIONS = ["left", "center", "right"] as const;
+export type TextJustification = (typeof TEXT_JUSTIFICATIONS)[number];
 export const TEXT_DOCUMENT_PATH = ["ADBE Text Properties", "ADBE Text Document"] as const;
 export const BATCH_CONTRACT = {
   textDocumentPath: TEXT_DOCUMENT_PATH,
@@ -150,7 +152,12 @@ export const BATCH_CONTRACT = {
     rect: "ADBE Vector Shape - Rect",
     ellipse: "ADBE Vector Shape - Ellipse",
     rectSize: "ADBE Vector Rect Size",
+    rectRoundness: "ADBE Vector Rect Roundness",
     ellipseSize: "ADBE Vector Ellipse Size",
+    trimPaths: "ADBE Vector Filter - Trim",
+    trimPathsStart: "ADBE Vector Trim Start",
+    trimPathsEnd: "ADBE Vector Trim End",
+    trimPathsOffset: "ADBE Vector Trim Offset",
     fill: "ADBE Vector Graphic - Fill",
     fillColor: "ADBE Vector Fill Color",
     pathGroup: "ADBE Vector Shape - Group",
@@ -177,6 +184,8 @@ export const BATCH_CONTRACT = {
   geometryCoordinate: 16000,
   // AE 26.5 enforces a 0 minimum and no maximum; bound it like geometry.
   strokeWidth: 16000,
+  textTracking: { min: -1000, max: 10000 },
+  trimOffset: 360000,
   timingSeconds: 10800,
   // Product bound for created comps (PLAN limits); AE 26.5 itself accepts
   // 4-30000 px, PAR 0.01-100, 1-999 fps and up to 10800 s.
@@ -219,6 +228,9 @@ export const BATCH_CONTRACT = {
     addFill: { layer: "layer", group: "groupPath", index: "index", fill: "fillStyle" },
     setStroke: { layer: "layer", vector: "vectorPath", stroke: "strokePatch" },
     addStroke: { layer: "layer", group: "groupPath", index: "index", stroke: "strokeStyle" },
+    setRoundness: { layer: "layer", vector: "vectorPath", roundness: "roundness" },
+    setTrimPaths: { layer: "layer", vector: "vectorPath", trim: "trimPatch" },
+    addTrimPaths: { layer: "layer", group: "groupPath", index: "index", trim: "trimPatch" },
     // Project-scoped batches (compId null) contain only createComp.
     createComp: {
       ref: "ref",
@@ -294,7 +306,11 @@ export const BATCH_CONTRACT = {
     "scaleKeyTiming",
     // Static effect values replace keys; effect keys are replaced wholesale.
     "setEffectParams",
-    "setEffectKeys"
+    "setEffectKeys",
+    "setFill",
+    "setStroke",
+    "setTrimPaths",
+    "addTrimPaths"
   ],
   timeFactor: { min: 0.01, max: 100 },
   // Marker operations: markers per operation, comment length, AE label colours
@@ -329,7 +345,8 @@ export interface BezierGeometry {
   closed: boolean;
 }
 export type ShapeGeometry =
-  | { shape: "rect" | "ellipse"; size: Pair }
+  | { shape: "rect"; size: Pair; roundness?: number }
+  | { shape: "ellipse"; size: Pair }
   | { shape: "polygon"; points: number; radius: number }
   | { shape: "path"; geometry: BezierGeometry };
 // One-based native indices from the root vector group, descending through the
@@ -344,22 +361,41 @@ export interface EffectParamValue {
   param: string;
   value: EffectValue;
 }
+export type NamedEase = "linear" | "hold" | "ease" | "easeIn" | "easeOut";
 export interface EffectKey {
   frame: number;
   value: EffectValue;
-  ease: "linear" | "hold" | "ease" | "easeIn" | "easeOut";
+  ease: NamedEase;
+}
+export interface BatchColorKey {
+  frame: number;
+  value: Rgb;
+  ease: NamedEase;
 }
 export interface FillPatch {
   color?: Rgb;
+  colorKeys?: BatchColorKey[];
   opacity?: number;
 }
 export interface StrokePatch extends FillPatch {
   width?: number;
 }
+export interface BatchTrimKey {
+  frame: number;
+  value: number;
+  ease: NamedEase;
+}
+export interface TrimPatch {
+  start?: number | BatchTrimKey[];
+  end?: number | BatchTrimKey[];
+  offset?: number | BatchTrimKey[];
+}
 export interface TextStylePatch {
   font?: string;
   size?: number;
   fill?: Rgb;
+  tracking?: number;
+  justify?: TextJustification;
 }
 // Comp-relative integer frames. Moving start shifts native keys and trim points;
 // explicitly supplied trim endpoints then override the shifted interval.
@@ -391,7 +427,13 @@ export type BatchOperation =
       ref: string;
       name: string;
       text: string;
-      style: { font: string; size: number; fill: Rgb };
+      style: {
+        font: string;
+        size: number;
+        fill: Rgb;
+        tracking?: number;
+        justify?: TextJustification;
+      };
       position: Pair;
     }
   | ({ op: "createShape"; ref: string; name: string; fill: Rgb; position: Pair } & ShapeGeometry)
@@ -430,6 +472,9 @@ export type BatchOperation =
       index: number;
       stroke: { color: Rgb; opacity: number; width: number };
     }
+  | { op: "setRoundness"; layer: LayerTarget; vector: VectorPath; roundness: number }
+  | { op: "setTrimPaths"; layer: LayerTarget; vector: VectorPath; trim: TrimPatch }
+  | { op: "addTrimPaths"; layer: LayerTarget; group: VectorPath; index: number; trim: TrimPatch }
   | {
       op: "createComp";
       ref: string;
@@ -496,10 +541,10 @@ function record(value: unknown): value is Record<string, unknown> {
 function own(value: object, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(value, key);
 }
-function exact(value: Record<string, unknown>, fields: string[]): boolean {
+function exact(value: Record<string, unknown>, fields: string[], optional: string[] = []): boolean {
   return (
     fields.every((key) => own(value, key)) &&
-    Object.keys(value).every((key) => fields.includes(key))
+    Object.keys(value).every((key) => fields.includes(key) || optional.includes(key))
   );
 }
 function number(value: unknown, min: number, max: number): value is number {
@@ -603,10 +648,19 @@ function field(value: unknown, kind: string): boolean {
     case "style":
       return (
         record(value) &&
-        exact(value, ["font", "size", "fill"]) &&
+        exact(value, ["font", "size", "fill"], ["tracking", "justify"]) &&
         text(value.font, 256) &&
         number(value.size, 1, 1296) &&
-        vector(value.fill, 3, 0, 1)
+        vector(value.fill, 3, 0, 1) &&
+        (!own(value, "tracking") ||
+          number(
+            value.tracking,
+            BATCH_CONTRACT.textTracking.min,
+            BATCH_CONTRACT.textTracking.max
+          )) &&
+        (!own(value, "justify") ||
+          (typeof value.justify === "string" &&
+            (TEXT_JUSTIFICATIONS as readonly string[]).includes(value.justify)))
       );
     case "timingPatch":
       return (
@@ -651,14 +705,29 @@ function field(value: unknown, kind: string): boolean {
     case "fillStyle":
     case "strokeStyle":
       return paint(value, kind);
+    case "roundness":
+      return number(value, 0, BATCH_CONTRACT.geometryCoordinate);
+    case "trimPatch":
+      return trimPatch(value);
     case "stylePatch":
       return (
         record(value) &&
         Object.keys(value).length > 0 &&
-        Object.keys(value).every((key) => ["font", "size", "fill"].includes(key)) &&
+        Object.keys(value).every((key) =>
+          ["font", "size", "fill", "tracking", "justify"].includes(key)
+        ) &&
         (!own(value, "font") || text(value.font, 256)) &&
         (!own(value, "size") || number(value.size, 1, 1296)) &&
-        (!own(value, "fill") || vector(value.fill, 3, 0, 1))
+        (!own(value, "fill") || vector(value.fill, 3, 0, 1)) &&
+        (!own(value, "tracking") ||
+          number(
+            value.tracking,
+            BATCH_CONTRACT.textTracking.min,
+            BATCH_CONTRACT.textTracking.max
+          )) &&
+        (!own(value, "justify") ||
+          (typeof value.justify === "string" &&
+            (TEXT_JUSTIFICATIONS as readonly string[]).includes(value.justify)))
       );
     case "layer":
       return (
@@ -843,14 +912,55 @@ export function effectValue(value: unknown): value is EffectValue {
     field(value, "layer")
   );
 }
+function namedKeys(value: unknown, checkValue: (v: unknown) => boolean): boolean {
+  return (
+    Array.isArray(value) &&
+    value.length >= 1 &&
+    value.length <= BATCH_CONTRACT.limits.keys &&
+    Array.from(value).every(
+      (key, i) =>
+        record(key) &&
+        exact(key, ["frame", "value", "ease"]) &&
+        integer(key.frame, 0) &&
+        checkValue(key.value) &&
+        ["linear", "hold", "ease", "easeIn", "easeOut"].includes(key.ease as string) &&
+        (i === 0 || key.frame > value[i - 1].frame)
+    )
+  );
+}
+function trimField(value: unknown, min: number, max: number): boolean {
+  return number(value, min, max) || namedKeys(value, (v) => number(v, min, max));
+}
+function trimPatch(value: unknown): boolean {
+  return (
+    record(value) &&
+    Object.keys(value).length > 0 &&
+    Object.keys(value).every((key) => ["start", "end", "offset"].includes(key)) &&
+    (!own(value, "start") || trimField(value.start, 0, 100)) &&
+    (!own(value, "end") || trimField(value.end, 0, 100)) &&
+    (!own(value, "offset") ||
+      trimField(value.offset, -BATCH_CONTRACT.trimOffset, BATCH_CONTRACT.trimOffset))
+  );
+}
 function paint(value: unknown, kind: string): boolean {
   const stroke = kind === "strokePatch" || kind === "strokeStyle";
-  const names = stroke ? ["color", "opacity", "width"] : ["color", "opacity"];
+  const isPatch = kind === "fillPatch" || kind === "strokePatch";
+  const names = stroke
+    ? isPatch
+      ? ["color", "colorKeys", "opacity", "width"]
+      : ["color", "opacity", "width"]
+    : isPatch
+      ? ["color", "colorKeys", "opacity"]
+      : ["color", "opacity"];
+  const required = stroke ? ["color", "opacity", "width"] : ["color", "opacity"];
   if (!record(value)) return false;
-  if (kind.endsWith("Style") ? !exact(value, names) : Object.keys(value).length === 0) return false;
+  if (kind.endsWith("Style") ? !exact(value, required) : Object.keys(value).length === 0)
+    return false;
+  if (isPatch && own(value, "color") && own(value, "colorKeys")) return false;
   return (
     Object.keys(value).every((key) => names.includes(key)) &&
     (!own(value, "color") || vector(value.color, 3, 0, 1)) &&
+    (!own(value, "colorKeys") || namedKeys(value.colorKeys, (v) => vector(v, 3, 0, 1))) &&
     (!own(value, "opacity") || number(value.opacity, 0, 100)) &&
     (!own(value, "width") || number(value.width, 0, BATCH_CONTRACT.strokeWidth))
   );
@@ -933,7 +1043,8 @@ export function batchProblem(
         "Project-scoped batches contain only createComp; comp batches cannot create comps.",
         index
       );
-    if (!exact(op, ["op", ...Object.keys(fields)]))
+    const optionalFields = op.op === "createShape" && op.shape === "rect" ? ["roundness"] : [];
+    if (!exact(op, ["op", ...Object.keys(fields)], optionalFields))
       return problem("VALIDATION_FAILED", "Missing or unexpected operation field.", index);
     for (const [key, kind] of Object.entries(fields)) {
       if (!field(op[key], kind))
@@ -943,6 +1054,13 @@ export function batchProblem(
           index
         );
     }
+    if (
+      op.op === "createShape" &&
+      op.shape === "rect" &&
+      own(op, "roundness") &&
+      !field(op.roundness, "roundness")
+    )
+      return problem("INVALID_VALUE", "Invalid roundness for createShape.", index);
     if (
       op.op === "createComp" &&
       (op.durationFrames as number) / (op.frameRate as number) > BATCH_CONTRACT.createdCompSeconds
@@ -1067,6 +1185,9 @@ export function batchProblem(
           "addFill",
           "setStroke",
           "addStroke",
+          "setRoundness",
+          "setTrimPaths",
+          "addTrimPaths",
           "setBlendMode",
           "setLayerEnabled"
         ].includes(op.op)
@@ -1165,6 +1286,15 @@ function keyRetimeConflict(operations: BatchOperation[]): AgentError | undefined
     if (!(BATCH_CONTRACT.keyRetimeConflicts as readonly string[]).includes(op.op)) continue;
     // Trim-only timing never moves keys, so it may accompany a retime.
     if (op.op === "setTiming" && op.timing.startFrame === undefined) continue;
+    if (op.op === "setFill" && op.fill.colorKeys === undefined) continue;
+    if (op.op === "setStroke" && op.stroke.colorKeys === undefined) continue;
+    if (
+      (op.op === "setTrimPaths" || op.op === "addTrimPaths") &&
+      !Array.isArray(op.trim.start) &&
+      !Array.isArray(op.trim.end) &&
+      !Array.isArray(op.trim.offset)
+    )
+      continue;
     const targets = op.op === "precompose" ? op.layers : "layer" in op ? [op.layer] : [];
     for (const target of targets) {
       if (!("id" in target) || !retimed.has(target.id)) continue;

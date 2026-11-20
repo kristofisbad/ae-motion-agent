@@ -22,6 +22,9 @@ const VISUAL = new Set<string>([
   "duplicate",
   "setText",
   "setTextStyle",
+  "setRoundness",
+  "setTrimPaths",
+  "addTrimPaths",
   "offsetKeys",
   "scaleKeyTiming",
   "precompose",
@@ -78,6 +81,13 @@ export function checkFrames(
   const frames: number[] = [];
   for (const op of operations) {
     if (op.op === "setKeyframes") for (const key of op.keys) frames.push(key.frame);
+    if (op.op === "setFill" && op.fill.colorKeys)
+      for (const key of op.fill.colorKeys) frames.push(key.frame);
+    if (op.op === "setStroke" && op.stroke.colorKeys)
+      for (const key of op.stroke.colorKeys) frames.push(key.frame);
+    if (op.op === "setTrimPaths" || op.op === "addTrimPaths")
+      for (const val of Object.values(op.trim))
+        if (Array.isArray(val)) for (const key of val) frames.push(key.frame);
     if (op.op === "setTiming")
       for (const frame of [op.timing.startFrame, op.timing.inFrame])
         if (frame !== undefined) frames.push(frame);

@@ -79,9 +79,10 @@ The unit the AI submits for create/edit work.
   inspects a new comp and fills it with a following comp plan (two undo steps).
 - Operation set v1: `createText`, `createShape` (rect/ellipse/polygon/path),
   `createNull`, `createSolid`, `createImage` (absolute PNG/JPEG path; see runtime.md "Scenes"), `setProperty`, `setKeyframes`, `removeKeyframes`,
-  `setText`, `setTextStyle`, `setFill`, `setStroke`, `setParent`, `setOrder`,
-  `setTiming` (in/out/start), `rename`, `duplicate`, `delete` (owned layers
-  only unless the user explicitly asked), `createComp`, `precompose`.
+  `setText`, `setTextStyle`, `setFill`, `setStroke`, `setRoundness`, `setTrimPaths`,
+  `setParent`, `setOrder`, `setTiming` (in/out/start), `rename`, `duplicate`,
+  `delete` (owned layers only unless the user explicitly asked), `createComp`,
+  `precompose`.
 - Macro: `stagger`. Key retiming: `offsetKeys`, `scaleKeyTiming`. Effects and
   layer switches: see their sections below.
 - Ease classes: `linear`, `hold`, `ease`, `easeIn`, `easeOut`, plus
@@ -96,7 +97,8 @@ The unit the AI submits for create/edit work.
   `setStroke`, `createComp` and `precompose`. Colors are exactly `#RRGGBB`; optional
   creation/clone/comp names default to ref. Unknown operations (including later
   additions) refuse `VALIDATION_FAILED`; nothing is approximated or run as code.
-- `createShape` retains the original rect/ellipse `size` format. A `polygon`
+- `createShape` retains the original rect/ellipse `size` format; `rect` also
+  accepts optional `roundness` (0–16000 px). A `polygon`
   requires integer `points` (3–128) and `radius` (1–16000 px); it is a native
   editable polystar in polygon mode, centered with zero geometry rotation and
   roundness, not a path approximation. Layer rotation remains a separate transform.
@@ -135,11 +137,15 @@ The unit the AI submits for create/edit work.
   operation is introduced. Native tests remove only this run's recorded,
   unchanged, unreferenced footage and exact empty new folders after scratch comps.
 - `setText` replaces static Source Text (empty text is allowed). `setTextStyle`
-  is a nonempty patch of exact PostScript `font`, `size` and/or hex `fill`, with
-  no invented defaults or bold/font substitution. Both refuse non-text, locked,
+  is a nonempty patch of exact PostScript `font`, `size`, hex `fill`,
+  `tracking` (-1000–10000) and/or `justify` (`left`/`center`/`right`), with
+  no invented defaults or bold/font substitution; `createText.style` also
+  accepts optional `tracking` and `justify`. Both refuse non-text, locked,
   keyed or expression-driven targets before mutation. Update the existing
   TextDocument; keep unrequested fields/stroke, comments and visible layer names.
   If AE auto-renames text, preserving its name may make that name explicit.
+  `ae_inspect_layers` reports `tracking` and `justify` (`null` for other
+  paragraph justification modes).
 - `rename` is an explicit nonempty display name, never an identity lookup.
   `setOrder.index` is the final one-based stack index in the current comp at
   that operation. Validate bounds using the simulated live count after prior
@@ -186,20 +192,37 @@ The unit the AI submits for create/edit work.
   bounded pre-order list of the layer's shape contents: one-based native `path`
   (root index, then indices inside each nested group's Contents), `matchName`,
   display-only `name`/`enabled` hints, and for solid fills/strokes their 3-component
-  `color`, `opacity` (and stroke `width`), each with `keyed`/`expressionEnabled`.
+  `color`, `opacity` (and stroke `width`), for `rect` its `roundness`, and for
+  `ADBE Vector Filter - Trim` its `start`, `end` and `offset`, each with
+  `keyed`/`expressionEnabled` (and `keys` count when `keyed` is true).
   More than 256 items or deeper than 16 levels inspects as `complete: false` with
-  no items; paint edits on such a layer refuse `LIMIT_EXCEEDED`, other edits work.
+  no items; paint/roundness/trim edits on such a layer refuse `LIMIT_EXCEEDED`, other edits work.
   The plan context keeps only path/matchName/paint data, never names.
 - `setFill`/`setStroke` address one inspected item, never "the first fill":
   `{layer, vector: [..], fill|stroke: patch}` patches a nonempty subset of
-  `color`/`opacity` (and stroke `width`); `{layer, group: [..], index, fill|stroke}`
-  adds a new solid item to that group (`[]` is the root contents) at its final
-  one-based `index` (at most count + 1). Additions require `color` (and stroke
-  `width`); `opacity` defaults to AE's native 100. They compile to batch
+  `color` (or `colorKeys`: 1–60 `{frame, value, ease}` with named eases,
+  mutually exclusive with `color`), `opacity` (and stroke `width`);
+  `{layer, group: [..], index, fill|stroke}` adds a new solid item to that
+  group (`[]` is the root contents) at its final one-based `index` (at most
+  count + 1). Additions require `color` (and stroke `width`); `opacity` defaults
+  to AE's native 100. They compile to batch
   `setFill`/`setStroke`/`addFill`/`addStroke`, one per plan operation. Opacity is
   0–100 and width 0–16000 px (AE itself has no maximum and stores unclamped
   colors, so both validators bound them). Paint applies to paths above it in the
   same group, so the index is an explicit design choice, not inferred.
+- `setRoundness {layer, vector, roundness}` patches an inspected (or same-plan
+  created) rectangle's `ADBE Vector Rect Roundness` (0–16000 px); refuses
+  non-rect vectors (`INVALID_VALUE`), keyed roundness (`INVALID_VALUE`),
+  expression-driven roundness (`UNSUPPORTED`), missing paths
+  (`PROPERTY_NOT_FOUND`), and non-shape layers (`UNSUPPORTED`).
+- `setTrimPaths` patches an existing `ADBE Vector Filter - Trim` (`{layer,
+vector, trim}`) or adds one (`{layer, group, index, trim}` -> batch
+  `addTrimPaths`). `trim` is a nonempty subset of `start` (0–100), `end`
+  (0–100) and `offset` (-360000–360000), each either a static number or 1–60
+  named-ease keys `{frame, value, ease}` (replacing all keys on that property).
+  Static writes refuse keyed trim properties (`INVALID_VALUE`); expression-driven
+  properties refuse `UNSUPPORTED`; keyed `setFill`/`setStroke`/`setTrimPaths`
+  cannot share a layer with `offsetKeys`/`scaleKeyTiming` in one plan.
 - Paint writes only requested fields: native alpha, blend/composite/fill-rule,
   cap/join/miter, dashes/taper, names and visibility are preserved; hidden items
   remain writable. Gradient fills/strokes refuse `UNSUPPORTED`, another kind or a

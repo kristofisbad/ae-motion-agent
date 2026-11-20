@@ -793,3 +793,91 @@ export function layerSwitchPlans(context: PlanContext): Record<string, EditPlan>
     ])
   };
 }
+// Stage 14-1: trim paths (static and keyed draw-on), keyed fill/stroke colour,
+// rectangle roundness, text tracking and left/center/right justification.
+export function shapeTextPlans(context: PlanContext): Record<string, EditPlan> {
+  const title = { ref: "title" },
+    box = { ref: "box" };
+  return {
+    shapeText: editPlan(context, [
+      {
+        op: "createText",
+        ref: "title",
+        name: "Title",
+        text: "DRAW ON",
+        style: {
+          font: context.fonts[0] ?? "ArialMT",
+          size: 72,
+          fill: "#FFFFFF",
+          tracking: 40,
+          justify: "center"
+        },
+        position: [960, 300]
+      },
+      {
+        op: "setTextStyle",
+        layer: title,
+        style: { tracking: 120, justify: "right" }
+      },
+      {
+        op: "createShape",
+        ref: "box",
+        name: "Box",
+        shape: "rect",
+        size: [480, 220],
+        roundness: 24,
+        fill: "#FF5A36",
+        position: [960, 620]
+      },
+      {
+        op: "setRoundness",
+        layer: box,
+        vector: [1, 1],
+        roundness: 48
+      },
+      {
+        op: "setFill",
+        layer: box,
+        vector: [1, 2],
+        fill: {
+          colorKeys: [
+            { frame: 0, value: "#FF5A36", ease: "easeOut" },
+            { frame: 15, value: "#33C2FF", ease: "easeIn" }
+          ]
+        }
+      },
+      {
+        op: "setStroke",
+        layer: box,
+        group: [1],
+        index: 3,
+        stroke: { color: "#FFFFFF", width: 8, opacity: 100 }
+      },
+      {
+        op: "setStroke",
+        layer: box,
+        vector: [1, 3],
+        stroke: {
+          colorKeys: [
+            { frame: 0, value: "#FFFFFF", ease: "linear" },
+            { frame: 15, value: "#FFE066", ease: "hold" }
+          ]
+        }
+      },
+      {
+        op: "setTrimPaths",
+        layer: box,
+        group: [1],
+        index: 4,
+        trim: {
+          start: 0,
+          end: [
+            { frame: 0, value: 0, ease: "easeOut" },
+            { frame: 20, value: 100, ease: "easeIn" }
+          ],
+          offset: 45
+        }
+      }
+    ])
+  };
+}

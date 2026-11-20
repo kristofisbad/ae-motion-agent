@@ -70,6 +70,10 @@ test("fixture preparation uses the real compiler and writes only ignored trusted
       "tests/host/Switches-SelfTest.jsx",
       resolve(directory, "tests/host/Switches-SelfTest.jsx")
     );
+    await cp(
+      "tests/host/ShapeText-SelfTest.jsx",
+      resolve(directory, "tests/host/ShapeText-SelfTest.jsx")
+    );
     await mkdir(resolve(directory, "dist/ae-panel/jsx"), { recursive: true });
     await writeFile(resolve(directory, "dist/ae-panel/jsx/host.jsx"), hostSource());
     await build({
@@ -220,6 +224,14 @@ test("fixture preparation uses the real compiler and writes only ignored trusted
     assert.match(switches, /"name":"layerSwitches"/);
     assert.match(switches, /"op":"setTrackMatte"/);
     assert.match(switches, /"silhouetteAlpha":"SILHOUETE_ALPHA"/);
+    const shapeText = await readFile(
+      resolve(directory, ".local/stage-2/CompiledShapeText-SelfTest.jsx"),
+      "utf8"
+    );
+    assert.ok(!shapeText.includes("/* @SHAPE_TEXT_PLANS@ */ []"));
+    assert.match(shapeText, /"name":"shapeText"/);
+    assert.match(shapeText, /"op":"setRoundness"/);
+    assert.match(shapeText, /"op":"addTrimPaths"/);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

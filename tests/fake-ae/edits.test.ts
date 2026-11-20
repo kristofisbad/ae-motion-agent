@@ -73,7 +73,9 @@ test("core edits through fake host preserve non-targeted artwork, selected IDs a
     text: "WELCOME ✓ 日本",
     font: "ArialMT",
     size: 96,
-    fill: [1, 128 / 255, 0]
+    fill: [1, 128 / 255, 0],
+    justify: "left",
+    tracking: 0
   });
   assert.equal(
     layers[0]!.properties.find((p) => p.path[1] === TEXT_DOCUMENT_PATH[1])!.value,
@@ -105,7 +107,14 @@ test("explicit user-layer text edit needs no ownership takeover and does not res
   assert.equal(result.status, "ok", result.error?.message);
   assert.deepEqual(result.changedLayerIds, [user.id]);
   assert.deepEqual(result.createdLayerIds, []);
-  assert.deepEqual(user.text, { text: "", font: "Verified-Bold", size: 72, fill: [0, 0, 1] });
+  assert.deepEqual(user.text, {
+    text: "",
+    font: "Verified-Bold",
+    size: 72,
+    fill: [0, 0, 1],
+    justify: "left",
+    tracking: 0
+  });
   assert.equal(user.comment, "Owner comment");
   assert.equal(user.name, "Layer");
   assert.deepEqual(other, before);

@@ -83,7 +83,7 @@ function addedEffect(matchName: string, token: string): EffectSlot {
 function effectToken(target: EffectTarget): string {
   return "ref" in target ? "r:" + target.ref : "i:" + target.index;
 }
-type PaintField = "color" | "opacity" | "width";
+type PaintField = "color" | "opacity" | "width" | "roundness" | "start" | "end" | "offset";
 interface VectorNode {
   matchName: string;
   children?: VectorNode[];
@@ -98,7 +98,15 @@ export function vectorTree(state: VectorState | null): Model["vectors"] {
   const groups = new Map<string, VectorNode[]>([["", root]]);
   for (const item of state.items) {
     const node: VectorNode = { matchName: item.matchName };
-    for (const field of ["color", "opacity", "width"] as const) {
+    for (const field of [
+      "color",
+      "opacity",
+      "width",
+      "roundness",
+      "start",
+      "end",
+      "offset"
+    ] as const) {
       const paint = item[field];
       if (paint)
         node.paint = {
@@ -113,6 +121,16 @@ export function vectorTree(state: VectorState | null): Model["vectors"] {
     groups.get(item.path.slice(0, -1).join("/"))!.push(node);
   }
   return root;
+}
+function trimNode(trim?: { start?: unknown; end?: unknown; offset?: unknown }): VectorNode {
+  return {
+    matchName: SHAPES.trimPaths,
+    paint: {
+      start: { keyed: Array.isArray(trim?.start), expressionEnabled: false },
+      end: { keyed: Array.isArray(trim?.end), expressionEnabled: false },
+      offset: { keyed: Array.isArray(trim?.offset), expressionEnabled: false }
+    }
+  };
 }
 function paintNode(kind: "fill" | "stroke"): VectorNode {
   const paint = { keyed: false, expressionEnabled: false };
@@ -368,7 +386,14 @@ export function validatePlan(
                           ellipse: SHAPES.ellipse,
                           polygon: SHAPES.polygon,
                           path: SHAPES.pathGroup
-                        }[op.shape]
+                        }[op.shape],
+                        ...(op.shape === "rect"
+                          ? {
+                              paint: {
+                                roundness: { keyed: false, expressionEnabled: false }
+                              }
+                            }
+                          : {})
                       },
                       paintNode("fill")
                     ]
@@ -481,13 +506,57 @@ export function validatePlan(
         if (node.matchName !== SHAPES[kind])
           reject("INVALID_VALUE", "The addressed vector item is not a solid " + kind + ".");
         const patch = op.op === "setFill" ? op.fill : op.stroke;
-        for (const field of Object.keys(patch) as PaintField[]) {
-          const paint = node.paint?.[field];
+        for (const field of Object.keys(patch) as (keyof typeof patch)[]) {
+          const paintField = field === "colorKeys" ? "color" : (field as PaintField);
+          const paint = node.paint?.[paintField];
           if (!paint) reject("PROPERTY_NOT_FOUND", "The inspected paint property is unavailable.");
           if (paint.expressionEnabled)
             reject("UNSUPPORTED", "Expression-driven paint properties are not writable.");
-          if (paint.keyed)
+          if (field === "colorKeys") {
+            for (const key of patch.colorKeys!) time(key.frame);
+            paint.keyed = true;
+          } else if (paint.keyed)
             reject("INVALID_VALUE", "Static paint edits refuse keyed paint properties.");
+        }
+        continue;
+      }
+      if (op.op === "setRoundness") {
+        const node = contents(model, op.vector.slice(0, -1))[op.vector[op.vector.length - 1]! - 1];
+        if (!node) reject("PROPERTY_NOT_FOUND", "The inspected vector item does not exist.");
+        if (node.matchName !== SHAPES.rect)
+          reject("INVALID_VALUE", "The addressed vector item is not a rectangle.");
+        const roundness = node.paint?.roundness;
+        if (!roundness)
+          reject("PROPERTY_NOT_FOUND", "The inspected roundness property is unavailable.");
+        if (roundness.expressionEnabled)
+          reject("UNSUPPORTED", "Expression-driven roundness is not writable.");
+        if (roundness.keyed)
+          reject("INVALID_VALUE", "Static roundness edits refuse keyed roundness.");
+        continue;
+      }
+      if (op.op === "setTrimPaths") {
+        for (const val of Object.values(op.trim))
+          if (Array.isArray(val)) for (const key of val) time(key.frame);
+        if ("group" in op) {
+          const group = contents(model, op.group);
+          if (op.index > group.length + 1)
+            reject("INVALID_VALUE", "The added item's index exceeds the group's item count.");
+          group.splice(op.index - 1, 0, trimNode(op.trim));
+          continue;
+        }
+        const node = contents(model, op.vector.slice(0, -1))[op.vector[op.vector.length - 1]! - 1];
+        if (!node) reject("PROPERTY_NOT_FOUND", "The inspected vector item does not exist.");
+        if (node.matchName !== SHAPES.trimPaths)
+          reject("INVALID_VALUE", "The addressed vector item is not Trim Paths.");
+        for (const [field, val] of Object.entries(op.trim)) {
+          const trimProp = node.paint?.[field as PaintField];
+          if (!trimProp)
+            reject("PROPERTY_NOT_FOUND", "The inspected trim property is unavailable.");
+          if (trimProp.expressionEnabled)
+            reject("UNSUPPORTED", "Expression-driven trim properties are not writable.");
+          if (Array.isArray(val)) trimProp.keyed = true;
+          else if (trimProp.keyed)
+            reject("INVALID_VALUE", "Static trim edits refuse keyed trim properties.");
         }
         continue;
       }

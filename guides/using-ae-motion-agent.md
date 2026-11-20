@@ -121,8 +121,16 @@ and `ae_describe_effect` describe built-in effects and their parameters
   `round((t0+n*60/b)*f)`. Name markers `bar.beat` (for example "3.1"), give
   downbeats label 1 (red) as the owner's beat tool does, and use
   `replaceOwned: true` to redo a grid.
-- Recolor a shape: `setFill`/`setStroke` with the `vector` path from the
-  layer's inspected `vectors`.
+- Recolor a shape or animate its colour: `setFill`/`setStroke` with the `vector`
+  path from the layer's inspected `vectors` (`fill.color` for static, or
+  `fill.colorKeys` for `[{frame, value, ease}]` keyframes).
+- Draw-on with Trim Paths: `setTrimPaths` with `group: [1], index: 3` (or an
+  inspected `vector` path) and `trim: {start: 0, end: [{frame: 0, value: 0,
+ease: "easeOut"}, {frame: 20, value: 100, ease: "easeIn"}], offset: 0}`.
+- Rounded rectangle / text tracking & justification: pass `roundness` on
+  `createShape` (`rect`) or `setRoundness {layer, vector, roundness}`; pass
+  `tracking` and `justify` (`left`|`center`|`right`) in `createText.style` or
+  `setTextStyle.style`.
 - Add an effect: `{"op": "addEffect", "layer": {"ref": "card"}, "effect":
 "ADBE Glo2", "effectRef": "glow", "params": {"Glow Radius": 40, "Glow Colors":
 "A & B Colors", "Color A": "#FF8800"}}`. Name parameters by matchName or exact

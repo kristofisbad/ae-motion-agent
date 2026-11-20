@@ -436,11 +436,13 @@ template's motion — **the most important review in the project**.
 The primitives Stage 12, the coming templates and the recreation experiments
 asked for. Reorder or cut items by what those showed was missing.
 
-- [ ] **14-1 Shape and text.** Trim paths (start/end/offset keys) for draw-on,
+- [x] **14-1 Shape and text.** Trim paths (start/end/offset keys) for draw-on,
       keyed fill/stroke colour on shapes, rectangle roundness (corner radius),
       text tracking and left/center/right justification. Gradients come from
       the Gradient Ramp / 4-Color Gradient effects because shape gradient
-      colours are not reliably scriptable.
+      colours are not reliably scriptable. Shipped 2026-11-20: `setTrimPaths`,
+      `setRoundness`, colour keys on `setFill`/`setStroke`, `tracking` and
+      `justify` on text styles; native harness 21/21 on AE 27.0x78.
 - [ ] **14-2 SceneSpec and guide.** `effects` per SceneSpec element with
       parameter keys; guide resource `effects` with recipes (soft glow, drop
       shadow, gradient background, displacement-map distortion, Colorama

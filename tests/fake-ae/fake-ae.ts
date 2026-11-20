@@ -281,7 +281,14 @@ export interface FakeLayer {
   timing: { startTime: number; inPoint: number; outPoint: number };
   sourceId?: number;
   properties: FakeProperty[];
-  text?: { text: string; font: string; size: number; fill: number[] };
+  text?: {
+    text: string;
+    font: string;
+    size: number;
+    fill: number[];
+    tracking?: number;
+    justify?: string;
+  };
   geometry?: ShapeGeometry & { fill: number[] };
   // Shape contents; "incomplete" models a layer beyond the inspected bound.
   vectors?: FakeVectorNode[] | "incomplete";
@@ -390,7 +397,18 @@ function newLayer(
           ]
         : [])
     ],
-    ...(type === "text" ? { text: { text: "", font: "ArialMT", size: 12, fill: [1, 1, 1] } } : {}),
+    ...(type === "text"
+      ? {
+          text: {
+            text: "",
+            font: "ArialMT",
+            size: 12,
+            fill: [1, 1, 1],
+            tracking: 0,
+            justify: "left"
+          }
+        }
+      : {}),
     ...(type === "shape" ? { vectors: [] } : {})
   };
 }
@@ -415,12 +433,18 @@ function vectorGroup(layer: FakeLayer, path: number[]): FakeVectorNode[] {
   }
   return nodes;
 }
+type FakeVectorPaint = {
+  value: JsonValue;
+  keyed: boolean;
+  keys?: number;
+  expressionEnabled: boolean;
+};
 type PaintOperation = Extract<
   HostBatch["operations"][number],
   { op: "setFill" | "addFill" | "setStroke" | "addStroke" }
 >;
 // Preflight runs this against cloned shadow layers, so ordered writes are safe.
-function paintLayer(layer: FakeLayer, op: PaintOperation) {
+function paintLayer(layer: FakeLayer, op: PaintOperation, checkTime?: (frame: number) => void) {
   const stroke = op.op === "setStroke" || op.op === "addStroke";
   const style = ("fill" in op ? op.fill : op.stroke) as Record<string, unknown>;
   let node: FakeVectorNode | undefined;
@@ -439,14 +463,77 @@ function paintLayer(layer: FakeLayer, op: PaintOperation) {
       reject("INVALID_VALUE", "Wrong paint kind.");
   }
   for (const [field, value] of Object.entries(style)) {
-    const paint = node[field as "color" | "opacity" | "width"];
+    const paintField = field === "colorKeys" ? "color" : field;
+    const paint = (node as unknown as Record<string, FakeVectorPaint | undefined>)[paintField];
     if (!paint) reject("PROPERTY_NOT_FOUND", "Missing paint property.");
     if (paint.expressionEnabled) reject("UNSUPPORTED", "Expression-driven paint.");
-    if (paint.keyed) reject("INVALID_VALUE", "Keyed paint.");
-    paint.value = structuredClone(value) as number | number[];
+    if (field === "colorKeys") {
+      const keys = value as { frame: number; value: number[] }[];
+      if (checkTime) for (const key of keys) checkTime(key.frame);
+      paint.keyed = true;
+      paint.keys = keys.length;
+      paint.value = structuredClone(keys[0]!.value);
+    } else {
+      if (paint.keyed) reject("INVALID_VALUE", "Keyed paint.");
+      paint.value = structuredClone(value) as number | number[];
+    }
   }
 }
-function createdVectors(shape: ShapeGeometry["shape"], fill: number[]): FakeVectorNode[] {
+function roundnessLayer(
+  layer: FakeLayer,
+  op: Extract<HostBatch["operations"][number], { op: "setRoundness" }>
+) {
+  const node = vectorGroup(layer, op.vector.slice(0, -1))[op.vector.at(-1)! - 1];
+  if (!node) reject("PROPERTY_NOT_FOUND", "Missing vector item.");
+  if (node.matchName !== VECTORS.rect) reject("INVALID_VALUE", "Not a rectangle.");
+  const roundness = (node as unknown as Record<string, FakeVectorPaint | undefined>).roundness;
+  if (!roundness) reject("PROPERTY_NOT_FOUND", "Missing roundness property.");
+  if (roundness.expressionEnabled) reject("UNSUPPORTED", "Expression-driven roundness.");
+  if (roundness.keyed) reject("INVALID_VALUE", "Keyed roundness.");
+  roundness.value = op.roundness;
+}
+function trimLayer(
+  layer: FakeLayer,
+  op: Extract<HostBatch["operations"][number], { op: "setTrimPaths" | "addTrimPaths" }>,
+  checkTime?: (frame: number) => void
+) {
+  let node: FakeVectorNode | undefined;
+  if (op.op === "addTrimPaths") {
+    const group = vectorGroup(layer, op.group);
+    if (op.index < 1 || op.index > group.length + 1)
+      reject("INVALID_VALUE", "Addition index outside the group.");
+    node = {
+      matchName: VECTORS.trimPaths,
+      start: { value: 0, keyed: false, expressionEnabled: false },
+      end: { value: 100, keyed: false, expressionEnabled: false },
+      offset: { value: 0, keyed: false, expressionEnabled: false }
+    } as unknown as FakeVectorNode;
+    group.splice(op.index - 1, 0, node);
+  } else {
+    node = vectorGroup(layer, op.vector.slice(0, -1))[op.vector.at(-1)! - 1];
+    if (!node) reject("PROPERTY_NOT_FOUND", "Missing vector item.");
+    if (node.matchName !== VECTORS.trimPaths) reject("INVALID_VALUE", "Not Trim Paths.");
+  }
+  for (const [field, val] of Object.entries(op.trim)) {
+    const prop = (node as unknown as Record<string, FakeVectorPaint | undefined>)[field];
+    if (!prop) reject("PROPERTY_NOT_FOUND", "Missing trim property.");
+    if (prop.expressionEnabled) reject("UNSUPPORTED", "Expression-driven trim.");
+    if (Array.isArray(val)) {
+      if (checkTime) for (const key of val) checkTime(key.frame);
+      prop.keyed = true;
+      prop.keys = val.length;
+      prop.value = val[0]!.value;
+    } else {
+      if (prop.keyed) reject("INVALID_VALUE", "Keyed trim.");
+      prop.value = val;
+    }
+  }
+}
+function createdVectors(
+  shape: ShapeGeometry["shape"],
+  fill: number[],
+  roundness = 0
+): FakeVectorNode[] {
   const geometry = {
     rect: VECTORS.rect,
     ellipse: VECTORS.ellipse,
@@ -458,7 +545,17 @@ function createdVectors(shape: ShapeGeometry["shape"], fill: number[]): FakeVect
       matchName: VECTORS.group,
       name: "Group 1",
       enabled: true,
-      children: [{ matchName: geometry, name: "Path 1", enabled: true }, fakePaint("fill", fill)]
+      children: [
+        {
+          matchName: geometry,
+          name: "Path 1",
+          enabled: true,
+          ...(shape === "rect"
+            ? { roundness: { value: roundness, keyed: false, expressionEnabled: false } }
+            : {})
+        } as unknown as FakeVectorNode,
+        fakePaint("fill", fill)
+      ]
     }
   ];
 }
@@ -953,7 +1050,12 @@ export class FakeAe implements PlanHost {
               op.size[1] / 2
             ];
           layer.comment = "AEMotionAgent:v1 task=" + batch.taskId;
-          if (op.op === "createShape") layer.vectors = createdVectors(op.shape, op.fill);
+          if (op.op === "createShape")
+            layer.vectors = createdVectors(
+              op.shape,
+              op.fill,
+              op.shape === "rect" ? op.roundness : 0
+            );
           models.set("ref:" + op.ref, { layer, parent: null, alive: true });
           continue;
         }
@@ -980,7 +1082,15 @@ export class FakeAe implements PlanHost {
           op.op === "setStroke" ||
           op.op === "addStroke"
         ) {
-          paintLayer(model.layer, op);
+          paintLayer(model.layer, op, time);
+          continue;
+        }
+        if (op.op === "setRoundness") {
+          roundnessLayer(model.layer, op);
+          continue;
+        }
+        if (op.op === "setTrimPaths" || op.op === "addTrimPaths") {
+          trimLayer(model.layer, op, time);
           continue;
         }
         if (op.op === "duplicate") {
@@ -1391,7 +1501,9 @@ export class FakeAe implements PlanHost {
               text: op.text,
               font: op.style.font,
               size: op.style.size,
-              fill: [...op.style.fill]
+              fill: [...op.style.fill],
+              tracking: op.style.tracking ?? 0,
+              justify: op.style.justify ?? "left"
             };
             createdLayer.properties.find(
               (property) => property.path[1] === TEXT_DOCUMENT_PATH[1]
@@ -1412,7 +1524,11 @@ export class FakeAe implements PlanHost {
               };
             else
               createdLayer.geometry = { shape: op.shape, size: [...op.size], fill: [...op.fill] };
-            createdLayer.vectors = createdVectors(op.shape, op.fill);
+            createdLayer.vectors = createdVectors(
+              op.shape,
+              op.fill,
+              op.shape === "rect" ? op.roundness : 0
+            );
           } else if (op.op === "createImage") {
             if (this.assetsFolderId === undefined) {
               const folderId = this.nextItemId++;
@@ -1538,6 +1654,8 @@ export class FakeAe implements PlanHost {
             op.op === "addStroke"
           )
             paintLayer(target, op);
+          else if (op.op === "setRoundness") roundnessLayer(target, op);
+          else if (op.op === "setTrimPaths" || op.op === "addTrimPaths") trimLayer(target, op);
           else if (op.op === "setOrder") {
             comp.layers.splice(comp.layers.indexOf(target), 1);
             comp.layers.splice(op.index - 1, 0, target);
