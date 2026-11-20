@@ -448,7 +448,7 @@ asked for. Reorder or cut items by what those showed was missing.
       shadow, gradient background, displacement-map distortion, Colorama
       colour cycle, motion blur look, light sweep) and when to use each. Say
       that comp-sized text layers map Linear Wipe completion to comp x.
-      Implemented 2026-11-20 Native harness 19/19 on AE 27.0x78 (2026-11-20).
+      Shipped 2026-11-20; native harness 19/19 on AE 27.0x78.
 
 Tests: 🤖 validation and fake-AE runs of every new operation; 🎬 native suite
 for trim paths, colour keys, roundness, tracking/justification, Displacement
