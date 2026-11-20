@@ -27,9 +27,10 @@ outside the visible interval. Reverse-time layers can be moved, but trimming
 those layers is currently refused rather than approximated.
 Fill and stroke edits target one specific item in a shape layer's contents: they
 recolor or restyle it (color, opacity, stroke width), or add a new solid fill or
-stroke at a chosen position. Only the requested settings change. Gradients,
-animated or expression-driven paint, and very large shape layers (more than 256
-content items) are refused rather than guessed.
+stroke at a chosen position, and can key fill/stroke colour over time. Only the
+requested settings change. Shape gradients, expression-driven paint, and very
+large shape layers (more than 256 content items) are refused rather than
+guessed; use the Gradient Ramp or 4-Color Gradient effect for gradients.
 Duplication creates a native, independently editable layer immediately above its
 source. It preserves the original and shares backing footage or precomps; it does
 not clone children or create duplicate Project-panel assets.
@@ -38,12 +39,20 @@ opened; settings must be given explicitly (size, frame rate, length up to 120
 seconds). Precomposing moves the chosen layers into a new comp and gives them new
 internal IDs; a layer can be precomposed only together with its parent and
 children, and layers using track mattes are refused.
+Owner actions (Stage 12) build the owner's own rigs in one plan step:
+`autocarousel.create` (a 2D/3D AutoCarousel from four or more cards),
+`cascade.create` (followers copy a leader's keyed animation with a delay) and
+`proxrig.create` (layers react to a moving driver), bundled from the pinned
+AutoCarousel, Cascade and ProxRig sources. Stage 14 added trim paths for
+draw-on, rectangle roundness, keyed fill/stroke colours, text tracking and
+justification, and built-in effects on scene elements.
 The MCP server is usable from Claude Code. Checkpoints 0–5, 7 (scenes from
-a prompt), 9 (recreating a scene from an image) and 10 (token efficiency)
+a prompt), 9 (recreating a scene from an image), 10 (token efficiency), 11
+(chat panel), 12 (owner actions) and 14 (shape, text and effect features)
 passed in real After Effects; Stage 8 (hardening: build check, cancel,
 large-comp inspection, log retention and the uninstaller) is done, and the
-chat panel inside AE is finished (Stage 11), with your Claude subscription or
-an optional Anthropic API key.
+chat panel inside AE works with your Claude subscription or an optional
+Anthropic API key.
 See [PLAN.md](PLAN.md) for scope and checkpoints.
 
 ## Requirements
@@ -182,9 +191,10 @@ structural `Check:` warnings) and `ae_undo_last` (explains the manual Ctrl+Z;
 it never runs Undo). The server also offers the guides
 [guides/using-ae-motion-agent.md](guides/using-ae-motion-agent.md) and
 [guides/self-check.md](guides/self-check.md),
-[guides/scene-building.md](guides/scene-building.md) and
-[guides/recreation-workflow.md](guides/recreation-workflow.md) as MCP resources and
-prompts.
+[guides/scene-building.md](guides/scene-building.md),
+[guides/recreation-workflow.md](guides/recreation-workflow.md),
+[guides/owner-tools.md](guides/owner-tools.md) and
+[guides/effects.md](guides/effects.md) as MCP resources and prompts.
 Each session writes a JSONL audit log of tool calls and plan results to the
 ignored `logs/audit/` folder; it never contains the pairing token. A session
 file rolls over at 10 MB, and startup keeps the newest 100 files from the last

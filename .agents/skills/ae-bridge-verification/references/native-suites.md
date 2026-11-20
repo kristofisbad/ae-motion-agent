@@ -14,8 +14,10 @@ Read before running a real-AE suite. `PLAN.md` §8 holds the testing model.
   mutation verification are separate; this suite does not prove those.
 - `npm run test:ae:plans -- --owner-ready` — compile fixed handwritten plans
   (motion/edit, resource, geometry, timing, duplication, vector-style,
-  composition, retime, effects and switches fixtures), insert only
-  trusted batch data into ten guarded ES3 harnesses, and verify
+  composition, retime, effects, switches, shape/text (14-1: trim paths,
+  roundness, colour keys, tracking/justify) and scene-effects (14-2)
+  fixtures), insert only trusted batch data into twelve guarded ES3
+  harnesses, and verify
   native transforms/easing, text/style preservation/refusals, ordering/rename,
   parenting, owned deletion, key controls, null/solid sources, polygon/Bézier-path
   geometry, native trim/start offsets, distinct clones with independent animation/
