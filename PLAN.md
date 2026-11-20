@@ -566,12 +566,37 @@ decision here: continue (with a new stage plan), park, or drop.
 
 ## 12. Next action
 
-Stage 14, starting with 14-1 shape and text features; Stage 13 templates follow
-Checkpoint 14.
-Checkpoint 12 passed 2026-11-20 (run by Claude; the owner delegated the
-ratings): through the installed panel on Haiku 5.5, each owner-action build
-rated above its plan-only build at fewer tokens: carousel 42.0k vs 131.9k,
-cascade 44.6k vs 49.5k, proximity 83.8k vs 126.0k (Sonnet on the first run:
-102.5k, 87.0k, 96.0k). Left from Stage 11 (not blocking): a live API-key
-request if the owner ever supplies a key, and self-check cases 1–2 through
-the panel.
+Checkpoint 14 run 2026-11-20 (not passed yet). Gemini 4 Hydrogen rebuilt the
+three video clips and the effect reference through the MCP tools (no Claude
+usage), one scene build plus at most two correction plans each, compared at
+landmarks with `ae_compare_frames` (references now under
+`C:\Studio\Motion\Projects\Shorts`, frames in `%TEMP%\aema-s14`):
+
+| Reference      | Stage 14 rebuild (Gemini)        | Earlier build (Claude, pre-14)   |
+| -------------- | -------------------------------- | -------------------------------- |
+| Title entrance | 98.1 / 98.1 / 98.1               | 98.8 / 98.5 / 98.8               |
+| Explainer      | 98.2 / 97.6 / 96.9 / 98.3 / 98.5 | 98.9 / 98.8 / 96.7 / 98.8 / 98.9 |
+| Coeh logo      | 99.1 / 95.4 / 97.0 / 98.8        | 99.1 / 99.4 / 97.6 / 99.2        |
+| Effect still   | 86.3                             | 95.2                             |
+
+What it shows: the Stage 14 features work in real builds (Coeh draws its
+ring and letters on with keyed trim paths and keyed stroke colours instead of
+layer sets; title and explainer use roundness, tracking/justify, Ramp, glow,
+drop shadow, directional blur, Linear Wipe), and the Coeh landmark renders
+match the reference's draw-on states visually. Scores are lower mainly from
+placement (the Coeh logo sits smaller and left; thin strokes punish small
+offsets) and a weaker builder model; the effect still regressed because the
+ambient glow became an opaque ellipse with Glow instead of a blurred soft
+shape.
+
+Found and fixed during the run: plans were refused in any comp with trim
+paths (e1cc22c). Open: `setStroke` has no line cap (Coeh uses round caps);
+the effects guide needs a soft-ambient-light recipe (blurred shape, not Glow
+on an opaque fill); agy's MCP client quotes effect-param object keys and
+fails on very large image replies (client issues, not the server).
+
+Decision before tagging `stage-14`: rate these builds as better (features
+present, motion closer) despite lower scores, or rebuild with a stronger
+builder and the two open fixes first. Then Stage 13 templates. Left from
+Stage 11 (not blocking): a live API-key request if the owner ever supplies a
+key, and self-check cases 1–2 through the panel.
