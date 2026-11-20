@@ -72,5 +72,5 @@ builds). Drop events from a disposed agent with a generation counter, as the
 panel does, or a retired process's exit ends the next turn. Snapshot layers
 with read-only `ae:query` after each turn. Replay the recorded events into the
 built UI (`dist/ae-panel/ui.js` with a stub runner) in headless Chromium at
-360×540 to check the layout with real data. Use Sonnet to spare the owner's
-usage; the S3 suite plus four self-check cases cost about 15 short requests.
+360×540 to check the layout with real data. Use the smallest model (`claude-haiku-5-5`) for these runs and for A/B token
+comparisons (owner rule 2026-11-20: tests must not burn the owner's usage); the S3 suite plus four self-check cases cost about 15 short requests.
