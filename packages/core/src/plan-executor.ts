@@ -200,7 +200,17 @@ export async function capturePlanContext(host: PlanHost, compId: number): Promis
               ? entry.vectors.items.map((value) => {
                   const item = record(value);
                   return Object.fromEntries(
-                    ["path", "matchName", "color", "opacity", "width"]
+                    [
+                      "path",
+                      "matchName",
+                      "color",
+                      "opacity",
+                      "width",
+                      "roundness",
+                      "start",
+                      "end",
+                      "offset"
+                    ]
                       .filter((key) => Object.prototype.hasOwnProperty.call(item, key))
                       .map((key) => [key, item[key]])
                   );

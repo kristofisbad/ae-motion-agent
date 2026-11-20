@@ -90,3 +90,67 @@ test("FakeAe applies createText/setTextStyle tracking/justify, rect roundness, c
     [user.id]
   );
 });
+
+// Checkpoint 14 found that a comp with trim paths refused every later plan:
+// the executor dropped roundness and trim start/end/offset from the captured
+// vectors, and the context validator requires them.
+test("a later plan still runs in a comp that has trim paths, keyed colours and roundness", async () => {
+  const ae = new FakeAe(30);
+  const first = await capturePlanContext(ae, 12);
+  const built = await applyPlan(
+    ae,
+    editPlan(first, [
+      {
+        op: "createShape",
+        ref: "box",
+        shape: "rect",
+        size: [400, 200],
+        roundness: 20,
+        fill: "#FF0000",
+        position: [960, 540]
+      },
+      {
+        op: "setFill",
+        layer: { ref: "box" },
+        vector: [1, 2],
+        fill: {
+          colorKeys: [
+            { frame: 0, value: "#FF0000", ease: "linear" },
+            { frame: 10, value: "#0000FF", ease: "linear" }
+          ]
+        }
+      },
+      {
+        op: "setTrimPaths",
+        layer: { ref: "box" },
+        group: [1],
+        index: 3,
+        trim: {
+          start: 0,
+          end: [
+            { frame: 0, value: 0, ease: "linear" },
+            { frame: 20, value: 100, ease: "linear" }
+          ],
+          offset: 0
+        }
+      }
+    ]),
+    first,
+    { requestId: "trim_first" }
+  );
+  assert.equal(built.status, "ok", built.error?.message);
+  const boxId = (built.data as { createdRefs: Record<string, number> }).createdRefs.box!;
+  const second = await capturePlanContext(ae, 12);
+  const box = second.layers.find((layer) => layer.id === boxId)!;
+  const trim = (box.vectors as unknown as { items: Record<string, unknown>[] }).items.find(
+    (item) => item.matchName === "ADBE Vector Filter - Trim"
+  )!;
+  assert.ok(trim.start && trim.end && trim.offset, "trim state survives context capture");
+  const renamed = await applyPlan(
+    ae,
+    editPlan(second, [{ op: "rename", layer: { id: boxId }, name: "Box" }]),
+    second,
+    { requestId: "trim_second" }
+  );
+  assert.equal(renamed.status, "ok", renamed.error?.message);
+});
