@@ -332,7 +332,8 @@ test("capabilities come from the contracts and need no AE call", async () => {
   const { call } = await connect(ae);
   const capabilities = await call("ae_capabilities");
   assert.equal(capabilities.isError, false);
-  assert.equal(capabilities.data.operations.length, 35);
+  assert.equal(capabilities.data.operations.length, 36);
+  assert.deepEqual(capabilities.data.ownerActions, []);
   assert.ok(capabilities.data.operations.includes("precompose"));
   assert.deepEqual(capabilities.data.properties, [
     "anchorPoint",

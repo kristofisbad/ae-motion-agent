@@ -24,7 +24,8 @@ const VISUAL = new Set<string>([
   "setTextStyle",
   "offsetKeys",
   "scaleKeyTiming",
-  "precompose"
+  "precompose",
+  "ownerAction"
 ]);
 // Evenly samples sorted distinct frames down to the render/check frame limit.
 export function sampleFrames(frames: Iterable<number>): number[] {
@@ -51,6 +52,14 @@ export function checkTargets(
       continue;
     }
     if (!VISUAL.has(op.op)) continue;
+    if (op.op === "ownerAction") {
+      if (op.ref !== null && createdRefs[op.ref] !== undefined) ids.push(createdRefs[op.ref]!);
+      for (const target of op.targets) {
+        const resolved = resolve(target);
+        if (resolved !== undefined) ids.push(resolved);
+      }
+      continue;
+    }
     const id = "ref" in op && op.op !== "createComp" ? createdRefs[op.ref] : undefined;
     if (id !== undefined) ids.push(id);
     else if ("layer" in op) {

@@ -296,6 +296,27 @@ function batchField(value, type) {
     return vectorMatches(value, 2, 4, 30000) && integer(value[0], 4) && integer(value[1], 4);
   if (type === "frameRate") return boundedNumber(value, 1, 999);
   if (type === "pixelAspect") return boundedNumber(value, 0.01, 100);
+  if (type === "actionId")
+    return typeof value === "string" && /^[a-z][a-z0-9_.-]{0,63}$/.test(value);
+  if (type === "optionalRef") return value === null || batchRef(value);
+  if (type === "optionalName") return value === null || boundedText(value, 256);
+  if (type === "ownerActionParams") {
+    if (!record(value)) return false;
+    i = 0;
+    for (key in value)
+      if (own(value, key)) {
+        i += 1;
+        if (i > 32) return false;
+        if (typeof value[key] === "number") {
+          if (!isFinite(value[key])) return false;
+        } else if (typeof value[key] === "boolean") {
+          // valid
+        } else if (typeof value[key] === "string") {
+          if (value[key].indexOf("\0") !== -1 || value[key].length > 256) return false;
+        } else return false;
+      }
+    return true;
+  }
   if (type === "layers") {
     if (
       !(value instanceof Array) ||
@@ -560,6 +581,140 @@ function validateEffectOperation(op, refs, effectRefs, index) {
       index
     );
 }
+var ownerActionHandlers = {};
+function findContractOwnerAction(id) {
+  var list = contract.ownerActions,
+    i;
+  if (!(list instanceof Array)) return null;
+  for (i = 0; i < list.length; i += 1) if (list[i].id === id) return list[i];
+  return null;
+}
+function validateOwnerAction(op, refs, index) {
+  var i,
+    j,
+    action,
+    byName = {},
+    key,
+    param,
+    val,
+    maxLength,
+    found;
+  for (i = 0; i < op.targets.length; i += 1)
+    if (own(op.targets[i], "ref") && !own(refs, "$" + op.targets[i].ref))
+      batchFail("VALIDATION_FAILED", "Layer reference must be created before use.", index);
+  if (op.ref !== null) {
+    if (own(refs, "$" + op.ref))
+      batchFail("VALIDATION_FAILED", "Duplicate created-layer reference.", index);
+    refs["$" + op.ref] = true;
+  }
+  action = findContractOwnerAction(op.action);
+  if (!action || !action.covered)
+    batchFail("UNSUPPORTED", 'Owner action "' + op.action + '" is not available.', index);
+  if (op.targets.length < action.minTargets || op.targets.length > action.maxTargets)
+    batchFail(
+      "INVALID_VALUE",
+      "Owner action " +
+        action.id +
+        " requires " +
+        action.minTargets +
+        ".." +
+        action.maxTargets +
+        " target layers.",
+      index
+    );
+  for (i = 0; i < action.params.length; i += 1)
+    byName["$" + action.params[i].name] = action.params[i];
+  for (key in op.params)
+    if (own(op.params, key) && !own(byName, "$" + key))
+      batchFail(
+        "INVALID_VALUE",
+        'Unknown parameter "' + key + '" for owner action ' + action.id + ".",
+        index
+      );
+  for (i = 0; i < action.params.length; i += 1) {
+    param = action.params[i];
+    if (!own(op.params, param.name)) continue;
+    val = op.params[param.name];
+    if (param.type === "boolean") {
+      if (typeof val !== "boolean")
+        batchFail(
+          "INVALID_VALUE",
+          "Owner action " + action.id + ' parameter "' + param.name + '" must be a boolean.',
+          index
+        );
+    } else if (param.type === "integer" || param.type === "number") {
+      if (typeof val !== "number" || !isFinite(val))
+        batchFail(
+          "INVALID_VALUE",
+          "Owner action " + action.id + ' parameter "' + param.name + '" must be a finite number.',
+          index
+        );
+      if (param.type === "integer" && Math.floor(val) !== val)
+        batchFail(
+          "INVALID_VALUE",
+          "Owner action " + action.id + ' parameter "' + param.name + '" must be an integer.',
+          index
+        );
+      if (typeof param.min === "number" && val < param.min)
+        batchFail(
+          "INVALID_VALUE",
+          "Owner action " +
+            action.id +
+            ' parameter "' +
+            param.name +
+            '" must be >= ' +
+            param.min +
+            ".",
+          index
+        );
+      if (typeof param.max === "number" && val > param.max)
+        batchFail(
+          "INVALID_VALUE",
+          "Owner action " +
+            action.id +
+            ' parameter "' +
+            param.name +
+            '" must be <= ' +
+            param.max +
+            ".",
+          index
+        );
+    } else if (param.type === "enum") {
+      found = false;
+      if (typeof val === "string" && param.options instanceof Array)
+        for (j = 0; j < param.options.length; j += 1)
+          if (param.options[j] === val) {
+            found = true;
+            break;
+          }
+      if (!found)
+        batchFail(
+          "INVALID_VALUE",
+          "Owner action " + action.id + ' parameter "' + param.name + '" has an invalid option.',
+          index
+        );
+    } else if (param.type === "string") {
+      maxLength = typeof param.maxLength === "number" ? param.maxLength : 256;
+      if (typeof val !== "string" || val.indexOf("\0") !== -1 || val.length > maxLength)
+        batchFail(
+          "INVALID_VALUE",
+          "Owner action " +
+            action.id +
+            ' parameter "' +
+            param.name +
+            '" must be a string <= ' +
+            maxLength +
+            " chars.",
+          index
+        );
+    } else
+      batchFail(
+        "INVALID_VALUE",
+        "Unsupported parameter type for " + action.id + "." + param.name + ".",
+        index
+      );
+  }
+}
 function validateBatch(batch) {
   var refs = {},
     effectRefs = {},
@@ -638,6 +793,13 @@ function validateBatch(batch) {
       for (j = 0; j < op.layers.length; j += 1)
         if (own(op.layers[j], "ref") && !own(refs, "$" + op.layers[j].ref))
           batchFail("VALIDATION_FAILED", "Layer reference must be created before use.", i);
+    if (op.op === "ownerAction") {
+      validateOwnerAction(op, refs, i);
+      created += 1;
+      if (created > contract.batch.limits.createdLayers)
+        batchFail("LIMIT_EXCEEDED", "Too many layers or comps created by one batch.", i);
+      continue;
+    }
     if (
       own(contract.batch.layerTypes, op.op) ||
       op.op === "duplicate" ||
@@ -1744,6 +1906,28 @@ function preflightBatch(batch) {
         if (op.op === "createText") fonts["$" + op.ref] = installedFont(op.style.font);
         continue;
       }
+      if (op.op === "ownerAction") {
+        if (!own(ownerActionHandlers, op.action))
+          fail("UNSUPPORTED", 'Owner action "' + op.action + '" has no host handler.');
+        for (j = 0; j < op.targets.length; j += 1) resolve(op.targets[j]);
+        layerCount += 1;
+        if (layerCount > contract.limits.inspectLayers)
+          fail("LIMIT_EXCEEDED", "Created layers would exceed the comp state-fencing limit.");
+        if (op.ref !== null) {
+          targets["$ref:" + op.ref] = null;
+          graph["$ref:" + op.ref] = null;
+          createdTypes["$ref:" + op.ref] = "ownerAction";
+          vectorModels["$ref:" + op.ref] = null;
+          effectModels["$ref:" + op.ref] = "incomplete";
+          timingModels["$ref:" + op.ref] = {
+            startTime: 0,
+            inPoint: 0,
+            outPoint: comp.duration,
+            shift: 0
+          };
+        }
+        continue;
+      }
       if (op.op === "precompose") {
         if (typeof comp.layers.precompose !== "function")
           fail("UNSUPPORTED", "Native precompose is unavailable.");
@@ -2744,6 +2928,11 @@ function applyBatch(batch, result) {
     sourceRefs = {},
     itemIds = [],
     folderIds = [],
+    ownerActions = [],
+    ownerResult,
+    ownerTargets,
+    ownerCreatedIds,
+    ownerChangedIds,
     opened = false,
     attempted = false,
     i = 0,
@@ -2778,6 +2967,51 @@ function applyBatch(batch, result) {
       }
       if (op.op === "precompose") {
         precomposeBatchLayers(op, batch, context, result, refs, compRefs, movedIds, itemIds);
+        completed += 1;
+        continue;
+      }
+      if (op.op === "ownerAction") {
+        ownerTargets = [];
+        for (j = 0; j < op.targets.length; j += 1)
+          ownerTargets[ownerTargets.length] = context.targets[targetIdentity(op.targets[j])];
+        ownerResult = ownerActionHandlers[op.action](comp, ownerTargets, op, batch.taskId);
+        ownerCreatedIds = [];
+        ownerChangedIds = [];
+        if (ownerResult && ownerResult.controlLayer) {
+          uniqueId(result.createdLayerIds, ownerResult.controlLayer.id);
+          uniqueId(result.changedLayerIds, ownerResult.controlLayer.id);
+          uniqueId(ownerCreatedIds, ownerResult.controlLayer.id);
+          uniqueId(ownerChangedIds, ownerResult.controlLayer.id);
+          markCreated(ownerResult.controlLayer, batch.taskId);
+          if (op.ref !== null) {
+            refs[op.ref] = ownerResult.controlLayer.id;
+            context.targets["$ref:" + op.ref] = ownerResult.controlLayer;
+          }
+        }
+        if (ownerResult && ownerResult.createdLayers)
+          for (j = 0; j < ownerResult.createdLayers.length; j += 1) {
+            uniqueId(result.createdLayerIds, ownerResult.createdLayers[j].id);
+            uniqueId(result.changedLayerIds, ownerResult.createdLayers[j].id);
+            uniqueId(ownerCreatedIds, ownerResult.createdLayers[j].id);
+            uniqueId(ownerChangedIds, ownerResult.createdLayers[j].id);
+            markCreated(ownerResult.createdLayers[j], batch.taskId);
+          }
+        if (ownerResult && ownerResult.changedLayers)
+          for (j = 0; j < ownerResult.changedLayers.length; j += 1) {
+            uniqueId(result.changedLayerIds, ownerResult.changedLayers[j].id);
+            uniqueId(ownerChangedIds, ownerResult.changedLayers[j].id);
+          }
+        for (j = 0; j < ownerTargets.length; j += 1) {
+          uniqueId(result.changedLayerIds, ownerTargets[j].id);
+          uniqueId(ownerChangedIds, ownerTargets[j].id);
+        }
+        ownerActions[ownerActions.length] = {
+          operationIndex: i,
+          action: op.action,
+          controlLayerId: ownerResult && ownerResult.controlLayer ? ownerResult.controlLayer.id : 0,
+          createdLayerIds: ownerCreatedIds,
+          changedLayerIds: ownerChangedIds
+        };
         completed += 1;
         continue;
       }
@@ -2965,7 +3199,8 @@ function applyBatch(batch, result) {
     createdItemIds: itemIds,
     createdFolderIds: folderIds,
     createdCompRefs: compRefs,
-    movedLayerIds: movedIds
+    movedLayerIds: movedIds,
+    ownerActions: ownerActions
   };
   try {
     if (comp) result.revision = stateRevision(comp);

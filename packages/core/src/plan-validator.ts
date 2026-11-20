@@ -1,16 +1,19 @@
 import {
   BATCH_CONTRACT,
   LIMITS,
+  OWNER_ACTIONS,
   PROPERTY_ALIASES,
   TEXT_DOCUMENT_PATH,
   agentError,
   contextProblem,
+  findOwnerAction,
   planProblem,
   projectContextProblem,
   type AgentError,
   type EditPlan,
   type LayerState,
   type LayerTarget,
+  type OwnerAction,
   type PlanContext,
   type PlanKey,
   type ProjectContext,
@@ -141,7 +144,8 @@ export function defaultProperties(
 // independent native preflight repeats authority checks at dispatch time.
 export function validatePlan(
   plan: unknown,
-  inspection: PlanContext | ProjectContext
+  inspection: PlanContext | ProjectContext,
+  ownerActions: readonly OwnerAction[] = OWNER_ACTIONS
 ): AgentError | undefined {
   try {
     plan = resolvePlanEffects(plan);
@@ -149,7 +153,7 @@ export function validatePlan(
     if (!(error instanceof MotionAgentError)) throw error;
     return error.detail;
   }
-  const issue = planProblem(plan);
+  const issue = planProblem(plan, ownerActions);
   if (issue) return issue;
   const typed = plan as EditPlan;
   if ("project" in typed.target !== "project" in inspection)
@@ -186,7 +190,7 @@ export function validatePlan(
       if (!(error instanceof MotionAgentError)) throw error;
       return error.detail;
     }
-    return validatePlan(expanded, context);
+    return validatePlan(expanded, context, ownerActions);
   }
   const models = new Map<string, Model>(
     context.layers.map((state) => [
@@ -303,6 +307,38 @@ export function validatePlan(
       }
       if (op.op === "createComp")
         reject("VALIDATION_FAILED", "Comps are created only by project-targeted plans.");
+      if (op.op === "ownerAction") {
+        const action = findOwnerAction(op.action, ownerActions);
+        if (!action || !action.covered)
+          reject("UNSUPPORTED", `Owner action "${op.action}" is not available.`);
+        if (++layerCount > LIMITS.inspectLayers)
+          reject("LIMIT_EXCEEDED", "Created layers would exceed the comp inspection limit.");
+        op.targets.forEach((target) => resolve(target));
+        if (op.ref !== undefined) {
+          const center: [number, number] = [context.comp.width / 2, context.comp.height / 2];
+          models.set("ref:" + op.ref, {
+            alive: true,
+            parent: null,
+            matte: null,
+            vectors: null,
+            effects: "incomplete",
+            state: {
+              id: 0,
+              parentId: null,
+              trackMatte: null,
+              type: "shape",
+              locked: false,
+              threeD: false,
+              owned: true,
+              timing: { startSeconds: 0, inSeconds: 0, outSeconds: context.comp.durationSeconds },
+              properties: defaultProperties(center, [0, 0]),
+              vectors: null,
+              effects: { complete: false, items: [] }
+            }
+          });
+        }
+        continue;
+      }
       if ("ref" in op && op.op !== "duplicate") {
         if (
           (op.op === "createNull" || op.op === "createSolid" || op.op === "createAdjustment") &&

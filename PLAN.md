@@ -406,7 +406,7 @@ Each source repo first exposes its core without its panel, as its own task in
 that repo (AutoCarousel already has `CarouselShared.jsx`; Cascade and ProxRig
 keep `createRig` in the panel file).
 
-- [ ] **12-1 Contract and plumbing.** `OwnerAction` (§4.3) in
+- [x] **12-1 Contract and plumbing.** `OwnerAction` (§4.3) in
       `packages/contracts`; an `ownerAction` EditPlan operation; a build step
       that bundles each action's core from its source repo at a pinned commit
       into the host, under the ES3 lint; `ae_capabilities` lists an action only
@@ -414,7 +414,11 @@ keep `createRig` in the panel file).
       and the rig's control layer, so follow-up plans set its controls with
       the existing effect operations.
 - [ ] **12-2 AutoCarousel create.** Wraps `acCreateCarousel(options)`: shape,
-      preset and 2D/3D on four or more layers.
+      preset and 2D/3D on four or more layers. Prerequisite: at the pinned
+      `18db151`, `acCreateCarousel` opens its own undo group and needs
+      `Carousel2D.jsx`, `Carousel3D.jsx`, `carouselMath.js` and
+      `carouselSchema.js`, so AutoCarousel first exposes an undo-free create
+      core (a task in that repo), then the pin and bundle files move to it.
 - [ ] **12-3 Cascade create.** Wraps `createRig(comp, layers, orderId,
 loopId)`: leader plus followers, From, Loop, Delay.
 - [ ] **12-4 ProxRig create.** Wraps `createRig(comp, drivers, targets,

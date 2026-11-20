@@ -8,6 +8,7 @@ import { encodePng } from "@ae-motion-agent/visual";
 import {
   BATCH_CONTRACT,
   LIMITS,
+  OWNER_ACTIONS,
   PROPERTY_ALIASES,
   TEXT_DOCUMENT_PATH,
   agentError,
@@ -22,6 +23,7 @@ import {
   type HostRequest,
   type JsonValue,
   type LayerTarget,
+  type OwnerAction,
   type ShapeGeometry,
   type TimingPatch,
   type Pair,
@@ -567,9 +569,23 @@ function retimeKeys(
       }
     }
 }
+export type FakeOwnerActionHandler = (context: {
+  comp: FakeComp;
+  targets: FakeLayer[];
+  op: Extract<BatchOperation, { op: "ownerAction" }>;
+  taskId: string;
+  allocateLayerId: () => number;
+}) => {
+  controlLayer: FakeLayer;
+  createdLayers?: FakeLayer[];
+  changedLayers?: FakeLayer[];
+};
+
 export class FakeAe implements PlanHost {
   readonly comps = new Map<number, FakeComp>();
   readonly items = new Map<number, FakeProjectItem>();
+  ownerActions: readonly OwnerAction[] = OWNER_ACTIONS;
+  ownerActionHandlers = new Map<string, FakeOwnerActionHandler>();
   solidsFolderId: number | undefined;
   assetsFolderId: number | undefined;
   readonly requests: HostRequest[] = [];
@@ -883,6 +899,19 @@ export class FakeAe implements PlanHost {
         }
         if (op.op === "createComp")
           reject("VALIDATION_FAILED", "Comp batches cannot create comps.");
+        if (op.op === "ownerAction") {
+          if (!this.ownerActionHandlers.has(op.action))
+            reject("UNSUPPORTED", `Owner action "${op.action}" has no fake host handler.`);
+          op.targets.forEach(target);
+          if (++layerCount > LIMITS.inspectLayers)
+            reject("LIMIT_EXCEEDED", "Comp layer limit exceeded.");
+          if (op.ref !== null) {
+            const control = newLayer(0, "shape", [comp.width / 2, comp.height / 2]);
+            control.comment = "AEMotionAgent:v1 task=" + batch.taskId;
+            models.set("ref:" + op.ref, { layer: control, parent: null, alive: true });
+          }
+          continue;
+        }
         if ("ref" in op && op.op !== "duplicate") {
           if (
             (op.op === "createNull" || op.op === "createSolid" || op.op === "createAdjustment") &&
@@ -1196,7 +1225,14 @@ export class FakeAe implements PlanHost {
       itemIds: number[] = [],
       folderIds: number[] = [],
       created: number[] = [],
-      changed: number[] = [];
+      changed: number[] = [],
+      ownerActions: {
+        operationIndex: number;
+        action: string;
+        controlLayerId: number;
+        createdLayerIds: number[];
+        changedLayerIds: number[];
+      }[] = [];
     let completed = 0;
     const tokens: EffectTokens = new WeakMap();
     tokenEffects(comp.layers, tokens);
@@ -1288,6 +1324,47 @@ export class FakeAe implements PlanHost {
           comp.layers.splice(comp.layers.indexOf(source), 0, clone);
         } else if (op.op === "createComp") {
           reject("VALIDATION_FAILED", "Comp batches cannot create comps.");
+        } else if (op.op === "ownerAction") {
+          const handler = this.ownerActionHandlers.get(op.action);
+          if (!handler)
+            reject("UNSUPPORTED", `Owner action "${op.action}" has no fake host handler.`);
+          const targets = op.targets.map(layer);
+          const outcome = handler({
+            comp,
+            targets,
+            op,
+            taskId: batch.taskId,
+            allocateLayerId: () => this.nextId++
+          });
+          const actionCreated: number[] = [];
+          const actionChanged: number[] = [];
+          const addCreated = (entry: FakeLayer) => {
+            if (!comp.layers.includes(entry)) comp.layers.unshift(entry);
+            if (!entry.comment.includes("AEMotionAgent:v1")) {
+              entry.comment =
+                (entry.comment ? entry.comment + "\n" : "") +
+                "AEMotionAgent:v1 task=" +
+                batch.taskId;
+            }
+            if (!created.includes(entry.id)) created.push(entry.id);
+            if (!changed.includes(entry.id)) changed.push(entry.id);
+            if (!actionCreated.includes(entry.id)) actionCreated.push(entry.id);
+            if (!actionChanged.includes(entry.id)) actionChanged.push(entry.id);
+          };
+          addCreated(outcome.controlLayer);
+          for (const extra of outcome.createdLayers ?? []) addCreated(extra);
+          for (const entry of [...(outcome.changedLayers ?? []), ...targets]) {
+            if (!changed.includes(entry.id)) changed.push(entry.id);
+            if (!actionChanged.includes(entry.id)) actionChanged.push(entry.id);
+          }
+          if (op.ref !== null) refs[op.ref] = outcome.controlLayer.id;
+          ownerActions.push({
+            operationIndex: index,
+            action: op.action,
+            controlLayerId: outcome.controlLayer.id,
+            createdLayerIds: actionCreated,
+            changedLayerIds: actionChanged
+          });
         } else if (op.op === "addMarkers" || op.op === "removeOwnedMarkers") {
           if ("comp" in op.target) editMarkers(op, (comp.markers ??= []), comp);
           else {
@@ -1530,7 +1607,8 @@ export class FakeAe implements PlanHost {
           createdItemIds: itemIds,
           createdFolderIds: folderIds,
           createdCompRefs: compRefs,
-          movedLayerIds: moved
+          movedLayerIds: moved,
+          ownerActions
         },
         createdLayerIds: created,
         changedLayerIds: changed,
@@ -1549,10 +1627,10 @@ export class FakeAe implements PlanHost {
     if (input.method === "applyBatch" && pin === undefined)
       throw new MotionAgentError(agentError("STALE_STATE", "Inspect and pin the host session."));
     if (input.method === "applyBatch") {
-      const issue = batchProblem(input.params.batch);
+      const issue = batchProblem(input.params.batch, this.ownerActions);
       if (issue) throw new MotionAgentError(issue);
     }
-    if (!validateHostRequest(input))
+    if (!validateHostRequest(input, this.ownerActions))
       throw new MotionAgentError(agentError("VALIDATION_FAILED", "Malformed host request."));
     if (this.usedIds.has(input.requestId))
       throw new MotionAgentError(agentError("VALIDATION_FAILED", "Never replay request IDs."));

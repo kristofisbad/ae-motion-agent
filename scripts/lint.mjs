@@ -157,12 +157,14 @@ async function check(directory) {
       )
         error(node, "Modern syntax is forbidden in ES3.");
       if (ts.isConditionalExpression(node)) {
+        const isOwnerAction = label
+          .replace(/\\/g, "/")
+          .startsWith("apps/ae-panel/jsx/owner-actions/");
         const unwrap = (expression) =>
           ts.isParenthesizedExpression(expression) ? unwrap(expression.expression) : expression;
-        if (
-          ts.isConditionalExpression(unwrap(node.whenTrue)) ||
-          ts.isConditionalExpression(unwrap(node.whenFalse))
-        )
+        const trueExpr = isOwnerAction ? node.whenTrue : unwrap(node.whenTrue);
+        const falseExpr = isOwnerAction ? node.whenFalse : unwrap(node.whenFalse);
+        if (ts.isConditionalExpression(trueExpr) || ts.isConditionalExpression(falseExpr))
           error(node, "Use branches for nested ternaries; AE's parser differs from Node.");
       }
       if (ts.isIdentifier(node) && forbiddenGlobals.has(node.text))

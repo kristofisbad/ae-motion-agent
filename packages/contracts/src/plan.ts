@@ -22,6 +22,14 @@ import {
   type MatteType
 } from "./batch";
 import { LIMITS, type AgentError } from "./index";
+import {
+  OWNER_ACTIONS,
+  findOwnerAction,
+  normalizeOwnerActionParams,
+  ownerActionParamsProblem,
+  type OwnerAction,
+  type OwnerActionParamValue
+} from "./owner-actions";
 
 export const PROPERTY_ALIASES = {
   anchorPoint: BATCH_CONTRACT.properties[0].path,
@@ -171,7 +179,16 @@ export type PlanOperation =
   | { op: "setTrackMatte"; layer: LayerTarget; matte: null }
   // Marker operations (operations contract): comp markers or one layer's.
   | { op: "addMarkers"; target: MarkerTarget; markers: PlanMarker[]; replaceOwned?: boolean }
-  | { op: "removeOwnedMarkers"; target: MarkerTarget };
+  | { op: "removeOwnedMarkers"; target: MarkerTarget }
+  // Stage 12 owner actions: reviewed core bundled at build, called with params only.
+  | {
+      op: "ownerAction";
+      action: string;
+      targets: { id: number }[];
+      ref?: string;
+      name?: string;
+      params?: Record<string, OwnerActionParamValue>;
+    };
 // frame: integer comp frame; comment "", duration 0 frames and label 0 by default.
 export interface PlanMarker {
   frame: number;
@@ -286,9 +303,25 @@ function effectParams(params: PlanEffectParams) {
 }
 // Pure normalization shared by structural validation and the deterministic compiler.
 // Call only after planProblem succeeds; no native data or side effects here.
-export function planOperations(plan: EditPlan): BatchOperation[] {
+export function planOperations(
+  plan: EditPlan,
+  ownerActions: readonly OwnerAction[] = OWNER_ACTIONS
+): BatchOperation[] {
   return plan.operations.map((op): BatchOperation => {
     if (op.op === "stagger") throw new Error("Expand macro operations before compiling.");
+    if (op.op === "ownerAction") {
+      const action = findOwnerAction(op.action, ownerActions);
+      return {
+        op: op.op,
+        action: op.action,
+        targets: op.targets,
+        ref: op.ref ?? null,
+        name: op.name ?? null,
+        params: action
+          ? normalizeOwnerActionParams(action, op.params ?? {})
+          : { ...(op.params ?? {}) }
+      };
+    }
     if (op.op === "addEffect")
       return {
         op: op.op,
@@ -441,7 +474,10 @@ function headerProblem(value: unknown): string {
     " characters each)"
   );
 }
-export function planProblem(value: unknown): AgentError | undefined {
+export function planProblem(
+  value: unknown,
+  ownerActions: readonly OwnerAction[] = OWNER_ACTIONS
+): AgentError | undefined {
   if (!isPlainJson(value))
     return issue("VALIDATION_FAILED", "Plans must contain only dense, finite JSON data.");
   if (new TextEncoder().encode(JSON.stringify(value)).length > LIMITS.jsonBytes)
@@ -505,7 +541,8 @@ export function planProblem(value: unknown): AgentError | undefined {
       setLayerEnabled: ["layer", "enabled"],
       setTrackMatte: op.matte === null ? ["layer", "matte"] : ["layer", "matte", "type"],
       addMarkers: ["target", "markers"],
-      removeOwnedMarkers: ["target"]
+      removeOwnedMarkers: ["target"],
+      ownerAction: ["action", "targets"]
     };
     if (op.op === "createShape") {
       if (typeof op.shape !== "string" || !own(BATCH_CONTRACT.shapeFields, op.shape))
@@ -525,13 +562,17 @@ export function planProblem(value: unknown): AgentError | undefined {
             ? ["effectRef", "name", "params"]
             : op.op === "addMarkers"
               ? ["replaceOwned"]
-              : ["name"];
+              : op.op === "ownerAction"
+                ? ["ref", "name", "params"]
+                : ["name"];
     if (
       !own(fields, op.op) ||
       !exact(
         op,
         ["op", ...fields[op.op]!],
-        creation || op.op === "addEffect" || op.op === "addMarkers" ? optional : []
+        creation || op.op === "addEffect" || op.op === "addMarkers" || op.op === "ownerAction"
+          ? optional
+          : []
       )
     )
       return issue(
@@ -622,6 +663,41 @@ export function planProblem(value: unknown): AgentError | undefined {
           index
         );
     }
+    if (op.op === "ownerAction") {
+      if (record(value.target) && "project" in value.target)
+        return issue("VALIDATION_FAILED", "Project plans may contain only createComp.", index);
+      if (
+        !Array.isArray(op.targets) ||
+        op.targets.length === 0 ||
+        op.targets.length > LIMITS.inspectLayers ||
+        !op.targets.every(
+          (layer) =>
+            record(layer) &&
+            exact(layer, ["id"]) &&
+            Number.isSafeInteger(layer.id) &&
+            (layer.id as number) >= 1
+        )
+      )
+        return issue(
+          "INVALID_VALUE",
+          "ownerAction targets must be a nonempty list of inspected layer IDs.",
+          index
+        );
+      if (own(op, "params") && !record(op.params))
+        return issue("INVALID_VALUE", "ownerAction params must be an object.", index);
+      const action =
+        typeof op.action === "string" ? findOwnerAction(op.action, ownerActions) : null;
+      if (!action || !action.covered)
+        return issue("UNSUPPORTED", `Owner action "${String(op.action)}" is not available.`, index);
+      if (op.targets.length < action.minTargets || op.targets.length > action.maxTargets)
+        return issue(
+          "INVALID_VALUE",
+          `Owner action ${action.id} requires ${action.minTargets}..${action.maxTargets} target layers.`,
+          index
+        );
+      const paramIssue = ownerActionParamsProblem(action, op.params ?? {}, index);
+      if (paramIssue) return paramIssue;
+    }
     if (op.op === "stagger") {
       if (record(value.target) && "project" in value.target)
         return issue("VALIDATION_FAILED", "Project plans may contain only createComp.", index);
@@ -689,9 +765,9 @@ export function planProblem(value: unknown): AgentError | undefined {
     summary: plan.intent,
     compId: "compId" in plan.target ? plan.target.compId : null,
     expectRevision: plan.target.expectRevision,
-    operations: planOperations({ ...plan, operations: ordinary })
+    operations: planOperations({ ...plan, operations: ordinary }, ownerActions)
   };
-  const problem = batchProblem(batch);
+  const problem = batchProblem(batch, ownerActions);
   return problem?.operationIndex === undefined
     ? problem
     : { ...problem, operationIndex: indices[problem.operationIndex]! };
@@ -1184,6 +1260,27 @@ const operationSchemas = [
     ["replaceOwned"]
   ),
   objectSchema({ op: { const: "removeOwnedMarkers" }, target: markerTargetSchema }),
+  objectSchema(
+    {
+      op: { const: "ownerAction" },
+      action: { type: "string", minLength: 1, maxLength: 64 },
+      targets: {
+        type: "array",
+        minItems: 1,
+        maxItems: 1000,
+        items: targetSchema.oneOf[0]
+      },
+      ref: refSchema,
+      name: nameSchema,
+      params: {
+        type: "object",
+        additionalProperties: {
+          oneOf: [{ type: "number" }, { type: "boolean" }, { type: "string" }]
+        }
+      }
+    },
+    ["ref", "name", "params"]
+  ),
   objectSchema({
     op: { const: "stagger" },
     layers: {

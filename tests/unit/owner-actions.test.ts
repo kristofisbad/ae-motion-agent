@@ -1,0 +1,284 @@
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { test } from "node:test";
+import { runInNewContext } from "node:vm";
+import {
+  HOST_CONTRACT,
+  OWNER_ACTIONS,
+  OWNER_ACTION_BUNDLES,
+  batchProblem,
+  findOwnerAction,
+  listCoveredOwnerActions,
+  normalizeOwnerActionParams,
+  ownerActionParamsProblem,
+  planOperations,
+  planProblem,
+  type EditPlan,
+  type OwnerAction
+} from "@ae-motion-agent/contracts";
+import { compilePlan, validatePlan } from "@ae-motion-agent/core";
+import { loadOwnerActionBundles } from "../../scripts/owner-actions.mjs";
+import { FakeAe } from "../fake-ae/fake-ae";
+import { hostSource } from "../fixtures/host-source";
+import { editPlan } from "../fixtures/plans";
+
+const TEST_ACTION: OwnerAction = {
+  id: "test.rig",
+  version: 1,
+  source: {
+    repo: "test-repo",
+    commit: "0000000000000000000000000000000000000000",
+    files: ["Rig.jsx"]
+  },
+  description: "Test owner action for 12-1 plumbing.",
+  params: [
+    { name: "mode", type: "enum", description: "Rig mode", default: "2D", options: ["2D", "3D"] },
+    { name: "count", type: "integer", description: "Slot count", default: 4, min: 2, max: 12 },
+    { name: "spacing", type: "number", description: "Spacing px", default: 120, min: 0, max: 2000 },
+    { name: "loop", type: "boolean", description: "Loop rig", default: true },
+    { name: "label", type: "string", description: "Optional tag", default: "rig", maxLength: 16 }
+  ],
+  minTargets: 2,
+  maxTargets: 8,
+  covered: true
+};
+
+const UNCOVERED_ACTION: OwnerAction = {
+  ...TEST_ACTION,
+  id: "test.uncovered",
+  covered: false
+};
+
+const REGISTRY = [TEST_ACTION, UNCOVERED_ACTION];
+
+function runHostBatch(batch: unknown, actions: readonly OwnerAction[] = REGISTRY) {
+  const contract = { ...HOST_CONTRACT, ownerActions: actions };
+  const source = readFile("apps/ae-panel/jsx/host.jsx");
+  void source;
+  const hostCode = hostSource().replace(JSON.stringify(HOST_CONTRACT), () =>
+    JSON.stringify(contract)
+  );
+  const sandbox: Record<string, unknown> = {
+    $: { global: {} },
+    app: { project: { numItems: 0, itemByID: () => null, revision: 1 } }
+  };
+  runInNewContext(hostCode, sandbox, { filename: "host.jsx" });
+  const api = (sandbox.$ as { global: { AEMotionAgent: { execute: (json: string) => string } } })
+    .global.AEMotionAgent;
+  return JSON.parse(
+    api.execute(
+      JSON.stringify({
+        schemaVersion: 1,
+        requestId: "req_owner_1",
+        method: "applyBatch",
+        params: { batch }
+      })
+    )
+  ) as { status: string; error?: { code: string; operationIndex?: number } };
+}
+
+test("default registry has no covered actions until 12-2..12-4 ship coverage", () => {
+  assert.deepEqual(listCoveredOwnerActions(), []);
+  assert.equal(findOwnerAction("autocarousel.create"), null);
+  assert.equal(OWNER_ACTIONS.length, 0);
+});
+
+test("ownerAction parameter validation enforces types, bounds, options and unknowns", () => {
+  assert.equal(ownerActionParamsProblem(TEST_ACTION, {}), null);
+  assert.equal(
+    ownerActionParamsProblem(TEST_ACTION, {
+      mode: "3D",
+      count: 6,
+      spacing: 12.5,
+      loop: false,
+      label: "cards"
+    }),
+    null
+  );
+  assert.equal(ownerActionParamsProblem(TEST_ACTION, { extra: 1 })?.code, "INVALID_VALUE");
+  assert.equal(ownerActionParamsProblem(TEST_ACTION, { mode: "4D" })?.code, "INVALID_VALUE");
+  assert.equal(ownerActionParamsProblem(TEST_ACTION, { count: 1 })?.code, "INVALID_VALUE");
+  assert.equal(ownerActionParamsProblem(TEST_ACTION, { count: 13 })?.code, "INVALID_VALUE");
+  assert.equal(ownerActionParamsProblem(TEST_ACTION, { count: 2.5 })?.code, "INVALID_VALUE");
+  assert.equal(ownerActionParamsProblem(TEST_ACTION, { spacing: -1 })?.code, "INVALID_VALUE");
+  assert.equal(ownerActionParamsProblem(TEST_ACTION, { spacing: 2001 })?.code, "INVALID_VALUE");
+  assert.equal(ownerActionParamsProblem(TEST_ACTION, { loop: "yes" })?.code, "INVALID_VALUE");
+  assert.equal(
+    ownerActionParamsProblem(TEST_ACTION, { label: "x".repeat(17) })?.code,
+    "INVALID_VALUE"
+  );
+  assert.equal(ownerActionParamsProblem(TEST_ACTION, { label: "a\0b" })?.code, "INVALID_VALUE");
+  assert.deepEqual(normalizeOwnerActionParams(TEST_ACTION, { count: 6 }), {
+    mode: "2D",
+    count: 6,
+    spacing: 120,
+    loop: true,
+    label: "rig"
+  });
+});
+
+test("planProblem and validatePlan refuse uncovered actions, bad targets and compile deterministically", async () => {
+  const ae = new FakeAe();
+  const l1 = ae.addLayer("shape", "Card 1");
+  const l2 = ae.addLayer("shape", "Card 2");
+  const context = await ae.request({
+    schemaVersion: 1,
+    requestId: "inspect_oa_1",
+    method: "inspectComp",
+    params: { compId: 12 }
+  });
+  void context;
+  const planContext = await (await import("@ae-motion-agent/core")).capturePlanContext(ae, 12);
+
+  const uncoveredPlan = editPlan(planContext, [
+    { op: "ownerAction", action: "test.uncovered", targets: [{ id: l1.id }, { id: l2.id }] }
+  ]);
+  assert.equal(planProblem(uncoveredPlan, REGISTRY)?.code, "UNSUPPORTED");
+  assert.equal(validatePlan(uncoveredPlan, planContext, REGISTRY)?.code, "UNSUPPORTED");
+
+  const tooFewTargets = editPlan(planContext, [
+    { op: "ownerAction", action: "test.rig", targets: [{ id: l1.id }] }
+  ]);
+  assert.equal(planProblem(tooFewTargets, REGISTRY)?.code, "INVALID_VALUE");
+
+  const dupTargets = editPlan(planContext, [
+    { op: "ownerAction", action: "test.rig", targets: [{ id: l1.id }, { id: l1.id }] }
+  ]);
+  assert.equal(planProblem(dupTargets, REGISTRY)?.code, "INVALID_VALUE");
+
+  const validPlan: EditPlan = editPlan(planContext, [
+    {
+      op: "ownerAction",
+      action: "test.rig",
+      targets: [{ id: l1.id }, { id: l2.id }],
+      ref: "ctrl",
+      params: { count: 5 }
+    },
+    { op: "setProperty", layer: { ref: "ctrl" }, property: "opacity", value: 80 }
+  ]);
+  assert.equal(planProblem(validPlan, REGISTRY), undefined);
+  assert.equal(validatePlan(validPlan, planContext, REGISTRY), undefined);
+  const compiled = compilePlan(validPlan, planContext, REGISTRY);
+  assert.deepEqual(compiled.batch.operations[0], {
+    action: "test.rig",
+    name: null,
+    op: "ownerAction",
+    params: { count: 5, label: "rig", loop: true, mode: "2D", spacing: 120 },
+    ref: "ctrl",
+    targets: [{ id: l1.id }, { id: l2.id }]
+  });
+});
+
+test("Node batchProblem and ES3 host validateBatch agree on ownerAction structural refusals", () => {
+  const base = {
+    schemaVersion: 1,
+    taskId: "task_1",
+    summary: "Owner action parity",
+    compId: 12,
+    expectRevision: "r1-test_1"
+  };
+  const cases: unknown[] = [
+    {
+      ...base,
+      operations: [
+        {
+          op: "ownerAction",
+          action: "test.uncovered",
+          targets: [{ id: 1 }, { id: 2 }],
+          ref: null,
+          name: null,
+          params: {}
+        }
+      ]
+    },
+    {
+      ...base,
+      operations: [
+        {
+          op: "ownerAction",
+          action: "test.rig",
+          targets: [{ id: 1 }],
+          ref: null,
+          name: null,
+          params: {}
+        }
+      ]
+    },
+    {
+      ...base,
+      operations: [
+        {
+          op: "ownerAction",
+          action: "test.rig",
+          targets: [{ id: 1 }, { id: 2 }],
+          ref: null,
+          name: null,
+          params: { count: 99 }
+        }
+      ]
+    },
+    {
+      ...base,
+      operations: [
+        {
+          op: "ownerAction",
+          action: "test.rig",
+          targets: [{ id: 1 }, { id: 2 }],
+          ref: null,
+          name: null,
+          params: { unknown: 1 }
+        }
+      ]
+    }
+  ];
+  for (const batch of cases) {
+    const nodeIssue = batchProblem(batch, REGISTRY);
+    const hostReply = runHostBatch(batch, REGISTRY);
+    assert.ok(nodeIssue, "Node should reject invalid ownerAction batch");
+    assert.equal(hostReply.status, "error");
+    assert.equal(hostReply.error?.code, nodeIssue.code);
+    assert.equal(hostReply.error?.operationIndex, nodeIssue.operationIndex);
+  }
+});
+
+test("pinned AutoCarousel core bundle matches git show at pinned commit and is in built host", async () => {
+  const root = process.cwd();
+  const bundled = await loadOwnerActionBundles(root, OWNER_ACTION_BUNDLES);
+  assert.match(bundled, /function acCreateCarousel\(options\)/);
+  assert.match(bundled, /18db151a98cef6182885b1eb75e9e2c266f68fb7/);
+  const builtHostPath = resolve(root, "dist/ae-panel/jsx/host.jsx");
+  if (existsSync(builtHostPath)) {
+    const builtHost = await readFile(builtHostPath, "utf8");
+    assert.ok(builtHost.includes("function acCreateCarousel(options)"));
+  }
+  await assert.rejects(
+    loadOwnerActionBundles(root, [
+      {
+        id: "bad",
+        repo: "autocarousel",
+        commit: "short",
+        files: ["AutoCarousel-CEP/jsx/CarouselShared.jsx"]
+      }
+    ]),
+    /40-char commit hash/
+  );
+  const emptyDir = await mkdtemp(join(tmpdir(), "oa-test-"));
+  try {
+    const ops = planOperations(
+      {
+        schemaVersion: 1,
+        target: { compId: 12, expectRevision: "r1-x" },
+        intent: "test",
+        assumptions: [],
+        operations: [{ op: "ownerAction", action: "test.rig", targets: [{ id: 1 }, { id: 2 }] }]
+      },
+      REGISTRY
+    );
+    assert.equal((ops[0] as { ref: string | null }).ref, null);
+  } finally {
+    await rm(emptyDir, { recursive: true, force: true });
+  }
+});

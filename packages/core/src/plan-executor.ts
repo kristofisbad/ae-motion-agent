@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   LIMITS,
+  OWNER_ACTIONS,
   PLAN_LIMITS,
   agentError,
   contextProblem,
@@ -12,6 +13,7 @@ import {
   type HostReply,
   type HostRequest,
   type JsonValue,
+  type OwnerAction,
   type PlanContext,
   type ProjectContext,
   type ToolResult
@@ -295,6 +297,7 @@ export async function captureProjectContext(host: PlanHost): Promise<ProjectCont
 export interface ApplyPlanOptions {
   requestId: string;
   dryRun?: boolean;
+  ownerActions?: readonly OwnerAction[];
 }
 export async function applyPlan(
   host: PlanHost,
@@ -323,7 +326,7 @@ export async function applyPlan(
       fail("VALIDATION_FAILED", "dryRun must be a boolean.");
     // Compile/snapshot synchronously before any async boundary. Caller changes
     // cannot affect the request, assumptions or session pin already validated.
-    const compiled = compilePlan(plan, context),
+    const compiled = compilePlan(plan, context, options.ownerActions ?? OWNER_ACTIONS),
       compId = compiled.batch.compId,
       inspectedIds = new Set("layers" in context ? context.layers.map((layer) => layer.id) : []);
     base.hostSessionId = compiled.hostSessionId;
@@ -384,15 +387,65 @@ export async function applyPlan(
       )
         fail("PROTOCOL_MISMATCH", "Host success was incomplete.", true);
       const refs = compiled.batch.operations
-        .filter((op) => "ref" in op && op.op !== "createComp")
+        .filter((op) => "ref" in op && op.op !== "createComp" && op.ref !== null)
         .map((op) => (op as { ref: string }).ref);
       const createdRefs = data.createdRefs;
+      const ownerActionOps = compiled.batch.operations
+        .map((op, index) => ({ op, index }))
+        .filter((entry) => entry.op.op === "ownerAction");
+      const ownerActionCreatedIds = new Set<number>();
+      if (ownerActionOps.length > 0) {
+        if (!Array.isArray(data.ownerActions) || data.ownerActions.length !== ownerActionOps.length)
+          fail("PROTOCOL_MISMATCH", "Host omitted owner-action results.", true);
+        for (const [idx, entry] of data.ownerActions.entries()) {
+          const expected = ownerActionOps[idx]!;
+          if (
+            !isRecord(entry) ||
+            entry.operationIndex !== expected.index ||
+            entry.action !== (expected.op as { action: string }).action ||
+            typeof entry.controlLayerId !== "number" ||
+            !Number.isSafeInteger(entry.controlLayerId) ||
+            entry.controlLayerId < 1 ||
+            inspectedIds.has(entry.controlLayerId) ||
+            !result.createdLayerIds.includes(entry.controlLayerId) ||
+            !Array.isArray(entry.createdLayerIds) ||
+            !entry.createdLayerIds.includes(entry.controlLayerId) ||
+            !entry.createdLayerIds.every(
+              (id) =>
+                typeof id === "number" &&
+                Number.isSafeInteger(id) &&
+                id > 0 &&
+                !inspectedIds.has(id) &&
+                result.createdLayerIds.includes(id)
+            ) ||
+            new Set(entry.createdLayerIds).size !== entry.createdLayerIds.length ||
+            !Array.isArray(entry.changedLayerIds) ||
+            !entry.changedLayerIds.every(
+              (id) =>
+                typeof id === "number" &&
+                Number.isSafeInteger(id) &&
+                id > 0 &&
+                result.changedLayerIds.includes(id)
+            ) ||
+            new Set(entry.changedLayerIds).size !== entry.changedLayerIds.length
+          )
+            fail("PROTOCOL_MISMATCH", "Owner-action result did not match the plan.", true);
+          const ref = (expected.op as { ref: string | null }).ref;
+          if (ref !== null && createdRefs[ref] !== entry.controlLayerId)
+            fail("PROTOCOL_MISMATCH", "Owner-action control layer ref mismatch.", true);
+          for (const id of entry.createdLayerIds as number[]) ownerActionCreatedIds.add(id);
+        }
+      }
+      const expectedCreated = new Set<number>([
+        ...(Object.values(createdRefs) as number[]),
+        ...ownerActionCreatedIds
+      ]);
       if (
         Object.keys(createdRefs).length !== refs.length ||
-        result.createdLayerIds.length !== refs.length ||
+        result.createdLayerIds.length !== expectedCreated.size ||
         new Set(Object.values(createdRefs)).size !== refs.length ||
         refs.some((ref) => !result.createdLayerIds.includes(createdRefs[ref] as number)) ||
-        result.createdLayerIds.some((id) => inspectedIds.has(id))
+        result.createdLayerIds.some((id) => inspectedIds.has(id) || !expectedCreated.has(id))
       )
         fail("PROTOCOL_MISMATCH", "Created references did not match the compiled plan.", true);
       const sourceRefs = compiled.batch.operations
@@ -479,6 +532,8 @@ export async function applyPlan(
         // Linking a matte also turns the matte layer's video off.
         if (op.op === "setTrackMatte" && op.matte !== null && "id" in op.matte)
           allowedChanges.add(op.matte.id);
+        if (op.op === "ownerAction")
+          for (const target of op.targets) if ("id" in target) allowedChanges.add(target.id);
       }
       if (
         result.changedLayerIds.length !== allowedChanges.size ||

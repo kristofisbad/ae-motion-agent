@@ -1,5 +1,12 @@
 import type { AgentError } from "./index";
 import effectNames from "./effect-names.json";
+import {
+  OWNER_ACTIONS,
+  findOwnerAction,
+  ownerActionParamsProblem,
+  type OwnerAction,
+  type OwnerActionParamValue
+} from "./owner-actions";
 
 export const TEXT_DOCUMENT_PATH = ["ADBE Text Properties", "ADBE Text Document"] as const;
 export const BATCH_CONTRACT = {
@@ -254,7 +261,15 @@ export const BATCH_CONTRACT = {
     // Markers on the comp ({comp: true}) or one layer ({layer}); replaceOwned
     // first removes the target's owned markers (and nothing else).
     addMarkers: { target: "markerTarget", markers: "markers", replaceOwned: "boolean" },
-    removeOwnedMarkers: { target: "markerTarget" }
+    removeOwnedMarkers: { target: "markerTarget" },
+    // Stage 12 owner actions: reviewed core bundled at build, called with params only.
+    ownerAction: {
+      action: "actionId",
+      targets: "layers",
+      ref: "optionalRef",
+      name: "optionalName",
+      params: "ownerActionParams"
+    }
   },
   effectOperations: [
     "addEffect",
@@ -455,7 +470,15 @@ export type BatchOperation =
   | { op: "setTrackMatte"; layer: LayerTarget; matte: LayerTarget; type: MatteType }
   | { op: "setTrackMatte"; layer: LayerTarget; matte: null; type: null }
   | { op: "addMarkers"; target: MarkerTarget; markers: BatchMarker[]; replaceOwned: boolean }
-  | { op: "removeOwnedMarkers"; target: MarkerTarget };
+  | { op: "removeOwnedMarkers"; target: MarkerTarget }
+  | {
+      op: "ownerAction";
+      action: string;
+      targets: LayerTarget[];
+      ref: string | null;
+      name: string | null;
+      params: Record<string, OwnerActionParamValue>;
+    };
 export type BlendMode = keyof typeof BATCH_CONTRACT.blendModes;
 export type MatteType = keyof typeof BATCH_CONTRACT.matteTypes;
 export interface HostBatch {
@@ -786,6 +809,23 @@ function field(value: unknown, kind: string): boolean {
           (frame, i) => integer(frame, 0) && (i === 0 || frame > value[i - 1])
         )
       );
+    case "actionId":
+      return typeof value === "string" && /^[a-z][a-z0-9_.-]{0,63}$/.test(value);
+    case "optionalRef":
+      return value === null || ref(value);
+    case "optionalName":
+      return value === null || text(value, 256);
+    case "ownerActionParams":
+      return (
+        record(value) &&
+        Object.keys(value).length <= 32 &&
+        Object.values(value).every(
+          (entry) =>
+            (typeof entry === "number" && Number.isFinite(entry)) ||
+            typeof entry === "boolean" ||
+            (typeof entry === "string" && !entry.includes("\0") && entry.length <= 256)
+        )
+      );
     default:
       return false;
   }
@@ -840,7 +880,10 @@ function problem(code: AgentError["code"], message: string, operationIndex?: num
   };
 }
 // Structural/value preflight; native existence/locks/font/state are checked in AE.
-export function batchProblem(batch: unknown): AgentError | undefined {
+export function batchProblem(
+  batch: unknown,
+  ownerActions: readonly OwnerAction[] = OWNER_ACTIONS
+): AgentError | undefined {
   if (
     !record(batch) ||
     !exact(batch, [
@@ -909,6 +952,42 @@ export function batchProblem(batch: unknown): AgentError | undefined {
       for (const target of op.layers as LayerTarget[])
         if ("ref" in target && !refs.has(target.ref))
           return problem("VALIDATION_FAILED", "Layer reference must be created before use.", index);
+    if (op.op === "ownerAction") {
+      for (const target of op.targets as LayerTarget[])
+        if ("ref" in target && !refs.has(target.ref))
+          return problem("VALIDATION_FAILED", "Layer reference must be created before use.", index);
+      const targetKeys = (op.targets as LayerTarget[]).map((target) =>
+        "id" in target ? `id:${target.id}` : `ref:${target.ref}`
+      );
+      if (new Set(targetKeys).size !== targetKeys.length)
+        return problem("INVALID_VALUE", "Duplicate target layer in ownerAction.", index);
+      if (op.ref !== null) {
+        if (refs.has(op.ref as string))
+          return problem("VALIDATION_FAILED", "Duplicate created-layer reference.", index);
+        refs.add(op.ref as string);
+      }
+      if (++created > BATCH_CONTRACT.limits.createdLayers)
+        return problem("LIMIT_EXCEEDED", "Too many layers or comps created by one batch.", index);
+      const action = findOwnerAction(op.action as string, ownerActions);
+      if (!action || !action.covered)
+        return problem(
+          "UNSUPPORTED",
+          `Owner action "${String(op.action)}" is not available.`,
+          index
+        );
+      if (
+        (op.targets as LayerTarget[]).length < action.minTargets ||
+        (op.targets as LayerTarget[]).length > action.maxTargets
+      )
+        return problem(
+          "INVALID_VALUE",
+          `Owner action ${action.id} requires ${action.minTargets}..${action.maxTargets} target layers.`,
+          index
+        );
+      const paramIssue = ownerActionParamsProblem(action, op.params, index);
+      if (paramIssue) return paramIssue;
+      continue;
+    }
     if (
       own(BATCH_CONTRACT.layerTypes, op.op) ||
       ["duplicate", "createComp", "precompose"].includes(op.op)

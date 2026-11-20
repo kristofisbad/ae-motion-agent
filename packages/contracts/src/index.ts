@@ -1,7 +1,9 @@
 import { BATCH_CONTRACT, batchProblem, type HostBatch } from "./batch";
+import { OWNER_ACTIONS, type OwnerAction } from "./owner-actions";
 export * from "./batch";
 export * from "./plan";
 export * from "./inspection";
+export * from "./owner-actions";
 export * from "./tool-result";
 export * from "./scene";
 export * from "./signature";
@@ -80,6 +82,7 @@ export const HOST_CONTRACT = {
   schemaVersion: SCHEMA_VERSION,
   limits: LIMITS,
   batch: BATCH_CONTRACT,
+  ownerActions: OWNER_ACTIONS,
   methods: {
     status: { mutates: false, params: {} },
     inspectProject: { mutates: false, params: {} },
@@ -294,7 +297,10 @@ export function isJsonValue(value: unknown, depth = 0): value is JsonValue {
     )
   );
 }
-export function validateHostRequest(value: unknown): value is HostRequest {
+export function validateHostRequest(
+  value: unknown,
+  ownerActions: readonly OwnerAction[] = OWNER_ACTIONS
+): value is HostRequest {
   if (
     !isRecord(value) ||
     !exact(value, ["schemaVersion", "requestId", "method", "params"]) ||
@@ -335,7 +341,7 @@ export function validateHostRequest(value: unknown): value is HostRequest {
       )
     )
       return false;
-    if (spec.type === "batch" && batchProblem(item) !== undefined) return false;
+    if (spec.type === "batch" && batchProblem(item, ownerActions) !== undefined) return false;
   }
   return isJsonValue(value.params);
 }

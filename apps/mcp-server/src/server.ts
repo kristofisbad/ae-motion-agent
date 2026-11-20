@@ -27,6 +27,7 @@ import {
   schemaSignature,
   agentError,
   isRecord,
+  listCoveredOwnerActions,
   planProblem,
   type AgentError,
   type EditPlan,
@@ -110,7 +111,8 @@ const PLAN_NAMES = {
   "{id: int} | {ref: string}": "Layer",
   "{ref: string} | {index: int 1..32, matchName: string}": "Effect",
   "anchorPoint|position|scale|rotation|opacity": "Prop",
-  "linear|hold|ease|easeIn|easeOut": "Ease"
+  "linear|hold|ease|easeIn|easeOut": "Ease",
+  "{[name]: number | bool | string}": "Params"
 };
 const PLAN_OPERATIONS = (EDIT_PLAN_SCHEMA.properties.operations as { items: { oneOf: unknown[] } })
   .items.oneOf;
@@ -122,8 +124,8 @@ export const OPERATION_NAMES = [
   )
 ];
 const PLAN_DESCRIPTION =
-  "Validate, compile and apply one EditPlan in After Effects as a single undo step. Refuses stale or unsafe plans before changing anything; errors name the failing operation index and a hint. dryRun returns the compiled batch only.\n" +
-  "Revisions: an applied plan returns `revision`, the new revision of its comp; use it as expectRevision for the next plan in that comp without inspecting again. Every applied plan changes all other comps' revisions too, so inspect a different comp again before planning in it.\n" +
+  "Validate, compile and apply one EditPlan in AE as a single undo step. Refuses stale or unsafe plans before mutating; errors name the failing operationIndex and a hint. dryRun compiles only.\n" +
+  "Revisions: an applied plan returns `revision` (the comp's new expectRevision); any applied plan changes all other comps' revisions, so inspect another comp again before planning there.\n" +
   "plan = {schemaVersion: 1, target: {compId, expectRevision} | {project: true, expectRevision}, intent: string (≤200 chars), assumptions: string[] (required, may be []), operations: Op[] (≤300)}. Project targets take only createComp.\n" +
   "Names: Layer = {id} of an inspected layer | {ref} created earlier in this plan. Effect = {ref} from an earlier addEffect on the same layer | {index, matchName} from ae_inspect_layers. Prop = anchorPoint|position|scale|rotation|opacity. Ease = linear|hold|ease|easeIn|easeOut.\n" +
   "Units: position/anchorPoint [x,y] px in parent space; scale [x,y] %; rotation degrees; opacity 0-100; frames are integers at the comp's frame rate; colors #RRGGBB; fonts exact PostScript names. Custom ease: incoming/outgoing hold one {speed, influence} per side, three for scale; the first key's incoming and last key's outgoing speed must be 0. Remove keys before setting a static value. Effect params: matchName or exact name -> value (dropdown 1-based index or item name, color #RRGGBB, point [x,y], layer {id}|{ref}); check ranges with ae_describe_effect. setFill/setStroke with vector patch an inspected item path; with group+index add a new one.\n" +
@@ -356,6 +358,23 @@ function capabilities(): JsonValue {
       inspectKeys: LIMITS.inspectKeys
     },
     templates: 0,
+    ownerActions: listCoveredOwnerActions().map((action) => ({
+      id: action.id,
+      version: action.version,
+      description: action.description,
+      params: action.params.map((param) => ({
+        name: param.name,
+        type: param.type,
+        description: param.description,
+        default: param.default,
+        ...(param.min !== undefined ? { min: param.min } : {}),
+        ...(param.max !== undefined ? { max: param.max } : {}),
+        ...(param.options !== undefined ? { options: [...param.options] } : {}),
+        ...(param.maxLength !== undefined ? { maxLength: param.maxLength } : {})
+      })),
+      minTargets: action.minTargets,
+      maxTargets: action.maxTargets
+    })),
     unsupported: [
       "expressions",
       "third-party effects (remove, enable or reorder only) and mask, custom or button effect parameters",

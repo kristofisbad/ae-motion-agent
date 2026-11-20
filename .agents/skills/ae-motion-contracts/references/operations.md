@@ -446,6 +446,33 @@ frameDuration)`); `duration` integer frames >= 0 (default 0) with
   stay out of the revision signature, so a user adding markers does not make a
   plan stale; the native collision check is the authority.
 
+### Owner actions
+
+- `OwnerAction` (`packages/contracts/src/owner-actions.ts`) describes each
+  bundled owner script: `id`, `version`, `source {repo, commit, files}`,
+  `description`, `params[] {name, type (number|integer|boolean|string|enum),
+description, default, min?, max?, options?, maxLength?}`, `minTargets`,
+  `maxTargets` and `covered`.
+- `ae_capabilities` lists only actions with `covered: true`. Uncovered or
+  unregistered actions refuse `UNSUPPORTED` in `planProblem`, `batchProblem`,
+  `validatePlan`, `FakeAe` and the ES3 host.
+- EditPlan operation: `ownerAction {action, targets: [{id}...], ref?, name?,
+params?}`. `targets` are unique inspected 2D unlocked layer IDs bounded by
+  `minTargets..maxTargets`. `params` are validated against declared types and
+  bounds and normalized with `default` values in declaration order.
+- Compiled batch carries `{op: "ownerAction", action, targets, ref: string |
+null, name: string | null, params}`. Host dispatch runs inside the plan's
+  single undo group (`ownerActionHandlers[op.action]`), marks created layers
+  with `AEMotionAgent:v1`, binds `createdRefs[op.ref]` to the control layer ID
+  when `ref` is non-null, and reports `createdLayerIds`, `changedLayerIds` and
+  `data.ownerActions[] {operationIndex, action, controlLayerId, createdLayerIds,
+changedLayerIds}`.
+- Bundling: `OWNER_ACTION_BUNDLES` pins source repo commit hashes; `scripts/build.mjs`
+  reads `git -C <repo> show <commit>:<path>` when the sibling repo is present
+  and verifies parity with the ES3-linted snapshots under
+  `apps/ae-panel/jsx/owner-actions/` (injected at `/* @OWNER_ACTIONS@ */`
+  inside `host.jsx`'s private closure).
+
 ### Macro operations
 
 - Macros exist only in submitted plans. `expandPlan` in core rewrites them from

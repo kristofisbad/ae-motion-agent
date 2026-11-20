@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
 import {
+  OWNER_ACTIONS,
   planOperations,
   type EditPlan,
   type HostBatch,
   type JsonValue,
+  type OwnerAction,
   type PlanContext,
   type ProjectContext
 } from "@ae-motion-agent/contracts";
@@ -29,8 +31,12 @@ function canonical(value: JsonValue): JsonValue {
 }
 // Stable key ordering, with no clocks/randomness. Native frame conversion stays
 // in AE so neither the compiler nor a caller can substitute assumed frame rates.
-export function compilePlan(plan: unknown, context: PlanContext | ProjectContext): CompiledPlan {
-  const issue = validatePlan(plan, context);
+export function compilePlan(
+  plan: unknown,
+  context: PlanContext | ProjectContext,
+  ownerActions: readonly OwnerAction[] = OWNER_ACTIONS
+): CompiledPlan {
+  const issue = validatePlan(plan, context, ownerActions);
   if (issue) throw new MotionAgentError(issue);
   // Effect names resolve to catalog matchNames; validation already passed.
   plan = resolvePlanEffects(plan);
@@ -51,7 +57,7 @@ export function compilePlan(plan: unknown, context: PlanContext | ProjectContext
     summary: typed.intent,
     compId: "compId" in typed.target ? typed.target.compId : null,
     expectRevision: typed.target.expectRevision,
-    operations: planOperations(typed)
+    operations: planOperations(typed, ownerActions)
   };
   return canonical(
     JSON.parse(
