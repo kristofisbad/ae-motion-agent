@@ -316,3 +316,60 @@ test("installedFonts refuses a font page that does not advance", async () => {
       /invalid font page/.test(error.detail.message)
   );
 });
+
+test("ae_build_scene applies element effects, keys and element-to-layer references in FakeAe", async () => {
+  const ae = fake();
+  const call = await connect(ae);
+  const spec = scene([
+    {
+      id: "bg",
+      type: "solid",
+      effects: [
+        {
+          effect: "ADBE Ramp",
+          params: { "Start Color": "#0E0F14", "End Color": "#1B2848" }
+        }
+      ]
+    },
+    { id: "map", type: "solid" },
+    {
+      id: "title",
+      type: "text",
+      text: "FX",
+      size: 120,
+      effects: [
+        {
+          effect: "ADBE Glo2",
+          params: { "Glow Radius": 24 },
+          keys: {
+            "Glow Intensity": [
+              { frame: 0, value: 0, ease: "linear" },
+              { frame: 15, value: 1.5, ease: "easeOut" }
+            ]
+          }
+        },
+        {
+          effect: "ADBE Displacement Map",
+          params: { "Displacement Map Layer": "map", "Max Horizontal Displacement": 18 }
+        }
+      ]
+    }
+  ]);
+  const { isError, data } = await call("ae_build_scene", { scene: spec });
+  assert.equal(isError, false, JSON.stringify(data));
+  assert.equal(data.status, "ok");
+  const comp = ae.comps.get(data.compId)!;
+  const titleLayer = comp.layers.find((layer) => layer.id === data.layers.title)!;
+  assert.equal(titleLayer.effects?.length, 2);
+  assert.equal(titleLayer.effects?.[0]!.matchName, "ADBE Glo2");
+  assert.equal(
+    titleLayer.effects?.[0]!.params?.find((p) => p.matchName === "ADBE Glo2-0004")?.keys.length,
+    2
+  );
+  assert.equal(titleLayer.effects?.[1]!.matchName, "ADBE Displacement Map");
+  assert.equal(
+    titleLayer.effects?.[1]!.params?.find((p) => p.matchName === "ADBE Displacement Map-0001")
+      ?.value,
+    data.layers.map
+  );
+});

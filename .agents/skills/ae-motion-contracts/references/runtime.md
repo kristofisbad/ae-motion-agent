@@ -122,6 +122,8 @@ Read the section for the feature you change.
   `using-ae-motion-agent`.
 - Guide `guides/owner-tools.md` is bundled as text and served as MCP resource
   `ae-motion-agent://guides/owner-tools` and prompt `owner-tools`.
+- Guide `guides/effects.md` is bundled as text and served as MCP resource
+  `ae-motion-agent://guides/effects` and prompt `effects`.
 - Audit log: `createAuditLog` in core writes one JSONL file per session to
   ignored `logs/audit/` beside the token file. Every tool call records tool,
   arguments, status, error code, duration and the result's text size and
@@ -233,6 +235,11 @@ SceneSpec
   structural checks.
 - Elements: `text`, `shape` (rect/ellipse/polygon/path, with `fill`,
   `fillOpacity` and `stroke`), `solid`, `null`, `group`, `image` and `rig`.
+  Any element may carry `effects[]` (`{effect, name?, params?, keys?}`),
+  compiling into `addEffect` and `setEffectKeys` in the same layer plan;
+  layer-type params take an element `id` (compiled to `{ref}`), keys use
+  integer frames in `0..durationFrames-1` and named eases, and the same
+  catalog validation and per-layer/per-plan limits apply before comp creation.
   Colors are `#RRGGBB` or palette roles (`background`, `text`, `muted`,
   `accent`, `accent2`); text uses `display`/`body` roles or an exact font.
   Style presets (`STYLES`): midnight, daylight, bold, pastel, mono, each a

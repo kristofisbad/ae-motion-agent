@@ -74,6 +74,10 @@ test("fixture preparation uses the real compiler and writes only ignored trusted
       "tests/host/ShapeText-SelfTest.jsx",
       resolve(directory, "tests/host/ShapeText-SelfTest.jsx")
     );
+    await cp(
+      "tests/host/SceneEffects-SelfTest.jsx",
+      resolve(directory, "tests/host/SceneEffects-SelfTest.jsx")
+    );
     await mkdir(resolve(directory, "dist/ae-panel/jsx"), { recursive: true });
     await writeFile(resolve(directory, "dist/ae-panel/jsx/host.jsx"), hostSource());
     await build({
@@ -232,6 +236,14 @@ test("fixture preparation uses the real compiler and writes only ignored trusted
     assert.match(shapeText, /"name":"shapeText"/);
     assert.match(shapeText, /"op":"setRoundness"/);
     assert.match(shapeText, /"op":"addTrimPaths"/);
+    const sceneEffects = await readFile(
+      resolve(directory, ".local/stage-2/CompiledSceneEffects-SelfTest.jsx"),
+      "utf8"
+    );
+    assert.ok(!sceneEffects.includes("/* @SCENE_EFFECTS_PLANS@ */ []"));
+    assert.match(sceneEffects, /"name":"sceneEffects"/);
+    assert.match(sceneEffects, /"effect":"ADBE Displacement Map"/);
+    assert.match(sceneEffects, /"effect":"APC Colorama"/);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

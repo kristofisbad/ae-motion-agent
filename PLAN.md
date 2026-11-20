@@ -443,11 +443,12 @@ asked for. Reorder or cut items by what those showed was missing.
       colours are not reliably scriptable. Shipped 2026-11-20: `setTrimPaths`,
       `setRoundness`, colour keys on `setFill`/`setStroke`, `tracking` and
       `justify` on text styles; native harness 21/21 on AE 27.0x78.
-- [ ] **14-2 SceneSpec and guide.** `effects` per SceneSpec element with
+- [x] **14-2 SceneSpec and guide.** `effects` per SceneSpec element with
       parameter keys; guide resource `effects` with recipes (soft glow, drop
       shadow, gradient background, displacement-map distortion, Colorama
       colour cycle, motion blur look, light sweep) and when to use each. Say
       that comp-sized text layers map Linear Wipe completion to comp x.
+      Implemented 2026-11-20 Native harness 19/19 on AE 27.0x78 (2026-11-20).
 
 Tests: 🤖 validation and fake-AE runs of every new operation; 🎬 native suite
 for trim paths, colour keys, roundness, tracking/justification, Displacement

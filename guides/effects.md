@@ -1,0 +1,256 @@
+# Effect recipes
+
+Built-in AE effects work both inside `ae_build_scene` (`element.effects[]`) and in
+`ae_apply_plan` (`addEffect`, `setEffectParams`, `setEffectKeys`). Check exact
+parameter names and ranges with `ae_describe_effect` when in doubt.
+
+## When to use each
+
+- **Soft glow** (`ADBE Glo2`) — subtle bloom or neon highlight on text, accents
+  or logos.
+- **Drop shadow** (`ADBE Drop Shadow`) — separate foreground text or cards from
+  busy or similar-tone backgrounds.
+- **Gradient background** (`ADBE Ramp` / `ADBE 4ColorGradient`) — two-tone
+  linear/radial backdrops (`ADBE Ramp`) or four-corner ambient backdrops
+  (`ADBE 4ColorGradient`) on a `solid` layer. Use these instead of shape
+  gradients, whose colours are not reliably scriptable.
+- **Displacement map** (`ADBE Displacement Map`) — organic wave, heat shimmer
+  or glitch warp driven by another layer's channels; hide the map layer with
+  `setLayerEnabled` (`enabled: false`).
+- **Colorama colour cycle** (`APC Colorama`) — remap a whole comp's luminance
+  or cycle colours across everything underneath via an adjustment layer
+  (`createAdjustment`). `Output Cycle` is a `custom` parameter (`UNSUPPORTED`),
+  so pick a built-in `Use Preset Palette` and key `Phase Shift`.
+- **Motion blur look** (`ADBE Motion Blur`) — deterministic directional speed
+  streak during fast slides (or `CC Force Motion Blur` / `ADBE OFMotionBlur`
+  when motion is already keyed).
+- **Light sweep** (`CC Light Sweep`) — specular sheen sweeping across a logo,
+  card or headline.
+- **Linear Wipe on text** (`ADBE Linear Wipe`) — directional reveal; **for
+  comp-sized text layers, `Transition Completion` (0–100%) maps to comp x**.
+
+## Soft glow (`ADBE Glo2`)
+
+```json
+{
+  "id": "title",
+  "type": "text",
+  "text": "NEON",
+  "size": 120,
+  "effects": [
+    {
+      "effect": "ADBE Glo2",
+      "params": {
+        "Glow Threshold": 180,
+        "Glow Radius": 28,
+        "Glow Colors": "Original Colors",
+        "Composite Original": "Behind"
+      },
+      "keys": {
+        "Glow Intensity": [
+          { "frame": 0, "value": 0, "ease": "linear" },
+          { "frame": 15, "value": 1.2, "ease": "easeOut" }
+        ]
+      }
+    }
+  ]
+}
+```
+
+## Drop shadow (`ADBE Drop Shadow`)
+
+`Opacity` uses AE's native `0..255` scale (not `0..100`).
+
+```json
+{
+  "id": "card",
+  "type": "shape",
+  "shape": "rect",
+  "size": [480, 260],
+  "effects": [
+    {
+      "effect": "ADBE Drop Shadow",
+      "params": {
+        "Shadow Color": "#000000",
+        "Opacity": 140,
+        "Direction": 135,
+        "Distance": 14,
+        "Softness": 24
+      }
+    }
+  ]
+}
+```
+
+## Gradient background (`ADBE Ramp` / `ADBE 4ColorGradient`)
+
+Two-stop ramp on a full-comp `solid`:
+
+```json
+{
+  "id": "bg",
+  "type": "solid",
+  "effects": [
+    {
+      "effect": "ADBE Ramp",
+      "params": {
+        "Start of Ramp": [960, 0],
+        "Start Color": "#0E0F14",
+        "End of Ramp": [960, 1080],
+        "End Color": "#1B2848",
+        "Ramp Shape": "Linear Ramp",
+        "Ramp Scatter": 16
+      }
+    }
+  ]
+}
+```
+
+Four-corner ambient gradient on a full-comp `solid`:
+
+```json
+{
+  "id": "bg4",
+  "type": "solid",
+  "effects": [
+    {
+      "effect": "ADBE 4ColorGradient",
+      "params": {
+        "Point 1": [0, 0],
+        "Color 1": "#0E0F14",
+        "Point 2": [1920, 0],
+        "Color 2": "#1B2848",
+        "Point 3": [0, 1080],
+        "Color 3": "#2A173B",
+        "Point 4": [1920, 1080],
+        "ADBE 4ColorGradient-0008": "#0E0F14",
+        "Blend": 120
+      }
+    }
+  ]
+}
+```
+
+## Displacement map with hidden map layer (`ADBE Displacement Map`)
+
+In `SceneSpec`, a layer-type parameter names another element by its `id`:
+
+```json
+{
+  "id": "title",
+  "type": "text",
+  "text": "WAVE",
+  "size": 140,
+  "effects": [
+    {
+      "effect": "ADBE Displacement Map",
+      "params": {
+        "Displacement Map Layer": "map",
+        "Use For Horizontal Displacement": "Luminance",
+        "Max Horizontal Displacement": 24,
+        "Use For Vertical Displacement": "Luminance",
+        "Max Vertical Displacement": 12,
+        "Displacement Map Behavior": "Stretch Map to Fit"
+      }
+    }
+  ]
+}
+```
+
+Hide the map layer in the follow-up `EditPlan` (or build both in `ae_apply_plan`):
+
+```json
+{
+  "op": "setLayerEnabled",
+  "layer": { "id": 101 },
+  "enabled": false
+}
+```
+
+## Colorama colour cycle on an adjustment layer (`APC Colorama`)
+
+```json
+{
+  "schemaVersion": 1,
+  "target": { "compId": 12, "expectRevision": "r1-..." },
+  "intent": "Add Colorama colour cycle on adjustment layer",
+  "assumptions": [],
+  "operations": [
+    { "op": "createAdjustment", "ref": "grade", "name": "Colorama Grade" },
+    {
+      "op": "addEffect",
+      "layer": { "ref": "grade" },
+      "effect": "APC Colorama",
+      "effectRef": "cycle",
+      "params": {
+        "Get Phase From": "Intensity",
+        "Use Preset Palette": "Hue Cycle",
+        "Blend With Original": 25
+      }
+    },
+    {
+      "op": "setEffectKeys",
+      "layer": { "ref": "grade" },
+      "effect": { "ref": "cycle" },
+      "param": "Phase Shift",
+      "keys": [
+        { "frame": 0, "value": 0, "ease": "linear" },
+        { "frame": 60, "value": 360, "ease": "linear" }
+      ]
+    }
+  ]
+}
+```
+
+## Motion blur look (`ADBE Motion Blur`)
+
+```json
+{
+  "id": "banner",
+  "type": "shape",
+  "shape": "rect",
+  "size": [600, 120],
+  "effects": [
+    {
+      "effect": "ADBE Motion Blur",
+      "params": { "Direction": 90 },
+      "keys": {
+        "Blur Length": [
+          { "frame": 0, "value": 40, "ease": "easeOut" },
+          { "frame": 12, "value": 0, "ease": "linear" }
+        ]
+      }
+    }
+  ]
+}
+```
+
+## Light sweep (`CC Light Sweep`)
+
+```json
+{
+  "id": "badge",
+  "type": "shape",
+  "shape": "rect",
+  "size": [400, 140],
+  "effects": [
+    {
+      "effect": "CC Light Sweep",
+      "params": {
+        "Direction": -30,
+        "Shape": "Smooth",
+        "Width": 90,
+        "Sweep Intensity": 60,
+        "Edge Intensity": 25,
+        "Light Color": "#FFFFFF"
+      },
+      "keys": {
+        "Center": [
+          { "frame": 0, "value": [360, 540], "ease": "easeIn" },
+          { "frame": 24, "value": [1560, 540], "ease": "easeOut" }
+        ]
+      }
+    }
+  ]
+}
+```

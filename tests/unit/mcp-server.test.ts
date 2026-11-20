@@ -16,8 +16,10 @@ import {
   capturePlanContext,
   type AuditEntry
 } from "@ae-motion-agent/core";
+import { catalogParam, effectParamValue } from "../../packages/core/src/plan-effects";
 import {
   createAeMcpServer,
+  EFFECTS_GUIDE_URI,
   GUIDE_URI,
   OWNER_TOOLS_GUIDE_URI,
   SCENE_GUIDE_URI,
@@ -28,7 +30,8 @@ import {
 import {
   DESCRIBE_EFFECT_SCHEMA,
   EFFECT_CATALOG,
-  LIST_EFFECTS_SCHEMA
+  LIST_EFFECTS_SCHEMA,
+  findCatalogEffect
 } from "@ae-motion-agent/contracts/effects";
 import { FakeAe } from "../fake-ae/fake-ae";
 import { card, title } from "../fixtures/plans";
@@ -412,7 +415,14 @@ test("the usage and self-check guides are served as resources and prompts", asyn
   const resources = (await client.listResources()).resources;
   assert.deepEqual(
     resources.map((resource) => resource.uri),
-    [GUIDE_URI, SELF_CHECK_URI, SCENE_GUIDE_URI, RECREATION_GUIDE_URI, OWNER_TOOLS_GUIDE_URI]
+    [
+      GUIDE_URI,
+      SELF_CHECK_URI,
+      SCENE_GUIDE_URI,
+      RECREATION_GUIDE_URI,
+      OWNER_TOOLS_GUIDE_URI,
+      EFFECTS_GUIDE_URI
+    ]
   );
   const read = await client.readResource({ uri: GUIDE_URI });
   const guide = (read.contents[0] as { text: string }).text;
@@ -421,7 +431,14 @@ test("the usage and self-check guides are served as resources and prompts", asyn
   const prompts = (await client.listPrompts()).prompts;
   assert.deepEqual(
     prompts.map((prompt) => prompt.name),
-    ["using-ae-motion-agent", "self-check", "scene-building", "recreation-workflow", "owner-tools"]
+    [
+      "using-ae-motion-agent",
+      "self-check",
+      "scene-building",
+      "recreation-workflow",
+      "owner-tools",
+      "effects"
+    ]
   );
   const prompt = await client.getPrompt({ name: "using-ae-motion-agent" });
   assert.equal((prompt.messages[0]!.content as { text: string }).text, guide);
@@ -442,6 +459,45 @@ test("the usage and self-check guides are served as resources and prompts", asyn
   for (const action of listCoveredOwnerActions()) assert.ok(ownerTools.includes(action.id));
   const ownerToolsPrompt = await client.getPrompt({ name: "owner-tools" });
   assert.equal((ownerToolsPrompt.messages[0]!.content as { text: string }).text, ownerTools);
+  const effectsGuide = (
+    (await client.readResource({ uri: EFFECTS_GUIDE_URI })).contents[0] as { text: string }
+  ).text;
+  assert.match(effectsGuide, /^# Effect recipes/);
+  assert.match(effectsGuide, /Linear Wipe.*maps to comp x/s);
+  const effectsPrompt = await client.getPrompt({ name: "effects" });
+  assert.equal((effectsPrompt.messages[0]!.content as { text: string }).text, effectsGuide);
+  // Every effect matchName, param and value in guides/effects.md must exist in the catalog.
+  for (const match of effectsGuide.matchAll(/```json\n([\s\S]*?)\n```/g)) {
+    const snippet = JSON.parse(match[1]!) as Record<string, unknown>;
+    const effectEntries: {
+      effect: string;
+      params?: Record<string, unknown>;
+      keys?: Record<string, { value: unknown }[]>;
+    }[] = Array.isArray(snippet.effects)
+      ? (snippet.effects as [])
+      : Array.isArray(snippet.operations)
+        ? (snippet.operations as Record<string, unknown>[])
+            .filter((op) => op.op === "addEffect")
+            .map((op) => ({
+              effect: op.effect as string,
+              ...(op.params !== undefined ? { params: op.params as Record<string, unknown> } : {})
+            }))
+        : [];
+    for (const entry of effectEntries) {
+      const found = findCatalogEffect(entry.effect);
+      assert.ok(found && "effect" in found && !found.effect.blocked, entry.effect);
+      const cat = found.effect;
+      for (const [paramName, paramVal] of Object.entries(entry.params ?? {})) {
+        const param = catalogParam(cat, paramName);
+        if (param.type !== "layer") effectParamValue(param, paramVal);
+      }
+      for (const [paramName, keyList] of Object.entries(entry.keys ?? {})) {
+        const param = catalogParam(cat, paramName);
+        assert.ok(param.keyable, paramName);
+        for (const key of keyList) effectParamValue(param, key.value);
+      }
+    }
+  }
   const checkPrompt = await client.getPrompt({ name: "self-check" });
   assert.equal((checkPrompt.messages[0]!.content as { text: string }).text, selfCheck);
   await assert.rejects(client.readResource({ uri: "file:///etc/passwd" }));

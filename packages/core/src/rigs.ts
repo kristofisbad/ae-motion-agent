@@ -301,6 +301,7 @@ export function expandRigs(scene: SceneSpec): SceneSpec {
       continue;
     }
     const expanded = element.rig === "bicycle" ? bicycle(element, scene) : loader(element, scene);
+    if (element.effects !== undefined) expanded.elements[0]!.effects = element.effects;
     groups.set(element.id, expanded.elements[0]!.id);
     elements.push(...expanded.elements);
     animations.push(...expanded.animations);

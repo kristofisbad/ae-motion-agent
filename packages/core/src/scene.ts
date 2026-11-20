@@ -1,10 +1,13 @@
 import {
+  BATCH_CONTRACT,
+  PLAN_LIMITS,
   agentError,
   sceneProblem,
   type ColorRole,
   type Pair,
-  type PlanKey,
+  type PlanEffectKey,
   type PlanOperation,
+  type PlanKey,
   type SceneAnimation,
   type SceneColor,
   type SceneElement,
@@ -12,6 +15,7 @@ import {
   type StylePreset
 } from "@ae-motion-agent/contracts";
 import { MotionAgentError } from "./errors";
+import { catalogEffect, catalogParam, effectParamValue } from "./plan-effects";
 import { expandRigs } from "./rigs";
 import { curveKeys } from "./curves";
 
@@ -394,6 +398,95 @@ export function compileScene(spec: unknown, fonts: string[]): CompiledScene {
         layer: { ref: element.id },
         parent: { ref: element.parent }
       });
+  let fxCounter = 0;
+  let effectOps = 0;
+  for (const element of scene.elements) {
+    if (!element.effects || element.effects.length === 0) continue;
+    if (element.effects.length > BATCH_CONTRACT.limits.effectsPerLayer)
+      throw new MotionAgentError(
+        agentError(
+          "LIMIT_EXCEEDED",
+          "Element " +
+            element.id +
+            " has more than " +
+            BATCH_CONTRACT.limits.effectsPerLayer +
+            " effects."
+        )
+      );
+    for (const entry of element.effects) {
+      const effect = catalogEffect(entry.effect);
+      let resolvedParams: Record<string, unknown> | undefined;
+      if (entry.params) {
+        resolvedParams = {};
+        for (const [paramName, rawValue] of Object.entries(entry.params)) {
+          const param = catalogParam(effect, paramName);
+          if (Object.prototype.hasOwnProperty.call(resolvedParams, param.matchName))
+            fail("Effect " + effect.displayName + " sets " + param.matchName + " twice.");
+          if (param.type === "layer") {
+            if (rawValue === null) resolvedParams[param.matchName] = null;
+            else if (typeof rawValue === "string") {
+              if (!elements.has(rawValue))
+                fail(
+                  "Effect " +
+                    effect.displayName +
+                    " parameter " +
+                    param.name +
+                    " references unknown element " +
+                    rawValue +
+                    "."
+                );
+              resolvedParams[param.matchName] = { ref: rawValue };
+            } else resolvedParams[param.matchName] = effectParamValue(param, rawValue);
+          } else resolvedParams[param.matchName] = effectParamValue(param, rawValue);
+        }
+      }
+      const keyEntries = entry.keys ? Object.entries(entry.keys) : [];
+      const effectRef = keyEntries.length > 0 ? "fx_" + fxCounter++ : undefined;
+      effectOps += 1 + keyEntries.length;
+      if (effectOps > PLAN_LIMITS.effectOperations)
+        throw new MotionAgentError(
+          agentError(
+            "LIMIT_EXCEEDED",
+            "At most " + PLAN_LIMITS.effectOperations + " effect operations per scene."
+          )
+        );
+      add(element.id, {
+        op: "addEffect",
+        layer: { ref: element.id },
+        effect: effect.matchName,
+        ...(entry.name !== undefined ? { name: entry.name } : {}),
+        ...(effectRef !== undefined ? { effectRef } : {}),
+        ...(resolvedParams !== undefined ? { params: resolvedParams as never } : {})
+      });
+      for (const [paramName, keys] of keyEntries) {
+        const param = catalogParam(effect, paramName);
+        if (!param.keyable)
+          throw new MotionAgentError(
+            agentError(
+              "PROPERTY_NOT_ANIMATABLE",
+              param.name + " (" + param.matchName + ") cannot be keyed."
+            )
+          );
+        const discrete = param.type === "checkbox" || param.type === "dropdown";
+        const resolvedKeys: PlanEffectKey[] = keys.map((key) => {
+          if (discrete && key.ease !== "hold")
+            fail(param.name + " is a " + param.type + "; its keys use ease hold.");
+          return {
+            frame: key.frame,
+            value: effectParamValue(param, key.value) as PlanEffectKey["value"],
+            ease: key.ease
+          };
+        });
+        add(element.id, {
+          op: "setEffectKeys",
+          layer: { ref: element.id },
+          effect: { ref: effectRef! },
+          param: param.matchName,
+          keys: resolvedKeys
+        });
+      }
+    }
+  }
   for (const { animation, owner } of sceneTracks(scene, elements)) {
     const element = elements.get(animation.target)!;
     let keys = curveKeys(animation);

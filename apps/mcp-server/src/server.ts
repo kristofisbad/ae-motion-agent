@@ -75,9 +75,10 @@ import selfCheckGuide from "../../../guides/self-check.md";
 import sceneGuide from "../../../guides/scene-building.md";
 import recreationGuide from "../../../guides/recreation-workflow.md";
 import ownerToolsGuide from "../../../guides/owner-tools.md";
+import effectsGuide from "../../../guides/effects.md";
 
 export const SERVER_INSTRUCTIONS = `AE Motion Agent controls the user's open After Effects project through validated plans. You never send scripts.
-Workflow: find the comp with ae_list_comps when the user names one, call ae_inspect_comp (or ae_status for new comps) and ae_inspect_layers for the layers you edit, then write ONE EditPlan and call ae_apply_plan. Use dryRun to check a plan without changing AE. Read the guide resource ${"`"}ae-motion-agent://guides/using-ae-motion-agent${"`"} for plan examples. When layers should follow a leader's animation, react to a moving layer, or move as a carousel, use the owner action from ${"`"}ae-motion-agent://guides/owner-tools${"`"}; never key it by hand. After visual changes follow ${"`"}ae-motion-agent://guides/self-check${"`"}: read Check warnings, ae_render_frame, fix at most twice, then stop. To recreate a reference image, follow ${"`"}ae-motion-agent://guides/recreation-workflow${"`"}.
+Workflow: find the comp with ae_list_comps when the user names one, call ae_inspect_comp (or ae_status for new comps) and ae_inspect_layers for the layers you edit, then write ONE EditPlan and call ae_apply_plan. Use dryRun to check a plan without changing AE. Read the guide resource ${"`"}ae-motion-agent://guides/using-ae-motion-agent${"`"} for plan examples. When layers should follow a leader's animation, react to a moving layer, or move as a carousel, use the owner action from ${"`"}ae-motion-agent://guides/owner-tools${"`"}; never key it by hand. For effect recipes (glow, drop shadow, gradients, displacement, Colorama, motion blur, light sweep), read ${"`"}ae-motion-agent://guides/effects${"`"}. After visual changes follow ${"`"}ae-motion-agent://guides/self-check${"`"}: read Check warnings, ae_render_frame, fix at most twice, then stop. To recreate a reference image, follow ${"`"}ae-motion-agent://guides/recreation-workflow${"`"}.
 - Address existing layers by their numeric id from the inspection ({"id": 431}); layers created in the same plan by {"ref": "name"}. Never guess ids or use names as identity.
 - target: {"compId", "expectRevision"} from ae_inspect_comp; after an applied plan, the result's revision is that comp's new expectRevision. Any applied plan changes every other comp's revision, so inspect another comp again before planning there. To create comps, use target {"project": true, "expectRevision": projectRevision from ae_status}; such plans may contain only createComp. Then inspect the new comp and build in it with a second plan.
 - Frames are integers at the comp's real frame rate; colors are "#RRGGBB"; text fonts must be exact PostScript names from ae_list_fonts.
@@ -107,6 +108,7 @@ export const SELF_CHECK_URI = "ae-motion-agent://guides/self-check";
 export const SCENE_GUIDE_URI = "ae-motion-agent://guides/scene-building";
 export const RECREATION_GUIDE_URI = "ae-motion-agent://guides/recreation-workflow";
 export const OWNER_TOOLS_GUIDE_URI = "ae-motion-agent://guides/owner-tools";
+export const EFFECTS_GUIDE_URI = "ae-motion-agent://guides/effects";
 // Compact plan and scene definitions (Stage 10): one signature line per
 // operation instead of the full JSON schema, which core still validates.
 const PLAN_NAMES = {
@@ -139,8 +141,8 @@ const PLAN_DESCRIPTION =
   "Op is one of:\n" +
   PLAN_OPERATIONS.map((item) => abbreviate(schemaSignature(item), PLAN_NAMES)).join("\n");
 const SCENE_DESCRIPTION =
-  "Build a whole new comp from a SceneSpec: text, shapes, solids, nulls, groups, images and rigs with palette roles (style presets midnight, daylight, bold, pastel, mono), safe-area alignment and keyframe tracks. Creates the comp, the layers and animation, then measures text and fits it. Read the scene-building guide first. dryRun compiles without changing AE.\n" +
-  "Color = #RRGGBB or a palette role. keys are plan keys ({frame, value, ease: Ease} or custom eases, see ae_apply_plan); with curve (one name, or one per segment) keys are {frame, value} only. Shape geometry is the createShape path geometry. At most 100 elements; layout takes exactly one of position or align (offset only with align); key frames must lie inside the comp (0 to durationFrames-1). Curve = " +
+  "Build a whole new comp from a SceneSpec: text, shapes, solids, nulls, groups, images and rigs with palette roles (style presets midnight, daylight, bold, pastel, mono), safe-area alignment, element effects and keyframe tracks. Creates the comp, the layers and animation, then measures text and fits it. Read the scene-building guide first. dryRun compiles without changing AE.\n" +
+  "Color = #RRGGBB or a palette role. keys are plan keys ({frame, value, ease: Ease} or custom eases, see ae_apply_plan); with curve (one name, or one per segment) keys are {frame, value} only. Element effects use addEffect matchNames/params (layer params take an element id) and {frame, value, ease} keys. Shape geometry is the createShape path geometry. At most 100 elements; layout takes exactly one of position or align (offset only with align); key frames must lie inside the comp (0 to durationFrames-1). Curve = " +
   Object.values(
     (SCENE_SPEC_SCHEMA.properties.animations.items.properties.curve.anyOf[0] as { enum: string[] })
       .enum
@@ -148,7 +150,8 @@ const SCENE_DESCRIPTION =
   ".\nscene = " +
   abbreviate(schemaSignature(SCENE_SPEC_SCHEMA), {
     "#RRGGBB|background|text|muted|accent|accent2": "Color",
-    "anchorPoint|position|scale|rotation|opacity": "Prop"
+    "anchorPoint|position|scale|rotation|opacity": "Prop",
+    "linear|hold|ease|easeIn|easeOut": "Ease"
   }).replace(
     /linear\|outSoft\|[a-zA-Z|]*overshoot \| \(linear\|outSoft\|[a-zA-Z|]*overshoot\)\[\]/,
     "Curve | Curve[]"
@@ -1058,6 +1061,15 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
         "When to use autocarousel.create, cascade.create, and proxrig.create instead of stagger or hand-keying.",
       mimeType: "text/markdown",
       text: ownerToolsGuide
+    },
+    {
+      uri: EFFECTS_GUIDE_URI,
+      name: "effects",
+      title: "Effect recipes",
+      description:
+        "Built-in effect recipes (glow, drop shadow, gradients, displacement map, Colorama, motion blur, light sweep, Linear Wipe) and when to use each.",
+      mimeType: "text/markdown",
+      text: effectsGuide
     }
   ];
   server.setRequestHandler(ListResourcesRequestSchema, () => ({

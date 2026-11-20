@@ -598,3 +598,139 @@ test("text position keys name the visual middle like layout.position", () => {
   assert.deepEqual(keyed[0]!.keys[0]!.value, [960, 676]);
   assert.deepEqual(keyed[1]!.keys[0]!.value, [960, 540]);
 });
+
+test("scene element effects compile to addEffect and setEffectKeys with layer refs", () => {
+  const compiled = compileScene(
+    spec({
+      elements: [
+        { id: "map", type: "solid" },
+        {
+          id: "title",
+          type: "text",
+          text: "GLOW",
+          size: 120,
+          effects: [
+            {
+              effect: "ADBE Glo2",
+              name: "Soft Glow",
+              params: {
+                "Glow Threshold": 180,
+                "Glow Radius": 24,
+                "Glow Colors": "Original Colors"
+              },
+              keys: {
+                "Glow Intensity": [
+                  { frame: 0, value: 0, ease: "linear" },
+                  { frame: 15, value: 1.2, ease: "easeOut" }
+                ]
+              }
+            },
+            {
+              effect: "ADBE Displacement Map",
+              params: { "Displacement Map Layer": "map", "Max Horizontal Displacement": 20 }
+            }
+          ]
+        }
+      ],
+      animations: []
+    }),
+    fonts
+  );
+  const adds = compiled.operations.filter((op) => op.op === "addEffect") as Record<
+    string,
+    unknown
+  >[];
+  const keys = compiled.operations.filter((op) => op.op === "setEffectKeys") as Record<
+    string,
+    unknown
+  >[];
+  assert.equal(adds.length, 2);
+  assert.equal(keys.length, 1);
+  assert.deepEqual(adds[0], {
+    op: "addEffect",
+    layer: { ref: "title" },
+    effect: "ADBE Glo2",
+    name: "Soft Glow",
+    effectRef: "fx_0",
+    params: {
+      "ADBE Glo2-0002": 180,
+      "ADBE Glo2-0003": 24,
+      "ADBE Glo2-0007": 1
+    }
+  });
+  assert.deepEqual(keys[0], {
+    op: "setEffectKeys",
+    layer: { ref: "title" },
+    effect: { ref: "fx_0" },
+    param: "ADBE Glo2-0004",
+    keys: [
+      { frame: 0, value: 0, ease: "linear" },
+      { frame: 15, value: 1.2, ease: "easeOut" }
+    ]
+  });
+  assert.deepEqual(adds[1], {
+    op: "addEffect",
+    layer: { ref: "title" },
+    effect: "ADBE Displacement Map",
+    params: {
+      "ADBE Displacement Map-0001": { ref: "map" },
+      "ADBE Displacement Map-0003": 20
+    }
+  });
+  const plan = editPlan(planContext(), compiled.operations);
+  assert.equal(planProblem(plan), undefined);
+});
+
+test("scene effects refuse unknown matchName, bad param, missing layer ref and over-budget effects", () => {
+  const bad = (elements: SceneSpec["elements"], pattern: RegExp) =>
+    assert.throws(
+      () => compileScene(spec({ elements, animations: [] }), fonts),
+      (error: unknown) => error instanceof MotionAgentError && pattern.test(error.detail.message)
+    );
+  bad(
+    [{ id: "bg", type: "solid", effects: [{ effect: "ADBE NotARealEffect" }] }],
+    /not a built-in effect/
+  );
+  bad(
+    [{ id: "bg", type: "solid", effects: [{ effect: "ADBE Glo2", params: { Bogus: 1 } }] }],
+    /has no parameter 'Bogus'/
+  );
+  bad(
+    [
+      {
+        id: "bg",
+        type: "solid",
+        effects: [{ effect: "ADBE Glo2", params: { "Glow Threshold": 999 } }]
+      }
+    ],
+    /0 to 255/
+  );
+  bad(
+    [
+      {
+        id: "bg",
+        type: "solid",
+        effects: [{ effect: "ADBE Displacement Map", params: { "Displacement Map Layer": "nope" } }]
+      }
+    ],
+    /unknown element nope/
+  );
+  bad(
+    [
+      {
+        id: "bg",
+        type: "solid",
+        effects: Array.from({ length: 17 }, () => ({ effect: "ADBE Glo2" }))
+      }
+    ],
+    /at most 16 effects per element/
+  );
+  bad(
+    Array.from({ length: 5 }, (_, i) => ({
+      id: "s" + i,
+      type: "solid" as const,
+      effects: Array.from({ length: 13 }, () => ({ effect: "ADBE Glo2" }))
+    })),
+    /at most 64 effect operations per scene/
+  );
+});

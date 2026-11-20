@@ -1,8 +1,8 @@
 // Trusted test-fixture generation, never an AI/raw-script interface. Only the
 // compiler's whitelisted batch DATA is inserted into the maintained ES3 harness.
 import { readFileSync, writeFileSync } from "node:fs";
-import { BATCH_CONTRACT } from "@ae-motion-agent/contracts";
-import { compilePlan } from "@ae-motion-agent/core";
+import { BATCH_CONTRACT, type EditPlan } from "@ae-motion-agent/contracts";
+import { compilePlan, compileScene } from "@ae-motion-agent/core";
 import {
   editingPlans,
   duplicatePlans,
@@ -149,6 +149,120 @@ if (shapeTextSource.split(shapeTextMarker).length !== 2)
 writeFileSync(
   ".local/stage-2/CompiledShapeText-SelfTest.jsx",
   shapeTextSource.replace(shapeTextMarker, () => JSON.stringify(shapeTexts)),
+  "utf8"
+);
+// Stage 14-2 scene effects: compiled SceneSpec + hidden map & Colorama adjustment follow-up.
+const sceneEffectsContext = planContext();
+const compiledSceneFx = compileScene(
+  {
+    schemaVersion: 1,
+    comp: { name: "SceneEffects", size: [1920, 1080], frameRate: 30, durationFrames: 90 },
+    elements: [
+      {
+        id: "bg",
+        type: "solid",
+        effects: [
+          {
+            effect: "ADBE Ramp",
+            params: { "Start Color": "#0E0F14", "End Color": "#1B2848" }
+          }
+        ]
+      },
+      {
+        id: "map",
+        type: "solid",
+        effects: [
+          {
+            effect: "ADBE Ramp",
+            params: { "Start Color": "#000000", "End Color": "#FFFFFF" }
+          }
+        ]
+      },
+      {
+        id: "title",
+        type: "text",
+        text: "WAVE",
+        size: 120,
+        font: "ArialMT",
+        effects: [
+          {
+            effect: "ADBE Glo2",
+            params: { "Glow Radius": 24 },
+            keys: {
+              "Glow Intensity": [
+                { frame: 0, value: 0, ease: "linear" },
+                { frame: 15, value: 1.2, ease: "easeOut" }
+              ]
+            }
+          },
+          {
+            effect: "ADBE Displacement Map",
+            params: { "Displacement Map Layer": "map", "Max Horizontal Displacement": 24 }
+          }
+        ]
+      }
+    ],
+    animations: []
+  },
+  ["ArialMT"]
+);
+const sceneFxFollowup: EditPlan = {
+  schemaVersion: 1,
+  target: { compId: sceneEffectsContext.comp.id, expectRevision: sceneEffectsContext.revision },
+  intent: "Hide map and add Colorama adjustment layer",
+  assumptions: [],
+  operations: [
+    { op: "setLayerEnabled", layer: { id: 431 }, enabled: false },
+    { op: "createAdjustment", ref: "grade", name: "Colorama Grade" },
+    {
+      op: "addEffect",
+      layer: { ref: "grade" },
+      effect: "APC Colorama",
+      effectRef: "cycle",
+      params: {
+        "Get Phase From": "Intensity",
+        "Use Preset Palette": "Hue Cycle",
+        "Blend With Original": 25
+      }
+    },
+    {
+      op: "setEffectKeys",
+      layer: { ref: "grade" },
+      effect: { ref: "cycle" },
+      param: "Phase Shift",
+      keys: [
+        { frame: 0, value: 0, ease: "linear" },
+        { frame: 45, value: 360, ease: "linear" }
+      ]
+    }
+  ]
+};
+const sceneEffects = [
+  {
+    name: "sceneEffects",
+    batch: compilePlan(
+      {
+        schemaVersion: 1,
+        target: { compId: context.comp.id, expectRevision: context.revision },
+        intent: "Scene effects",
+        assumptions: [],
+        operations: compiledSceneFx.operations
+      },
+      context
+    ).batch
+  },
+  {
+    name: "sceneEffectsFollowup",
+    batch: compilePlan(sceneFxFollowup, sceneEffectsContext).batch
+  }
+];
+const sceneEffectsSource = readFileSync("tests/host/SceneEffects-SelfTest.jsx", "utf8"),
+  sceneEffectsMarker = "/* @SCENE_EFFECTS_PLANS@ */ []";
+if (sceneEffectsSource.split(sceneEffectsMarker).length !== 2)
+  throw new Error("Expected one scene-effects fixture marker.");
+writeFileSync(
+  ".local/stage-2/CompiledSceneEffects-SelfTest.jsx",
+  sceneEffectsSource.replace(sceneEffectsMarker, () => JSON.stringify(sceneEffects)),
   "utf8"
 );
 // Project-scoped comp creation first, then comp-scoped precompose fixtures.

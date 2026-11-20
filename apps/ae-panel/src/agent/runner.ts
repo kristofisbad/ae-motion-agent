@@ -92,6 +92,7 @@ export const PANEL_PROMPT =
   ownerActionsLine() +
   ". Cascade picks the animated leader itself; in proxrig the first driverCount targets drive and the rest react; autoOrient 1 keeps cards flat to the viewer (3D: 2 Camera, 3 Path, 4 Center, 5 Outward). Choose every setting in params: later plans cannot edit a rig's controls. " +
   "After visual changes follow the self-check guide: read Check warnings, render only the frames you need, fix at most twice, then stop. After an owner action with no Check warnings, skip the render unless the user asks to see it. " +
+  "Common effect recipes: ADBE Glo2, ADBE Drop Shadow, ADBE Ramp, ADBE 4ColorGradient, ADBE Displacement Map, APC Colorama, ADBE Motion Blur, CC Light Sweep, ADBE Linear Wipe (use ae_describe_effect for params). " +
   "The panel shows which layers changed and how to undo, so never mention Ctrl+Z or undo steps, even where tool instructions say to tell the user.";
 
 export function readAgentConfig(extensionPath: string): AgentConfig {

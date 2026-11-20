@@ -1,7 +1,15 @@
 // SceneSpec v1 (Stage 7): a whole new comp, compiled by core into
 // ordinary EditPlans. Structural checks only; plans carry the deep validation.
 import { BATCH_CONTRACT, imageFile, type BezierGeometry, type Pair } from "./batch";
-import { PROPERTY_ALIASES, type PlanKey, type PropertyAlias } from "./plan";
+import {
+  NAMED_EASE_CLASSES,
+  PLAN_LIMITS,
+  PROPERTY_ALIASES,
+  type NamedEaseClass,
+  type PlanEffectParams,
+  type PlanKey,
+  type PropertyAlias
+} from "./plan";
 import { type AgentError } from "./index";
 
 export const STYLE_PRESETS = ["midnight", "daylight", "bold", "pastel", "mono"] as const;
@@ -25,6 +33,17 @@ export interface SceneLayout {
 // of the fallback order it used; echoed in the build result, not compiled.
 export const SCENE_CONFIDENCE = ["high", "medium", "low"] as const;
 export const SCENE_FALLBACKS = ["native", "approximation", "image", "placeholder"] as const;
+export interface SceneEffectKey {
+  frame: number;
+  value: number | boolean | string | number[];
+  ease: NamedEaseClass;
+}
+export interface SceneEffect {
+  effect: string;
+  name?: string;
+  params?: PlanEffectParams;
+  keys?: Record<string, SceneEffectKey[]>;
+}
 interface ElementBase {
   id: string;
   name?: string;
@@ -32,6 +51,7 @@ interface ElementBase {
   layout?: SceneLayout;
   confidence?: (typeof SCENE_CONFIDENCE)[number];
   fallback?: (typeof SCENE_FALLBACKS)[number];
+  effects?: SceneEffect[];
 }
 // Optional outline and fill transparency for shapes (rings, lines, outlines).
 interface ShapePaint {
@@ -174,6 +194,88 @@ function layoutProblem(value: unknown, path: string): AgentError | undefined {
     return problem("offset must be two numbers", path);
   return undefined;
 }
+function effectValueOk(value: unknown): boolean {
+  if (typeof value === "number") return Number.isFinite(value);
+  if (typeof value === "boolean" || typeof value === "string") return true;
+  return (
+    Array.isArray(value) &&
+    (value.length === 2 || value.length === 3) &&
+    value.every((item) => typeof item === "number" && Number.isFinite(item))
+  );
+}
+function effectsProblem(value: unknown, path: string, lastFrame: number): AgentError | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > BATCH_CONTRACT.limits.effectsPerLayer)
+    return problem(
+      "at most " + BATCH_CONTRACT.limits.effectsPerLayer + " effects per element",
+      path
+    );
+  for (const [index, entry] of value.entries()) {
+    const itemPath = path + "[" + index + "]";
+    if (
+      !record(entry) ||
+      !only(entry, ["effect", "name", "params", "keys"], ["effect"]) ||
+      typeof entry.effect !== "string" ||
+      entry.effect.length < 1 ||
+      entry.effect.length > 256
+    )
+      return problem("effect entry needs effect (matchName or name)", itemPath);
+    if (
+      entry.name !== undefined &&
+      (typeof entry.name !== "string" || entry.name.length < 1 || entry.name.length > 256)
+    )
+      return problem("invalid effect name", itemPath);
+    if (entry.params !== undefined) {
+      if (!record(entry.params)) return problem("params must be an object", itemPath + ".params");
+      for (const [paramName, paramValue] of Object.entries(entry.params)) {
+        if (paramName.length < 1 || paramName.length > 256)
+          return problem("invalid parameter name", itemPath + ".params");
+        if (paramValue !== null && !effectValueOk(paramValue))
+          return problem("invalid parameter value for " + paramName, itemPath + ".params");
+      }
+    }
+    if (entry.keys !== undefined) {
+      if (!record(entry.keys)) return problem("keys must be an object", itemPath + ".keys");
+      for (const [paramName, list] of Object.entries(entry.keys)) {
+        if (paramName.length < 1 || paramName.length > 256)
+          return problem("invalid parameter name", itemPath + ".keys");
+        if (!Array.isArray(list) || list.length < 1 || list.length > PLAN_LIMITS.keys)
+          return problem(
+            "keys for " + paramName + " must have 1-" + PLAN_LIMITS.keys + " entries",
+            itemPath + ".keys"
+          );
+        for (const [keyIndex, key] of list.entries()) {
+          if (!record(key) || !only(key, ["frame", "value", "ease"], ["frame", "value", "ease"]))
+            return problem(
+              "key " + keyIndex + " needs frame, value and ease",
+              itemPath + ".keys." + paramName
+            );
+          if (
+            !Number.isSafeInteger(key.frame) ||
+            (key.frame as number) < 0 ||
+            (key.frame as number) > lastFrame
+          )
+            return problem(
+              "keys[" +
+                keyIndex +
+                "].frame must be a whole frame from 0 to " +
+                lastFrame +
+                " (the comp's last frame)",
+              itemPath + ".keys." + paramName
+            );
+          if (!effectValueOk(key.value))
+            return problem("invalid key value", itemPath + ".keys." + paramName);
+          if (!(NAMED_EASE_CLASSES as readonly string[]).includes(key.ease as string))
+            return problem(
+              "ease must be linear, hold, ease, easeIn or easeOut",
+              itemPath + ".keys." + paramName
+            );
+        }
+      }
+    }
+  }
+  return undefined;
+}
 // Structural validation; colors, sizes, geometry and keys are checked again
 // by the compiled plans. Ids are plan refs, so they share the ref pattern.
 export function sceneProblem(value: unknown): AgentError | undefined {
@@ -227,6 +329,8 @@ export function sceneProblem(value: unknown): AgentError | undefined {
         " elements; build the main elements here and add the rest to the new comp with ae_apply_plan",
       "elements"
     );
+  const lastFrame = (comp as { durationFrames: number }).durationFrames - 1;
+  let effectOps = 0;
   const ids = new Map<string, Record<string, unknown>>();
   for (const [index, element] of value.elements.entries()) {
     const path = "elements[" + index + "]";
@@ -239,7 +343,7 @@ export function sceneProblem(value: unknown): AgentError | undefined {
       return problem("id must start with a letter and use letters, digits, _ or -", path);
     if (ids.has(element.id)) return problem("duplicate id " + element.id, path);
     ids.set(element.id, element);
-    const base = ["id", "type", "name", "parent", "layout", "confidence", "fallback"];
+    const base = ["id", "type", "name", "parent", "layout", "confidence", "fallback", "effects"];
     let allowed: string[], required: string[];
     if (element.type === "text") {
       allowed = [...base, "text", "size", "role", "font", "fill", "maxWidth"];
@@ -350,6 +454,17 @@ export function sceneProblem(value: unknown): AgentError | undefined {
       return problem("solid size is two integers 4-30000", path);
     const layout = layoutProblem(element.layout, path + ".layout");
     if (layout) return layout;
+    const fxIssue = effectsProblem(element.effects, path + ".effects", lastFrame);
+    if (fxIssue) return fxIssue;
+    if (Array.isArray(element.effects)) {
+      for (const entry of element.effects)
+        effectOps += 1 + (record(entry.keys) ? Object.keys(entry.keys).length : 0);
+      if (effectOps > PLAN_LIMITS.effectOperations)
+        return problem(
+          "at most " + PLAN_LIMITS.effectOperations + " effect operations per scene",
+          "elements"
+        );
+    }
   }
   for (const [id, element] of ids) {
     const seen = new Set([id]);
@@ -462,13 +577,57 @@ const layoutSchema = {
     offset: pairSchema
   }
 };
+const effectValSchema = {
+  oneOf: [
+    { type: "number" },
+    { type: "boolean" },
+    { type: "string" },
+    { type: "array", minItems: 2, maxItems: 3, items: { type: "number" } }
+  ]
+};
+const sceneEffectSchema = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    effect: { type: "string", minLength: 1, maxLength: 256 },
+    name: { type: "string", minLength: 1, maxLength: 256 },
+    params: {
+      type: "object",
+      additionalProperties: { oneOf: [...effectValSchema.oneOf, { type: "null" }] }
+    },
+    keys: {
+      type: "object",
+      additionalProperties: {
+        type: "array",
+        minItems: 1,
+        maxItems: PLAN_LIMITS.keys,
+        items: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            frame: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+            value: effectValSchema,
+            ease: { enum: NAMED_EASE_CLASSES }
+          },
+          required: ["frame", "value", "ease"]
+        }
+      }
+    }
+  },
+  required: ["effect"]
+};
 const base = {
   id: idSchema,
   name: { type: "string", minLength: 1, maxLength: 256 },
   parent: idSchema,
   layout: layoutSchema,
   confidence: { enum: [...SCENE_CONFIDENCE] },
-  fallback: { enum: [...SCENE_FALLBACKS] }
+  fallback: { enum: [...SCENE_FALLBACKS] },
+  effects: {
+    type: "array",
+    maxItems: BATCH_CONTRACT.limits.effectsPerLayer,
+    items: sceneEffectSchema
+  }
 };
 function element(type: unknown, properties: Record<string, unknown>, required: string[]) {
   return {

@@ -30,7 +30,7 @@ function exactEffect(matchName: string): CatalogEffect | undefined {
     ? found.effect
     : undefined;
 }
-function catalogEffect(name: string): CatalogEffect {
+export function catalogEffect(name: string): CatalogEffect {
   const found = findCatalogEffect(name);
   if (!found)
     reject("UNSUPPORTED", "'" + name + "' is not a built-in effect in the captured catalog.");
