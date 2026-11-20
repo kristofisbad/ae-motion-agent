@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
+  listCoveredOwnerActions,
   BUILD_ID,
   EDIT_PLAN_SCHEMA,
   agentError,
@@ -18,6 +19,7 @@ import {
 import {
   createAeMcpServer,
   GUIDE_URI,
+  OWNER_TOOLS_GUIDE_URI,
   SCENE_GUIDE_URI,
   RECREATION_GUIDE_URI,
   SELF_CHECK_URI,
@@ -408,7 +410,7 @@ test("the usage and self-check guides are served as resources and prompts", asyn
   const resources = (await client.listResources()).resources;
   assert.deepEqual(
     resources.map((resource) => resource.uri),
-    [GUIDE_URI, SELF_CHECK_URI, SCENE_GUIDE_URI, RECREATION_GUIDE_URI]
+    [GUIDE_URI, SELF_CHECK_URI, SCENE_GUIDE_URI, RECREATION_GUIDE_URI, OWNER_TOOLS_GUIDE_URI]
   );
   const read = await client.readResource({ uri: GUIDE_URI });
   const guide = (read.contents[0] as { text: string }).text;
@@ -417,7 +419,7 @@ test("the usage and self-check guides are served as resources and prompts", asyn
   const prompts = (await client.listPrompts()).prompts;
   assert.deepEqual(
     prompts.map((prompt) => prompt.name),
-    ["using-ae-motion-agent", "self-check", "scene-building", "recreation-workflow"]
+    ["using-ae-motion-agent", "self-check", "scene-building", "recreation-workflow", "owner-tools"]
   );
   const prompt = await client.getPrompt({ name: "using-ae-motion-agent" });
   assert.equal((prompt.messages[0]!.content as { text: string }).text, guide);
@@ -431,6 +433,13 @@ test("the usage and self-check guides are served as resources and prompts", asyn
   ).text;
   assert.match(scene, /^# Scene building/);
   assert.match(scene, /ae_build_scene/);
+  const ownerTools = (
+    (await client.readResource({ uri: OWNER_TOOLS_GUIDE_URI })).contents[0] as { text: string }
+  ).text;
+  assert.match(ownerTools, /^# Owner tools/);
+  for (const action of listCoveredOwnerActions()) assert.ok(ownerTools.includes(action.id));
+  const ownerToolsPrompt = await client.getPrompt({ name: "owner-tools" });
+  assert.equal((ownerToolsPrompt.messages[0]!.content as { text: string }).text, ownerTools);
   const checkPrompt = await client.getPrompt({ name: "self-check" });
   assert.equal((checkPrompt.messages[0]!.content as { text: string }).text, selfCheck);
   await assert.rejects(client.readResource({ uri: "file:///etc/passwd" }));

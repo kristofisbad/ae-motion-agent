@@ -74,9 +74,10 @@ import usageGuide from "../../../guides/using-ae-motion-agent.md";
 import selfCheckGuide from "../../../guides/self-check.md";
 import sceneGuide from "../../../guides/scene-building.md";
 import recreationGuide from "../../../guides/recreation-workflow.md";
+import ownerToolsGuide from "../../../guides/owner-tools.md";
 
 export const SERVER_INSTRUCTIONS = `AE Motion Agent controls the user's open After Effects project through validated plans. You never send scripts.
-Workflow: find the comp with ae_list_comps when the user names one, call ae_inspect_comp (or ae_status for new comps) and ae_inspect_layers for the layers you edit, then write ONE EditPlan and call ae_apply_plan. Use dryRun to check a plan without changing AE. Read the guide resource ${"`"}ae-motion-agent://guides/using-ae-motion-agent${"`"} for plan examples. After visual changes follow ${"`"}ae-motion-agent://guides/self-check${"`"}: read Check warnings, ae_render_frame, fix at most twice, then stop. To recreate a reference image, follow ${"`"}ae-motion-agent://guides/recreation-workflow${"`"}.
+Workflow: find the comp with ae_list_comps when the user names one, call ae_inspect_comp (or ae_status for new comps) and ae_inspect_layers for the layers you edit, then write ONE EditPlan and call ae_apply_plan. Use dryRun to check a plan without changing AE. Read the guide resource ${"`"}ae-motion-agent://guides/using-ae-motion-agent${"`"} for plan examples. For carousel, cascade, or proximity rigs, follow ${"`"}ae-motion-agent://guides/owner-tools${"`"} instead of hand-keying. After visual changes follow ${"`"}ae-motion-agent://guides/self-check${"`"}: read Check warnings, ae_render_frame, fix at most twice, then stop. To recreate a reference image, follow ${"`"}ae-motion-agent://guides/recreation-workflow${"`"}.
 - Address existing layers by their numeric id from the inspection ({"id": 431}); layers created in the same plan by {"ref": "name"}. Never guess ids or use names as identity.
 - target: {"compId", "expectRevision"} from ae_inspect_comp; after an applied plan, the result's revision is that comp's new expectRevision. Any applied plan changes every other comp's revision, so inspect another comp again before planning there. To create comps, use target {"project": true, "expectRevision": projectRevision from ae_status}; such plans may contain only createComp. Then inspect the new comp and build in it with a second plan.
 - Frames are integers at the comp's real frame rate; colors are "#RRGGBB"; text fonts must be exact PostScript names from ae_list_fonts.
@@ -105,6 +106,7 @@ export const GUIDE_URI = "ae-motion-agent://guides/using-ae-motion-agent";
 export const SELF_CHECK_URI = "ae-motion-agent://guides/self-check";
 export const SCENE_GUIDE_URI = "ae-motion-agent://guides/scene-building";
 export const RECREATION_GUIDE_URI = "ae-motion-agent://guides/recreation-workflow";
+export const OWNER_TOOLS_GUIDE_URI = "ae-motion-agent://guides/owner-tools";
 // Compact plan and scene definitions (Stage 10): one signature line per
 // operation instead of the full JSON schema, which core still validates.
 const PLAN_NAMES = {
@@ -1043,6 +1045,15 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
         "Turn a reference image into an editable scene: read it, choose fallbacks, build, ae_compare_frames, correct at most twice.",
       mimeType: "text/markdown",
       text: recreationGuide
+    },
+    {
+      uri: OWNER_TOOLS_GUIDE_URI,
+      name: "owner-tools",
+      title: "Owner tools",
+      description:
+        "When to use autocarousel.create, cascade.create, and proxrig.create instead of stagger or hand-keying.",
+      mimeType: "text/markdown",
+      text: ownerToolsGuide
     }
   ];
   server.setRequestHandler(ListResourcesRequestSchema, () => ({

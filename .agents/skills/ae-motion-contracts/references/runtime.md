@@ -120,6 +120,8 @@ Read the section for the feature you change.
 - Guide `guides/using-ae-motion-agent.md` is bundled as text and served as MCP
   resource `ae-motion-agent://guides/using-ae-motion-agent` and prompt
   `using-ae-motion-agent`.
+- Guide `guides/owner-tools.md` is bundled as text and served as MCP resource
+  `ae-motion-agent://guides/owner-tools` and prompt `owner-tools`.
 - Audit log: `createAuditLog` in core writes one JSONL file per session to
   ignored `logs/audit/` beside the token file. Every tool call records tool,
   arguments, status, error code, duration and the result's text size and

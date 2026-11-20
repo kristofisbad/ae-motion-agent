@@ -420,7 +420,7 @@ keep `createRig` in the panel file).
 loopId)`: leader plus followers, From, Loop, Delay. Native suite 16/16 on AE 27.0x78 (2026-11-20).
 - [x] **12-4 ProxRig create.** Wraps `createRig(comp, drivers, targets,
 propertyIds)`: drivers, targets and reactions. Pose waits for a pose-layer parameter. Native suite 15/15 on AE 27.0x78 (2026-11-20).
-- [ ] **12-5 Guide resource "owner tools".** When to use each action and when
+- [x] **12-5 Guide resource "owner tools".** When to use each action and when
       not: `stagger` for plain timing offsets, Cascade when followers copy a
       leader's animation, ProxRig for reactions to a moving driver,
       AutoCarousel for four or more cards.

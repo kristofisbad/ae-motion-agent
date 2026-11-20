@@ -504,6 +504,10 @@ changedLayers: cardLayers}`. Shapes are `linear`, `ellipse`, `sphere`;
 targets}`. Covered since `test:ae:proxrig` passed (AE 27.0x78). The host
   reads `$.global.__PROXRIG_TEST_FAIL__` only while `AE_SELFTEST` is set, to
   force the suite's rollback case.
+- Guide `guides/owner-tools.md` (MCP resource `ae-motion-agent://guides/owner-tools`,
+  prompt `owner-tools`) documents when to use `autocarousel.create`,
+  `cascade.create`, and `proxrig.create` instead of `stagger` or hand-keying,
+  plus their limits and minimal EditPlan examples.
 
 ### Macro operations
 
