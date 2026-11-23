@@ -447,6 +447,12 @@ decision here: continue (with a new stage plan), park, or drop.
 
 ### Backlog (fix when a stage touches the area)
 
+- OpenTable owner-project build (2026-11-23, prompt suites "Owner-project
+  builds"): `ae_render_frame` returns corrupt PNGs (IDAT "chunk too big")
+  once a frame's PNG reaches about 100 KB (photo-heavy UI at 512 px, or six
+  frames in one call); 384 px and one frame per call worked. No operation
+  places an existing project comp as a layer, so native UI precomps can't be
+  used. Rect size and roundness can't be keyed. No 3D layers or camera.
 - Shapes: `setStroke` has no line cap or join (the Coeh logo uses round caps).
 - Effects guide: add a soft ambient-light recipe (blurred soft shape, not Glow
   on an opaque fill); Gemini builds made the effect still's glow a hard

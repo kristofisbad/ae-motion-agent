@@ -60,6 +60,29 @@ Six fresh comps, self-check guide workflow (at most two fixes):
 Owner rates results: Unusable / Rough but recognizable / Usable starting
 point / Strong.
 
+## Owner-project builds (full video from a text script)
+
+Run in a permitted **copy** of a real owner project: the agent reads the
+script and the saved assets, builds the missing beats in the owner's main
+comp and checks them with small renders. One entry per run.
+
+**2026-11-23 — OpenTable explainer** (Claude Code, Opus 5.5). Prompt: build
+the full explainer from `video-scripts` `practice/opentable/script.md` with
+the saved UIs, in `04_AE/test.aep` (copy of `opentable.aep`).
+
+- Built beats 3 (end) to 7: frames 148–960 of Main Comp (32 s, 3840×2160,
+  30 fps). The owner's hand-made beats 1–3 were kept; the only change to an
+  existing layer was a scale key set on the owner's "open" text.
+- 9 applied plans (largest 109 ops), 0 refusals, 0 partial; ~60 new layers.
+  33 UI PNGs came in through `createImage`; the logo was rebuilt from shapes
+  using the SVG geometry.
+- Self-check: about 20 frames rendered; two fixes (Colorama wave too garish,
+  switched to hue only; empty frame at a match cut, fixed the entry ease).
+- Worked around: no 3D/camera (card depth faked with scale, blur and
+  parallax); no way to place the owner's native UI precomps (used each UI's
+  `00-full-page.png`); roundness not keyable (the card morph scales the rect).
+- Owner rating: pending.
+
 ## Running suites through the panel without typing (Checkpoint 11)
 
 When the owner does not want to type prompts, drive the **installed** panel's
