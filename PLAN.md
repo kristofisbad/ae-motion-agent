@@ -423,17 +423,18 @@ hand-written ExtendScript because these were missing. Ordered by value.
 - [x] **Centre anchor on content, keep position** (`centerAnchor {layer, frame?}`,
       default frame 0, from `sourceRectAtTime`; compensates static, keyed and
       separated X/Y Position; refuses 3D and keyed/expression Anchor/Scale/Rotation;
-      real-AE pending).
-- [x] **`setParent` keep mode**: `keep?: "world" | "values"` (`"world"` default,
-      AE `layer.parent` keeps on-screen position and rewrites keyed values;
-      `"values"` uses `setParentWithJump` and emits a `Check:` warning when world
+      verified AE 26.5).
+- [x] **`setParent` keep mode**: `keep?: "values" | "world"` (`"values"`
+      default, `setParentWithJump`, user keys never rewritten; `"world"` is AE's
+      `layer.parent`, keeps on-screen position and rewrites keyed values;
+      `"values"` emits a `Check:` warning when world
       position at frame 0 moves by >50 px; verified AE 26.5).
 - [x] **Read-only measure tool**: `ae_inspect_layers` optional `measureFrame`
       adds `world: {box: [left, top, width, height], anchor: [x, y]}` via 2D
       affine parent chain (`world: null` for 3D/null/camera/light; read-only;
       arbitrary string text width is omitted per D12 because it would mutate via
       a temporary layer — `fitFont` in a later batch covers font changes;
-      real-AE pending).
+      verified AE 26.5).
 - [ ] **Recolor**: hex → hex map across chosen comps, covering static values,
       colour keys, text document fill/stroke (keyed too) and enabled layer
       styles; report counts; skip listed comps.
