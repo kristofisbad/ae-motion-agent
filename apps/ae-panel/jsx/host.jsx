@@ -267,6 +267,7 @@
             seen["$" + value[i]] = true;
           }
         }
+        if (spec.type === "overrides") validatePreviewOverrides(value, spec.max);
         if (spec.type === "ids") {
           if (!(value instanceof Array) || value.length > spec.max)
             fail("VALIDATION_FAILED", "Invalid layer ID array.");
@@ -1342,6 +1343,168 @@
       files: files
     };
   }
+  // Preview with overrides (D12): a temporary duplicate comp carries the
+  // overrides and is rendered; the original comp is never touched. The caller
+  // removes the copy (removePreview) once the PNG files are complete (D4).
+  var PREVIEW_MARKER = "AEMotionAgent:preview:v1";
+  var PREVIEW_PREFIX = "AEMotionAgent preview ";
+  var previewSelection = [];
+  function validatePreviewOverrides(value, max) {
+    var i, j, entry, path, spec, seen, key, ok, bound;
+    if (!(value instanceof Array) || value.length < 1 || value.length > max)
+      fail("VALIDATION_FAILED", "Expected 1-" + max + " overrides.");
+    bound = contract.batch.effects.valueBound;
+    seen = {};
+    for (i = 0; i < value.length; i += 1) {
+      entry = value[i];
+      path = record(entry) ? entry.property : null;
+      if (
+        !record(entry) ||
+        !own(entry, "layer") ||
+        !own(entry, "property") ||
+        !own(entry, "value") ||
+        !integer(entry.layer, 1) ||
+        !(path instanceof Array) ||
+        path.length < 2 ||
+        path.length > 3
+      )
+        fail("VALIDATION_FAILED", "Invalid preview override.");
+      for (key in entry)
+        if (own(entry, key) && key !== "layer" && key !== "property" && key !== "value")
+          fail("VALIDATION_FAILED", "Unexpected override field.");
+      for (j = 0; j < path.length; j += 1)
+        if (typeof path[j] !== "string" || path[j].length < 1 || path[j].length > 120)
+          fail("VALIDATION_FAILED", "Invalid override property path.");
+      spec = writeSpec(path);
+      ok = false;
+      if (spec) ok = writeValueMatches(entry.value, spec);
+      else if (path.length === 3 && path[0] === contract.batch.effects.parade)
+        ok =
+          /^[1-9][0-9]?$/.test(path[1]) &&
+          (typeof entry.value === "boolean" ||
+            boundedNumber(entry.value, -bound, bound) ||
+            (typeof entry.value === "string" && /^#[0-9A-Fa-f]{6}$/.test(entry.value)) ||
+            (entry.value instanceof Array &&
+              (entry.value.length === 2 || entry.value.length === 3) &&
+              vectorMatches(entry.value, entry.value.length, -bound, bound)));
+      if (!ok) fail("VALIDATION_FAILED", "Unsupported override property or value.");
+      key = entry.layer + "|" + path.join("/");
+      if (own(seen, "$" + key))
+        fail("VALIDATION_FAILED", "Each layer property may be overridden once.");
+      seen["$" + key] = true;
+    }
+  }
+  function clearPropertyKeys(property) {
+    var i;
+    for (i = property.numKeys; i >= 1; i -= 1) property.removeKey(i);
+  }
+  // Static override on the copy only: existing keys are dropped from the copy.
+  function applyPreviewOverride(layer, comp, entry) {
+    var path = entry.property,
+      property,
+      effect;
+    if (path.length === 2) {
+      property = targetProperty(layer, path, false);
+      clearPropertyKeys(property);
+      property.setValue(entry.value);
+      return;
+    }
+    effect = effectParade(layer);
+    if (Number(path[1]) > effect.numProperties)
+      fail("PROPERTY_NOT_FOUND", "The layer has no effect at that index.");
+    effect = effect.property(Number(path[1]));
+    property = findEffectParam(effect, path[2]);
+    if (!property) fail("PROPERTY_NOT_FOUND", "The effect has no such parameter.");
+    checkEffectValue(property, entry.value, false);
+    clearEffectKeys(property);
+    property.setValue(nativeEffectValue(entry.value, comp, null, layer));
+  }
+  function isPreviewComp(item) {
+    return (
+      item instanceof CompItem &&
+      item.comment === PREVIEW_MARKER &&
+      item.name.substr(0, PREVIEW_PREFIX.length) === PREVIEW_PREFIX
+    );
+  }
+  function renderPreview(params, requestId) {
+    var comp = getComp(params.compId),
+      p = project(),
+      selected = [],
+      dup = null,
+      stale = [],
+      data,
+      layer,
+      i;
+    // Every override is checked on the original before anything is created.
+    for (i = 0; i < params.overrides.length; i += 1) {
+      layer = p.layerByID(params.overrides[i].layer);
+      if (!layer || !layer.containingComp || layer.containingComp.id !== comp.id)
+        fail("LAYER_NOT_FOUND", "An override names a layer outside the comp.");
+    }
+    if (typeof comp.duplicate !== "function")
+      fail("UNSUPPORTED", "Duplicating comps is unavailable; preview needs it.");
+    for (i = 0; i < p.selection.length; i += 1) selected[selected.length] = p.selection[i].id;
+    for (i = 1; i <= p.numItems; i += 1)
+      if (isPreviewComp(p.item(i))) stale[stale.length] = p.item(i);
+    app.beginUndoGroup("AE Motion Agent: preview");
+    try {
+      try {
+        for (i = 0; i < stale.length; i += 1) stale[i].remove();
+        dup = comp.duplicate();
+        dup.name = PREVIEW_PREFIX + requestId;
+        dup.comment = PREVIEW_MARKER;
+        for (i = 0; i < params.overrides.length; i += 1) {
+          layer = dup.layer(p.layerByID(params.overrides[i].layer).index);
+          layer.locked = false;
+          applyPreviewOverride(layer, dup, params.overrides[i]);
+        }
+        data = renderFrame({ compId: dup.id, frames: params.frames }, requestId);
+        data.previewCompId = dup.id;
+        previewSelection = selected;
+        return data;
+      } catch (error) {
+        if (dup) {
+          try {
+            dup.remove();
+          } catch (removeError) {
+            error.partialChanges = true;
+          }
+        }
+        throw error;
+      }
+    } finally {
+      app.endUndoGroup();
+    }
+  }
+  function removePreview(params) {
+    var comp = getComp(params.compId),
+      p = project(),
+      i,
+      item,
+      ids = previewSelection;
+    if (!isPreviewComp(comp)) fail("INVALID_VALUE", "That comp is not a preview copy.");
+    app.beginUndoGroup("AE Motion Agent: remove preview");
+    try {
+      comp.remove();
+      for (i = 1; i <= p.numItems; i += 1) {
+        item = p.item(i);
+        item.selected = false;
+      }
+      for (i = 1; i <= p.numItems; i += 1) {
+        item = p.item(i);
+        if (listedId(ids, item.id)) item.selected = true;
+      }
+    } finally {
+      app.endUndoGroup();
+    }
+    previewSelection = [];
+    return { removed: true };
+  }
+  function listedId(ids, id) {
+    var i;
+    for (i = 0; i < ids.length; i += 1) if (ids[i] === id) return true;
+    return false;
+  }
   function folderPath(item) {
     var names = [],
       folder = item.parentFolder,
@@ -1547,6 +1710,9 @@
       else if (request.method === "checkLayers") data = checkLayers(request.params);
       else if (request.method === "renderFrame")
         data = renderFrame(request.params, request.requestId);
+      else if (request.method === "renderPreview")
+        data = renderPreview(request.params, request.requestId);
+      else if (request.method === "removePreview") data = removePreview(request.params);
       else if (request.method === "applyBatch") data = applyBatch(request.params.batch, result);
       else fail("VALIDATION_FAILED", "Unwhitelisted host method.");
       result.data = data;

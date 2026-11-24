@@ -786,6 +786,8 @@ export class FakeAe implements PlanHost {
   private nextId = 431;
   private nextItemId = 2000;
   private pending: (() => HostReply) | undefined;
+  /** Temporary preview copies currently in the project (renderPreview). */
+  readonly previewComps = new Set<number>();
   constructor(fps = 30) {
     this.comps.set(12, {
       id: 12,
@@ -2814,7 +2816,12 @@ export class FakeAe implements PlanHost {
       throw new MotionAgentError(agentError("AE_BUSY", "A dispatched callback is still pending."));
     if (pin !== undefined && pin !== this.hostSessionId)
       throw new MotionAgentError(agentError("STALE_STATE", "Host session changed."));
-    if (input.method === "applyBatch" && pin === undefined)
+    if (
+      (input.method === "applyBatch" ||
+        input.method === "renderPreview" ||
+        input.method === "removePreview") &&
+      pin === undefined
+    )
       throw new MotionAgentError(agentError("STALE_STATE", "Inspect and pin the host session."));
     if (input.method === "applyBatch") {
       const issue = batchProblem(input.params.batch, this.ownerActions);
@@ -2904,6 +2911,57 @@ export class FakeAe implements PlanHost {
           background: comp.background ?? [0, 0, 0],
           files
         };
+      } else if (request.method === "renderPreview") {
+        const comp = this.comp(request.params.compId);
+        const copy = structuredClone(comp);
+        copy.id = this.nextItemId++;
+        copy.name = "AEMotionAgent preview " + request.requestId;
+        for (const override of request.params.overrides) {
+          const index = comp.layers.findIndex((layer) => layer.id === override.layer);
+          if (index < 0) reject("LAYER_NOT_FOUND", "An override names a layer outside the comp.");
+          const layer = copy.layers[index]!;
+          if (override.property.length === 2) {
+            const property = layer.properties.find(
+              (item) =>
+                item.path[0] === override.property[0] && item.path[1] === override.property[1]
+            );
+            if (!property) reject("PROPERTY_NOT_FOUND", "The target property does not exist.");
+            property.keys = [];
+            property.value = override.value as PropertyValue;
+          } else {
+            const effect = layer.effects?.[Number(override.property[1]) - 1];
+            const param = effect?.params?.find((item) => item.matchName === override.property[2]);
+            if (!param) reject("PROPERTY_NOT_FOUND", "The effect has no such parameter.");
+            param.keys = [];
+            param.value = override.value as JsonValue;
+          }
+        }
+        this.comps.set(copy.id, copy);
+        this.previewComps.add(copy.id);
+        this.revisionNumber++;
+        const folder = join(tmpdir(), "ae-motion-agent-renders");
+        mkdirSync(folder, { recursive: true });
+        const files = request.params.frames.map((frame, index) => {
+          if (frame * copy.frameDuration >= copy.durationSeconds - 0.0000001)
+            reject("INVALID_VALUE", "Render frame outside the comp.");
+          const path = join(folder, request.requestId + "-" + index + ".png");
+          writeFileSync(path, this.renderPng(copy, frame));
+          return { frame, path };
+        });
+        data = {
+          compId: copy.id,
+          width: copy.width,
+          height: copy.height,
+          background: copy.background ?? [0, 0, 0],
+          files,
+          previewCompId: copy.id
+        };
+      } else if (request.method === "removePreview") {
+        if (!this.previewComps.delete(request.params.compId))
+          reject("INVALID_VALUE", "That comp is not a preview copy.");
+        this.comps.delete(request.params.compId);
+        this.revisionNumber++;
+        data = { removed: true };
       } else if (request.method === "checkLayers") {
         const comp = this.comp(request.params.compId);
         revision = this.revision(comp.id);

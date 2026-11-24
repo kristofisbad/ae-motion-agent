@@ -1,5 +1,5 @@
 // MCP client entry from WSL: run the bundled server with Windows Node (WSL NAT
-// cannot reach the Windows loopback bridge, D1) over inherited stdio.
+// cannot reach the Windows loopback bridge, D1) and relay its stdio.
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
@@ -9,9 +9,15 @@ const bundle = resolve(root, "dist/mcp-server.cjs");
 const token = resolve(root, ".ae-motion-agent-token");
 if (!existsSync(bundle) || !existsSync(token))
   throw new Error("Run npm run build and npm run panel:install first.");
+// stdout is relayed, not inherited: MCP clients make their stdout pipe
+// non-blocking, and WSL interop drops a Windows process's writes that hit
+// EAGAIN ("write failed 11: Resource temporarily unavailable"), which hung or
+// corrupted large replies such as 512 px render images (2026-11-24). Node's
+// stream pipe handles back-pressure.
 const child = spawn(windowsNode(), [native(bundle), native(token)], {
-  stdio: ["pipe", "inherit", "inherit"]
+  stdio: ["pipe", "pipe", "inherit"]
 });
+child.stdout.pipe(process.stdout);
 // stdin is piped, not inherited: when this launcher ends for any reason, even
 // a hard kill, the Windows server sees its stdin close and exits.
 process.stdin.pipe(child.stdin);
@@ -22,4 +28,5 @@ const stop = () => {
 };
 process.stdin.on("end", stop);
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, stop);
-child.on("exit", (code) => process.exit(code ?? 1));
+// "close" waits for the relayed stdout to end, so the last reply is not cut.
+child.on("close", (code) => process.exit(code ?? 1));

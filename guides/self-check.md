@@ -32,6 +32,14 @@ the frames that matter, such as the end of each animation. Look for:
   the request.
 - **Request mismatch:** wrong color, size, text or position.
 
+`ae_render_frame` also takes `compIds` (the same frames for several comps) and
+`timeoutMs`; an `incomplete` result lists what finished. A busy AE answers
+`AE_BUSY`: wait a few seconds and retry (`ae_status` shows what runs). To try a
+value without changing the project, pass `overrides` (for example
+`[{"layer": 431, "property": ["ADBE Transform Group", "ADBE Opacity"], "value": 40}]`;
+effect parameters use `["ADBE Effect Parade", "1", "<param matchName>"]`): it
+renders a temporary copy and returns the comp's revision afterwards.
+
 Warnings cover only geometry and opacity; overlap, contrast and timing need
 your eyes on the render.
 

@@ -445,9 +445,9 @@ hand-written ExtendScript because these were missing. Ordered by value.
 - [x] **Layer styles**: add/edit at least Stroke (size, colour, position);
       inspect should list enabled styles (Stroke, Color Overlay, Drop Shadow
       writable; all 8 styles inspected; verified AE 26.5).
-- [ ] **Preview without committing**: apply-render-revert in one call (e.g.
+- [x] **Preview without committing**: apply-render-revert in one call (e.g.
       `ae_render_frame` with temporary property overrides). Previewing an
-      orbit angle needed a plan plus an inverse plan.
+      orbit angle needed a plan plus an inverse plan. (`ae_render_frame` `overrides`, D14; verified AE 26.5 by the RenderPreview harness and an MCP preview that left the layer identical.)
 
 Other observations:
 
@@ -463,12 +463,17 @@ Other observations:
       until the owner reopens the panel; auto-open or a clearer hint.
 - [x] Inspect hides layer-style state; inspect of text layers lacks font
       size/width per key (needed before any font change) (verified AE 26.5).
-- [ ] Six frames at 512 px in one `ae_render_frame` worked today (see the
-      Backlog PNG-size note; recheck the limit).
+- [x] Six frames at 512 px in one `ae_render_frame` worked today (see the
+      Backlog PNG-size note; recheck the limit). Root cause (2026-11-24): the
+      WSL launcher let the Windows server write straight to the MCP client's
+      non-blocking stdout pipe, and WSL interop drops writes that hit EAGAIN
+      ("write failed 11"), so large replies hung or arrived corrupt. The
+      launchers now relay stdout; PNGs also use 8 KB IDAT chunks. Verified AE
+      26.5: six 512 px frames of ~200 KB each, `compIds`, budget and preview.
 - [x] Inspect does not report guide layers (`guideLayer`); a page's full-page
       PNG looked enabled but never renders. Also no `setGuideLayer` op (verified AE 26.5).
-- [ ] `ae_render_frame` takes one comp per call; checking several UI precomps
-      needed one call each (a `compIds` list would help).
+- [x] `ae_render_frame` takes one comp per call; checking several UI precomps
+      needed one call each (a `compIds` list would help). (`compIds`, frames × comps ≤ 6; verified AE 26.5.)
 - [ ] No op to import a file and add it as a layer matching another layer
       (same transform, track matte, timing; placed above it). Adding a depth
       map over the photo in 7 card precomps needed a script.
@@ -501,14 +506,14 @@ Other observations:
       Return both `value` and `preExpressionValue` (verified AE 26.5).
 - [x] Inspect shows keys of effect params without their ease (transform
       keys have `incoming`/`outgoing`); needed to copy the owner's curves (verified AE 26.5).
-- [ ] One long `ae_render_frame` (Main Comp, 3 frames, 7 precomps with
+- [x] One long `ae_render_frame` (Main Comp, 3 frames, 7 precomps with
       Colorama + Gradient Wipe) blocks every other tool: a following
       `ae_inspect_layers` also hung >120 s. Run renders with a time budget,
       return what is done, and keep read-only inspects answerable (or say
-      "AE busy rendering").
-- [ ] `ae_render_frame` ran >120 s at 320–384 px on a 1392×1604 precomp
+      "AE busy rendering"). (D13: one host call per frame under `timeoutMs`, `incomplete`, fast `AE_BUSY`, `ae_status` busy; fake-AE and bridge tests pass; verified AE 26.5.)
+- [x] `ae_render_frame` ran >120 s at 320–384 px on a 1392×1604 precomp
       with Colorama + Gradient Wipe (twice) and was moved to the background;
-      add a timeout, progress, and a clean cancel (stop gave no confirmation).
+      add a timeout, progress, and a clean cancel (stop gave no confirmation). (D13: budget, per-frame calls, cancel between frames with `cancelled: true`; a frame already inside AE cannot be interrupted, which the warning says; budget verified AE 26.5, cancel covered by unit tests only.)
 
 ### Stage 13 — Template library v1 (M–L)
 
@@ -556,7 +561,8 @@ decision here: continue (with a new stage plan), park, or drop.
 - OpenTable owner-project build (2026-11-23, prompt suites "Owner-project
   builds"): `ae_render_frame` returns corrupt PNGs (IDAT "chunk too big")
   once a frame's PNG reaches about 100 KB (photo-heavy UI at 512 px, or six
-  frames in one call); 384 px and one frame per call worked. No operation
+  frames in one call); 384 px and one frame per call worked. Fixed
+  2026-11-24 (stdout relay in the WSL launchers, see the fix list). No operation
   places an existing project comp as a layer, so native UI precomps can't be
   used. Rect size and roundness can't be keyed. No 3D layers or camera.
 - Shapes: `setStroke` has no line cap or join (the Coeh logo uses round caps).

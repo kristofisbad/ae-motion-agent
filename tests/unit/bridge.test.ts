@@ -529,3 +529,64 @@ test("a cancel during the connect phase refuses the mutation before dispatch", a
   assert.equal((await core.call("applyBatch", { batch: mutation }, "panel-1")).result.status, "ok");
   assert.equal(dispatched, 1);
 });
+
+test("any request during a running host call fails fast with a retryable AE_BUSY naming it", async (t) => {
+  const bridge = await setup(t);
+  const host = await panel(t, bridge);
+  const core = client(t, bridge, { timeoutMs: 5000 });
+  const other = client(t, bridge, { timeoutMs: 5000 });
+  const received = receive(host, (message) => message.kind === "request");
+  const rendering = core.call("renderFrame", { frames: [0] });
+  const sent = await received;
+  await new Promise((resolve) => setTimeout(resolve, 1100));
+  const started = Date.now();
+  // Read-only calls are refused too, with what runs and for how long.
+  for (const method of ["status", "inspectComp"] as const) {
+    await assert.rejects(other.call(method, {}), (error) => {
+      assert.ok(error instanceof MotionAgentError);
+      assert.equal(error.detail.code, "AE_BUSY");
+      assert.equal(error.detail.retryable, true);
+      assert.equal(error.detail.busy?.method, "renderFrame");
+      assert.ok((error.detail.busy?.seconds ?? 0) >= 1);
+      assert.match(error.detail.message, /rendering \(\d+ s so far\); try again or cancel/);
+      return true;
+    });
+  }
+  assert.ok(Date.now() - started < 2000);
+  if (sent.kind !== "request") throw new Error("No request");
+  host.send(
+    JSON.stringify(
+      frame("response", "done", { hostSessionId: "panel-1", result: ok(sent.id) }, sent.id)
+    )
+  );
+  assert.equal((await rendering).result.status, "ok");
+});
+
+test("a per-call client timeout ends the wait but keeps the bridge busy until AE returns", async (t) => {
+  const bridge = await setup(t);
+  const host = await panel(t, bridge);
+  const core = client(t, bridge, { timeoutMs: 5000 });
+  const received = receive(host, (message) => message.kind === "request");
+  const pending = core.request(
+    { schemaVersion: 1, requestId: "frame-1", method: "renderFrame", params: { frames: [0] } },
+    undefined,
+    60
+  );
+  const sent = await received;
+  await assert.rejects(pending, code("TIMEOUT"));
+  await assert.rejects(core.call("status", {}), code("AE_BUSY"));
+  if (sent.kind !== "request") throw new Error("No request");
+  host.send(
+    JSON.stringify(
+      frame("response", "late", { hostSessionId: "panel-1", result: ok(sent.id) }, sent.id)
+    )
+  );
+  responds(host);
+  const pong = receive(
+    host,
+    (message) => message.kind === "pong" && message.replyTo === "barrier2"
+  );
+  host.send(JSON.stringify(frame("ping", "barrier2", {})));
+  await pong;
+  assert.equal((await core.call("status", {})).result.status, "ok");
+});

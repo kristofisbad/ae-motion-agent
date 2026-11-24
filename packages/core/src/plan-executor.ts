@@ -25,7 +25,7 @@ import { describeRevisionMismatch } from "./stale-state";
 import { checkFrames, checkTargets, opacityKeys, structuralWarnings } from "./checks";
 
 export interface PlanHost {
-  request(request: HostRequest, hostSessionId?: string): Promise<HostReply>;
+  request(request: HostRequest, hostSessionId?: string, timeoutMs?: number): Promise<HostReply>;
   /** Best-effort stop of the in-flight mutation between operations (Stage 8b). */
   cancelMutation?(): void;
 }

@@ -45,6 +45,26 @@ interface ActiveRequest {
   panel: Peer;
   timer: ReturnType<typeof setTimeout>;
   timedOut: boolean;
+  startedAt: number;
+}
+// A fast, retryable answer for any request that arrives while a host call runs.
+function busyError(active: ActiveRequest): AgentError {
+  const method = active.message.payload.request.method;
+  const seconds = Math.floor((Date.now() - active.startedAt) / 1000);
+  const rendering = method === "renderFrame" || method === "renderPreview";
+  return agentError(
+    "AE_BUSY",
+    "After Effects is " +
+      (rendering ? "rendering" : "busy (" + method + ")") +
+      " (" +
+      seconds +
+      " s so far); try again or cancel",
+    {
+      retryable: true,
+      hint: "Retry in a few seconds. A host call cannot be interrupted inside ExtendScript; do not replay it.",
+      busy: { method, seconds }
+    }
+  );
 }
 function id(): string {
   return randomBytes(16).toString("hex");
@@ -285,30 +305,40 @@ export async function startBridge(options: BridgeOptions): Promise<BridgeHandle>
           return;
         }
         if (active !== undefined) {
-          error(
-            socket,
-            agentError("AE_BUSY", "AE is still processing the previous request."),
-            message.id
-          );
+          error(socket, busyError(active), message.id);
           return;
         }
         const target = panel;
-        const timer = setTimeout(() => {
-          if (active?.message.id !== message.id) return;
-          active.timedOut = true;
-          error(
-            peer.socket,
-            failure(
-              "TIMEOUT",
-              "AE did not complete the request before the timeout.",
-              message.payload.request
-            ),
-            message.id
-          );
-          // Do not free the busy fence or resend a request on an uncertain timeout.
-        }, options.requestTimeoutMs ?? LIMITS.requestTimeoutMs);
+        // Renders enforce their own budget in the client; the bridge only guards the maximum.
+        const renders =
+          message.payload.request.method === "renderFrame" ||
+          message.payload.request.method === "renderPreview";
+        const timer = setTimeout(
+          () => {
+            if (active?.message.id !== message.id) return;
+            active.timedOut = true;
+            error(
+              peer.socket,
+              failure(
+                "TIMEOUT",
+                "AE did not complete the request before the timeout.",
+                message.payload.request
+              ),
+              message.id
+            );
+            // Do not free the busy fence or resend a request on an uncertain timeout.
+          },
+          options.requestTimeoutMs ?? (renders ? LIMITS.renderBudgetMaxMs : LIMITS.requestTimeoutMs)
+        );
         timer.unref();
-        active = { message, client: peer, panel: target, timer, timedOut: false };
+        active = {
+          message,
+          client: peer,
+          panel: target,
+          timer,
+          timedOut: false,
+          startedAt: Date.now()
+        };
         send(target.socket, message);
         return;
       }

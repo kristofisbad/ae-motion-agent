@@ -217,7 +217,11 @@ export class AeBridgeClient {
       });
     });
   }
-  async request(request: HostRequest, hostSessionId?: string): Promise<HostReply> {
+  async request(
+    request: HostRequest,
+    hostSessionId?: string,
+    timeoutMs?: number
+  ): Promise<HostReply> {
     if (isRecord(request) && request.method === "applyBatch" && isRecord(request.params)) {
       const issue = batchProblem(request.params.batch);
       if (issue !== undefined) throw new MotionAgentError(issue);
@@ -254,7 +258,7 @@ export class AeBridgeClient {
         request: snapshot,
         ...(hostSessionId === undefined ? {} : { hostSessionId })
       }),
-      this.options.timeoutMs ?? LIMITS.requestTimeoutMs
+      timeoutMs ?? this.options.timeoutMs ?? LIMITS.requestTimeoutMs
     );
     if (reply.kind !== "response")
       throw new MotionAgentError(

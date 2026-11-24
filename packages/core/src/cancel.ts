@@ -7,9 +7,9 @@ import type { PlanHost } from "./plan-executor";
 
 export function cancellable(host: PlanHost, signal: AbortSignal): PlanHost {
   return {
-    async request(request, hostSessionId) {
+    async request(request, hostSessionId, timeoutMs) {
       if (!HOST_CONTRACT.methods[request.method].mutates)
-        return host.request(request, hostSessionId);
+        return host.request(request, hostSessionId, timeoutMs);
       if (signal.aborted)
         throw new MotionAgentError(
           agentError("CANCELLED", "The plan was cancelled before it reached After Effects.", {
@@ -19,7 +19,7 @@ export function cancellable(host: PlanHost, signal: AbortSignal): PlanHost {
       const stop = (): void => host.cancelMutation?.();
       signal.addEventListener("abort", stop, { once: true });
       try {
-        return await host.request(request, hostSessionId);
+        return await host.request(request, hostSessionId, timeoutMs);
       } finally {
         signal.removeEventListener("abort", stop);
       }

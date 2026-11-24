@@ -626,6 +626,12 @@ writeFileSync(
   copySource.replace(copyMarker, () => JSON.stringify(copyAnimationEffectsFixtures)),
   "utf8"
 );
+// RenderPreview drives the host directly (no compiled plan): copy it beside the others.
+writeFileSync(
+  ".local/stage-2/CompiledRenderPreview-SelfTest.jsx",
+  readFileSync("tests/host/RenderPreview-SelfTest.jsx", "utf8"),
+  "utf8"
+);
 process.stdout.write(
   "Prepared seven baseline, three resource, three geometry, three timing, three duplication, three vector style, two effect and six composition compiler fixtures. No AE requests sent.\n"
 );

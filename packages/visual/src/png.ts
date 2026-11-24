@@ -468,7 +468,8 @@ function pngChunk(type: string, data: Uint8Array): Uint8Array {
   return chunk;
 }
 
-/** Encodes 8-bit RGBA pixels as a PNG (development reports only). */
+export const IDAT_CHUNK_BYTES = 8192;
+/** Encodes 8-bit RGBA pixels as a PNG (frames returned to the AI and reports). */
 export function encodePng(image: PngImage): Uint8Array {
   const header = new Uint8Array(13);
   const view = new DataView(header.buffer);
@@ -479,10 +480,17 @@ export function encodePng(image: PngImage): Uint8Array {
   const raw = new Uint8Array((stride + 1) * image.height);
   for (let y = 0; y < image.height; y += 1)
     raw.set(image.pixels.subarray(y * stride, (y + 1) * stride), y * (stride + 1) + 1);
+  // One IDAT per IDAT_CHUNK_BYTES, as libpng writes them: strict readers (and
+  // image pipelines behind MCP clients) reject a single IDAT beyond ~100 KB with
+  // "IDAT chunk too big", which hit every frame whose PNG outgrew that size.
+  const compressed = deflateSync(raw);
+  const idat: Uint8Array[] = [];
+  for (let start = 0; start < compressed.length; start += IDAT_CHUNK_BYTES)
+    idat.push(pngChunk("IDAT", compressed.subarray(start, start + IDAT_CHUNK_BYTES)));
   const parts = [
     Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10]),
     pngChunk("IHDR", header),
-    pngChunk("IDAT", deflateSync(raw)),
+    ...idat,
     pngChunk("IEND", new Uint8Array(0))
   ];
   const result = new Uint8Array(parts.reduce((total, part) => total + part.length, 0));

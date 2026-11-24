@@ -32,6 +32,8 @@ import {
   type AgentError,
   type EditPlan,
   type HostMethod,
+  type PreviewOverride,
+  previewOverridesProblem,
   type HostParams,
   type HostReply,
   type HostRequest,
@@ -66,6 +68,7 @@ import {
   readReference,
   searchFonts,
   type AuditEntry,
+  type RenderedFrame,
   type InstalledFont,
   type AuditSink,
   type PlanHost
@@ -164,13 +167,13 @@ export const TOOLS = [
   {
     name: "ae_status",
     description:
-      "Check AE connection: version, open project, active comp and projectRevision for project plans. Read-only.",
+      "AE connection: version, project, active comp, projectRevision (project plans), busy call. Read-only.",
     inputSchema: emptySchema
   },
   {
     name: "ae_capabilities",
     description:
-      "List EditPlan operations, animatable properties, ease classes, limits and template count. Read-only; no AE call.",
+      "List EditPlan operations, properties, ease classes, limits, template count. Read-only; no AE call.",
     inputSchema: emptySchema
   },
   {
@@ -231,19 +234,22 @@ export const TOOLS = [
   {
     name: "ae_render_frame",
     description:
-      "Render comp frames (active when compId omitted) as images: by frames or fromLastPlan (last plan's key frames), else current frame. maxSize defaults to 768 px; render only needed frames. Unchanged frames return no new images. Read-only.",
+      "Render frames (active comp by default; compIds: several comps, frames x comps <= 6) as images: frames, fromLastPlan (last plan's key frames), else current frame. maxSize 768; render only needed frames. Unchanged frames return no new images. Stops at timeoutMs (90000) with incomplete. overrides [{layer,property,value}] preview static values on a temporary copy (undo entries, new revision); else read-only.",
     inputSchema: {
       type: "object",
       properties: {
         compId: idSchema,
+        compIds: { type: "array", maxItems: LIMITS.renderComps, items: { type: "integer" } },
         frames: {
           type: "array",
           minItems: 1,
           maxItems: LIMITS.renderFrames,
-          items: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER }
+          items: { type: "integer", minimum: 0 }
         },
         fromLastPlan: { type: "boolean" },
-        maxSize: { type: "integer", minimum: 256, maximum: 2048 }
+        maxSize: { type: "integer", minimum: 256, maximum: 2048 },
+        timeoutMs: { type: "integer", maximum: LIMITS.renderBudgetMaxMs },
+        overrides: { type: "array", maxItems: LIMITS.renderOverrides }
       },
       additionalProperties: false
     }
@@ -273,7 +279,7 @@ export const TOOLS = [
   {
     name: "ae_list_fonts",
     description:
-      "Find installed fonts mapped to exact PostScript names for createText/setTextStyle. query matches family/style/PostScript ignoring case/spaces/hyphens; use | for alternatives. Unmatched queries return suggestions. limit = families (default 30). Read-only.",
+      "Find installed fonts as exact PostScript names for createText/setTextStyle. query matches family/style/PostScript ignoring case/spaces/hyphens; use | for alternatives. Unmatched queries return suggestions. limit = families (default 30). Read-only.",
     inputSchema: {
       type: "object",
       properties: {
@@ -286,13 +292,13 @@ export const TOOLS = [
   {
     name: "ae_list_effects",
     description:
-      "List built-in AE effects (matchName, name, category) filtered by query and/or category, plus category counts. Read-only. Call ae_describe_effect for params.",
+      "List built-in AE effects (matchName, name, category) by query and/or category, plus category counts. Read-only. ae_describe_effect gives params.",
     inputSchema: LIST_EFFECTS_SCHEMA
   },
   {
     name: "ae_describe_effect",
     description:
-      "Describe one built-in effect by matchName or exact name: params (matchName, type, group, units, min/max, dropdown items, default, keyable). Read-only.",
+      "Describe a built-in effect by matchName or name: params (matchName, type, group, units, min/max, dropdown items, default, keyable). Read-only.",
     inputSchema: DESCRIBE_EFFECT_SCHEMA
   },
   {
@@ -350,7 +356,7 @@ export const TOOLS = [
   {
     name: "ae_undo_last",
     description:
-      "Explain how the user reverts the last applied plan: one manual Ctrl+Z in After Effects. Changes nothing and never runs Undo itself.",
+      "How the user reverts the last applied plan: one manual Ctrl+Z in After Effects. Changes nothing; never runs Undo.",
     inputSchema: emptySchema
   }
 ] as const;
@@ -508,29 +514,91 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
   // Images already returned for an unchanged comp (key: what was rendered and
   // the comp revision); repeating them only re-spends the AI's tokens.
   const shown = new Set<string>();
-  let queue: Promise<unknown> = Promise.resolve();
-  const serial = <T>(run: () => Promise<T>): Promise<T> => {
-    const next = queue.then(run, run);
-    queue = next.catch(() => undefined);
-    return next;
+  // Tool calls run one at a time. A call that cannot start within busyWaitMs gets
+  // AE_BUSY instead of queueing behind a long render.
+  let holder: { tool: string; since: number } | undefined;
+  const waiters: { wake(): void }[] = [];
+  const acquire = (tool: string): Promise<boolean> => {
+    if (holder === undefined) {
+      holder = { tool, since: Date.now() };
+      return Promise.resolve(true);
+    }
+    return new Promise<boolean>((resolve) => {
+      const waiter = {
+        wake: () => {
+          clearTimeout(timer);
+          holder = { tool, since: Date.now() };
+          resolve(true);
+        }
+      };
+      const timer = setTimeout(() => {
+        waiters.splice(waiters.indexOf(waiter), 1);
+        resolve(false);
+      }, LIMITS.busyWaitMs);
+      waiters.push(waiter);
+    });
+  };
+  const release = (): void => {
+    const next = waiters.shift();
+    if (next === undefined) holder = undefined;
+    else next.wake();
+  };
+  const busyRefusal = (): MotionAgentError => {
+    const seconds = Math.floor((Date.now() - (holder?.since ?? Date.now())) / 1000);
+    return new MotionAgentError(
+      agentError(
+        "AE_BUSY",
+        "After Effects is busy with " +
+          (holder?.tool ?? "another call") +
+          " (" +
+          seconds +
+          " s so far); try again or cancel",
+        {
+          retryable: true,
+          hint: "Retry in a few seconds; ae_status answers while busy.",
+          busy: { method: holder?.tool ?? "unknown", seconds }
+        }
+      )
+    );
   };
   async function read<M extends HostMethod>(
     method: M,
     params: HostParams[M],
-    pin?: string
+    pin?: string,
+    timeoutMs?: number
   ): Promise<HostReply> {
     const reply = await host.request(
       { schemaVersion: 1, requestId: randomUUID(), method, params } as HostRequest,
-      pin
+      pin,
+      timeoutMs
     );
     if (reply.result.status !== "ok") throw new MotionAgentError(reply.result.error!);
     return reply;
+  }
+  function statusWhileBusy(): CallToolResult {
+    const seconds = Math.floor((Date.now() - (holder?.since ?? Date.now())) / 1000);
+    return text({
+      connected: true,
+      serverBuild: BUILD_ID,
+      panelBuild: options.panelBuild?.() ?? null,
+      busy: { method: holder?.tool ?? "unknown", seconds },
+      note: "After Effects is running a host call; try again, or wait for it."
+    });
   }
   async function status(): Promise<CallToolResult> {
     let state: HostReply;
     try {
       state = await read("status", {});
     } catch (error) {
+      // Busy: answer from the bridge's own state, without the host.
+      if (error instanceof MotionAgentError && error.detail.busy !== undefined)
+        return text({
+          connected: true,
+          serverBuild: BUILD_ID,
+          panelBuild: options.panelBuild?.() ?? null,
+          busy: error.detail.busy,
+          note: "After Effects is running a host call; try again, or wait for it."
+        });
       const steps = error instanceof MotionAgentError ? RECOVERY[error.detail.code] : undefined;
       if (steps === undefined) throw error;
       return text({
@@ -731,80 +799,191 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
       comps: found.slice(0, max)
     });
   }
-  async function render(
-    compId: unknown,
-    frames: number[] | undefined,
-    fromLastPlan: boolean,
-    maxSize: number
-  ): Promise<CallToolResult> {
+  interface RenderRequest {
+    compId?: number;
+    compIds?: number[];
+    frames?: number[];
+    fromLastPlan: boolean;
+    maxSize: number;
+    timeoutMs: number;
+    overrides?: PreviewOverride[];
+  }
+  // One host call per frame under a total budget (D13). A frame that outlives the
+  // budget cannot be interrupted inside ExtendScript: the bridge stays busy
+  // (AE_BUSY) until AE returns it.
+  async function render(input: RenderRequest, signal: AbortSignal): Promise<CallToolResult> {
+    const started = Date.now();
+    const remaining = (): number => input.timeoutMs - (Date.now() - started);
+    const multi = input.compIds !== undefined;
+    let wanted: (number | undefined)[] = multi ? input.compIds! : [input.compId];
     // fromLastPlan without a comp renders the comp that plan changed.
-    if (compId === undefined && fromLastPlan && lastPlan?.compId != null) compId = lastPlan.compId;
-    const summary = await read(
-      "inspectComp",
-      compId === undefined ? {} : { compId: compId as number }
-    );
-    const comp = (
-      summary.result.data as {
-        comp: { id: number; durationFrames: number; timeSeconds: number; frameDuration: number };
+    if (!multi && input.compId === undefined && input.fromLastPlan && lastPlan?.compId != null)
+      wanted = [lastPlan.compId];
+    const entries: Record<string, JsonValue>[] = [];
+    const images: { data: string; mimeType: string }[] = [];
+    const warnings: string[] = [];
+    let done = 0;
+    let requested = 0;
+    let stopped: "budget" | "cancelled" | undefined;
+    for (const wantedComp of wanted) {
+      const summary = await read(
+        "inspectComp",
+        wantedComp === undefined ? {} : { compId: wantedComp }
+      );
+      const comp = (
+        summary.result.data as {
+          comp: { id: number; durationFrames: number; timeSeconds: number; frameDuration: number };
+        }
+      ).comp;
+      let chosen = input.frames;
+      let source = "frames";
+      if (chosen === undefined && input.fromLastPlan) {
+        if (lastPlan === null || lastPlan.compId !== comp.id)
+          throw new MotionAgentError(
+            agentError("INVALID_VALUE", "No plan was applied to this comp in this session.")
+          );
+        chosen = lastPlan.frames.filter((frame) => frame < comp.durationFrames);
+        source = "lastPlan";
       }
-    ).comp;
-    let chosen = frames;
-    let source = "frames";
-    if (chosen === undefined && fromLastPlan) {
-      if (lastPlan === null || lastPlan.compId !== comp.id)
-        throw new MotionAgentError(
-          agentError("INVALID_VALUE", "No plan was applied to this comp in this session.")
-        );
-      chosen = lastPlan.frames.filter((frame) => frame < comp.durationFrames);
-      source = "lastPlan";
-    }
-    if (chosen === undefined || chosen.length === 0) {
-      chosen = [
-        Math.min(comp.durationFrames - 1, Math.round(comp.timeSeconds / comp.frameDuration))
-      ];
-      source = source === "lastPlan" ? "lastPlan (no key frames; current frame)" : "current frame";
-    }
-    const seen = ["render", comp.id, summary.result.revision, maxSize, ...chosen].join("|");
-    if (shown.has(seen))
-      return text({
+      if (chosen === undefined || chosen.length === 0) {
+        chosen = [
+          Math.min(comp.durationFrames - 1, Math.round(comp.timeSeconds / comp.frameDuration))
+        ];
+        source =
+          source === "lastPlan" ? "lastPlan (no key frames; current frame)" : "current frame";
+      }
+      const entry: Record<string, JsonValue> = {
         compId: comp.id,
-        revision: summary.result.revision,
+        revision: summary.result.revision ?? null,
         source,
-        frames: chosen,
-        unchanged: true,
-        warnings: [
-          "The comp has not changed since you rendered these frames; look at the earlier images."
-        ]
-      });
-    const reply = await read(
-      "renderFrame",
-      { compId: comp.id, frames: chosen },
-      summary.hostSessionId
-    );
-    const { frames: rendered } = await collectRenders(
-      reply.result.data,
-      reply.result.requestId,
-      maxSize
-    );
-    shown.add(seen);
+        frames: []
+      };
+      const seen = ["render", comp.id, summary.result.revision, input.maxSize, ...chosen].join("|");
+      if (input.overrides === undefined && shown.has(seen)) {
+        entry.unchanged = true;
+        entry.frames = chosen;
+        entries.push(entry);
+        if (!multi)
+          warnings.push(
+            "The comp has not changed since you rendered these frames; look at the earlier images."
+          );
+        continue;
+      }
+      requested += chosen.length;
+      const frames: JsonValue[] = [];
+      entry.frames = frames;
+      entries.push(entry);
+      if (input.overrides !== undefined) {
+        // One temporary copy renders all frames in one host call; the budget bounds the call.
+        const preview = await previewFrames(comp.id, chosen, summary.hostSessionId, input);
+        for (const frame of preview.frames) {
+          const { png, ...meta } = frame;
+          frames.push(meta);
+          images.push({ data: Buffer.from(png).toString("base64"), mimeType: "image/png" });
+        }
+        done += preview.frames.length;
+        warnings.push(...preview.warnings);
+        entry.revision = preview.revision;
+        continue;
+      }
+      for (const frame of chosen) {
+        if (signal.aborted) stopped = "cancelled";
+        else if (remaining() <= 0) stopped = "budget";
+        if (stopped !== undefined) break;
+        let rendered: Awaited<ReturnType<typeof collectRenders>>["frames"];
+        try {
+          const reply = await read(
+            "renderFrame",
+            { compId: comp.id, frames: [frame] },
+            summary.hostSessionId,
+            remaining()
+          );
+          rendered = (
+            await collectRenders(
+              reply.result.data,
+              reply.result.requestId,
+              input.maxSize,
+              remaining()
+            )
+          ).frames;
+        } catch (error) {
+          if (!budgetError(error)) throw error;
+          stopped = "budget";
+          warnings.push(
+            "Frame " +
+              frame +
+              (wanted.length > 1 ? " of comp " + comp.id : "") +
+              " did not finish within the budget. AE cannot interrupt a frame being rendered: it stays busy (AE_BUSY) until that frame returns."
+          );
+          break;
+        }
+        for (const item of rendered) {
+          const { png, ...meta } = item;
+          frames.push(meta);
+          images.push({ data: Buffer.from(png).toString("base64"), mimeType: "image/png" });
+        }
+        done += rendered.length;
+      }
+      if (stopped === undefined) shown.add(seen);
+      if (stopped !== undefined) break;
+    }
+    if (stopped === "cancelled") warnings.push("Cancelled between frames; " + done + " done.");
+    if (stopped === "budget" && warnings.length === 0)
+      warnings.push("The time budget ended before every frame was rendered.");
+    const body: Record<string, JsonValue> = multi
+      ? { comps: entries as JsonValue[] }
+      : { ...(entries[0] ?? {}) };
+    if (stopped !== undefined) body.incomplete = { done, requested };
+    if (stopped === "cancelled") body.cancelled = true;
+    if (warnings.length > 0) body.warnings = warnings;
     return {
       content: [
-        {
-          type: "text",
-          text: JSON.stringify({
-            compId: comp.id,
-            revision: summary.result.revision,
-            source,
-            frames: rendered.map(({ png: _png, ...frame }) => frame)
-          })
-        },
-        ...rendered.map((frame) => ({
-          type: "image" as const,
-          data: Buffer.from(frame.png).toString("base64"),
-          mimeType: "image/png"
-        }))
+        { type: "text", text: JSON.stringify(body) },
+        ...images.map((image) => ({ type: "image" as const, ...image }))
       ]
     };
+  }
+  const budgetError = (error: unknown): boolean =>
+    error instanceof MotionAgentError &&
+    (error.detail.code === "TIMEOUT" ||
+      (error.detail.code === "RENDER_FAILED" && /did not finish/.test(error.detail.message)));
+  // Overrides: AE renders a temporary duplicate comp that carries them; the
+  // original is untouched. The copy is removed once the PNG files are complete.
+  async function previewFrames(
+    compId: number,
+    frames: number[],
+    pin: string,
+    input: RenderRequest
+  ): Promise<{ frames: RenderedFrame[]; warnings: string[]; revision: JsonValue }> {
+    const warnings: string[] = [];
+    const budget = input.timeoutMs;
+    const reply = await read(
+      "renderPreview",
+      { compId, frames, overrides: input.overrides! },
+      pin,
+      budget
+    );
+    const previewId = (reply.result.data as { previewCompId: number }).previewCompId;
+    let rendered: RenderedFrame[] = [];
+    let failure: unknown;
+    try {
+      rendered = (
+        await collectRenders(reply.result.data, reply.result.requestId, input.maxSize, budget)
+      ).frames;
+    } catch (error) {
+      failure = error;
+    }
+    try {
+      await read("removePreview", { compId: previewId }, pin);
+    } catch (error) {
+      if (!(error instanceof MotionAgentError && error.detail.code === "COMP_NOT_FOUND"))
+        warnings.push(
+          "The temporary preview comp (AEMotionAgent preview) was not removed; delete it in the Project panel or render another preview."
+        );
+    }
+    if (failure !== undefined) throw failure;
+    const after = await read("inspectComp", { compId }, pin);
+    return { frames: rendered, warnings, revision: after.result.revision ?? null };
   }
   async function compare(
     referencePath: string,
@@ -1135,8 +1314,23 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
       messages: [{ role: "user", content: { type: "text", text: found.text } }]
     };
   });
-  server.setRequestHandler(CallToolRequestSchema, (request, extra) =>
-    serial(async () => {
+  server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
+    const name = request.params.name;
+    // ae_status never queues: while a call runs it reports that call from here
+    // (touching the bridge could collide with the running call's next step).
+    if (name === "ae_status" && holder !== undefined) return statusWhileBusy();
+    if (!(await acquire(name))) return refusal(busyRefusal().detail);
+    try {
+      return await handleTool(request, extra);
+    } finally {
+      release();
+    }
+  });
+  const handleTool = (
+    request: { params: { name: string; arguments?: unknown } },
+    extra: { signal: AbortSignal }
+  ): Promise<CallToolResult> =>
+    (async () => {
       const { name, arguments: raw } = request.params;
       const started = Date.now();
       // A failed log write must never hide a result whose changes already happened.
@@ -1174,8 +1368,7 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
         audit({ status: "protocolError", errorCode: "INVALID_PARAMS" });
         throw error;
       }
-    })
-  );
+    })();
   async function call(name: string, raw: unknown, signal: AbortSignal): Promise<CallToolResult> {
     try {
       if (name === "ae_status") {
@@ -1243,33 +1436,78 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
         return await comps(input.query, input.limit);
       }
       if (name === "ae_render_frame") {
-        const input = args(raw, ["compId", "frames", "fromLastPlan", "maxSize"]);
+        const input = args(raw, [
+          "compId",
+          "compIds",
+          "frames",
+          "fromLastPlan",
+          "maxSize",
+          "timeoutMs",
+          "overrides"
+        ]);
+        const compIds = input.compIds as unknown[] | undefined;
+        const frames = input.frames as unknown[] | undefined;
+        const refuse = (message: string): never => {
+          throw new McpError(ErrorCode.InvalidParams, message);
+        };
         if (
           (input.compId !== undefined && !isPositiveId(input.compId)) ||
-          (input.frames !== undefined &&
-            (!Array.isArray(input.frames) ||
-              input.frames.length === 0 ||
-              input.frames.length > LIMITS.renderFrames ||
-              !input.frames.every((frame) => Number.isSafeInteger(frame) && frame >= 0) ||
-              new Set(input.frames).size !== input.frames.length)) ||
+          (compIds !== undefined &&
+            (!Array.isArray(compIds) ||
+              compIds.length === 0 ||
+              compIds.length > LIMITS.renderComps ||
+              !compIds.every(isPositiveId) ||
+              new Set(compIds).size !== compIds.length)) ||
+          (frames !== undefined &&
+            (!Array.isArray(frames) ||
+              frames.length === 0 ||
+              frames.length > LIMITS.renderFrames ||
+              !frames.every((frame) => Number.isSafeInteger(frame) && (frame as number) >= 0) ||
+              new Set(frames).size !== frames.length)) ||
           (input.fromLastPlan !== undefined && typeof input.fromLastPlan !== "boolean") ||
-          (input.frames !== undefined && input.fromLastPlan === true) ||
+          (frames !== undefined && input.fromLastPlan === true) ||
           (input.maxSize !== undefined &&
             (!Number.isSafeInteger(input.maxSize) ||
               (input.maxSize as number) < 256 ||
-              (input.maxSize as number) > 2048))
+              (input.maxSize as number) > 2048)) ||
+          (input.timeoutMs !== undefined &&
+            (!Number.isSafeInteger(input.timeoutMs) ||
+              (input.timeoutMs as number) < 1000 ||
+              (input.timeoutMs as number) > LIMITS.renderBudgetMaxMs))
         )
-          throw new McpError(
-            ErrorCode.InvalidParams,
+          refuse(
             "Pass up to " +
               LIMITS.renderFrames +
-              " unique frames or fromLastPlan (not both), and maxSize 256-2048."
+              " unique frames or fromLastPlan (not both), compIds up to " +
+              LIMITS.renderComps +
+              " (not with compId), maxSize 256-2048 and timeoutMs 1000-" +
+              LIMITS.renderBudgetMaxMs +
+              "."
           );
+        if (compIds !== undefined && input.compId !== undefined)
+          refuse("Pass compId or compIds, not both.");
+        if (compIds !== undefined && (frames?.length ?? 1) * compIds.length > LIMITS.renderFrames)
+          refuse("Frames x comps may not exceed " + LIMITS.renderFrames + " images per call.");
+        if (compIds !== undefined && input.fromLastPlan === true)
+          refuse("fromLastPlan renders one comp; use compId.");
+        if (input.overrides !== undefined) {
+          if (compIds !== undefined) refuse("overrides apply to one comp; use compId.");
+          const problem = previewOverridesProblem(input.overrides);
+          if (problem !== undefined) refuse(problem);
+        }
         return await render(
-          input.compId,
-          input.frames as number[] | undefined,
-          input.fromLastPlan === true,
-          (input.maxSize as number | undefined) ?? 768
+          {
+            ...(input.compId === undefined ? {} : { compId: input.compId as number }),
+            ...(compIds === undefined ? {} : { compIds: compIds as number[] }),
+            ...(frames === undefined ? {} : { frames: frames as number[] }),
+            fromLastPlan: input.fromLastPlan === true,
+            maxSize: (input.maxSize as number | undefined) ?? 768,
+            timeoutMs: (input.timeoutMs as number | undefined) ?? LIMITS.renderBudgetMs,
+            ...(input.overrides === undefined
+              ? {}
+              : { overrides: input.overrides as PreviewOverride[] })
+          },
+          signal
         );
       }
       if (name === "ae_compare_frames") {

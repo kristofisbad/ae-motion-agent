@@ -33,6 +33,13 @@ export const LIMITS = {
   // ae_render_frame: frames per call and the PNG wait budget (PLAN.md §4.2 render timeout).
   renderFrames: 6,
   renderTimeoutMs: 120_000,
+  // ae_render_frame total budget (default/max), comps per call, preview overrides,
+  // and how long a tool call waits for a running one before AE_BUSY.
+  renderBudgetMs: 90_000,
+  renderBudgetMaxMs: 300_000,
+  renderComps: 8,
+  renderOverrides: 20,
+  busyWaitMs: 2000,
   // Post-apply structural checks: layers per check (frames share renderFrames).
   checkLayers: 100,
   // ae_explain_comp: layers per page, and per-layer entry/text bounds.
@@ -76,6 +83,8 @@ export interface AgentError {
   hint: string;
   operationIndex?: number;
   aeDetail?: string;
+  /** AE_BUSY: the host call still running. */
+  busy?: { method: string; seconds: number };
 }
 
 // Data-only descriptors are also embedded in the handwritten ES3 host by the build.
@@ -108,6 +117,18 @@ export const HOST_CONTRACT = {
         frames: { type: "frames", max: LIMITS.renderFrames, required: true }
       }
     },
+    // Preview with overrides: renders a temporary duplicate comp that carries the
+    // overrides (the original is never touched); removePreview deletes the copy
+    // after the PNG files are complete (D4).
+    renderPreview: {
+      mutates: true,
+      params: {
+        compId: { type: "id" },
+        frames: { type: "frames", max: LIMITS.renderFrames, required: true },
+        overrides: { type: "overrides", max: LIMITS.renderOverrides, required: true }
+      }
+    },
+    removePreview: { mutates: true, params: { compId: { type: "id", required: true } } },
     checkLayers: {
       mutates: false,
       params: {
@@ -171,6 +192,8 @@ export interface HostParams {
   panelContext: { compId?: number };
   selectLayers: { compId: number; layerIds: number[] };
   renderFrame: { compId?: number; frames: number[] };
+  renderPreview: { compId?: number; frames: number[]; overrides: PreviewOverride[] };
+  removePreview: { compId: number };
   checkLayers: { compId: number; layerIds: number[]; frames: number[] };
   applyBatch: { batch: HostBatch };
 }
@@ -303,6 +326,64 @@ export function isJsonValue(value: unknown, depth = 0): value is JsonValue {
     )
   );
 }
+// ae_render_frame overrides: static values for a transform property (the writable
+// list in BATCH_CONTRACT.properties) or an effect parameter, addressed
+// ["ADBE Effect Parade", "<1-based effect index>", "<parameter matchName>"].
+export type PreviewValue = number | boolean | string | number[];
+export interface PreviewOverride {
+  layer: number;
+  property: string[];
+  value: PreviewValue;
+}
+function finiteIn(value: unknown, min: number, max: number): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= min && value <= max;
+}
+export function previewOverridesProblem(
+  value: unknown,
+  max: number = LIMITS.renderOverrides
+): string | undefined {
+  if (!Array.isArray(value) || value.length < 1 || value.length > max)
+    return "overrides must hold 1-" + max + " entries.";
+  const seen = new Set<string>();
+  for (const entry of value) {
+    if (
+      !isRecord(entry) ||
+      !exact(entry, ["layer", "property", "value"]) ||
+      !integer(entry.layer, 1) ||
+      !Array.isArray(entry.property) ||
+      !entry.property.every((part) => typeof part === "string" && /^[^\u0000]{1,120}$/.test(part))
+    )
+      return "Each override needs layer (id), property (matchName path) and value.";
+    const path = entry.property as string[];
+    const spec = BATCH_CONTRACT.properties.find(
+      (item) => path.length === 2 && item.path[0] === path[0] && item.path[1] === path[1]
+    );
+    const bound = BATCH_CONTRACT.effects.valueBound;
+    const point = (limit: number, sizes: number[]): boolean =>
+      Array.isArray(entry.value) &&
+      sizes.includes(entry.value.length) &&
+      entry.value.every((part) => finiteIn(part, -limit, limit));
+    let ok: boolean;
+    if (spec !== undefined)
+      ok =
+        spec.dimensions === 1
+          ? finiteIn(entry.value, spec.min, spec.max)
+          : point(spec.max, [spec.dimensions]);
+    else if (path.length === 3 && path[0] === BATCH_CONTRACT.effects.parade)
+      ok =
+        /^[1-9][0-9]?$/.test(path[1]!) &&
+        (typeof entry.value === "boolean" ||
+          finiteIn(entry.value, -bound, bound) ||
+          (typeof entry.value === "string" && /^#[0-9A-Fa-f]{6}$/.test(entry.value)) ||
+          point(bound, [2, 3]));
+    else ok = false;
+    if (!ok) return "An override names an unsupported property or a value outside its range.";
+    const key = entry.layer + "|" + path.join("/");
+    if (seen.has(key)) return "Each layer property may be overridden once.";
+    seen.add(key);
+  }
+  return undefined;
+}
 export function validateHostRequest(
   value: unknown,
   ownerActions: readonly OwnerAction[] = OWNER_ACTIONS
@@ -349,6 +430,8 @@ export function validateHostRequest(
     )
       return false;
     if (spec.type === "batch" && batchProblem(item, ownerActions) !== undefined) return false;
+    if (spec.type === "overrides" && previewOverridesProblem(item, spec.max) !== undefined)
+      return false;
   }
   return isJsonValue(value.params);
 }
@@ -358,7 +441,7 @@ export function validateAgentError(value: unknown): value is AgentError {
     exact(
       value,
       ["code", "message", "retryable", "partialChanges", "hint"],
-      ["operationIndex", "aeDetail"]
+      ["operationIndex", "aeDetail", "busy"]
     ) &&
     typeof value.code === "string" &&
     (ERROR_CODES as readonly string[]).includes(value.code) &&
@@ -368,7 +451,13 @@ export function validateAgentError(value: unknown): value is AgentError {
     typeof value.partialChanges === "boolean" &&
     typeof value.hint === "string" &&
     (!own(value, "operationIndex") || integer(value.operationIndex, 0)) &&
-    (!own(value, "aeDetail") || typeof value.aeDetail === "string")
+    (!own(value, "aeDetail") || typeof value.aeDetail === "string") &&
+    (!own(value, "busy") ||
+      (isRecord(value.busy) &&
+        exact(value.busy, ["method", "seconds"]) &&
+        typeof value.busy.method === "string" &&
+        value.busy.method.length <= 64 &&
+        integer(value.busy.seconds, 0)))
   );
 }
 export function validateHostResult(value: unknown): value is HostResult {

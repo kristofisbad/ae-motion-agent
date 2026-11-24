@@ -28,8 +28,11 @@ const child = spawn(
     native(API_SESSIONS_DIR),
     ...passed
   ],
-  { stdio: ["pipe", "inherit", "inherit"] }
+  { stdio: ["pipe", "pipe", "inherit"] }
 );
+// stdout is relayed, not inherited: WSL interop drops a Windows process's
+// writes to a non-blocking pipe that hit EAGAIN (see scripts/mcp-server.mjs).
+child.stdout.pipe(process.stdout);
 // Stop in the panel kills wsl.exe: this side's stdin ends or a signal
 // arrives. Either way the Windows process sees its stdin close and exits at
 // once, so no further request or tool call runs.
@@ -41,4 +44,5 @@ const stop = () => {
 };
 process.stdin.on("end", stop);
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, stop);
-child.on("exit", (code) => process.exit(code ?? 1));
+// "close" waits for the relayed stdout to end, so the last reply is not cut.
+child.on("close", (code) => process.exit(code ?? 1));
