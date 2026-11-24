@@ -415,6 +415,15 @@ hand-written ExtendScript because these were missing. Ordered by value.
       (scope, guards, readback of `expressionError`, removal on failure).
 - [ ] **Copy keys between layers**, eases, spatial tangents and roving
       included (the owner asked for keys instead of follow-expressions).
+      Also across comps: "copy restaurant-1's animation to restaurant-2…7"
+      came up four times in one hour (effect keys, transform keys + layer
+      timing, shape Size keys). Needs layer matching by name with a pattern
+      (`05-div-info-*`), any property path (effects, shape contents), layer
+      start/in/out, and "never copy expressions" as the default.
+- [ ] **Centre anchor on content, keep position** (per layer, at a frame,
+      from `sourceRectAtTime`). The owner centres anchors before scale
+      animations; copied text with a different width needs its own centre,
+      not the source's anchor value.
 - [ ] **`setParent` keep mode**: "keep world position" (AE default, rewrites
       values) vs "keep values" (`setParentWithJump`). Parenting after copying
       values silently moved cards by ~1900 px.
@@ -474,6 +483,20 @@ Other observations:
 - [ ] `ae_describe_effect` says `units: percent` with `0..1` for Gradient
       Wipe Completion/Softness; say "0–1 (UI shows 0–100%)" so callers don't
       send 25.
+- [ ] **Inspect misses shape-content keys**: `vectors` lists roundness,
+      fill and opacity but not Rectangle/Ellipse Size, Position or path keys,
+      so "Mask Card" looked unanimated while its Size was keyed (frames
+      8→32). List every keyed property under Contents.
+- [ ] Inspect reports the post-expression value of a property that has an
+      expression (Mask Card anchor showed 0,388.5; the raw value was 0,0).
+      Return both `value` and `preExpressionValue`.
+- [ ] Inspect shows keys of effect params without their ease (transform
+      keys have `incoming`/`outgoing`); needed to copy the owner's curves.
+- [ ] One long `ae_render_frame` (Main Comp, 3 frames, 7 precomps with
+      Colorama + Gradient Wipe) blocks every other tool: a following
+      `ae_inspect_layers` also hung >120 s. Run renders with a time budget,
+      return what is done, and keep read-only inspects answerable (or say
+      "AE busy rendering").
 - [ ] `ae_render_frame` ran >120 s at 320–384 px on a 1392×1604 precomp
       with Colorama + Gradient Wipe (twice) and was moved to the background;
       add a timeout, progress, and a clean cancel (stop gave no confirmation).
