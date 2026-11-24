@@ -47,6 +47,8 @@ export interface FakeProperty {
     spatialAutoBezier?: boolean;
   }[];
   expressionEnabled: boolean;
+  preExpressionValue?: PropertyValue | string;
+  expressionError?: string;
   dimensionsSeparated: boolean;
   canVaryOverTime: boolean;
   rovingKeys: boolean;
@@ -91,6 +93,8 @@ export interface FakeEffectParam {
   value: JsonValue;
   keys: { time: number; value: JsonValue; ease: string }[];
   expressionEnabled: boolean;
+  preExpressionValue?: JsonValue;
+  expressionError?: string;
 }
 export interface FakeEffect {
   matchName: string;
@@ -204,6 +208,44 @@ function editEffects(
     param.value = structuredClone(op.keys[0]!.value);
   }
 }
+function fakeEffectKeyEasing(ease: string): Record<string, JsonValue> {
+  if (ease === "hold")
+    return {
+      inInterpolation: "hold",
+      outInterpolation: "hold",
+      incoming: [{ speed: 0, influence: 100 / 6 }],
+      outgoing: [{ speed: 0, influence: 100 / 6 }],
+      temporalAutoBezier: false,
+      temporalContinuous: false,
+      planEase: { ease: "hold" }
+    };
+  if (ease === "linear")
+    return {
+      inInterpolation: "linear",
+      outInterpolation: "linear",
+      incoming: [{ speed: 0, influence: 100 / 6 }],
+      outgoing: [{ speed: 0, influence: 100 / 6 }],
+      temporalAutoBezier: false,
+      temporalContinuous: false,
+      planEase: { ease: "linear" }
+    };
+  const inInterp = ease === "easeOut" ? "linear" : "bezier";
+  const outInterp = ease === "easeIn" ? "linear" : "bezier";
+  const incoming = [{ speed: 0, influence: 100 / 3 }];
+  const outgoing = [{ speed: 0, influence: 100 / 3 }];
+  return {
+    inInterpolation: inInterp,
+    outInterpolation: outInterp,
+    incoming,
+    outgoing,
+    temporalAutoBezier: false,
+    temporalContinuous: false,
+    planEase:
+      inInterp === "bezier" && outInterp === "bezier"
+        ? { ease: "custom", incoming, outgoing }
+        : null
+  };
+}
 function effectsData(layer: FakeLayer, frameDuration: number): JsonValue {
   if (layer.type === "camera" || layer.type === "light") return null;
   const effects = layer.effects ?? [];
@@ -223,10 +265,22 @@ function effectsData(layer: FakeLayer, frameDuration: number): JsonValue {
               name: param.name,
               value: structuredClone(param.value),
               expressionEnabled: param.expressionEnabled,
+              ...(param.expressionEnabled
+                ? {
+                    expression: true,
+                    preExpressionValue: structuredClone(
+                      param.preExpressionValue !== undefined
+                        ? param.preExpressionValue
+                        : param.value
+                    )
+                  }
+                : {}),
+              ...(param.expressionError ? { expressionError: param.expressionError } : {}),
               keys: param.keys.map((key) => ({
                 timeSeconds: key.time,
                 frame: key.time / frameDuration,
-                value: structuredClone(key.value)
+                value: structuredClone(key.value),
+                ...fakeEffectKeyEasing(key.ease)
               }))
             }))
     }))
@@ -288,12 +342,17 @@ export interface FakeLayer {
     font: string;
     size: number;
     fill: number[];
+    stroke?: { color: number[]; width: number } | null;
     tracking?: number;
     justify?: string;
+    keys?: Record<string, JsonValue>[];
   };
   geometry?: ShapeGeometry & { fill: number[] };
   // Shape contents; "incomplete" models a layer beyond the inspected bound.
   vectors?: FakeVectorNode[] | "incomplete";
+  vectorKeyed?: JsonValue[];
+  // Enabled/stored layer styles (ADBE Layer Styles).
+  styles?: Record<string, Record<string, JsonValue>>;
   // Layer switches (Stage 9b-4); absent means AE's defaults.
   enabled?: boolean;
   guide?: boolean;
@@ -924,6 +983,16 @@ export class FakeAe implements PlanHost {
               path: [...property.path],
               value: property.value,
               expressionEnabled: property.expressionEnabled,
+              ...(property.expressionEnabled
+                ? {
+                    expression: true,
+                    preExpressionValue:
+                      property.preExpressionValue !== undefined
+                        ? property.preExpressionValue
+                        : property.value
+                  }
+                : {}),
+              ...(property.expressionError ? { expressionError: property.expressionError } : {}),
               dimensionsSeparated: property.dimensionsSeparated,
               canVaryOverTime: property.canVaryOverTime,
               rovingKeys: property.rovingKeys,
@@ -934,7 +1003,16 @@ export class FakeAe implements PlanHost {
                 ...fakeKeyEasing(property, key)
               }))
             })),
-            ...(layer.text ? { text: layer.text } : {}),
+            ...(layer.text
+              ? {
+                  text: {
+                    ...layer.text,
+                    stroke: layer.text.stroke ?? null,
+                    inkWidth: Math.max(1, layer.text.text.length) * layer.text.size * 0.6,
+                    inkHeight: layer.text.size
+                  }
+                }
+              : {}),
             // Same centered text box as checkFrame, in layer space.
             ...(layer.text
               ? {
@@ -947,12 +1025,26 @@ export class FakeAe implements PlanHost {
                 }
               : {}),
             effects: effectsData(layer, comp.frameDuration),
+            ...(layer.styles
+              ? (() => {
+                  const enabled = Object.fromEntries(
+                    Object.entries(layer.styles).filter(([, v]) => v.enabled === true)
+                  );
+                  return Object.keys(enabled).length > 0 ? { styles: enabled } : {};
+                })()
+              : {}),
             vectors:
               layer.type !== "shape"
                 ? null
                 : layer.vectors === "incomplete"
                   ? { complete: false, items: [] }
-                  : { complete: true, items: flatten(layer.vectors ?? []) }
+                  : {
+                      complete: true,
+                      items: flatten(layer.vectors ?? []),
+                      ...(layer.vectorKeyed && layer.vectorKeyed.length > 0
+                        ? { keyed: structuredClone(layer.vectorKeyed) }
+                        : {})
+                    }
           }
         : {})
     };
@@ -1173,7 +1265,8 @@ export class FakeAe implements PlanHost {
           op.op === "rename" ||
           op.op === "setBlendMode" ||
           op.op === "setLayerEnabled" ||
-          op.op === "setGuideLayer"
+          op.op === "setGuideLayer" ||
+          op.op === "setLayerStyle"
         )
           continue;
         if (op.op === "setTrackMatte") {
@@ -1671,7 +1764,50 @@ export class FakeAe implements PlanHost {
           else if (op.op === "setBlendMode") target.blendMode = op.mode;
           else if (op.op === "setLayerEnabled") target.enabled = op.enabled;
           else if (op.op === "setGuideLayer") target.guide = op.guide;
-          else if (op.op === "setTrackMatte") {
+          else if (op.op === "setLayerStyle") {
+            const styles = (target.styles ??= {});
+            const defaults: Record<string, Record<string, JsonValue>> = {
+              stroke: {
+                enabled: true,
+                size: 3,
+                color: "#FF0000",
+                position: "outside",
+                opacity: 100
+              },
+              colorOverlay: { enabled: true, color: "#FF0000", opacity: 100 },
+              dropShadow: {
+                enabled: true,
+                color: "#000000",
+                opacity: 75,
+                angle: 120,
+                distance: 5,
+                size: 5
+              }
+            };
+            const existing = styles[op.style];
+            if (!existing && op.params.enabled === false) continue;
+            const entry = existing ?? { ...defaults[op.style]! };
+            if (op.params.color !== undefined) {
+              const hex =
+                "#" +
+                op.params.color
+                  .map((c) =>
+                    Math.round(Math.max(0, Math.min(1, c)) * 255)
+                      .toString(16)
+                      .toUpperCase()
+                      .padStart(2, "0")
+                  )
+                  .join("");
+              entry.color = hex;
+            }
+            if (op.params.size !== undefined) entry.size = op.params.size;
+            if (op.params.position !== undefined) entry.position = op.params.position;
+            if (op.params.opacity !== undefined) entry.opacity = op.params.opacity;
+            if (op.params.angle !== undefined) entry.angle = op.params.angle;
+            if (op.params.distance !== undefined) entry.distance = op.params.distance;
+            entry.enabled = op.params.enabled !== false;
+            styles[op.style] = entry;
+          } else if (op.op === "setTrackMatte") {
             if (op.matte === null) delete target.trackMatte;
             else {
               // Like AE 26.5, linking turns the matte layer's video off.

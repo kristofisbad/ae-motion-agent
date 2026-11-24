@@ -72,7 +72,20 @@ test("ES3 inspection lists effects in order with plan-form values and keys", () 
     name: "Blurriness",
     value: 0,
     expressionEnabled: false,
-    keys: [{ timeSeconds: 0, frame: 0, value: 5 }]
+    keys: [
+      {
+        timeSeconds: 0,
+        frame: 0,
+        value: 5,
+        inInterpolation: "linear",
+        outInterpolation: "linear",
+        incoming: [{ speed: 0, influence: 33 }],
+        outgoing: [{ speed: 0, influence: 33 }],
+        temporalAutoBezier: false,
+        temporalContinuous: false,
+        planEase: { ease: "linear" }
+      }
+    ]
   });
   assert.equal(effectsProblem("text", effects), true, "names and values are not context fields");
 });

@@ -144,8 +144,12 @@ The unit the AI submits for create/edit work.
   keyed or expression-driven targets before mutation. Update the existing
   TextDocument; keep unrequested fields/stroke, comments and visible layer names.
   If AE auto-renames text, preserving its name may make that name explicit.
-  `ae_inspect_layers` reports `tracking` and `justify` (`null` for other
-  paragraph justification modes).
+  `ae_inspect_layers` reports `tracking`, `justify` (`null` for other
+  paragraph justification modes), `stroke` (`{color, width}` or `null`),
+  `inkWidth`/`inkHeight` (from `sourceRectAtTime` at the inspected frame), and
+  when Source Text is keyed, `keys[]` (bounded to 60 with `keysTruncated: true`
+  when truncated) with per-key `timeSeconds`, `frame`, `text`, `font`, `size`,
+  `fill`, `stroke`, `tracking`, `justify`.
 - `rename` is an explicit nonempty display name, never an identity lookup.
   `setOrder.index` is the final one-based stack index in the current comp at
   that operation. Validate bounds using the simulated live count after prior
@@ -187,14 +191,23 @@ The unit the AI submits for create/edit work.
   API/metadata failures report indexed partial changes without replay. Directly-
   above insertion necessarily shifts stack indices; copied expressions retain
   native behavior, not rebased name/index/layer references.
-- Detailed inspection of every shape layer reports `vectors: {complete, items}`
-  (null for other layer types; older builds without it fail closed). Items are a
-  bounded pre-order list of the layer's shape contents: one-based native `path`
-  (root index, then indices inside each nested group's Contents), `matchName`,
-  display-only `name`/`enabled` hints, and for solid fills/strokes their 3-component
-  `color`, `opacity` (and stroke `width`), for `rect` its `roundness`, and for
-  `ADBE Vector Filter - Trim` its `start`, `end` and `offset`, each with
-  `keyed`/`expressionEnabled` (and `keys` count when `keyed` is true).
+- Detailed inspection of every shape layer reports `vectors: {complete, items,
+keyed?, keyedTruncated?}` (null for other layer types; older builds without it
+  fail closed). Items are a bounded pre-order list of the layer's shape
+  contents: one-based native `path` (root index, then indices inside each nested
+  group's Contents), `matchName`, display-only `name`/`enabled` hints, and for
+  solid fills/strokes their 3-component `color`, `opacity` (and stroke `width`),
+  for `rect` its `roundness`, `size` and `position`, for `ellipse` its `size`
+  and `position`, and for `ADBE Vector Filter - Trim` its `start`, `end` and
+  `offset`, each with `keyed`/`expressionEnabled` (and `keys` count when `keyed`
+  is true). `vectors.keyed` lists every keyed property under Contents at any
+  depth (bounded to 100, `keyedTruncated: true` if exceeded) by matchName `path`
+  and enclosing `vectorPath`, with keys in the same format as transform keys
+  (including eases); `SHAPE` path values are summarised as `{vertices, closed}`.
+  When any inspected transform, shape-content, effect or text property has an
+  enabled expression, inspection includes `expression: true` and
+  `preExpressionValue` (`valueAtTime(t, true)`), plus `expressionError` whenever
+  AE reports one.
   More than 256 items or deeper than 16 levels inspects as `complete: false` with
   no items; paint/roundness/trim edits on such a layer refuse `LIMIT_EXCEEDED`, other edits work.
   The plan context keeps only path/matchName/paint data, never names.
@@ -388,7 +401,9 @@ background?}`. Integer 4–30000 px sizes, 1–999 fps (fractional rates allowed
 - Inspection: `ae_inspect_layers` lists every non-camera/light layer's
   `effects: {complete, items}` with `index`, `matchName`, `name`, `enabled` and,
   for catalog effects, settable parameters (matchName, name, plan-form value,
-  `{timeSeconds, frame, value}` keys, `expressionEnabled`); third-party effects
+  keys with `{timeSeconds, frame, value}` plus the same ease fields as transform
+  keys, `expressionEnabled`, and `expression`/`preExpressionValue`/
+  `expressionError` when present); third-party effects
   report `params: null` and can only be removed, toggled or moved. More than 32
   effects inspect as incomplete with no items and refuse every effect edit
   (`LIMIT_EXCEEDED`). The plan context keeps only matchNames and per-parameter
@@ -414,6 +429,27 @@ background?}`. Integer 4–30000 px sizes, 1–999 fps (fractional rates allowed
   reports `guide: true` when enabled (omitted when false) and `source: {name,
 width, height, kind, compId?}` (`"file"`, `"solid"`, `"other"`, or `"comp"`)
   for AV layers with a source.
+- `setLayerStyle {layer, style, enabled?, ...}` adds, edits, or disables a
+  layer style under `"ADBE Layer Styles"` on a live, unlocked 2D non-camera/
+  non-light layer. Supported styles: `stroke` (`size` 0–250, `color` `#RRGGBB`,
+  `position` `outside|inside|center`, `opacity` 0–100), `colorOverlay` (`color`,
+  `opacity`), and `dropShadow` (`color`, `opacity`, `angle` -360–360, `distance`
+  0–30000, `size` 0–250); requires `enabled` or at least one style parameter.
+  Adding a not-yet-present style runs the Layer > Layer Styles command by its
+  fixed, locale-independent ID (`Stroke` 9008, `Color Overlay` 9006, `Drop
+Shadow` 9000) with only the target layer selected, inside the plan's undo
+  group, then restores selection. The command acts on the comp in the active
+  viewer, so the host opens the comp in the viewer, calls
+  `app.activeViewer.setActive()` (needed for a comp created in the same
+  script) and reopens the previously active comp afterwards. Native-verified on
+  AE 26.5 (2026-11-24): `app.findMenuCommandId("Stroke")` and `("Drop Shadow")`
+  return the same-named **effects**, so name lookup is never used, and the
+  command does nothing for a comp that is not the active viewer. No comp viewer
+  refuses `UNSUPPORTED` before mutating. Removing a style sets `enabled: false`
+  (never deletes). Inspection (`ae_inspect_layers`) reports enabled styles
+  compactly in `styles` for all 8 styles (`stroke`, `dropShadow`, `outerGlow`,
+  `innerShadow`, `innerGlow`, `bevelEmboss`, `colorOverlay`, `gradientOverlay`),
+  omitting `styles` when none are enabled.
 - `setTrackMatte {layer, matte, type}` uses AE 23+ `setTrackMatte` (`alpha`,
   `alphaInverted`, `luma`, `lumaInverted`; the matte may sit anywhere in the
   stack); `{matte: null}` without a type uses `removeTrackMatte`. The matte is a

@@ -26,6 +26,8 @@ export const LIMITS = {
   // Detailed layer inspection is requested in chunks under one revision.
   inspectChunk: 100,
   inspectKeys: 2000,
+  inspectTextKeys: 60,
+  inspectVectorKeyed: 100,
   fontPage: 500,
   compPage: 500,
   // ae_render_frame: frames per call and the PNG wait budget (PLAN.md §4.2 render timeout).

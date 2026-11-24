@@ -22,7 +22,10 @@ import {
   type EffectValue,
   type MarkerTarget,
   type BlendMode,
-  type MatteType
+  type MatteType,
+  type LayerStyleName,
+  type LayerStyleStrokePosition,
+  type LayerStyleParams
 } from "./batch";
 import { LIMITS, type AgentError } from "./index";
 import {
@@ -214,6 +217,36 @@ export type PlanOperation =
   | { op: "setGuideLayer"; layer: LayerTarget; guide: boolean }
   | { op: "setTrackMatte"; layer: LayerTarget; matte: LayerTarget; type: MatteType }
   | { op: "setTrackMatte"; layer: LayerTarget; matte: null }
+  // Layer styles (ADBE Layer Styles): add/edit/disable. Removing a style = enabled false.
+  | {
+      op: "setLayerStyle";
+      layer: LayerTarget;
+      style: "stroke";
+      enabled?: boolean;
+      size?: number;
+      color?: string;
+      position?: LayerStyleStrokePosition;
+      opacity?: number;
+    }
+  | {
+      op: "setLayerStyle";
+      layer: LayerTarget;
+      style: "colorOverlay";
+      enabled?: boolean;
+      color?: string;
+      opacity?: number;
+    }
+  | {
+      op: "setLayerStyle";
+      layer: LayerTarget;
+      style: "dropShadow";
+      enabled?: boolean;
+      color?: string;
+      opacity?: number;
+      angle?: number;
+      distance?: number;
+      size?: number;
+    }
   // Marker operations (operations contract): comp markers or one layer's.
   | { op: "addMarkers"; target: MarkerTarget; markers: PlanMarker[]; replaceOwned?: boolean }
   | { op: "removeOwnedMarkers"; target: MarkerTarget }
@@ -496,6 +529,17 @@ export function planOperations(
       op.op === "setGuideLayer"
     )
       return { ...op };
+    if (op.op === "setLayerStyle") {
+      const params: LayerStyleParams = {};
+      if (op.enabled !== undefined) params.enabled = op.enabled;
+      if (op.color !== undefined) params.color = colorRgb(op.color);
+      if (op.opacity !== undefined) params.opacity = op.opacity;
+      if ("size" in op && op.size !== undefined) params.size = op.size;
+      if ("position" in op && op.position !== undefined) params.position = op.position;
+      if ("angle" in op && op.angle !== undefined) params.angle = op.angle;
+      if ("distance" in op && op.distance !== undefined) params.distance = op.distance;
+      return { op: "setLayerStyle", layer: op.layer, style: op.style, params };
+    }
     const path = PROPERTY_ALIASES[op.property];
     if (op.op === "setProperty") return { op: op.op, layer: op.layer, path, value: op.value };
     if (op.op === "removeKeyframes") return { op: op.op, layer: op.layer, path, frames: op.frames };
@@ -601,6 +645,7 @@ export function planProblem(
       setLayerEnabled: ["layer", "enabled"],
       setGuideLayer: ["layer", "guide"],
       setTrackMatte: op.matte === null ? ["layer", "matte"] : ["layer", "matte", "type"],
+      setLayerStyle: ["layer", "style"],
       addMarkers: ["target", "markers"],
       removeOwnedMarkers: ["target"],
       ownerAction: ["action", "targets"]
@@ -613,6 +658,14 @@ export function planProblem(
           BATCH_CONTRACT.shapeFields[op.shape as keyof typeof BATCH_CONTRACT.shapeFields]
         )
       );
+    }
+    if (op.op === "setLayerStyle") {
+      if (typeof op.style !== "string" || !own(BATCH_CONTRACT.layerStyles.writable, op.style))
+        return issue(
+          typeof op.style === "string" ? "UNSUPPORTED" : "INVALID_VALUE",
+          "Unsupported layer style.",
+          index
+        );
     }
     const optional =
       op.op === "createComp"
@@ -627,13 +680,19 @@ export function planProblem(
                 ? ["replaceOwned"]
                 : op.op === "ownerAction"
                   ? ["ref", "name", "params"]
-                  : ["name"];
+                  : op.op === "setLayerStyle"
+                    ? [...BATCH_CONTRACT.layerStyles.writable[op.style as LayerStyleName].fields]
+                    : ["name"];
     if (
       !own(fields, op.op) ||
       !exact(
         op,
         ["op", ...fields[op.op]!],
-        creation || op.op === "addEffect" || op.op === "addMarkers" || op.op === "ownerAction"
+        creation ||
+          op.op === "addEffect" ||
+          op.op === "addMarkers" ||
+          op.op === "ownerAction" ||
+          op.op === "setLayerStyle"
           ? optional
           : []
       )
@@ -756,6 +815,17 @@ export function planProblem(
         )
       )
         return issue("INVALID_VALUE", "Expected a nonempty start/end/offset trim patch.", index);
+    }
+    if (op.op === "setLayerStyle") {
+      const styleFields = BATCH_CONTRACT.layerStyles.writable[op.style as LayerStyleName].fields;
+      if (!styleFields.some((key) => own(op, key)))
+        return issue(
+          "INVALID_VALUE",
+          "setLayerStyle requires enabled or at least one style parameter.",
+          index
+        );
+      if (own(op, "color") && (typeof op.color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(op.color)))
+        return issue("INVALID_VALUE", "Layer style color must be #RRGGBB.", index);
     }
     if (op.op === "addMarkers") {
       if (
@@ -1450,6 +1520,25 @@ const operationSchemas = [
     type: { type: "string", enum: Object.keys(BATCH_CONTRACT.matteTypes) }
   }),
   objectSchema({ op: { const: "setTrackMatte" }, layer: targetSchema, matte: { type: "null" } }),
+  objectSchema(
+    {
+      op: { const: "setLayerStyle" },
+      layer: targetSchema,
+      style: { type: "string", enum: Object.keys(BATCH_CONTRACT.layerStyles.writable) },
+      enabled: { type: "boolean" },
+      color: colorSchema,
+      opacity: { type: "number", minimum: 0, maximum: 100 },
+      size: { type: "number", minimum: 0, maximum: BATCH_CONTRACT.layerStyles.sizeMax },
+      position: { type: "string", enum: Object.keys(BATCH_CONTRACT.layerStyles.strokePositions) },
+      angle: {
+        type: "number",
+        minimum: -BATCH_CONTRACT.layerStyles.angleBound,
+        maximum: BATCH_CONTRACT.layerStyles.angleBound
+      },
+      distance: { type: "number", minimum: 0, maximum: BATCH_CONTRACT.layerStyles.distanceMax }
+    },
+    ["enabled", "color", "opacity", "size", "position", "angle", "distance"]
+  ),
   objectSchema(
     {
       op: { const: "addMarkers" },

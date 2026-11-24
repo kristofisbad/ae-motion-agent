@@ -215,7 +215,7 @@ export const TOOLS = [
   {
     name: "ae_inspect_layers",
     description:
-      "Detailed layer state (active comp when compId omitted): transforms/keys, text style (tracking, justify), vector paths/paint/roundness/trim, effects (index, matchName, enabled, params/keys), sourceRect. Pass layerIds or omit for selection. Read-only.",
+      "Detailed layer state (active comp when compId omitted): transforms/keys, text style/keys/ink, vectors/keys, effects/eases, layer styles, preExpressionValue, sourceRect. Pass layerIds or omit for selection. Read-only.",
     inputSchema: {
       type: "object",
       properties: {

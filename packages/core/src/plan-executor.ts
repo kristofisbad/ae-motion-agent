@@ -200,6 +200,15 @@ export async function capturePlanContext(host: PlanHost, compId: number): Promis
             items: Array.isArray(entry.vectors.items)
               ? entry.vectors.items.map((value) => {
                   const item = record(value);
+                  const paintKeys = new Set([
+                    "color",
+                    "opacity",
+                    "width",
+                    "roundness",
+                    "start",
+                    "end",
+                    "offset"
+                  ]);
                   return Object.fromEntries(
                     [
                       "path",
@@ -213,7 +222,21 @@ export async function capturePlanContext(host: PlanHost, compId: number): Promis
                       "offset"
                     ]
                       .filter((key) => Object.prototype.hasOwnProperty.call(item, key))
-                      .map((key) => [key, item[key]])
+                      .map((key) => {
+                        const raw = item[key];
+                        if (paintKeys.has(key) && isRecord(raw)) {
+                          return [
+                            key,
+                            {
+                              value: raw.value,
+                              keyed: raw.keyed,
+                              expressionEnabled: raw.expressionEnabled,
+                              ...(raw.keys !== undefined ? { keys: raw.keys } : {})
+                            }
+                          ];
+                        }
+                        return [key, raw];
+                      })
                   );
                 })
               : entry.vectors.items

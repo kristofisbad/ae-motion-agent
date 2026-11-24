@@ -378,7 +378,41 @@ function batchField(value, type) {
     }
     return true;
   }
+  if (type === "layerStyleName")
+    return typeof value === "string" && own(contract.batch.layerStyles.writable, value);
+  if (type === "layerStyleParams") {
+    if (!record(value)) return false;
+    for (i in value) if (own(value, i)) return true;
+    return false;
+  }
   return false;
+}
+function validLayerStyleParams(style, params) {
+  var ls = contract.batch.layerStyles,
+    spec = ls.writable[style],
+    allowed = spec.fields,
+    key,
+    count = 0;
+  if (!record(params)) return false;
+  for (key in params) {
+    if (!own(params, key)) continue;
+    if (!listed(allowed, key)) return false;
+    count += 1;
+  }
+  if (count === 0) return false;
+  if (own(params, "enabled") && typeof params.enabled !== "boolean") return false;
+  if (own(params, "size") && !boundedNumber(params.size, 0, ls.sizeMax)) return false;
+  if (own(params, "color") && !vectorMatches(params.color, 3, 0, 1)) return false;
+  if (
+    own(params, "position") &&
+    (typeof params.position !== "string" || !own(ls.strokePositions, params.position))
+  )
+    return false;
+  if (own(params, "opacity") && !boundedNumber(params.opacity, 0, 100)) return false;
+  if (own(params, "angle") && !boundedNumber(params.angle, -ls.angleBound, ls.angleBound))
+    return false;
+  if (own(params, "distance") && !boundedNumber(params.distance, 0, ls.distanceMax)) return false;
+  return true;
 }
 // Absolute local drive path to a PNG/JPEG (the contract pattern), no "." or "..".
 function validImageFile(value) {
@@ -1000,8 +1034,12 @@ function validateBatch(batch) {
       if (own(fields, key) && !batchField(op[key], fields[key])) {
         if (fields[key] === "path")
           batchFail("PROPERTY_NOT_FOUND", "Unsupported property path.", i);
+        if (fields[key] === "layerStyleName" && typeof op[key] === "string")
+          batchFail("UNSUPPORTED", "Unsupported layer style.", i);
         batchFail("INVALID_VALUE", "Invalid " + key + " for " + op.op + ".", i);
       }
+    if (op.op === "setLayerStyle" && !validLayerStyleParams(op.style, op.params))
+      batchFail("INVALID_VALUE", "Invalid layer style parameters for " + op.style + ".", i);
     if (
       op.op === "createComp" &&
       op.durationFrames / op.frameRate > contract.batch.createdCompSeconds
@@ -1096,7 +1134,8 @@ function validateBatch(batch) {
         op.op === "addTrimPaths" ||
         op.op === "setBlendMode" ||
         op.op === "setLayerEnabled" ||
-        op.op === "setGuideLayer"
+        op.op === "setGuideLayer" ||
+        op.op === "setLayerStyle"
       )
         continue;
       spec = writeSpec(op.path);
@@ -2461,6 +2500,10 @@ function preflightBatch(batch) {
         continue;
       }
       if (op.op === "rename" || op.op === "setLayerEnabled" || op.op === "setGuideLayer") continue;
+      if (op.op === "setLayerStyle") {
+        preflightLayerStyle(layer, op);
+        continue;
+      }
       if (op.op === "setBlendMode") {
         if (
           typeof BlendingMode === "undefined" ||
@@ -2978,6 +3021,94 @@ function editBatchTrim(layer, op, comp) {
   if (own(trimPatch, "end")) writeField(shapes.trimPathsEnd, trimPatch.end);
   if (own(trimPatch, "offset")) writeField(shapes.trimPathsOffset, trimPatch.offset);
 }
+function preflightLayerStyle(layer, op) {
+  var ls = contract.batch.layerStyles,
+    spec = ls.writable[op.style],
+    inspectSpec = ls.inspect[op.style],
+    stylesGroup,
+    styleGroup,
+    present = false,
+    paramKey,
+    propSpec,
+    prop;
+  if (layer) {
+    try {
+      stylesGroup = layer.property(ls.group);
+    } catch (groupErr) {
+      stylesGroup = null;
+    }
+    if (!stylesGroup) fail("UNSUPPORTED", "This layer cannot hold layer styles.");
+    try {
+      styleGroup = stylesGroup.property(spec.matchName);
+    } catch (styleErr) {
+      styleGroup = null;
+    }
+    present = !!(styleGroup && styleGroup.canSetEnabled);
+  }
+  if (!present && op.params.enabled !== false) {
+    if (typeof app.executeCommand !== "function" || !app.activeViewer)
+      fail("UNSUPPORTED", "Adding a layer style needs After Effects' comp viewer.");
+  }
+  if (present) {
+    for (paramKey in op.params) {
+      if (!own(op.params, paramKey) || paramKey === "enabled") continue;
+      propSpec = inspectSpec.props[paramKey];
+      if (!propSpec) continue;
+      prop = styleGroup.property(propSpec.matchName);
+      if (!prop) fail("PROPERTY_NOT_FOUND", "Layer style property is unavailable: " + paramKey);
+      if (prop.expressionEnabled)
+        fail("UNSUPPORTED", "Expression-driven layer style property is not writable: " + paramKey);
+      if (prop.numKeys > 0)
+        fail("INVALID_VALUE", "Static layer style edit refuses keyed property: " + paramKey);
+    }
+  }
+}
+function applyLayerStyle(comp, layer, op) {
+  var ls = contract.batch.layerStyles,
+    spec = ls.writable[op.style],
+    inspectSpec = ls.inspect[op.style],
+    stylesGroup = layer.property(ls.group),
+    styleGroup,
+    present,
+    previous,
+    selected,
+    k,
+    paramKey,
+    propSpec,
+    prop,
+    val;
+  if (!stylesGroup) fail("UNSUPPORTED", "This layer cannot hold layer styles.");
+  styleGroup = stylesGroup.property(spec.matchName);
+  present = !!(styleGroup && styleGroup.canSetEnabled);
+  if (!present) {
+    if (op.params.enabled === false) return;
+    // The command acts on the selected layers of the comp in the active
+    // viewer; a comp created in the same script needs setActive() as well.
+    previous = project().activeItem;
+    comp.openInViewer();
+    if (app.activeViewer) app.activeViewer.setActive();
+    selected = comp.selectedLayers;
+    for (k = 0; k < selected.length; k += 1) selected[k].selected = false;
+    layer.selected = true;
+    app.executeCommand(spec.command);
+    if (previous instanceof CompItem && previous !== comp) previous.openInViewer();
+    stylesGroup = layer.property(ls.group);
+    styleGroup = stylesGroup ? stylesGroup.property(spec.matchName) : null;
+    if (!styleGroup || !styleGroup.canSetEnabled)
+      fail("UNSUPPORTED", "After Effects did not add the requested layer style.");
+  }
+  for (paramKey in op.params) {
+    if (!own(op.params, paramKey) || paramKey === "enabled") continue;
+    propSpec = inspectSpec.props[paramKey];
+    if (!propSpec) continue;
+    prop = styleGroup.property(propSpec.matchName);
+    if (!prop) fail("PROPERTY_NOT_FOUND", "Layer style property is unavailable: " + paramKey);
+    val = op.params[paramKey];
+    if (propSpec.type === "strokePosition") val = ls.strokePositions[val];
+    prop.setValue(val);
+  }
+  styleGroup.enabled = op.params.enabled !== false;
+}
 function restoreBatchSelection(comp, ids) {
   var i,
     layer,
@@ -3465,6 +3596,7 @@ function applyBatch(batch, result) {
           layer.blendingMode = BlendingMode[contract.batch.blendModes[op.mode]];
         else if (op.op === "setLayerEnabled") layer.enabled = op.enabled;
         else if (op.op === "setGuideLayer") layer.guideLayer = op.guide;
+        else if (op.op === "setLayerStyle") applyLayerStyle(comp, layer, op);
         else if (op.op === "setTrackMatte") {
           if (op.matte === null) layer.removeTrackMatte();
           else {

@@ -437,8 +437,9 @@ hand-written ExtendScript because these were missing. Ordered by value.
       centre kept; letter groups re-spaced by a constant offset on all
       position keys. A plain swap broke the owner's layouts (fonts 10–40%
       wider).
-- [ ] **Layer styles**: add/edit at least Stroke (size, colour, position);
-      inspect should list enabled styles.
+- [x] **Layer styles**: add/edit at least Stroke (size, colour, position);
+      inspect should list enabled styles (Stroke, Color Overlay, Drop Shadow
+      writable; all 8 styles inspected; verified AE 26.5).
 - [ ] **Preview without committing**: apply-render-revert in one call (e.g.
       `ae_render_frame` with temporary property overrides). Previewing an
       orbit angle needed a plan plus an inverse plan.
@@ -455,8 +456,8 @@ Other observations:
       catch the real cause.
 - [ ] Panel reconnect after an AE restart: tools return `AE_NOT_CONNECTED`
       until the owner reopens the panel; auto-open or a clearer hint.
-- [ ] Inspect hides layer-style state; inspect of text layers lacks font
-      size/width per key (needed before any font change).
+- [x] Inspect hides layer-style state; inspect of text layers lacks font
+      size/width per key (needed before any font change) (verified AE 26.5).
 - [ ] Six frames at 512 px in one `ae_render_frame` worked today (see the
       Backlog PNG-size note; recheck the limit).
 - [x] Inspect does not report guide layers (`guideLayer`); a page's full-page
@@ -486,15 +487,15 @@ Other observations:
 - [x] `ae_describe_effect` says `units: percent` with `0..1` for Gradient
       Wipe Completion/Softness; say "0–1 (UI shows 0–100%)" so callers don't
       send 25.
-- [ ] **Inspect misses shape-content keys**: `vectors` lists roundness,
+- [x] **Inspect misses shape-content keys**: `vectors` lists roundness,
       fill and opacity but not Rectangle/Ellipse Size, Position or path keys,
       so "Mask Card" looked unanimated while its Size was keyed (frames
-      8→32). List every keyed property under Contents.
-- [ ] Inspect reports the post-expression value of a property that has an
+      8→32). List every keyed property under Contents (verified AE 26.5).
+- [x] Inspect reports the post-expression value of a property that has an
       expression (Mask Card anchor showed 0,388.5; the raw value was 0,0).
-      Return both `value` and `preExpressionValue`.
-- [ ] Inspect shows keys of effect params without their ease (transform
-      keys have `incoming`/`outgoing`); needed to copy the owner's curves.
+      Return both `value` and `preExpressionValue` (verified AE 26.5).
+- [x] Inspect shows keys of effect params without their ease (transform
+      keys have `incoming`/`outgoing`); needed to copy the owner's curves (verified AE 26.5).
 - [ ] One long `ae_render_frame` (Main Comp, 3 frames, 7 precomps with
       Colorama + Gradient Wipe) blocks every other tool: a following
       `ae_inspect_layers` also hung >120 s. Run renders with a time budget,

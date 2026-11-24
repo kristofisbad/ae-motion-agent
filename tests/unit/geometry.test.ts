@@ -281,7 +281,8 @@ for (const operation of [polygon, curve])
       assert.equal(invoked, false);
       const nonfinite = editPlan(planContext(), [operation]);
       const created = nonfinite.operations[0]!;
-      if (!("position" in created)) throw new Error("Missing creation operation");
+      if (!("position" in created) || !Array.isArray(created.position))
+        throw new Error("Missing creation operation");
       created.position[0] = Infinity;
       assert.equal(planProblem(nonfinite)?.code, "VALIDATION_FAILED");
       const sparse = editPlan(planContext(), [curve]);

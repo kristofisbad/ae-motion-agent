@@ -152,8 +152,10 @@ export const BATCH_CONTRACT = {
     rect: "ADBE Vector Shape - Rect",
     ellipse: "ADBE Vector Shape - Ellipse",
     rectSize: "ADBE Vector Rect Size",
+    rectPosition: "ADBE Vector Rect Position",
     rectRoundness: "ADBE Vector Rect Roundness",
     ellipseSize: "ADBE Vector Ellipse Size",
+    ellipsePosition: "ADBE Vector Ellipse Position",
     trimPaths: "ADBE Vector Filter - Trim",
     trimPathsStart: "ADBE Vector Trim Start",
     trimPathsEnd: "ADBE Vector Trim End",
@@ -271,6 +273,7 @@ export const BATCH_CONTRACT = {
     setLayerEnabled: { layer: "layer", enabled: "boolean" },
     setGuideLayer: { layer: "layer", guide: "boolean" },
     setTrackMatte: { layer: "layer", matte: "parent", type: "matteType" },
+    setLayerStyle: { layer: "layer", style: "layerStyleName", params: "layerStyleParams" },
     // Markers on the comp ({comp: true}) or one layer ({layer}); replaceOwned
     // first removes the target's owned markers (and nothing else).
     addMarkers: { target: "markerTarget", markers: "markers", replaceOwned: "boolean" },
@@ -324,6 +327,106 @@ export const BATCH_CONTRACT = {
     ownerKey: "AEMotionAgent:v1",
     ownerValue: "1",
     preflightMarkers: 10000
+  },
+  // Layer styles under "ADBE Layer Styles". Styles are added with
+  // app.executeCommand(command) on the comp in the active viewer: the Layer >
+  // Layer Styles IDs 9000-9008 are locale-independent, while
+  // findMenuCommandId("Stroke"/"Drop Shadow") returns the same-named effects
+  // (native-verified on AE 26.5, 2026-11-24).
+  layerStyles: {
+    group: "ADBE Layer Styles",
+    strokePositions: { outside: 1, inside: 2, center: 3 },
+    sizeMax: 250,
+    distanceMax: 30000,
+    angleBound: 360,
+    writable: {
+      stroke: {
+        matchName: "frameFX/enabled",
+        command: 9008,
+        fields: ["enabled", "size", "color", "position", "opacity"]
+      },
+      colorOverlay: {
+        matchName: "solidFill/enabled",
+        command: 9006,
+        fields: ["enabled", "color", "opacity"]
+      },
+      dropShadow: {
+        matchName: "dropShadow/enabled",
+        command: 9000,
+        fields: ["enabled", "color", "opacity", "angle", "distance", "size"]
+      }
+    },
+    inspect: {
+      stroke: {
+        matchName: "frameFX/enabled",
+        props: {
+          size: { matchName: "frameFX/size", type: "number" },
+          color: { matchName: "frameFX/color", type: "color" },
+          position: { matchName: "frameFX/style", type: "strokePosition" },
+          opacity: { matchName: "frameFX/opacity", type: "number" }
+        }
+      },
+      dropShadow: {
+        matchName: "dropShadow/enabled",
+        props: {
+          color: { matchName: "dropShadow/color", type: "color" },
+          opacity: { matchName: "dropShadow/opacity", type: "number" },
+          angle: { matchName: "dropShadow/localLightingAngle", type: "number" },
+          distance: { matchName: "dropShadow/distance", type: "number" },
+          size: { matchName: "dropShadow/blur", type: "number" }
+        }
+      },
+      outerGlow: {
+        matchName: "outerGlow/enabled",
+        props: {
+          color: { matchName: "outerGlow/color", type: "color" },
+          opacity: { matchName: "outerGlow/opacity", type: "number" },
+          size: { matchName: "outerGlow/blur", type: "number" }
+        }
+      },
+      innerShadow: {
+        matchName: "innerShadow/enabled",
+        props: {
+          color: { matchName: "innerShadow/color", type: "color" },
+          opacity: { matchName: "innerShadow/opacity", type: "number" },
+          angle: { matchName: "innerShadow/localLightingAngle", type: "number" },
+          distance: { matchName: "innerShadow/distance", type: "number" },
+          size: { matchName: "innerShadow/blur", type: "number" }
+        }
+      },
+      innerGlow: {
+        matchName: "innerGlow/enabled",
+        props: {
+          color: { matchName: "innerGlow/color", type: "color" },
+          opacity: { matchName: "innerGlow/opacity", type: "number" },
+          size: { matchName: "innerGlow/blur", type: "number" }
+        }
+      },
+      bevelEmboss: {
+        matchName: "bevelEmboss/enabled",
+        props: {
+          size: { matchName: "bevelEmboss/blur", type: "number" },
+          depth: { matchName: "bevelEmboss/strengthRatio", type: "number" },
+          highlightOpacity: { matchName: "bevelEmboss/highlightOpacity", type: "number" },
+          shadowOpacity: { matchName: "bevelEmboss/shadowOpacity", type: "number" }
+        }
+      },
+      colorOverlay: {
+        matchName: "solidFill/enabled",
+        props: {
+          color: { matchName: "solidFill/color", type: "color" },
+          opacity: { matchName: "solidFill/opacity", type: "number" }
+        }
+      },
+      gradientOverlay: {
+        matchName: "gradientFill/enabled",
+        props: {
+          opacity: { matchName: "gradientFill/opacity", type: "number" },
+          angle: { matchName: "gradientFill/angle", type: "number" },
+          scale: { matchName: "gradientFill/scale", type: "number" }
+        }
+      }
+    }
   }
 } as const;
 export type Pair = [number, number];
@@ -518,6 +621,7 @@ export type BatchOperation =
   | { op: "setGuideLayer"; layer: LayerTarget; guide: boolean }
   | { op: "setTrackMatte"; layer: LayerTarget; matte: LayerTarget; type: MatteType }
   | { op: "setTrackMatte"; layer: LayerTarget; matte: null; type: null }
+  | { op: "setLayerStyle"; layer: LayerTarget; style: LayerStyleName; params: LayerStyleParams }
   | { op: "addMarkers"; target: MarkerTarget; markers: BatchMarker[]; replaceOwned: boolean }
   | { op: "removeOwnedMarkers"; target: MarkerTarget }
   | {
@@ -530,6 +634,17 @@ export type BatchOperation =
     };
 export type BlendMode = keyof typeof BATCH_CONTRACT.blendModes;
 export type MatteType = keyof typeof BATCH_CONTRACT.matteTypes;
+export type LayerStyleName = keyof typeof BATCH_CONTRACT.layerStyles.writable;
+export type LayerStyleStrokePosition = keyof typeof BATCH_CONTRACT.layerStyles.strokePositions;
+export interface LayerStyleParams {
+  enabled?: boolean;
+  size?: number;
+  color?: Rgb;
+  position?: LayerStyleStrokePosition;
+  opacity?: number;
+  angle?: number;
+  distance?: number;
+}
 export interface HostBatch {
   schemaVersion: 1;
   taskId: string;
@@ -899,9 +1014,32 @@ function field(value: unknown, kind: string): boolean {
             (typeof entry === "string" && !entry.includes("\0") && entry.length <= 256)
         )
       );
+    case "layerStyleName":
+      return typeof value === "string" && own(BATCH_CONTRACT.layerStyles.writable, value);
+    case "layerStyleParams":
+      return record(value) && Object.keys(value).length > 0;
     default:
       return false;
   }
+}
+function layerStyleParamsValid(style: LayerStyleName, params: Record<string, unknown>): boolean {
+  const ls = BATCH_CONTRACT.layerStyles;
+  const spec = ls.writable[style];
+  const allowed = spec.fields as readonly string[];
+  const keys = Object.keys(params);
+  if (keys.length === 0 || !keys.every((key) => allowed.includes(key))) return false;
+  if (own(params, "enabled") && typeof params.enabled !== "boolean") return false;
+  if (own(params, "size") && !number(params.size, 0, ls.sizeMax)) return false;
+  if (own(params, "color") && !vector(params.color, 3, 0, 1)) return false;
+  if (
+    own(params, "position") &&
+    (typeof params.position !== "string" || !own(ls.strokePositions, params.position))
+  )
+    return false;
+  if (own(params, "opacity") && !number(params.opacity, 0, 100)) return false;
+  if (own(params, "angle") && !number(params.angle, -ls.angleBound, ls.angleBound)) return false;
+  if (own(params, "distance") && !number(params.distance, 0, ls.distanceMax)) return false;
+  return true;
 }
 export function effectValue(value: unknown): value is EffectValue {
   const bound = BATCH_CONTRACT.effects.valueBound;
@@ -1054,11 +1192,24 @@ export function batchProblem(
     for (const [key, kind] of Object.entries(fields)) {
       if (!field(op[key], kind))
         return problem(
-          kind === "path" ? "PROPERTY_NOT_FOUND" : "INVALID_VALUE",
+          kind === "path"
+            ? "PROPERTY_NOT_FOUND"
+            : kind === "layerStyleName" && typeof op[key] === "string"
+              ? "UNSUPPORTED"
+              : "INVALID_VALUE",
           "Invalid " + key + " for " + op.op + ".",
           index
         );
     }
+    if (
+      op.op === "setLayerStyle" &&
+      !layerStyleParamsValid(op.style as LayerStyleName, op.params as Record<string, unknown>)
+    )
+      return problem(
+        "INVALID_VALUE",
+        "Invalid layer style parameters for " + op.style + ".",
+        index
+      );
     if (
       op.op === "createShape" &&
       op.shape === "rect" &&
@@ -1195,7 +1346,8 @@ export function batchProblem(
           "addTrimPaths",
           "setBlendMode",
           "setLayerEnabled",
-          "setGuideLayer"
+          "setGuideLayer",
+          "setLayerStyle"
         ].includes(op.op)
       )
         continue;

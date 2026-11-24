@@ -389,6 +389,77 @@ writeFileSync(
   batchASource.replace(batchAMarker, () => JSON.stringify(batchAFixtures)),
   "utf8"
 );
+const layerStylesPlan: EditPlan = {
+  schemaVersion: 1,
+  target: { compId: context.comp.id, expectRevision: context.revision },
+  intent: "Layer styles: stroke, color overlay, drop shadow and eased effect keys",
+  assumptions: [],
+  operations: [
+    {
+      op: "createShape",
+      ref: "card",
+      name: "Style Card",
+      shape: "rect",
+      size: [400, 200],
+      fill: "#336699",
+      position: [960, 540]
+    },
+    {
+      op: "addEffect",
+      layer: { ref: "card" },
+      effect: "ADBE Gaussian Blur 2",
+      effectRef: "blur"
+    },
+    {
+      op: "setEffectKeys",
+      layer: { ref: "card" },
+      effect: { ref: "blur" },
+      param: "ADBE Gaussian Blur 2-0001",
+      keys: [
+        { frame: 0, value: 0, ease: "easeOut" },
+        { frame: 30, value: 20, ease: "easeIn" }
+      ]
+    },
+    {
+      op: "setLayerStyle",
+      layer: { ref: "card" },
+      style: "stroke",
+      size: 4,
+      color: "#FF0000",
+      position: "inside",
+      opacity: 80
+    },
+    {
+      op: "setLayerStyle",
+      layer: { ref: "card" },
+      style: "colorOverlay",
+      color: "#00FF00",
+      opacity: 40
+    },
+    {
+      op: "setLayerStyle",
+      layer: { ref: "card" },
+      style: "dropShadow",
+      color: "#000000",
+      opacity: 60,
+      angle: 120,
+      distance: 10,
+      size: 12
+    }
+  ]
+};
+const layerStylesFixtures = [
+  { name: "layerStyles", batch: compilePlan(layerStylesPlan, context).batch }
+];
+const layerStylesSource = readFileSync("tests/host/LayerStyles-SelfTest.jsx", "utf8"),
+  layerStylesMarker = "/* @LAYER_STYLES_PLANS@ */ []";
+if (layerStylesSource.split(layerStylesMarker).length !== 2)
+  throw new Error("Expected one LayerStyles fixture marker.");
+writeFileSync(
+  ".local/stage-2/CompiledLayerStyles-SelfTest.jsx",
+  layerStylesSource.replace(layerStylesMarker, () => JSON.stringify(layerStylesFixtures)),
+  "utf8"
+);
 process.stdout.write(
   "Prepared seven baseline, three resource, three geometry, three timing, three duplication, three vector style, two effect and six composition compiler fixtures. No AE requests sent.\n"
 );

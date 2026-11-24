@@ -409,10 +409,10 @@
   // Native easing per key, plus planEase: the setKeyframes ease that rewrites
   // this key with the same curve, or null when no plan ease reproduces it.
   function keyEasing(property, index, key) {
-    var incoming = interpolationName(property.keyInInterpolationType(index)),
-      outgoing = interpolationName(property.keyOutInterpolationType(index)),
-      i,
-      exact;
+    var incoming, outgoing, i, exact;
+    if (typeof property.keyInInterpolationType !== "function") return key;
+    incoming = interpolationName(property.keyInInterpolationType(index));
+    outgoing = interpolationName(property.keyOutInterpolationType(index));
     key.inInterpolation = incoming;
     key.outInterpolation = outgoing;
     key.incoming = easeList(property.keyInTemporalEase(index));
@@ -437,13 +437,26 @@
     }
     return key;
   }
+  function expressionMeta(property, comp, target, formatValue) {
+    if (property.expressionEnabled) {
+      target.expression = true;
+      try {
+        target.preExpressionValue = formatValue(property.valueAtTime(comp.time, true));
+      } catch (preError) {
+        target.preExpressionValue = null;
+      }
+    }
+    if (typeof property.expressionError === "string" && property.expressionError.length > 0)
+      target.expressionError = property.expressionError.substr(0, 500);
+  }
   function propertySnapshot(layer, path, comp) {
     var property = layer,
       i,
       keys = [],
       value,
       roving = false,
-      dimensions;
+      dimensions,
+      snap;
     for (i = 0; i < path.length && property; i += 1) property = property.property(path[i]);
     if (!property) return null;
     if (property.numKeys > contract.limits.inspectKeys)
@@ -472,7 +485,7 @@
         value: propertyValue(property.keyValue(i), dimensions)
       });
     }
-    return {
+    snap = {
       path: path,
       value: value,
       keys: keys,
@@ -481,14 +494,19 @@
       rovingKeys: roving,
       dimensionsSeparated: !!(property.isSeparationLeader && property.dimensionsSeparated)
     };
+    expressionMeta(property, comp, snap, function (v) {
+      return propertyValue(v, dimensions);
+    });
+    return snap;
   }
-  function paintSnapshot(item, name, dimensions) {
+  function paintSnapshot(item, name, dimensions, comp) {
     var property = item.property(name),
       value,
       snap;
     if (!property) return null;
     value = propertyValue(property.value, dimensions);
     if (dimensions === 3 && !(value instanceof Array && value.length === 3)) return null;
+    if (dimensions === 2 && !(value instanceof Array && value.length === 2)) return null;
     if (dimensions === 0 && (typeof value !== "number" || !isFinite(value))) return null;
     snap = {
       value: value,
@@ -496,17 +514,33 @@
       expressionEnabled: !!property.expressionEnabled
     };
     if (property.numKeys > 0) snap.keys = property.numKeys;
+    expressionMeta(property, comp, snap, function (v) {
+      return propertyValue(v, dimensions);
+    });
     return snap;
+  }
+  function shapePropertyValue(property, raw) {
+    if (raw && typeof raw === "object" && raw.vertices instanceof Array)
+      return { vertices: raw.vertices.length, closed: !!raw.closed };
+    if (
+      typeof PropertyValueType !== "undefined" &&
+      property.propertyValueType === PropertyValueType.COLOR
+    )
+      return propertyValue(raw, 3);
+    return propertyValue(raw, 0);
   }
   // Bounded pre-order shape contents. Native indices address items; names and
   // enabled flags are hints only. Unreadable/oversized contents report incomplete.
-  function vectorSnapshot(layer) {
+  function vectorSnapshot(layer, comp) {
     var shapes = contract.batch.shapes,
       limits = contract.batch.limits,
       items = [],
-      complete = true;
+      keyed = [],
+      keyedTruncated = false,
+      complete = true,
+      out;
     function visit(group, path) {
-      var i, item, itemPath, entry, color, opacity, width, contents;
+      var i, item, itemPath, entry, color, opacity, width, size, pos, contents;
       for (i = 1; i <= group.numProperties && complete; i += 1) {
         if (items.length >= limits.vectorItems) {
           complete = false;
@@ -522,13 +556,13 @@
         };
         if (item.matchName === shapes.fill || item.matchName === shapes.stroke) {
           if (item.matchName === shapes.fill) {
-            color = paintSnapshot(item, shapes.fillColor, 3);
-            opacity = paintSnapshot(item, shapes.fillOpacity, 0);
+            color = paintSnapshot(item, shapes.fillColor, 3, comp);
+            opacity = paintSnapshot(item, shapes.fillOpacity, 0, comp);
             width = true;
           } else {
-            color = paintSnapshot(item, shapes.strokeColor, 3);
-            opacity = paintSnapshot(item, shapes.strokeOpacity, 0);
-            width = paintSnapshot(item, shapes.strokeWidth, 0);
+            color = paintSnapshot(item, shapes.strokeColor, 3, comp);
+            opacity = paintSnapshot(item, shapes.strokeOpacity, 0, comp);
+            width = paintSnapshot(item, shapes.strokeWidth, 0, comp);
             entry.width = width;
           }
           if (!color || !opacity || !width) {
@@ -538,16 +572,25 @@
           entry.color = color;
           entry.opacity = opacity;
         } else if (item.matchName === shapes.rect) {
-          color = paintSnapshot(item, shapes.rectRoundness, 0);
+          color = paintSnapshot(item, shapes.rectRoundness, 0, comp);
           if (!color) {
             complete = false;
             return;
           }
           entry.roundness = color;
+          size = paintSnapshot(item, shapes.rectSize, 2, comp);
+          if (size) entry.size = size;
+          pos = paintSnapshot(item, shapes.rectPosition, 2, comp);
+          if (pos) entry.position = pos;
+        } else if (item.matchName === shapes.ellipse) {
+          size = paintSnapshot(item, shapes.ellipseSize, 2, comp);
+          if (size) entry.size = size;
+          pos = paintSnapshot(item, shapes.ellipsePosition, 2, comp);
+          if (pos) entry.position = pos;
         } else if (item.matchName === shapes.trimPaths) {
-          color = paintSnapshot(item, shapes.trimPathsStart, 0);
-          opacity = paintSnapshot(item, shapes.trimPathsEnd, 0);
-          width = paintSnapshot(item, shapes.trimPathsOffset, 0);
+          color = paintSnapshot(item, shapes.trimPathsStart, 0, comp);
+          opacity = paintSnapshot(item, shapes.trimPathsEnd, 0, comp);
+          width = paintSnapshot(item, shapes.trimPathsOffset, 0, comp);
           if (!color || !opacity || !width) {
             complete = false;
             return;
@@ -567,13 +610,72 @@
         }
       }
     }
+    function visitKeyed(group, matchPath, itemPath, depth) {
+      var i, j, prop, nextMatch, nextItem, propKeys, kEntry, rawVal;
+      if (depth > limits.vectorDepth + 4 || keyedTruncated) return;
+      for (i = 1; i <= group.numProperties; i += 1) {
+        prop = group.property(i);
+        if (!prop) continue;
+        nextMatch = matchPath.concat([prop.matchName]);
+        if (group.matchName === shapes.root || group.matchName === shapes.contents)
+          nextItem = itemPath.concat([i]);
+        else nextItem = itemPath;
+        if (typeof PropertyType !== "undefined" && prop.propertyType === PropertyType.PROPERTY) {
+          if (prop.numKeys > 0) {
+            if (keyed.length >= contract.limits.inspectVectorKeyed) {
+              keyedTruncated = true;
+              return;
+            }
+            if (prop.numKeys > contract.limits.inspectKeys)
+              fail("LIMIT_EXCEEDED", "A shape property has too many keys for inspection.");
+            propKeys = [];
+            for (j = 1; j <= prop.numKeys; j += 1) {
+              propKeys[propKeys.length] = keyEasing(prop, j, {
+                timeSeconds: prop.keyTime(j),
+                frame: prop.keyTime(j) / comp.frameDuration,
+                value: shapePropertyValue(prop, prop.keyValue(j))
+              });
+            }
+            try {
+              rawVal = shapePropertyValue(prop, prop.value);
+            } catch (valErr) {
+              rawVal = null;
+            }
+            kEntry = {
+              path: nextMatch,
+              vectorPath: nextItem,
+              name: prop.name,
+              value: rawVal,
+              keys: propKeys,
+              expressionEnabled: !!prop.expressionEnabled
+            };
+            expressionMeta(prop, comp, kEntry, function (v) {
+              return shapePropertyValue(prop, v);
+            });
+            keyed[keyed.length] = kEntry;
+          }
+        } else if (prop.numProperties > 0) {
+          visitKeyed(prop, nextMatch, nextItem, depth + 1);
+        }
+      }
+    }
     try {
-      visit(layer.property(shapes.root), []);
+      var rootGroup = layer.property(shapes.root);
+      visit(rootGroup, []);
+      if (complete && rootGroup) visitKeyed(rootGroup, [shapes.root], [], 0);
     } catch (vectorError) {
+      if (vectorError && vectorError.agentCode === "LIMIT_EXCEEDED") throw vectorError;
       complete = false;
     }
-    if (!complete) items = [];
-    return { complete: complete, items: items };
+    if (!complete) {
+      items = [];
+      keyed = [];
+      keyedTruncated = false;
+    }
+    out = { complete: complete, items: items };
+    if (keyed.length > 0) out.keyed = keyed;
+    if (keyedTruncated) out.keyedTruncated = true;
+    return out;
   }
   function hexColor(value) {
     var text = "#",
@@ -636,12 +738,15 @@
       } catch (readError) {
         entry.value = null;
       }
+      expressionMeta(property, comp, entry, function (v) {
+        return effectParamValue(property, v, comp);
+      });
       for (j = 1; j <= property.numKeys; j += 1)
-        entry.keys[entry.keys.length] = {
+        entry.keys[entry.keys.length] = keyEasing(property, j, {
           timeSeconds: property.keyTime(j),
           frame: property.keyTime(j) / comp.frameDuration,
           value: effectParamValue(property, property.keyValue(j), comp)
-        };
+        });
       out[out.length] = entry;
     }
   }
@@ -681,30 +786,134 @@
     if (value === ParagraphJustification.RIGHT_JUSTIFY) return "right";
     return null;
   }
+  function textDocSnapshot(doc) {
+    var stroke = null;
+    if (doc.applyStroke)
+      stroke = {
+        color: propertyValue(doc.strokeColor, 3),
+        width:
+          typeof doc.strokeWidth === "number" && isFinite(doc.strokeWidth) ? doc.strokeWidth : 0
+      };
+    return {
+      text: doc.text,
+      font: doc.font,
+      size: doc.fontSize,
+      fill: doc.applyFill ? propertyValue(doc.fillColor, 3) : null,
+      stroke: stroke,
+      tracking: typeof doc.tracking === "number" && isFinite(doc.tracking) ? doc.tracking : null,
+      justify: textJustification(doc.justification)
+    };
+  }
+  function strokePositionName(value) {
+    var positions = contract.batch.layerStyles.strokePositions,
+      key;
+    for (key in positions) if (own(positions, key) && positions[key] === value) return key;
+    return null;
+  }
+  // Compact summary of enabled layer styles under "ADBE Layer Styles".
+  function layerStylesSnapshot(layer) {
+    var ls = contract.batch.layerStyles,
+      group,
+      styles = {},
+      count = 0,
+      styleKey,
+      spec,
+      styleGroup,
+      entry,
+      propKey,
+      propSpec,
+      prop,
+      val;
+    if (layer instanceof CameraLayer || layer instanceof LightLayer) return null;
+    try {
+      group = layer.property(ls.group);
+    } catch (groupError) {
+      return null;
+    }
+    if (!group) return null;
+    for (styleKey in ls.inspect) {
+      if (!own(ls.inspect, styleKey)) continue;
+      spec = ls.inspect[styleKey];
+      try {
+        styleGroup = group.property(spec.matchName);
+      } catch (styleErr) {
+        styleGroup = null;
+      }
+      if (!styleGroup || !styleGroup.canSetEnabled || !styleGroup.enabled) continue;
+      entry = { enabled: true };
+      for (propKey in spec.props) {
+        if (!own(spec.props, propKey)) continue;
+        propSpec = spec.props[propKey];
+        try {
+          prop = styleGroup.property(propSpec.matchName);
+          if (!prop) continue;
+          val = prop.value;
+          if (propSpec.type === "color") entry[propKey] = hexColor(val);
+          else if (propSpec.type === "strokePosition") entry[propKey] = strokePositionName(val);
+          else entry[propKey] = propertyValue(val, 0);
+        } catch (propErr) {
+          entry[propKey] = null;
+        }
+      }
+      styles[styleKey] = entry;
+      count += 1;
+    }
+    if (count === 0) return null;
+    return styles;
+  }
   function layerDetail(layer, comp) {
     var result = layerSummary(layer),
       properties = [],
       counts,
       i,
+      k,
+      maxTextKeys,
+      keyTime,
+      keySnap,
       snapshot,
       source,
       doc,
-      bounds;
+      bounds,
+      styles;
     for (i = 0; i < readPaths.length; i += 1) {
       snapshot = propertySnapshot(layer, readPaths[i], comp);
       if (snapshot) properties[properties.length] = snapshot;
     }
+    if (layer instanceof TextLayer || layer instanceof ShapeLayer) {
+      try {
+        bounds = layer.sourceRectAtTime(comp.time, false);
+        result.sourceRect = {
+          left: bounds.left,
+          top: bounds.top,
+          width: bounds.width,
+          height: bounds.height
+        };
+      } catch (boundsError) {
+        bounds = null;
+        result.sourceRect = null;
+      }
+    }
     if (layer instanceof TextLayer) {
       source = layer.property("ADBE Text Properties").property("ADBE Text Document");
       doc = source.value;
-      result.text = {
-        text: doc.text,
-        font: doc.font,
-        size: doc.fontSize,
-        fill: doc.applyFill ? propertyValue(doc.fillColor, 3) : null,
-        tracking: typeof doc.tracking === "number" && isFinite(doc.tracking) ? doc.tracking : null,
-        justify: textJustification(doc.justification)
-      };
+      result.text = textDocSnapshot(doc);
+      result.text.inkWidth = bounds ? bounds.width : null;
+      result.text.inkHeight = bounds ? bounds.height : null;
+      expressionMeta(source, comp, result.text, function (v) {
+        return propertyValue(v, 0);
+      });
+      if (source.numKeys > 0) {
+        maxTextKeys = contract.limits.inspectTextKeys;
+        result.text.keys = [];
+        for (k = 1; k <= source.numKeys && k <= maxTextKeys; k += 1) {
+          keyTime = source.keyTime(k);
+          keySnap = textDocSnapshot(source.keyValue(k));
+          keySnap.timeSeconds = keyTime;
+          keySnap.frame = keyTime / comp.frameDuration;
+          result.text.keys[result.text.keys.length] = keySnap;
+        }
+        if (source.numKeys > maxTextKeys) result.text.keysTruncated = true;
+      }
       properties[properties.length] = propertySnapshot(
         layer,
         ["ADBE Text Properties", "ADBE Text Document"],
@@ -716,21 +925,10 @@
     result.markers = counts.total;
     result.ownedMarkers = counts.owned;
     result.vectors = null;
-    if (layer instanceof ShapeLayer) result.vectors = vectorSnapshot(layer);
+    if (layer instanceof ShapeLayer) result.vectors = vectorSnapshot(layer, comp);
     result.effects = effectSnapshot(layer, comp);
-    if (layer instanceof TextLayer || layer instanceof ShapeLayer) {
-      try {
-        bounds = layer.sourceRectAtTime(comp.time, false);
-        result.sourceRect = {
-          left: bounds.left,
-          top: bounds.top,
-          width: bounds.width,
-          height: bounds.height
-        };
-      } catch (boundsError) {
-        result.sourceRect = null;
-      }
-    }
+    styles = layerStylesSnapshot(layer);
+    if (styles) result.styles = styles;
     return result;
   }
   function status() {

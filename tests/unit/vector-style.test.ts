@@ -518,9 +518,24 @@ test("ES3 inspection reports bounded pre-order contents, hints and paint flags",
     vectors = data.layers[0]!.vectors!;
   assert.equal(data.layers[1]!.vectors, null);
   assert.equal(vectorsProblem("shape", vectors), true, "hints are not context fields");
+  const stripPaint = (val: unknown) => {
+    if (val && typeof val === "object" && !Array.isArray(val)) {
+      const {
+        expression: _e,
+        preExpressionValue: _p,
+        expressionError: _err,
+        ...rest
+      } = val as Record<string, unknown>;
+      return rest;
+    }
+    return val;
+  };
   const normalized = {
     complete: vectors.complete,
-    items: vectors.items.map(({ name: _name, enabled: _enabled, ...item }) => item)
+    items: vectors.items.map(
+      ({ name: _name, enabled: _enabled, size: _size, position: _position, ...item }) =>
+        Object.fromEntries(Object.entries(item).map(([k, v]) => [k, stripPaint(v)]))
+    )
   };
   assert.equal(vectorsProblem("shape", normalized), false);
   // Stub defaults: white paint, 100% opacity and 2px strokes unless prepared.

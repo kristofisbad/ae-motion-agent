@@ -671,7 +671,8 @@ export function validatePlan(
         op.op === "rename" ||
         op.op === "setBlendMode" ||
         op.op === "setLayerEnabled" ||
-        op.op === "setGuideLayer"
+        op.op === "setGuideLayer" ||
+        op.op === "setLayerStyle"
       )
         continue;
       if (op.op === "setTrackMatte") {
