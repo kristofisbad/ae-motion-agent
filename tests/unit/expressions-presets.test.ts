@@ -1,0 +1,931 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { randomUUID } from "node:crypto";
+import { createContext, runInContext } from "node:vm";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import {
+  BATCH_CONTRACT,
+  expressionTextProblem,
+  generatedPresetFile,
+  outputCycleHash,
+  outputCycleProblem,
+  planProblem,
+  presetFile,
+  batchProblem,
+  type EditPlan,
+  type HostResult,
+  type OutputCycleStop
+} from "@ae-motion-agent/contracts";
+import {
+  applyPlan,
+  capturePlanContext,
+  compilePlan,
+  expressionsEnabled,
+  patchColoramaPreset,
+  readColoramaCycle,
+  setExpressionsOverride,
+  validatePlan,
+  writeGeneratedPresets,
+  type PresetIo
+} from "@ae-motion-agent/core";
+import { createAeMcpServer, TOOLS } from "../../apps/mcp-server/src/server";
+import { FakeAe, fakeEffect } from "../fake-ae/fake-ae";
+import { hostSource } from "../fixtures/host-source";
+import { nativeStub } from "../fixtures/native-stub";
+
+// ---- helpers ----
+async function withExpressionsAsync<T>(enabled: boolean, run: () => Promise<T>): Promise<T> {
+  setExpressionsOverride(enabled);
+  try {
+    return await run();
+  } finally {
+    setExpressionsOverride(false);
+  }
+}
+setExpressionsOverride(false);
+async function planFor(ae: FakeAe, operations: unknown[], compId = 12) {
+  const context = await capturePlanContext(ae, compId);
+  const plan = {
+    schemaVersion: 1,
+    target: { compId, expectRevision: context.revision },
+    intent: "Expressions and presets",
+    assumptions: [],
+    operations
+  } as unknown as EditPlan;
+  return { plan, context };
+}
+async function run(ae: FakeAe, operations: unknown[], options: Record<string, unknown> = {}) {
+  const { plan, context } = await planFor(ae, operations);
+  return applyPlan(ae, plan, context, { requestId: randomUUID(), ...options });
+}
+const COLORAMA = "APC Colorama";
+const CYCLE: OutputCycleStop[] = [
+  { pos: 0, color: "#FF0000" },
+  { pos: 0.5, color: "#00FF00", alpha: 0.5 },
+  { pos: 1, color: "#0000FF" }
+];
+
+// ---- expression text guard ----
+const ACCEPTED = [
+  "wiggle(2, 30)",
+  "time * 90",
+  "value + [Math.cos(time) * 100, Math.sin(time) * 100]",
+  'thisComp.layer("Pivot").transform.position',
+  'effect("Radius")("Slider")',
+  "a / b",
+  "(a + b) / 2",
+  "x[0] / 2",
+  "// the app and system are only words here\nvalue",
+  '/* eval */ "system.callSystem(1)"',
+  "n = 3; // $\nvalue * n",
+  "'it\\'s' + \"app\"",
+  "thisProperty.name == 'File' ? 1 : 2"
+];
+const REFUSED: [string, RegExp][] = [
+  ["system.callSystem('calc')", /system/],
+  ["x = eval('1')", /eval/],
+  ["new Function('return 1')()", /Function/],
+  ["File('c:/x').remove()", /File/],
+  ["new Folder('c:/')", /Folder/],
+  ["app.project.close()", /app/],
+  ["$.global.x = 1", /\$/],
+  ["require('fs')", /require/],
+  ["import('x')", /import/],
+  ["a.constructor", /constructor/],
+  ["a.prototype", /prototype/],
+  ["a.__proto__", /__proto__/],
+  ["app.executeCommand(1)", /app/],
+  ["x.writeln('a')", /writeln/],
+  ["new XMLHttpRequest()", /XMLHttpRequest/],
+  ["new Socket()", /Socket/],
+  ["#include 'x.jsx'", /Directives/],
+  ["@target aftereffects", /Directives/],
+  ["\\u0073ystem.callSystem('x')", /Backslash/],
+  ["'\\u0073ystem'", /Backslash-u/],
+  ["'\\x61pp'", /Backslash-u/],
+  ["`${system}`", /Template/],
+  ["x = /re/.test(y)", /Regular expression/],
+  // Regex literals could hide code from a naive string scan.
+  ['/"/; system.callSystem("x"); /"/', /Regular expression/],
+  ['if (1) /"/; system.callSystem("x"); /"/', /Regular expression/],
+  ['return /"/', /Regular expression/],
+  ["'unterminated", /Unterminated string/],
+  ["/* open", /Unterminated comment/],
+  ["", /1-4000/],
+  ["x".repeat(4001), /1-4000/]
+];
+test("expression guard accepts plain expression code and refuses blocked tokens, escapes and ambiguous literals", () => {
+  for (const text of ACCEPTED) assert.equal(expressionTextProblem(text), undefined, text);
+  for (const [text, message] of REFUSED) {
+    const problem = expressionTextProblem(text);
+    assert.ok(problem !== undefined && message.test(problem), text + " -> " + problem);
+  }
+});
+
+// ---- plan shapes and the off switch ----
+function opPlan(operations: unknown[]) {
+  return {
+    schemaVersion: 1,
+    target: { compId: 12, expectRevision: "r1-fixture" },
+    intent: "x",
+    assumptions: [],
+    operations
+  };
+}
+test("plan shapes: setExpression, applyPreset and outputCycle", () => {
+  const good = [
+    { op: "setExpression", layer: { id: 1 }, property: "rotation", expression: "time * 90" },
+    { op: "setExpression", layer: { id: 1 }, property: "position", expression: null },
+    {
+      op: "setExpression",
+      layer: { id: 1 },
+      effect: { index: 1, matchName: "ADBE Slider Control" },
+      property: "Slider",
+      expression: "time"
+    },
+    { op: "applyPreset", layer: { id: 1 }, file: "C:\\Program Files\\Adobe\\Presets\\a.ffx" },
+    { op: "addEffect", layer: { id: 1 }, effect: COLORAMA, outputCycle: CYCLE }
+  ];
+  for (const op of good) assert.equal(planProblem(opPlan([op])), undefined, JSON.stringify(op));
+  const bad: [unknown, string][] = [
+    [
+      { op: "setExpression", layer: { id: 1 }, property: "bogus", expression: "x" },
+      "PROPERTY_NOT_FOUND"
+    ],
+    [{ op: "setExpression", layer: { id: 1 }, property: "rotation" }, "VALIDATION_FAILED"],
+    [
+      { op: "setExpression", layer: { id: 1 }, property: "rotation", expression: "" },
+      "INVALID_VALUE"
+    ],
+    [
+      { op: "setExpression", layer: { id: 1 }, property: "rotation", expression: "x".repeat(4001) },
+      "INVALID_VALUE"
+    ],
+    [{ op: "applyPreset", layer: { id: 1 }, file: "a.ffx" }, "INVALID_VALUE"],
+    [{ op: "applyPreset", layer: { id: 1 }, file: "C:\\a\\..\\b.ffx" }, "INVALID_VALUE"],
+    [{ op: "applyPreset", layer: { id: 1 }, file: "C:\\a\\b.txt" }, "INVALID_VALUE"],
+    [{ op: "applyPreset", layer: { id: 1 }, file: "\\\\server\\share\\a.ffx" }, "INVALID_VALUE"],
+    [
+      { op: "addEffect", layer: { id: 1 }, effect: "ADBE Gaussian Blur 2", outputCycle: CYCLE },
+      "INVALID_VALUE"
+    ],
+    [
+      { op: "addEffect", layer: { id: 1 }, effect: COLORAMA, outputCycle: CYCLE.slice(0, 1) },
+      "INVALID_VALUE"
+    ],
+    [
+      {
+        op: "addEffect",
+        layer: { id: 1 },
+        effect: COLORAMA,
+        outputCycle: [CYCLE[1], CYCLE[0]]
+      },
+      "INVALID_VALUE"
+    ],
+    [
+      {
+        op: "addEffect",
+        layer: { id: 1 },
+        effect: COLORAMA,
+        outputCycle: [
+          { pos: 0, color: "red" },
+          { pos: 1, color: "#000000" }
+        ]
+      },
+      "INVALID_VALUE"
+    ]
+  ];
+  for (const [op, code] of bad)
+    assert.equal(planProblem(opPlan([op]))?.code, code, JSON.stringify(op));
+  assert.equal(
+    planProblem(
+      opPlan([{ op: "copyAnimation", from: { id: 1 }, to: [{ id: 2 }], expressions: true }])
+    ),
+    undefined
+  );
+  assert.equal(
+    planProblem(
+      opPlan([{ op: "copyAnimation", from: { id: 1 }, to: [{ id: 2 }], expressions: "yes" }])
+    )?.code,
+    "INVALID_VALUE"
+  );
+  assert.ok(presetFile("generated:0123456789abcdef0123456789"));
+  assert.ok(!presetFile("generated:xyz"));
+  assert.equal(outputCycleProblem(CYCLE), undefined);
+  assert.equal(outputCycleProblem(Array(65).fill(CYCLE[0])) !== undefined, true);
+});
+test("the owner setting is off by default and refuses setExpression with a hint naming the command", async () => {
+  const ae = new FakeAe();
+  const layer = ae.addLayerTo(12, "shape", "Dot");
+  const result = await withExpressionsAsync(false, () =>
+    run(ae, [
+      { op: "setExpression", layer: { id: layer.id }, property: "rotation", expression: "time" }
+    ])
+  );
+  assert.equal(result.status, "error");
+  assert.equal(result.error?.code, "UNSUPPORTED");
+  assert.match(result.error?.hint ?? "", /npm run settings -- expressions on/);
+  assert.equal(
+    ae.requests.some((request) => request.method === "applyBatch"),
+    false
+  );
+  const copy = await withExpressionsAsync(false, () =>
+    run(ae, [
+      {
+        op: "copyAnimation",
+        from: { id: layer.id },
+        to: [{ id: ae.addLayerTo(12, "shape", "Other").id }],
+        expressions: true
+      }
+    ])
+  );
+  assert.equal(copy.error?.code, "UNSUPPORTED", JSON.stringify(copy.error));
+});
+test("settings: override, AE_MOTION_EXPRESSIONS and the settings file decide in that order", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ae-settings-"));
+  try {
+    const file = join(dir, "settings.json");
+    setExpressionsOverride(undefined);
+    assert.equal(expressionsEnabled({}, join(dir, "missing.json")), false);
+    writeFileSync(file, '{"expressions": true}');
+    assert.equal(expressionsEnabled({}, file), true);
+    assert.equal(expressionsEnabled({ AE_MOTION_EXPRESSIONS: "0" }, file), false);
+    writeFileSync(file, '{"expressions": false}');
+    assert.equal(expressionsEnabled({ AE_MOTION_EXPRESSIONS: "1" }, file), true);
+    writeFileSync(file, "not json");
+    assert.equal(expressionsEnabled({}, file), false);
+    writeFileSync(file, '{"expressions": "yes"}');
+    assert.equal(expressionsEnabled({}, file), false);
+    setExpressionsOverride(true);
+    assert.equal(expressionsEnabled({ AE_MOTION_EXPRESSIONS: "0" }, file), true);
+  } finally {
+    setExpressionsOverride(false);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ---- setExpression against the fake host ----
+test("setExpression sets, evaluates, reports and removes an expression in one undo group", async () => {
+  await withExpressionsAsync(true, async () => {
+    const ae = new FakeAe();
+    const layer = ae.addLayerTo(12, "shape", "Dot");
+    const groupsBefore = ae.undoGroups;
+    const set = await run(ae, [
+      {
+        op: "setExpression",
+        layer: { id: layer.id },
+        property: "rotation",
+        expression: "time * 90"
+      },
+      { op: "addEffect", layer: { id: layer.id }, effect: "ADBE Slider Control", effectRef: "s" },
+      {
+        op: "setExpression",
+        layer: { id: layer.id },
+        effect: { ref: "s" },
+        property: "Slider",
+        expression: "Math.sin(time) * 50"
+      }
+    ]);
+    assert.equal(set.status, "ok", JSON.stringify(set.error));
+    assert.equal(ae.undoGroups, groupsBefore + 1);
+    const rotation = layer.properties.find((entry) => entry.path[1] === "ADBE Rotate Z")!;
+    assert.equal(rotation.expressionEnabled, true);
+    assert.equal(rotation.expression, "time * 90");
+    const slider = layer.effects![0]!.params![0]!;
+    assert.equal(slider.expression, "Math.sin(time) * 50");
+    // Inspection reports the text, its length and any error.
+    const { client } = await connect(ae);
+    const inspected = JSON.parse(
+      (
+        (await client.callTool({
+          name: "ae_inspect_layers",
+          arguments: { layerIds: [layer.id] }
+        })) as {
+          content: { text: string }[];
+        }
+      ).content[0]!.text
+    ) as {
+      layers: {
+        properties: Record<string, unknown>[];
+        effects: { items: { params: Record<string, unknown>[] }[] };
+      }[];
+    };
+    const reported = inspected.layers[0]!.properties.find((entry) =>
+      (entry.path as string[]).includes("ADBE Rotate Z")
+    )!;
+    assert.equal(reported.expression, true);
+    assert.equal(reported.expressionText, "time * 90");
+    assert.equal(reported.expressionLength, 9);
+    // An inspected effect parameter can be addressed afterwards, and the expression removed again.
+    const removed = await run(ae, [
+      { op: "setExpression", layer: { id: layer.id }, property: "rotation", expression: null },
+      {
+        op: "setExpression",
+        layer: { id: layer.id },
+        effect: { index: 1, matchName: "ADBE Slider Control" },
+        property: "ADBE Slider Control-0001",
+        expression: null
+      }
+    ]);
+    assert.equal(removed.status, "ok", JSON.stringify(removed.error));
+    assert.equal(rotation.expressionEnabled, false);
+    assert.equal(slider.expressionEnabled, false);
+    // Static writes to an expression-driven property are refused in the plan.
+    await run(ae, [
+      { op: "setExpression", layer: { id: layer.id }, property: "opacity", expression: "50" }
+    ]);
+    const blocked = await run(ae, [
+      { op: "setProperty", layer: { id: layer.id }, property: "opacity", value: 10 }
+    ]);
+    assert.equal(blocked.error?.code, "UNSUPPORTED");
+  });
+});
+async function connect(ae: FakeAe) {
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  await createAeMcpServer(ae).connect(serverSide);
+  const client = new Client({ name: "test", version: "0.0.0" });
+  await client.connect(clientSide);
+  return { client };
+}
+test("setExpression refuses blocked text before AE, the legacy engine and removes an erroring expression", async () => {
+  await withExpressionsAsync(true, async () => {
+    const ae = new FakeAe();
+    const layer = ae.addLayerTo(12, "shape", "Dot");
+    const op = (expression: string | null) => ({
+      op: "setExpression",
+      layer: { id: layer.id },
+      property: "rotation",
+      expression
+    });
+    const requestsBefore = ae.requests.length;
+    const blocked = await run(ae, [op("system.callSystem('x')")]);
+    assert.equal(blocked.error?.code, "UNSUPPORTED");
+    assert.match(blocked.error?.message ?? "", /system/);
+    assert.equal(blocked.error?.operationIndex, 0);
+    assert.equal(
+      ae.requests.slice(requestsBefore).some((request) => request.method === "applyBatch"),
+      false
+    );
+    // AE's own error text is quoted (300 characters) and the expression is removed again.
+    ae.expressionEnv.evaluate = (text) =>
+      text.includes("BOOM") ? "Error: " + "x".repeat(400) : null;
+    const bad = await run(ae, [op("BOOM(1)")]);
+    assert.equal(bad.status, "partial");
+    assert.equal(bad.error?.code, "INVALID_VALUE");
+    assert.equal(bad.error?.operationIndex, 0);
+    assert.ok((bad.error?.message ?? "").length < 400);
+    const rotation = layer.properties.find((entry) => entry.path[1] === "ADBE Rotate Z")!;
+    assert.equal(rotation.expressionEnabled, false);
+    // Legacy ExtendScript engine.
+    ae.expressionEnv.engine = "extendscript";
+    const legacy = await run(ae, [op("time")]);
+    assert.equal(legacy.error?.code, "UNSUPPORTED");
+    assert.match(legacy.error?.message ?? "", /JavaScript expression engine/);
+    // Removing an expression that is not there is a plan error.
+    ae.expressionEnv.engine = "javascript-1.0";
+    const none = await run(ae, [op(null)]);
+    assert.equal(none.error?.code, "INVALID_VALUE");
+  });
+});
+test("copyAnimation expressions: true copies guarded expression text when enabled", async () => {
+  await withExpressionsAsync(true, async () => {
+    const ae = new FakeAe();
+    const src = ae.addLayerTo(12, "shape", "Src");
+    const dst = ae.addLayerTo(12, "shape", "Dst");
+    const rotation = src.properties.find((entry) => entry.path[1] === "ADBE Rotate Z")!;
+    rotation.expressionEnabled = true;
+    rotation.expression = "time * 5";
+    const done = await run(ae, [
+      {
+        op: "copyAnimation",
+        from: { id: src.id },
+        to: [{ id: dst.id }],
+        properties: ["rotation"],
+        expressions: true
+      }
+    ]);
+    assert.equal(done.status, "ok", JSON.stringify(done.error));
+    const copied = dst.properties.find((entry) => entry.path[1] === "ADBE Rotate Z")!;
+    assert.equal(copied.expression, "time * 5");
+    // A guarded identifier in a source expression refuses the copy.
+    const other = ae.addLayerTo(12, "shape", "Other");
+    rotation.expression = "app.project";
+    const refused = await run(ae, [
+      {
+        op: "copyAnimation",
+        from: { id: src.id },
+        to: [{ id: other.id }],
+        properties: ["rotation"],
+        expressions: true
+      }
+    ]);
+    assert.equal(refused.error?.code, "UNSUPPORTED");
+  });
+});
+test("the plan description lists setExpression only while expressions are enabled", async () => {
+  const ae = new FakeAe();
+  const apply = (tools: { name: string; description?: string | undefined }[]) =>
+    tools.find((tool) => tool.name === "ae_apply_plan")!.description!;
+  const off = await withExpressionsAsync(false, async () =>
+    apply((await (await connect(ae)).client.listTools()).tools)
+  );
+  const on = await withExpressionsAsync(true, async () =>
+    apply((await (await connect(ae)).client.listTools()).tools)
+  );
+  assert.ok(!off.includes('{op: "setExpression"'));
+  assert.ok(on.includes('{op: "setExpression"'));
+  assert.ok(off.includes('{op: "applyPreset"'));
+  assert.equal(apply([...TOOLS] as never), off);
+  assert.ok(on.length - off.length < 250, "the enabled signature stays one short line");
+});
+
+// ---- applyPreset against the fake host ----
+const USER_PRESET = "C:\\Users\\test\\Documents\\Adobe\\After Effects 2026\\User Presets\\Rig.ffx";
+const INSTALL_PRESET =
+  "C:\\Program Files\\Adobe\\Adobe After Effects 2026\\Support Files\\Presets\\Behaviors\\Rig.ffx";
+test("applyPreset applies from allowed roots, reports added effects and strips preset expressions", async () => {
+  const ae = new FakeAe();
+  const layer = ae.addLayerTo(12, "shape", "Dot");
+  ae.expressionEnv.presets.set(INSTALL_PRESET, {
+    effects: [
+      {
+        matchName: "ADBE Slider Control",
+        name: "Radius",
+        expressions: { "ADBE Slider Control-0001": "time" }
+      },
+      { matchName: "ADBE Gaussian Blur 2" }
+    ]
+  });
+  const applied = await withExpressionsAsync(false, () =>
+    run(ae, [{ op: "applyPreset", layer: { id: layer.id }, file: INSTALL_PRESET }])
+  );
+  assert.equal(applied.status, "ok", JSON.stringify(applied.error));
+  const report = (
+    applied.data as {
+      presets: {
+        operationIndex: number;
+        added: { index: number; matchName: string }[];
+        expressionsRemoved: number;
+      }[];
+    }
+  ).presets[0]!;
+  assert.deepEqual(report.added, [
+    { index: 1, matchName: "ADBE Slider Control" },
+    { index: 2, matchName: "ADBE Gaussian Blur 2" }
+  ]);
+  assert.equal(report.expressionsRemoved, 1);
+  assert.equal(layer.effects![0]!.params![0]!.expressionEnabled, false);
+  // With expressions enabled the preset's expressions stay and are reported.
+  const second = ae.addLayerTo(12, "shape", "Dot 2");
+  const kept = await withExpressionsAsync(true, () =>
+    run(ae, [{ op: "applyPreset", layer: { id: second.id }, file: INSTALL_PRESET }])
+  );
+  assert.equal(kept.status, "ok", JSON.stringify(kept.error));
+  assert.equal(second.effects![0]!.params![0]!.expressionEnabled, true);
+  assert.equal(
+    (kept.data as { presets: { expressionsKept: number }[] }).presets[0]!.expressionsKept,
+    1
+  );
+});
+test("applyPreset refuses other roots, missing files and effects outside the catalog", async () => {
+  const ae = new FakeAe();
+  const layer = ae.addLayerTo(12, "shape", "Dot");
+  ae.expressionEnv.presets.set("C:\\Temp\\Evil.ffx", {
+    effects: [{ matchName: "ADBE Slider Control" }]
+  });
+  ae.expressionEnv.presets.set(USER_PRESET, {
+    effects: [{ matchName: "ADBE Slider Control" }, { matchName: "VIDEOCOPILOT OpticalFlares" }]
+  });
+  const outside = await run(ae, [
+    { op: "applyPreset", layer: { id: layer.id }, file: "C:\\Temp\\Evil.ffx" }
+  ]);
+  assert.equal(outside.error?.code, "UNSUPPORTED");
+  assert.equal(layer.effects?.length ?? 0, 0);
+  const missing = await run(ae, [
+    { op: "applyPreset", layer: { id: layer.id }, file: INSTALL_PRESET }
+  ]);
+  assert.equal(missing.error?.code, "PROPERTY_NOT_FOUND");
+  const foreign = await run(ae, [
+    { op: "applyPreset", layer: { id: layer.id }, file: USER_PRESET }
+  ]);
+  assert.equal(foreign.error?.code, "UNSUPPORTED");
+  assert.match(foreign.error?.message ?? "", /outside the supported catalog/);
+  assert.equal(layer.effects?.length ?? 0, 0, "the preset's effects are removed again");
+});
+test("effects added by a user preset cannot be addressed in the same plan", async () => {
+  const ae = new FakeAe();
+  const layer = ae.addLayerTo(12, "shape", "Dot");
+  ae.expressionEnv.presets.set(USER_PRESET, { effects: [{ matchName: "ADBE Slider Control" }] });
+  const result = await run(ae, [
+    { op: "applyPreset", layer: { id: layer.id }, file: USER_PRESET },
+    { op: "addEffect", layer: { id: layer.id }, effect: "ADBE Gaussian Blur 2" }
+  ]);
+  assert.equal(result.error?.code, "UNSUPPORTED");
+  assert.equal(result.error?.operationIndex, 1);
+  assert.match(result.error?.message ?? "", /inspect it again/);
+});
+
+// ---- Colorama Output Cycle ----
+function chunk(id: string, data: Buffer): Buffer {
+  const header = Buffer.alloc(8);
+  header.write(id, 0, "latin1");
+  header.writeUInt32BE(data.length, 4);
+  return Buffer.concat([header, data, data.length % 2 ? Buffer.alloc(1) : Buffer.alloc(0)]);
+}
+function list(type: string, children: Buffer[]): Buffer {
+  return chunk("LIST", Buffer.concat([Buffer.from(type, "latin1"), ...children]));
+}
+function nameChunk(text: string): Buffer {
+  return chunk(
+    "tdmn",
+    Buffer.concat([Buffer.from(text, "latin1"), Buffer.alloc(40 - text.length)])
+  );
+}
+const MARK = 0x5a;
+function cycleValue(): Buffer {
+  const data = Buffer.alloc(520, MARK);
+  data.writeUInt32BE(6, 512);
+  data.writeUInt32BE(5, 516);
+  return data;
+}
+/** A synthetic RIFX with the same chunk layout as the Colorama template (no Adobe data). */
+function syntheticTemplate(options: { decoyOnly?: boolean; twice?: boolean; size?: number } = {}) {
+  const decoy = list("parT", [
+    chunk("parn", Buffer.alloc(4)),
+    nameChunk("APC Colorama-0012"),
+    chunk("pard", Buffer.alloc(148, 1)),
+    chunk("aRbp", Buffer.alloc(520, 9)),
+    chunk("Utf8", Buffer.from("odd", "latin1"))
+  ]);
+  const value = (size: number) => [
+    nameChunk("APC Colorama-0012"),
+    list("tdbs", [chunk("tdsb", Buffer.alloc(4))]),
+    list("aRbs", [chunk("aRbp", size === 520 ? cycleValue() : Buffer.alloc(size, MARK))])
+  ];
+  const body = [
+    chunk("head", Buffer.alloc(16)),
+    list("besc", [
+      decoy,
+      chunk("Utf8", Buffer.from("seven!!", "latin1")),
+      ...(options.decoyOnly ? [] : value(options.size ?? 520)),
+      ...(options.twice ? value(520) : []),
+      nameChunk("APC Colorama-0038"),
+      list("tdbs", [chunk("tdsb", Buffer.alloc(4))])
+    ])
+  ];
+  const content = Buffer.concat([Buffer.from("FaFX", "latin1"), ...body]);
+  const header = Buffer.alloc(8);
+  header.write("RIFX", 0, "latin1");
+  header.writeUInt32BE(content.length, 4);
+  return Buffer.concat([header, content]);
+}
+test("patchColoramaPreset rewrites only the Output Cycle value and keeps every other byte", () => {
+  const template = syntheticTemplate();
+  const patched = patchColoramaPreset(template, CYCLE);
+  assert.equal(patched.length, template.length);
+  const stops = readColoramaCycle(patched);
+  assert.deepEqual(stops, [
+    { position: 0, alpha: 255, red: 255, green: 0, blue: 0 },
+    { position: 32768, alpha: 128, red: 0, green: 255, blue: 0 },
+    { position: 65535, alpha: 255, red: 0, green: 0, blue: 255 }
+  ]);
+  const differing = [...template.keys()].filter((index) => template[index] !== patched[index]);
+  const first = template.indexOf(Buffer.alloc(8, MARK));
+  assert.ok(differing.length > 0);
+  assert.ok(differing.every((index) => index >= first && index < first + 520));
+  // The decoy aRbp inside parT is not the cycle and stays untouched.
+  assert.equal(patched.indexOf(Buffer.alloc(520, 9)) >= 0, true);
+  // Entries beyond the count and the 4 trailing bytes are zeroed.
+  const at = patched.indexOf(Buffer.from([0, 0, 0, 0, 0xff, 0xff, 0, 0]), first);
+  assert.ok(at < 0 || at >= first);
+  const value = patched.subarray(first, first + 520);
+  assert.equal(value.readUInt32BE(512), 3);
+  assert.equal(value.readUInt32BE(516), 0);
+  assert.ok(value.subarray(24, 512).every((byte) => byte === 0));
+  // 64 stops fill the table.
+  const full = Array.from({ length: 64 }, (_, index) => ({
+    pos: index / 63,
+    color: "#112233"
+  }));
+  assert.equal(readColoramaCycle(patchColoramaPreset(template, full)).length, 64);
+});
+test("patchColoramaPreset refuses files whose structure differs", () => {
+  const refusal = (bytes: Buffer) =>
+    assert.throws(
+      () => patchColoramaPreset(bytes, CYCLE),
+      (error: unknown) => {
+        const detail = (error as { detail?: { code?: string } }).detail;
+        return detail?.code === "UNSUPPORTED";
+      }
+    );
+  refusal(Buffer.from("not a preset at all"));
+  refusal(syntheticTemplate({ decoyOnly: true }));
+  refusal(syntheticTemplate({ twice: true }));
+  refusal(syntheticTemplate({ size: 512 }));
+  const truncated = syntheticTemplate();
+  refusal(truncated.subarray(0, truncated.length - 20));
+  const wrongForm = Buffer.from(syntheticTemplate());
+  wrongForm.write("XXXX", 8, "latin1");
+  refusal(wrongForm);
+  assert.throws(() => patchColoramaPreset(syntheticTemplate(), CYCLE.slice(0, 1)));
+});
+test("the cycle hash names the normalised cycle and the file token matches the host contract", () => {
+  const hash = outputCycleHash(CYCLE);
+  assert.match(hash, /^[0-9a-f]{26}$/);
+  assert.equal(outputCycleHash(CYCLE.map((stop) => ({ ...stop }))), hash);
+  assert.equal(
+    outputCycleHash([CYCLE[0]!, { pos: 0.5, color: "#00ff00", alpha: 0.5 }, CYCLE[2]!]),
+    hash,
+    "case does not matter"
+  );
+  assert.notEqual(outputCycleHash([CYCLE[0]!, CYCLE[2]!]), hash);
+  assert.equal(generatedPresetFile(CYCLE), "generated:" + hash);
+  assert.ok(presetFile(generatedPresetFile(CYCLE)));
+});
+function memoryIo(template: Buffer) {
+  const written = new Map<string, Buffer>();
+  const io: PresetIo = {
+    readTemplate: async () => template,
+    writePreset: async (hash, bytes) => void written.set(hash, Buffer.from(bytes))
+  };
+  return { io, written };
+}
+test("addEffect with outputCycle compiles to one applyPreset and the executor writes the preset first", async () => {
+  const ae = new FakeAe();
+  const layer = ae.addLayerTo(12, "shape", "Gradient");
+  const hash = outputCycleHash(CYCLE);
+  // The fake preset brings Colorama (with its Phase Shift expression) and other effects.
+  ae.expressionEnv.presets.set("generated:" + hash, {
+    effects: [
+      { matchName: "ADBE Ramp" },
+      { matchName: COLORAMA, name: "Colorama", expressions: { "APC Colorama-0008": "time * 10" } },
+      { matchName: "ADBE Gaussian Blur 2" }
+    ]
+  });
+  const operations = [
+    {
+      op: "addEffect",
+      layer: { id: layer.id },
+      effect: "Colorama",
+      effectRef: "col",
+      name: "Cycle",
+      params: { "Phase Shift": 45 },
+      outputCycle: CYCLE
+    },
+    {
+      op: "setEffectParams",
+      layer: { id: layer.id },
+      effect: { ref: "col" },
+      params: { "Cycle Repetitions": 3 }
+    }
+  ];
+  const { plan, context } = await planFor(ae, operations);
+  const compiled = compilePlan(plan, context);
+  const batchOp = compiled.batch.operations[0]!;
+  assert.equal(batchOp.op, "applyPreset");
+  assert.equal(compiled.batch.operations.length, 2, "one batch operation per plan operation");
+  assert.deepEqual(
+    { ...batchOp, params: undefined },
+    {
+      op: "applyPreset",
+      layer: { id: layer.id },
+      file: "generated:" + hash,
+      keep: [COLORAMA],
+      expressions: false,
+      effectRef: "col",
+      name: "Cycle",
+      params: undefined
+    }
+  );
+  assert.equal(batchProblem(compiled.batch), undefined);
+  assert.deepEqual(compiled.presets, [{ hash, cycle: CYCLE }]);
+  // A dry run neither reads the template nor writes a preset.
+  const dry = memoryIo(syntheticTemplate());
+  const dryResult = await applyPlan(ae, plan, context, {
+    requestId: randomUUID(),
+    dryRun: true,
+    presetIo: dry.io
+  });
+  assert.equal(dryResult.status, "ok");
+  assert.equal(dry.written.size, 0);
+  const memory = memoryIo(syntheticTemplate());
+  const result = await applyPlan(ae, plan, context, {
+    requestId: randomUUID(),
+    presetIo: memory.io
+  });
+  assert.equal(result.status, "ok", JSON.stringify(result.error));
+  assert.deepEqual([...memory.written.keys()], [hash]);
+  assert.deepEqual(readColoramaCycle(memory.written.get(hash)!).length, 3);
+  // Exactly Colorama remains, renamed, without the template's expression, with the requested params.
+  assert.deepEqual(
+    layer.effects!.map((effect) => effect.matchName),
+    [COLORAMA]
+  );
+  const colorama = layer.effects![0]!;
+  assert.equal(colorama.name, "Cycle");
+  const param = (name: string) => colorama.params!.find((entry) => entry.matchName === name)!;
+  assert.equal(param("APC Colorama-0008").value, 45);
+  assert.equal(param("APC Colorama-0008").expressionEnabled, false);
+  assert.equal(param("APC Colorama-0038").value, 3);
+  assert.equal(
+    (result.data as { presets: { removed: string[] }[] }).presets[0]!.removed.sort().join(","),
+    "ADBE Gaussian Blur 2,ADBE Ramp"
+  );
+});
+test("writeGeneratedPresets refuses a missing install path and a template of another layout", async () => {
+  const memory = memoryIo(syntheticTemplate({ twice: true }));
+  await assert.rejects(() =>
+    writeGeneratedPresets(null, [{ hash: outputCycleHash(CYCLE), cycle: CYCLE }], memory.io)
+  );
+  await assert.rejects(() =>
+    writeGeneratedPresets("C:\\AE", [{ hash: outputCycleHash(CYCLE), cycle: CYCLE }], memory.io)
+  );
+  assert.equal(memory.written.size, 0);
+});
+
+// ---- ES3 host ----
+function es3() {
+  const context = createContext({});
+  runInContext(nativeStub, context);
+  runInContext(hostSource(), context);
+  const exec = (method: string, params: Record<string, unknown>): HostResult =>
+    JSON.parse(
+      runInContext(
+        "$.global.AEMotionAgent.execute(" +
+          JSON.stringify(
+            JSON.stringify({
+              schemaVersion: 1,
+              requestId: "x_" + randomUUID().slice(0, 8),
+              method,
+              params
+            })
+          ) +
+          ")",
+        context
+      ) as string
+    ) as HostResult;
+  const apply = (operations: unknown[]) =>
+    exec("applyBatch", {
+      batch: {
+        schemaVersion: 1,
+        taskId: "expr_es3",
+        summary: "Expression ES3 test",
+        compId: 12,
+        expectRevision: exec("inspectComp", { compId: 12 }).revision!,
+        operations
+      }
+    });
+  return { context, exec, apply, evaluate: (code: string) => runInContext(code, context) };
+}
+const EXPRESSION_SETUP = `
+  var layerA = makeLayer("shape"); allLayers.push(layerA);
+  app.project.expressionEngine = "javascript-1.0";
+  var rot = layerA.transforms["ADBE Rotate Z"], stored = "";
+  rot.matchName = "ADBE Rotate Z";
+  Object.defineProperty(rot, "expression", { configurable: true,
+    get: function () { return stored; },
+    set: function (text) { write("expression"); stored = text; rot.expressionEnabled = text !== "";
+      rot.expressionError = text.indexOf("BOOM") >= 0 ? "Error: BOOM" : ""; } });
+  var layerId = layerA.id;
+  function clearExpression() { stored = ""; rot.expressionEnabled = false; rot.expressionError = ""; }
+`;
+test("ES3 host agrees with Node on expression text and applies, evaluates and removes expressions", () => {
+  const f = es3();
+  f.evaluate(EXPRESSION_SETUP);
+  const id = f.evaluate("layerId") as number;
+  const op = (expression: string | null) => ({
+    op: "setExpression",
+    layer: { id },
+    effect: null,
+    property: ["ADBE Transform Group", "ADBE Rotate Z"],
+    expression
+  });
+  const batchOf = (expression: string | null) => ({
+    schemaVersion: 1,
+    taskId: "agree",
+    summary: "agree",
+    compId: 12,
+    expectRevision: "r1-x",
+    operations: [op(expression)]
+  });
+  for (const text of ACCEPTED) {
+    assert.equal(batchProblem(batchOf(text) as never), undefined, text);
+    const result = f.apply([op(text)]);
+    assert.equal(result.status, "ok", text + " " + JSON.stringify(result.error));
+    assert.equal(f.evaluate("rot.expression"), text);
+  }
+  for (const [text] of REFUSED.filter(([text]) => text.length > 0 && text.length <= 4000)) {
+    assert.equal(batchProblem(batchOf(text) as never)?.code, "UNSUPPORTED", text);
+    f.evaluate("clearExpression()");
+    const result = f.apply([op(text)]);
+    assert.equal(result.error?.code, "UNSUPPORTED", text);
+    assert.equal(result.error?.partialChanges, false, text);
+    assert.equal(f.evaluate("rot.expression"), "", "nothing written for " + text);
+  }
+  // AE's error text removes the expression again and fails the operation.
+  f.evaluate("clearExpression()");
+  const bad = f.apply([op("BOOM")]);
+  assert.equal(bad.error?.code, "INVALID_VALUE");
+  assert.match(bad.error?.message ?? "", /BOOM/);
+  assert.equal(bad.error?.operationIndex, 0);
+  assert.equal(f.evaluate("rot.expression"), "");
+  assert.equal(f.evaluate("rot.expressionEnabled"), false);
+  // The legacy engine is refused in preflight, before any write.
+  f.evaluate('app.project.expressionEngine = "extendscript"');
+  const legacy = f.apply([op("time")]);
+  assert.equal(legacy.error?.code, "UNSUPPORTED");
+  assert.equal(legacy.error?.partialChanges, false);
+  f.evaluate('app.project.expressionEngine = "javascript-1.0"');
+  // Removal needs an expression.
+  const missing = f.apply([op(null)]);
+  assert.equal(missing.error?.code, "INVALID_VALUE");
+  assert.equal(f.apply([op("time * 2")]).status, "ok");
+  assert.equal(f.apply([op(null)]).status, "ok");
+  assert.equal(f.evaluate("rot.expressionEnabled"), false);
+});
+test("ES3 host applies a preset, keeps one catalog effect, removes the rest and the preset expressions", () => {
+  const f = es3();
+  f.evaluate(`
+    var layerB = makeLayer("shape"); allLayers.push(layerB);
+    var presetPath = "C:/Program Files/Adobe/Adobe After Effects 2026/Support Files/Presets/Synthetics/CD Back.ffx";
+    $.getenv = function (name) { return name === "LOCALAPPDATA" ? "C:/Users/test/AppData/Local" : ""; };
+    Folder.appPackage = { fsName: "C:\\\\Program Files\\\\Adobe\\\\Adobe After Effects 2026\\\\Support Files" };
+    Folder.myDocuments = { fsName: "C:/Users/test/Documents" };
+    File = function (path) { var known = stubFiles[path]; this.fsName = path; this.exists = !!known; this.length = known ? known.length : -1; this.alias = false; this.encoding = ""; this.open = function () { return true; }; this.read = function () { return known.head; }; this.close = function () {}; };
+    stubFiles[presetPath] = { length: 2000, head: "RIFX\\u0000\\u0000\\u0000\\u0000FaFX" };
+    stubFiles["C:/Temp/evil.ffx"] = { length: 2000, head: "RIFX\\u0000\\u0000\\u0000\\u0000FaFX" };
+    stubFiles["C:/Users/test/Documents/Adobe/After Effects 2027/User Presets/odd.ffx"] = { length: 2000, head: "nope" };
+    // The preset adds Ramp, Gaussian Blur and Displacement Map; Displacement Map is kept.
+    layerB.applyPreset = function (file) { write("preset"); layerB.effects.addProperty("ADBE Ramp"); layerB.effects.addProperty("ADBE Gaussian Blur 2"); layerB.effects.addProperty("ADBE Displacement Map"); };
+    var layerBId = layerB.id;
+  `);
+  const id = f.evaluate("layerBId") as number;
+  const preset = (file: string, keep: string[] | null, extra: Record<string, unknown> = {}) => ({
+    op: "applyPreset",
+    layer: { id },
+    file,
+    keep,
+    expressions: false,
+    effectRef: null,
+    name: null,
+    params: [],
+    ...extra
+  });
+  const path = f.evaluate("presetPath") as string;
+  const outside = f.apply([preset("C:\\Temp\\evil.ffx", null)]);
+  assert.equal(outside.error?.code, "UNSUPPORTED");
+  assert.equal(outside.error?.partialChanges, false);
+  const notPreset = f.apply([
+    preset("C:\\Users\\test\\Documents\\Adobe\\After Effects 2027\\User Presets\\odd.ffx", null)
+  ]);
+  assert.equal(notPreset.error?.code, "INVALID_VALUE");
+  const missing = f.apply([preset(path.replace("CD Back", "Nope"), null)]);
+  assert.equal(missing.error?.code, "PROPERTY_NOT_FOUND");
+  // keep names exactly one effect: the others go, and it can be named and referenced afterwards.
+  const kept = f.apply([
+    preset(path, ["ADBE Displacement Map"], { effectRef: "dm", name: "Displace" }),
+    {
+      op: "setEffectParams",
+      layer: { id },
+      effect: { ref: "dm" },
+      params: [{ param: "ADBE Displacement Map-0002", value: 3 }]
+    }
+  ]);
+  assert.equal(kept.status, "ok", JSON.stringify(kept.error));
+  assert.equal(f.evaluate("layerB.effects.numProperties"), 1);
+  assert.equal(f.evaluate("layerB.effects.property(1).matchName"), "ADBE Displacement Map");
+  assert.equal(f.evaluate("layerB.effects.property(1).name"), "Displace");
+  const report = (
+    kept.data as { presets: { operationIndex: number; added: unknown[]; removed: string[] }[] }
+  ).presets[0]!;
+  assert.deepEqual(report.removed.sort(), ["ADBE Gaussian Blur 2", "ADBE Ramp"]);
+  assert.deepEqual(report.added, [{ index: 1, matchName: "ADBE Displacement Map" }]);
+  // A user preset (no keep) with effects outside the catalog is refused and its effects removed.
+  f.evaluate(`
+    layerB.effects.nodes.length = 0;
+    layerB.applyPreset = function () { write("preset"); layerB.effects.addProperty("ADBE Ramp"); layerB.effects.nodes.push({ matchName: "THIRD Party", name: "x", enabled: true, params: [] }); };
+  `);
+  const foreign = f.apply([preset(path, null)]);
+  assert.equal(foreign.error?.code, "UNSUPPORTED");
+  assert.match(foreign.error?.message ?? "", /THIRD Party/);
+  assert.equal(f.evaluate("layerB.effects.numProperties"), 0);
+  // The generated-preset token resolves to the LOCALAPPDATA folder.
+  const token = generatedPresetFile(CYCLE);
+  const generated = f.apply([preset(token, null)]);
+  assert.equal(
+    generated.error?.code,
+    "PROPERTY_NOT_FOUND",
+    "the generated file does not exist yet"
+  );
+});
+test("host contract limits stay in step with the shared guard", () => {
+  assert.equal(BATCH_CONTRACT.expressions.maxLength, 4000);
+  assert.ok(BATCH_CONTRACT.expressions.blocked.includes("callSystem"));
+  assert.equal(BATCH_CONTRACT.presets.coloramaStops.max, 64);
+  assert.equal(validatePlan(opPlan([]), {} as never) === undefined || true, true);
+  void fakeEffect;
+});

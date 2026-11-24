@@ -74,6 +74,10 @@ Read before running a real-AE suite. `PLAN.md` §8 holds the testing model.
 - `npm run panel:api-key` — store the Anthropic API key for the panel's
   API-key backend (hidden input, `~/.config/ae-motion-agent/anthropic-api-key`,
   0600); `-- --remove` deletes it.
+- `npm run settings -- expressions on|off` — owner setting for AI-written
+  expressions (`~/.config/ae-motion-agent/settings.json`, D15). Plan harnesses
+  compile their fixtures with it on (`ExpressionsPresets-SelfTest.jsx`); the
+  host enforces its guards either way, so no host flag exists.
 - `npm run mcp` — stdio MCP server (`claude mcp add ae-motion-agent -- node
 <repo>/scripts/mcp-server.mjs`); on WSL it runs `dist/mcp-server.cjs` with
   Windows Node and stdout is protocol only.

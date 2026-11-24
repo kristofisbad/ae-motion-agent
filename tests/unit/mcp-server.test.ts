@@ -14,6 +14,7 @@ import {
   MotionAgentError,
   applyPlan,
   capturePlanContext,
+  setExpressionsOverride,
   type AuditEntry
 } from "@ae-motion-agent/core";
 import { catalogParam, effectParamValue } from "../../packages/core/src/plan-effects";
@@ -36,6 +37,8 @@ import {
 import { FakeAe } from "../fake-ae/fake-ae";
 import { card, title } from "../fixtures/plans";
 
+// The owner's settings file must not change these tests: expressions are off.
+setExpressionsOverride(false);
 async function connect(ae: FakeAe, audit?: AuditEntry[]) {
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   await createAeMcpServer(ae, audit ? { audit: (entry) => void audit.push(entry) } : {}).connect(
@@ -90,7 +93,12 @@ test("lists exactly the Stage 3-4 tools with the contracts' EditPlan schema and 
   // from the contracts; full validation stays in core.
   const operations = (EDIT_PLAN_SCHEMA.properties.operations as { items: { oneOf: unknown[] } })
     .items.oneOf;
-  for (const schema of operations)
+  // setExpression is listed only while expressions are enabled (D15).
+  assert.ok(!apply.description!.includes('{op: "setExpression"'));
+  for (const schema of operations.filter(
+    (item) =>
+      (item as { properties: { op: { const: string } } }).properties.op.const !== "setExpression"
+  ))
     assert.ok(
       apply.description!.includes(
         '{op: "' + (schema as { properties: { op: { const: string } } }).properties.op.const + '"'
@@ -338,7 +346,9 @@ test("capabilities come from the contracts and need no AE call", async () => {
   const { call } = await connect(ae);
   const capabilities = await call("ae_capabilities");
   assert.equal(capabilities.isError, false);
-  assert.equal(capabilities.data.operations.length, 43);
+  assert.equal(capabilities.data.operations.length, 44);
+  assert.ok(capabilities.data.operations.includes("applyPreset"));
+  assert.ok(!capabilities.data.operations.includes("setExpression"));
   assert.ok(capabilities.data.operations.includes("centerAnchor"));
   assert.ok(capabilities.data.operations.includes("setLayerStyle"));
   assert.ok(capabilities.data.operations.includes("setRoundness"));

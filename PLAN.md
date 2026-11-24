@@ -51,7 +51,7 @@ These are not reopened without a concrete reason recorded in this file.
 | Scope of AI          | The AI **controls After Effects only**. No AI image or video generation                                                                                                                                                                   |
 | Agent                | Any MCP client is the agent. The AE chat panel also runs the agent locally (owner's Claude subscription via Claude Code, or an API key) over the same MCP tools                                                                           |
 | Code reuse           | Own `figma-to-ae` code may be reused (done for the bridge, CEP scaffold and PNG code). Third-party GitHub projects are **reference only**: read for ideas, never copy code                                                                |
-| Execution safety     | The AI never sends raw ExtendScript. It sends validated plans compiled by our code                                                                                                                                                        |
+| Execution safety     | The AI never sends raw ExtendScript. It sends validated plans compiled by our code; expression text (opt-in, D15) is data AE's expression engine evaluates                                                                                |
 | Undo                 | Each applied plan is one AE undo group, so one Ctrl+Z reverts it                                                                                                                                                                          |
 | Quality source       | A template library tuned by the owner's motion-design taste                                                                                                                                                                               |
 | Video recreation     | Research experiment, not a promised feature                                                                                                                                                                                               |
@@ -297,6 +297,8 @@ same guidance.
 ## 6. Safety, privacy, and project-protection invariants
 
 1. The AI never sends code; the host executes only whitelisted operations.
+   Expression text (D15, off unless the owner enables it) is data for AE's
+   expression engine, guarded and read back, never host script.
 2. One applied plan = one undo group, opened before the first mutation and
    closed in `finally`.
 3. Validate everything before mutating: comp exists, layers exist and are
@@ -410,9 +412,10 @@ Found while Claude built the OpenTable rigs and brand pass
 (`video-scripts/practice/opentable`). About half the work fell back to
 hand-written ExtendScript because these were missing. Ordered by value.
 
-- [ ] **`setExpression` (validated).** Orbit/pivot rigs needed expressions.
-      Needs the recorded decision in "Later → AI-written expressions" first
-      (scope, guards, readback of `expressionError`, removal on failure).
+- [x] **`setExpression` (validated)** (D15; real-AE pending): off unless
+      `npm run settings -- expressions on`; guards, engine check and
+      `expressionError` readback with removal; `copyAnimation expressions: true`
+      follows the same switch.
 - [x] **Copy keys between layers** (verified AE 26.5), eases, spatial tangents and roving
       included (the owner asked for keys instead of follow-expressions).
       Also across comps: "copy restaurant-1's animation to restaurant-2…7"
@@ -479,7 +482,8 @@ Other observations:
       map over the photo in 7 card precomps needed a script.
 - [x] Inspect has no `width`/`height` for footage layers or `sourceName`;
       matching an image to a layer needed the files read from disk (verified AE 26.5).
-- [ ] **Colorama Output Cycle** (`custom`, now `UNSUPPORTED`): brand
+- [x] **Colorama Output Cycle** (D16; real-AE pending; `addEffect outputCycle`, not
+      `setEffectParams`; the cycle cannot be read back): brand
       colours needed a patched `.ffx`. Format found: the `aRbp` chunk (520
       bytes) under the `APC Colorama-0012` `tdbs` = 64 entries of 8 bytes
       (u32 BE position 0–65535, then A R G B bytes) + u32 count + 4 zero
@@ -487,7 +491,8 @@ Other observations:
       template ffx (e.g. a copy of `Presets/Synthetics/CD Back.ffx`) and
       `applyPreset`, then removing the other effects and the Phase Shift
       expression it brings.
-- [ ] **applyPreset op** for `.ffx` files (user presets or generated ones).
+- [x] **applyPreset op** for `.ffx` files (D16; real-AE pending): allowed roots,
+      catalog and expression readback.
 - [x] **Same setup across comps** (verified AE 26.5): one effect stack on 7 card precomps
       needs 7 plans with 7 revisions; a `copyEffects` op (layer → layers in
       other comps, keys included) or multi-comp plans would help.
@@ -603,14 +608,6 @@ decision here: continue (with a new stage plan), park, or drop.
   decision first.
 - Reference adaptation: reuse a reference's structure with the owner's text,
   logo, and colors.
-- **AI-written expressions (owner choice, 2026-10-27: "b, but later").** An
-  opt-in `setExpression` operation whose text the AI writes, so it can build
-  rigs from a description. Needs a recorded decision narrowing §1.1/§6 ("the
-  AI never sends executable code" stays true for host ExtendScript) and
-  guards: length limit, blocked identifiers, controller nulls with Expression
-  Controls created by typed operations, readback of AE's expression error
-  with removal on failure, one Ctrl+Z, fake and real-AE tests. Off by
-  default. Alternatives: typed rig recipes or owner actions (Stage 12).
 - Restricted expressions (wiggle, loopOut, time-based rotation).
 - More rigs, more templates.
 - **Ideas seen in other AE MCP servers** (reviewed 2026-11-16:

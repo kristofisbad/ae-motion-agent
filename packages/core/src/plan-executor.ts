@@ -20,6 +20,7 @@ import {
   type ToolResult
 } from "@ae-motion-agent/contracts";
 import { compilePlan } from "./plan-compiler";
+import { writeGeneratedPresets, type PresetIo } from "./colorama-preset";
 import { MotionAgentError } from "./errors";
 import { describeRevisionMismatch } from "./stale-state";
 import { checkFrames, checkTargets, opacityKeys, structuralWarnings } from "./checks";
@@ -66,6 +67,7 @@ function record(value: JsonValue, mutates = false): Record<string, JsonValue> {
     fail("PROTOCOL_MISMATCH", "Host returned invalid structured data.", mutates);
   return value as Record<string, JsonValue>;
 }
+function request(method: "status", params: Record<string, never>): HostRequest;
 function request(method: "inspectProject", params: Record<string, never>): HostRequest;
 function request(method: "inspectComp", params: { compId: number }): HostRequest;
 function request(
@@ -333,6 +335,8 @@ export interface ApplyPlanOptions {
   requestId: string;
   dryRun?: boolean;
   ownerActions?: readonly OwnerAction[];
+  // Output Cycle presets (D16): where the template is read and presets written.
+  presetIo?: PresetIo;
 }
 export async function applyPlan(
   host: PlanHost,
@@ -391,6 +395,15 @@ export async function applyPlan(
         ],
         durationMs: Date.now() - started
       };
+    if (compiled.presets.length > 0) {
+      const status = await read(host, request("status", {}), compiled.hostSessionId);
+      const installPath = record(status.result.data).installPath;
+      await writeGeneratedPresets(
+        typeof installPath === "string" ? installPath : null,
+        compiled.presets,
+        options.presetIo
+      );
+    }
     const mutation: HostRequest = {
       schemaVersion: 1,
       requestId,
@@ -601,6 +614,21 @@ export async function applyPlan(
             allowedChanges.add(target.layerId);
           }
         }
+      }
+      const presetOps = compiled.batch.operations
+        .map((op, index) => ({ op, index }))
+        .filter((entry) => entry.op.op === "applyPreset");
+      if (presetOps.length > 0) {
+        if (!Array.isArray(data.presets) || data.presets.length !== presetOps.length)
+          fail("PROTOCOL_MISMATCH", "Host omitted applyPreset results.", true);
+        for (const [idx, entry] of data.presets.entries())
+          if (
+            !isRecord(entry) ||
+            entry.operationIndex !== presetOps[idx]!.index ||
+            !Array.isArray(entry.added) ||
+            !Array.isArray(entry.removed)
+          )
+            fail("PROTOCOL_MISMATCH", "applyPreset result did not match the plan.", true);
       }
       for (const op of compiled.batch.operations) {
         if ("layer" in op && op.op !== "duplicate" && "id" in op.layer)

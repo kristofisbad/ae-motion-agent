@@ -192,8 +192,35 @@ Use a project plan (`target: {project: true, expectRevision}` from
  "to": [{"compId": 13, "id": 502}], "replace": true}
 ```
 
-Keys, eases, tangents and roving are copied exactly; expressions never.
-Inside one comp the same ops work in a comp plan with `{id}` layers.
+Keys, eases, tangents and roving are copied exactly; expressions only with
+`"expressions": true` when the owner enabled them (see below). Inside one comp
+the same ops work in a comp plan with `{id}` layers.
+
+### Expressions and presets
+
+Prefer keys, `copyAnimation`, owner actions or an `applyPreset`: they are
+reviewable and animate predictably. `setExpression` exists only when the owner
+enabled expressions (the tool description lists it; otherwise the plan is
+refused with the settings command). Use it for rigs that follow a value, such as
+an orbit or pivot, driven by Expression Controls that typed operations create
+(`ADBE Slider Control`, `ADBE Angle Control`, `ADBE Point Control`):
+
+```json
+{"op": "addEffect", "layer": {"ref": "dot"}, "effect": "ADBE Slider Control",
+ "effectRef": "r", "name": "Radius", "params": {"Slider": 120}}
+{"op": "setExpression", "layer": {"ref": "dot"}, "property": "position",
+ "expression": "c = thisComp.layer(\"Pivot\").transform.position;\nr = effect(\"Radius\")(\"Slider\");\nc + [Math.cos(time * 2) * r, Math.sin(time * 2) * r]"}
+{"op": "setExpression", "layer": {"ref": "dot"}, "effect": {"ref": "r"},
+ "property": "Slider", "expression": null}
+```
+
+Plain JavaScript only: no `system`, `eval`, `File`, `app`, `$`, template or regex
+literals; at most 4000 characters. If AE reports an error the expression is
+removed again and the plan fails with AE's message. `applyPreset {layer, file}`
+loads an `.ffx` from AE's own Presets folder, the user's User Presets or the
+generated folder; presets with effects outside `ae_list_effects` are refused.
+Apply presets last on a layer and inspect it again before editing the effects
+they added (`data.presets[].added` lists their indices).
 
 ## Results and failures
 

@@ -111,6 +111,24 @@ function batchRef(value) {
     value !== "__proto__"
   );
 }
+// "generated:<hash>" or an absolute drive path to a .ffx without "." / ".." parts.
+function validPresetFile(value) {
+  var presets = contract.batch.presets,
+    parts,
+    i,
+    rest;
+  if (typeof value !== "string" || value.length === 0 || value.indexOf("\0") !== -1) return false;
+  if (value.substr(0, presets.generated.length) === presets.generated)
+    return new RegExp(presets.generatedPattern).test(value);
+  if (value.length > presets.maxPath || !/^[A-Za-z]:[\\\/]/.test(value)) return false;
+  if (value.substr(value.length - presets.extension.length).toLowerCase() !== presets.extension)
+    return false;
+  rest = value.substr(2);
+  if (/[<>"|?*]/.test(rest) || rest.indexOf(":") !== -1) return false;
+  parts = rest.split(/[\\\/]/);
+  for (i = 0; i < parts.length; i += 1) if (parts[i] === ".." || parts[i] === ".") return false;
+  return true;
+}
 function writeSpec(path) {
   var i, spec;
   if (!(path instanceof Array) || path.length !== 2) return null;
@@ -139,6 +157,127 @@ function effectValue(value) {
     (exactFields(value, ["self"]) && value.self === true) ||
     batchField(value, "layer")
   );
+}
+// D15: mirror of packages/contracts/src/expression.ts expressionTextProblem. The
+// text is data for AE's expression engine; this scanner is belt-and-braces. It
+// refuses what it cannot classify with certainty (regex and template literals,
+// backslash escapes outside strings, \u and \x anywhere) instead of guessing.
+function expressionTextProblem(source) {
+  var limits = contract.batch.expressions,
+    n = source.length,
+    i = 0,
+    prev = "none",
+    prevWord = "",
+    parens = [],
+    closedCondition = false,
+    c,
+    next,
+    end,
+    j,
+    word,
+    division,
+    escaped,
+    condition;
+  if (typeof source !== "string" || n === 0 || n > limits.maxLength)
+    return "Expressions are 1-" + limits.maxLength + " characters.";
+  if (source.indexOf("\0") !== -1) return "Expressions cannot contain NUL characters.";
+  while (i < n) {
+    c = source.charAt(i);
+    if (c === " " || c === "\t" || c === "\n" || c === "\r") {
+      i += 1;
+      continue;
+    }
+    if (c === "/") {
+      next = source.charAt(i + 1);
+      if (next === "/") {
+        end = source.indexOf("\n", i);
+        if (end < 0) i = n;
+        else i = end + 1;
+        continue;
+      }
+      if (next === "*") {
+        end = source.indexOf("*/", i + 2);
+        if (end < 0) return "Unterminated comment.";
+        i = end + 2;
+        continue;
+      }
+      division = prev === "value" && !closedCondition;
+      if (prev === "keyword" && !listed(limits.regexKeywords, prevWord)) division = true;
+      if (!division)
+        return "Regular expression literals are not supported; use plain string and math code.";
+      prev = "operator";
+      closedCondition = false;
+      i += 1;
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      i += 1;
+      for (;;) {
+        if (i >= n || source.charAt(i) === "\n" || source.charAt(i) === "\r")
+          return "Unterminated string.";
+        if (source.charAt(i) === c) break;
+        if (source.charAt(i) === "\\") {
+          escaped = source.charAt(i + 1);
+          if (escaped === "") return "Unterminated string.";
+          if (escaped === "u" || escaped === "x" || escaped === "U" || escaped === "X")
+            return "Backslash-u and backslash-x escapes are not supported.";
+          i += 2;
+          continue;
+        }
+        i += 1;
+      }
+      i += 1;
+      prev = "value";
+      closedCondition = false;
+      continue;
+    }
+    if (c === "`") return "Template literals are not supported.";
+    if (c === "\\") return "Backslash escapes outside strings are not supported.";
+    if (c === "#" || c === "@")
+      return "Directives (#include, @include, @target) are not supported.";
+    if (/[A-Za-z_$]/.test(c)) {
+      j = i + 1;
+      while (j < n && /[A-Za-z0-9_$]/.test(source.charAt(j))) j += 1;
+      word = source.substring(i, j);
+      if (listed(limits.blocked, word)) return "'" + word + "' is not allowed in expressions.";
+      prevWord = word;
+      prev = "value";
+      if (listed(limits.regexKeywords, word) || listed(limits.conditionKeywords, word))
+        prev = "keyword";
+      closedCondition = false;
+      i = j;
+      continue;
+    }
+    if (/[0-9]/.test(c)) {
+      j = i + 1;
+      while (j < n && /[0-9A-Za-z_.]/.test(source.charAt(j))) j += 1;
+      prev = "value";
+      closedCondition = false;
+      i = j;
+      continue;
+    }
+    if (c === "(") {
+      parens[parens.length] = prev === "keyword" && listed(limits.conditionKeywords, prevWord);
+      prev = "operator";
+      closedCondition = false;
+    } else if (c === ")") {
+      condition = false;
+      if (parens.length > 0) condition = parens.pop();
+      prev = "value";
+      closedCondition = condition;
+    } else if (c === "]") {
+      prev = "value";
+      closedCondition = false;
+    } else if (c === "}") {
+      prev = "brace";
+      closedCondition = false;
+    } else {
+      prev = "operator";
+      closedCondition = false;
+    }
+    i += 1;
+  }
+  return "";
 }
 function effectEase(value) {
   return (
@@ -217,6 +356,29 @@ function batchField(value, type) {
   )
     return effectField(value, type);
   if (type === "ref") return batchRef(value);
+  if (type === "presetFile") return validPresetFile(value);
+  if (type === "presetKeep") {
+    if (value === null) return true;
+    if (
+      !(value instanceof Array) ||
+      value.length < 1 ||
+      value.length > contract.batch.presets.maxKeep
+    )
+      return false;
+    for (i = 0; i < value.length; i += 1)
+      if (typeof value[i] !== "string" || !listed(contract.batch.effects.matchNames, value[i]))
+        return false;
+    return true;
+  }
+  if (type === "expressionEffect") return value === null || effectField(value, "effectTarget");
+  if (type === "expressionProperty") return boundedText(value, 256) || !!writeSpec(value);
+  if (type === "expressionText")
+    return (
+      value === null ||
+      (typeof value === "string" &&
+        value.length >= 1 &&
+        value.length <= contract.batch.expressions.maxLength)
+    );
   if (type === "markerTarget")
     return (
       (exactFields(value, ["comp"]) && value.comp === true) ||
@@ -390,7 +552,6 @@ function batchField(value, type) {
   if (type === "copyLayer") return validCopyLayer(value);
   if (type === "copyTargets") return validCopyTargets(value);
   if (type === "copyProperties") return validCopyProperties(value);
-  if (type === "copyExpressions") return value === false;
   if (type === "copyEffectSelectors") return validCopyEffectSelectors(value);
   return false;
 }
@@ -892,12 +1053,12 @@ function validateEffectOperation(op, refs, effectRefs, index) {
     i;
   if (op.op === "setEffectKeys")
     for (i = 0; i < op.keys.length; i += 1) values[values.length] = op.keys[i].value;
-  if (op.op === "addEffect" || op.op === "setEffectParams")
+  if (op.op === "addEffect" || op.op === "setEffectParams" || op.op === "applyPreset")
     for (i = 0; i < op.params.length; i += 1) values[values.length] = op.params[i].value;
   for (i = 0; i < values.length; i += 1)
     if (record(values[i]) && own(values[i], "ref") && !own(refs, "$" + values[i].ref))
       batchFail("VALIDATION_FAILED", "Layer reference must be created before use.", index);
-  if (op.op === "addEffect") {
+  if (op.op === "addEffect" || op.op === "applyPreset") {
     if (op.effectRef === null) return;
     if (own(effectRefs, "$" + op.effectRef))
       batchFail("VALIDATION_FAILED", "Duplicate effect reference.", index);
@@ -1265,8 +1426,6 @@ function validateBatch(batch) {
     }
     if (!exactFields(op, names))
       batchFail("VALIDATION_FAILED", "Missing or unexpected operation field.", i);
-    if (op.op === "copyAnimation" && op.expressions === true)
-      batchFail("UNSUPPORTED", "copyAnimation: expressions are not copied.", i);
     for (key in fields)
       if (own(fields, key) && !batchField(op[key], fields[key])) {
         if (fields[key] === "path")
@@ -1275,6 +1434,27 @@ function validateBatch(batch) {
           batchFail("UNSUPPORTED", "Unsupported layer style.", i);
         batchFail("INVALID_VALUE", "Invalid " + key + " for " + op.op + ".", i);
       }
+    if (op.op === "setExpression") {
+      if ((op.effect === null) !== op.property instanceof Array)
+        batchFail(
+          "INVALID_VALUE",
+          "setExpression takes a transform property path, or an effect with a parameter name.",
+          i
+        );
+      if (typeof op.expression === "string" && expressionTextProblem(op.expression) !== "")
+        batchFail("UNSUPPORTED", "setExpression: " + expressionTextProblem(op.expression), i);
+    }
+    if (op.op === "applyPreset") {
+      if (
+        (op.effectRef !== null || op.name !== null || op.params.length > 0) &&
+        (op.keep === null || op.keep.length !== 1)
+      )
+        batchFail(
+          "INVALID_VALUE",
+          "applyPreset names, refs or sets params of one kept effect: keep must list exactly one matchName.",
+          i
+        );
+    }
     if (op.op === "setLayerStyle" && !validLayerStyleParams(op.style, op.params))
       batchFail("INVALID_VALUE", "Invalid layer style parameters for " + op.style + ".", i);
     if (
@@ -1345,6 +1525,10 @@ function validateBatch(batch) {
           );
         if (op.matte !== null && own(op.matte, "ref") && !own(refs, "$" + op.matte.ref))
           batchFail("VALIDATION_FAILED", "Matte reference must be created before use.", i);
+        continue;
+      }
+      if (op.op === "setExpression") {
+        if (op.effect !== null) validateEffectOperation(op, refs, effectRefs, i);
         continue;
       }
       if (listed(contract.batch.effectOperations, op.op)) {
@@ -2981,6 +3165,7 @@ function runCopyAnimation(
     keyedCount,
     staticCount,
     keyTotal,
+    exprItems,
     dstKey;
   if (!srcInfo.layer) return [];
   srcStart = srcInfo.layer.startTime;
@@ -3036,7 +3221,27 @@ function runCopyAnimation(
       item = checkAndPrepareCopyPair(pairs[j], srcStart, dstStart, dst.comp, dstKey, keyBudgets);
       if (item) prepared[prepared.length] = item;
     }
-    plans[plans.length] = { dst: dst, dstTiming: dstTiming, prepared: prepared };
+    exprItems = [];
+    if (op.expressions) {
+      seenPaths = {};
+      for (j = 0; j < pairs.length; j += 1) {
+        if (own(seenPaths, "$" + pairs[j].path) || !pairs[j].src.expressionEnabled) continue;
+        seenPaths["$" + pairs[j].path] = true;
+        item = expressionTextProblem(pairs[j].src.expression);
+        if (item !== "")
+          fail("UNSUPPORTED", 'The expression on "' + pairs[j].path + '" is refused: ' + item);
+        if (!pairs[j].dst.canSetExpression)
+          fail("UNSUPPORTED", 'Target property "' + pairs[j].path + '" cannot take an expression.');
+        exprItems[exprItems.length] = pairs[j];
+      }
+      if (exprItems.length > 0) requireExpressionEngine();
+    }
+    plans[plans.length] = {
+      dst: dst,
+      dstTiming: dstTiming,
+      prepared: prepared,
+      expressions: exprItems
+    };
   }
   if (!mutate) return [];
   for (i = 0; i < plans.length; i += 1) {
@@ -3052,6 +3257,7 @@ function runCopyAnimation(
     keyedCount = 0;
     staticCount = 0;
     keyTotal = 0;
+    exprItems = plans[i].expressions;
     for (j = 0; j < prepared.length; j += 1) {
       item = prepared[j];
       if (item.keyed) {
@@ -3064,12 +3270,17 @@ function runCopyAnimation(
         staticCount += 1;
       }
     }
+    for (j = 0; j < exprItems.length; j += 1) {
+      exprItems[j].dst.expression = exprItems[j].src.expression;
+      evaluateExpressionOrRemove(exprItems[j].dst, dst.layer, dst.comp, "copyAnimation");
+    }
     reports[reports.length] = {
       compId: dst.comp.id,
       layerId: dst.layer.id,
       keyedProperties: keyedCount,
       staticProperties: staticCount,
       keys: keyTotal,
+      expressions: exprItems.length,
       timing: !!op.timing
     };
   }
@@ -3482,6 +3693,7 @@ function preflightBatch(batch) {
     timingModels = {},
     vectorModels = {},
     effectModels = {},
+    expressionModels = {},
     markerModels = {},
     compSelections = {},
     copyKeyBudgets = {},
@@ -3740,20 +3952,34 @@ function preflightBatch(batch) {
         retimeTargets(layer, op, comp);
         continue;
       }
+      if (op.op === "setExpression") {
+        if (op.effect !== null) {
+          effectModels[identity] = ensureEffectModel(effectModels, identity, op, layer);
+          if (typeof effectModels[identity] === "string")
+            fail(
+              "UNSUPPORTED",
+              "The effects of this layer are not modelled; inspect it after the plan."
+            );
+        }
+        preflightExpression(
+          op,
+          layer,
+          op.effect === null ? null : effectModels[identity],
+          expressionModels,
+          identity
+        );
+        continue;
+      }
       if (listed(contract.batch.effectOperations, op.op)) {
         effectOpsState.count += 1;
         if (effectOpsState.count > contract.batch.limits.effectOperations)
           fail("LIMIT_EXCEEDED", "Too many effect operations in one batch.");
-        if (!own(effectModels, identity)) {
-          if (!layer) fail("UNSUPPORTED", "This layer type cannot hold effects.");
-          effectModels[identity] = nativeEffectSlots(layer);
-          if (own(op.layer, "ref"))
-            for (j = 0; j < effectModels[identity].length; j += 1) {
-              effectModels[identity][j].token = "-";
-              effectModels[identity][j].nativeIndex = 0;
-            }
-        }
-        if (installed === null && op.op === "addEffect") installed = installedEffects();
+        effectModels[identity] = ensureEffectModel(effectModels, identity, op, layer);
+        if (
+          installed === null &&
+          (op.op === "addEffect" || (op.op === "applyPreset" && op.keep !== null))
+        )
+          installed = installedEffects();
         preflightEffect(
           op,
           effectModels[identity],
@@ -3969,6 +4195,9 @@ function preflightBatch(batch) {
         continue;
       }
       property = null;
+      if (own(expressionModels, identity + "/" + op.path.join("/")))
+        if (expressionModels[identity + "/" + op.path.join("/")])
+          fail("UNSUPPORTED", "Expression-driven properties are not writable.");
       if (layer) property = targetProperty(layer, op.path, op.op !== "setProperty");
       timing = timingModels[identity];
       identity += "/" + op.path.join("/");
@@ -4637,6 +4866,28 @@ function installedEffects() {
   for (i = 0; i < app.effects.length; i += 1) names["$" + app.effects[i].matchName] = true;
   return names;
 }
+function ensureEffectModel(effectModels, identity, op, layer) {
+  var j;
+  if (own(effectModels, identity)) return effectModels[identity];
+  if (!layer) fail("UNSUPPORTED", "This layer type cannot hold effects.");
+  effectModels[identity] = nativeEffectSlots(layer);
+  if (own(op.layer, "ref"))
+    for (j = 0; j < effectModels[identity].length; j += 1) {
+      effectModels[identity][j].token = "-";
+      effectModels[identity][j].nativeIndex = 0;
+    }
+  return effectModels[identity];
+}
+function effectTokensFor(effectTokens, op, layer) {
+  var identity = targetIdentity(op.layer),
+    j;
+  if (!own(effectTokens, identity)) {
+    effectTokens[identity] = [];
+    for (j = 1; j <= effectParade(layer).numProperties; j += 1)
+      effectTokens[identity][j - 1] = own(op.layer, "id") ? "i:" + j : "-";
+  }
+  return effectTokens[identity];
+}
 function nativeEffectSlots(layer) {
   var parade = effectParade(layer),
     slots = [],
@@ -4731,6 +4982,13 @@ function preflightEffectLink(value, comp, context, deleted) {
 }
 function preflightEffect(op, slots, layer, comp, context, deleted, installed) {
   var i, index, slot, values, property, effect, keyed;
+  if (typeof slots === "string")
+    fail("UNSUPPORTED", "The effects of this layer are not modelled; inspect it after the plan.");
+  if (op.op === "applyPreset") {
+    preflightPreset(op, layer, slots, comp, context, deleted, installed);
+    return;
+  }
+  if (slots.sealed) fail("UNSUPPORTED", sealedEffectsMessage());
   if (op.op === "addEffect") {
     if (!own(installed, "$" + op.effect))
       fail("UNSUPPORTED", "After Effects no longer lists this effect.");
@@ -4825,6 +5083,7 @@ function applyEffect(op, layer, tokens, comp, context) {
     i,
     key,
     time;
+  if (op.op === "applyPreset") return applyPresetOperation(op, layer, tokens, comp, context);
   if (op.op === "addEffect") {
     parade.addProperty(op.effect);
     index = effectParade(layer).numProperties;
@@ -4888,6 +5147,391 @@ function applyEffect(op, layer, tokens, comp, context) {
         linearSpatialKey(property, key);
     }
   }
+}
+// ---- D15 expressions and D16 presets ----
+function requireExpressionEngine() {
+  var engine = null;
+  try {
+    engine = project().expressionEngine;
+  } catch (engineError) {
+    engine = null;
+  }
+  if (engine !== contract.batch.expressions.engine)
+    fail(
+      "UNSUPPORTED",
+      "Expressions need the JavaScript expression engine (Project Settings > Expressions); the legacy ExtendScript engine is refused."
+    );
+}
+// The transform property or effect parameter a setExpression names; null when absent.
+// tokens: the layer's effect tokens (effect targets only).
+function expressionTarget(op, layer, tokens) {
+  var property = layer,
+    token,
+    effect = null,
+    i;
+  if (op.effect === null) {
+    for (i = 0; i < op.property.length && property; i += 1)
+      property = property.property(op.property[i]);
+    return property;
+  }
+  token = effectToken(op.effect);
+  for (i = 0; i < tokens.length; i += 1)
+    if (tokens[i] === token) effect = effectParade(layer).property(i + 1);
+  if (!effect) return null;
+  if (own(op.effect, "matchName") && effect.matchName !== op.effect.matchName) return null;
+  return findEffectParam(effect, op.property);
+}
+function checkExpressionTarget(property) {
+  if (!property) fail("PROPERTY_NOT_FOUND", "The expression target property does not exist.");
+  if (property.isSeparationLeader && property.dimensionsSeparated)
+    fail("UNSUPPORTED", "Separated Position takes expressions on its X and Y.");
+  if (!property.canSetExpression) fail("UNSUPPORTED", "The property cannot take an expression.");
+}
+function expressionErrorText(property, thrown) {
+  var text = "";
+  try {
+    if (typeof property.expressionError === "string") text = property.expressionError;
+  } catch (readError) {
+    text = "";
+  }
+  if (text === "" && thrown) text = String(thrown.description || thrown.message || thrown);
+  return text.substr(0, contract.batch.expressions.errorText);
+}
+// Forces evaluation at the layer's in point and the comp middle, then reads
+// AE's own error text. A failing expression is removed again.
+function evaluateExpressionOrRemove(property, layer, comp, label) {
+  var times = [layer.inPoint, comp.duration / 2],
+    thrown = null,
+    message,
+    i;
+  for (i = 0; i < times.length; i += 1) {
+    try {
+      property.valueAtTime(times[i], false);
+    } catch (evalError) {
+      thrown = evalError;
+    }
+  }
+  message = expressionErrorText(property, thrown);
+  if (message === "" && !property.expressionEnabled)
+    message = "After Effects disabled the expression.";
+  if (message !== "") {
+    try {
+      property.expression = "";
+    } catch (removeError) {
+      fail("HOST_EXCEPTION", "The expression failed and could not be removed: " + message);
+    }
+    fail("INVALID_VALUE", label + " expression error: " + message);
+  }
+}
+function applySetExpression(op, layer, tokens, comp) {
+  var property = expressionTarget(op, layer, tokens);
+  checkExpressionTarget(property);
+  if (op.expression === null) {
+    property.expression = "";
+    return;
+  }
+  requireExpressionEngine();
+  property.expression = op.expression;
+  evaluateExpressionOrRemove(property, layer, comp, "setExpression");
+}
+function preflightExpression(op, layer, slots, expressionModels, identity) {
+  var key, property, index, slot, effect, model;
+  if (op.expression !== null) requireExpressionEngine();
+  if (op.effect === null) {
+    key = identity + "/" + op.property.join("/");
+    if (layer) {
+      property = expressionTarget(op, layer, null);
+      checkExpressionTarget(property);
+    }
+  } else {
+    if (slots.sealed) fail("UNSUPPORTED", sealedEffectsMessage());
+    index = effectSlotIndex(slots, op);
+    slot = slots[index];
+    if (!listed(contract.batch.effects.matchNames, slot.matchName))
+      fail("UNSUPPORTED", "Parameters of effects outside the catalog take no expressions.");
+    key = identity + "/effect:" + slot.token + "/" + op.property;
+    if (slot.nativeIndex > 0 && layer) {
+      effect = effectParade(layer).property(slot.nativeIndex);
+      property = findEffectParam(effect, op.property);
+      checkExpressionTarget(property);
+    }
+  }
+  if (!own(expressionModels, key)) {
+    model = false;
+    if (property) model = !!property.expressionEnabled;
+    expressionModels[key] = model;
+  }
+  if (op.expression === null && !expressionModels[key] && property)
+    fail("INVALID_VALUE", "The property has no expression to remove.");
+  expressionModels[key] = op.expression !== null;
+}
+function sealedEffectsMessage() {
+  return "applyPreset adds effects this plan cannot address; apply it last on the layer and inspect it again before editing its effects.";
+}
+// ---- presets ----
+function presetRoots() {
+  var presets = contract.batch.presets,
+    roots = [],
+    year = 2000 + parseInt(String(app.version), 10),
+    base;
+  try {
+    base = Folder.appPackage.fsName;
+    if (base) roots[roots.length] = normalizeRoot(base + "/" + presets.installFolder);
+  } catch (installError) {
+    base = null;
+  }
+  try {
+    base = Folder.myDocuments.fsName;
+    if (base && isFinite(year))
+      roots[roots.length] = normalizeRoot(
+        base + "/Adobe/After Effects " + year + "/" + presets.userFolder
+      );
+  } catch (documentsError) {
+    base = null;
+  }
+  base = $.getenv("LOCALAPPDATA");
+  if (base) roots[roots.length] = normalizeRoot(base + "/" + presets.generatedFolder);
+  return roots;
+}
+function normalizeRoot(path) {
+  return String(path).replace(/\\/g, "/").replace(/\/+/g, "/").replace(/\/$/, "");
+}
+// The File for a preset reference: "generated:<hash>" or an allowed absolute path.
+function resolvePresetFile(reference) {
+  var presets = contract.batch.presets,
+    roots = presetRoots(),
+    folder,
+    path,
+    lower,
+    i,
+    inside = false,
+    file;
+  if (reference.substr(0, presets.generated.length) === presets.generated) {
+    folder = $.getenv("LOCALAPPDATA");
+    if (!folder) fail("UNSUPPORTED", "The generated preset folder is unavailable.");
+    path =
+      normalizeRoot(folder + "/" + presets.generatedFolder) +
+      "/colorama-" +
+      reference.substr(presets.generated.length) +
+      presets.extension;
+  } else path = normalizeRoot(reference);
+  lower = path.toLowerCase();
+  for (i = 0; i < roots.length; i += 1)
+    if (lower.substr(0, roots[i].length + 1) === roots[i].toLowerCase() + "/") inside = true;
+  if (!inside)
+    fail(
+      "UNSUPPORTED",
+      "Presets load only from After Effects' own Presets folder, the user's Adobe/After Effects <year>/User Presets folder or the generated preset folder."
+    );
+  file = new File(path);
+  if (!file.exists) fail("PROPERTY_NOT_FOUND", "The preset file does not exist.");
+  if (file.alias) fail("UNSUPPORTED", "Preset links and aliases are refused.");
+  if (!(file.length > 12) || file.length > 20 * 1024 * 1024)
+    fail("INVALID_VALUE", "The preset file is empty or too large.");
+  return file;
+}
+function checkPresetHeader(file) {
+  var head = "";
+  try {
+    file.encoding = "BINARY";
+    if (file.open("r")) {
+      head = file.read(12);
+      file.close();
+    }
+  } catch (readError) {
+    head = "";
+  }
+  if (head.substr(0, 4) !== "RIFX" || head.substr(8, 4) !== "FaFX")
+    fail("INVALID_VALUE", "The file is not an After Effects preset (.ffx).");
+}
+function preflightPreset(op, layer, slots, comp, context, deleted, installed) {
+  var i, slot;
+  if (slots.sealed) fail("UNSUPPORTED", sealedEffectsMessage());
+  if (layer && typeof layer.applyPreset !== "function")
+    fail("UNSUPPORTED", "Native preset application is unavailable.");
+  checkPresetHeader(resolvePresetFile(op.file));
+  for (i = 0; i < op.params.length; i += 1)
+    preflightEffectLink(op.params[i].value, comp, context, deleted);
+  if (op.keep === null) {
+    slots.sealed = true;
+    return;
+  }
+  if (!own(installed, "$" + op.keep[0]))
+    fail("UNSUPPORTED", "After Effects no longer lists this effect.");
+  if (slots.length >= contract.batch.limits.effectsPerLayer)
+    fail("LIMIT_EXCEEDED", "A layer holds at most 16 effects after an add.");
+  slot = { token: "-", matchName: op.keep[0], nativeIndex: 0 };
+  if (op.effectRef !== null) slot.token = "r:" + op.effectRef;
+  slots[slots.length] = slot;
+}
+// Expression-driven properties of the layer by matchName path (effects by their
+// original position), bounded. block {start, count} marks the preset's effects.
+function scanLayerExpressions(layer, block) {
+  var found = [],
+    state = { nodes: 0 };
+  function walk(group, prefix, depth, isParade, inBlock) {
+    var i, child, origin, added, key;
+    if (depth > 12) fail("LIMIT_EXCEEDED", "The layer's property tree is too deep to scan.");
+    for (i = 1; i <= group.numProperties; i += 1) {
+      state.nodes += 1;
+      if (state.nodes > 6000) fail("LIMIT_EXCEEDED", "The layer has too many properties to scan.");
+      child = group.property(i);
+      origin = i;
+      added = inBlock;
+      if (isParade && block) {
+        if (i > block.start && i <= block.start + block.count) added = true;
+        else if (i > block.start) origin = i - block.count;
+      }
+      key = prefix + "/" + child.matchName + "#" + origin;
+      if (child.propertyType === PropertyType.PROPERTY) {
+        // A preset's expressions may not report expressionEnabled until AE
+        // evaluates them, so non-empty expression text counts too.
+        if (child.expressionEnabled || (child.canSetExpression && child.expression !== ""))
+          found[found.length] = { key: key, property: child, added: added };
+      } else if (child.numProperties > 0)
+        walk(child, key, depth + 1, child.matchName === contract.batch.effects.parade, added);
+    }
+  }
+  walk(layer, "", 0, false, false);
+  return found;
+}
+function effectMatchNames(layer) {
+  var parade = effectParade(layer),
+    names = [],
+    i;
+  for (i = 1; i <= parade.numProperties; i += 1) names[names.length] = parade.property(i).matchName;
+  return names;
+}
+// Where the preset's effects sit: after the old stack (the usual) or before it.
+function presetBlockStart(before, after) {
+  var delta = after.length - before.length,
+    starts = [before.length, 0],
+    s,
+    i,
+    ok;
+  if (delta < 0) return -1;
+  for (s = 0; s < starts.length; s += 1) {
+    ok = true;
+    for (i = 0; i < before.length && ok; i += 1)
+      if (after[i < starts[s] ? i : i + delta] !== before[i]) ok = false;
+    if (ok) return starts[s];
+  }
+  return -1;
+}
+function removeAddedEffects(layer, start, count, keepIndexes) {
+  var parade = effectParade(layer),
+    removed = [],
+    i;
+  for (i = start + count; i > start; i -= 1)
+    if (!own(keepIndexes, "$" + i)) {
+      removed[removed.length] = parade.property(i).matchName;
+      parade.property(i).remove();
+    }
+  return removed;
+}
+// layer.applyPreset(file) with readback: the preset's effects must be catalog
+// effects (or exactly the kept one); expressions the preset brought are removed
+// unless op.expressions. Returns the report data.
+function applyPresetOperation(op, layer, tokens, comp, context) {
+  var beforeNames = effectMatchNames(layer),
+    beforeExpr = {},
+    scan,
+    file,
+    afterNames,
+    start,
+    count,
+    keepIndexes = {},
+    kept = [],
+    removed = [],
+    foreign = [],
+    report = { file: op.file, added: [], removed: [], expressionsRemoved: 0, expressionsKept: 0 },
+    parade,
+    effect,
+    property,
+    selected,
+    i,
+    j,
+    mn;
+  file = resolvePresetFile(op.file);
+  checkPresetHeader(file);
+  scan = scanLayerExpressions(layer, null);
+  for (i = 0; i < scan.length; i += 1) beforeExpr["$" + scan[i].key] = true;
+  // AE applies a preset to the comp's selected layers, not to the layer it is
+  // called on (native-verified AE 26.5, 2026-11-24): select only the target.
+  // The batch restores the user's selection afterwards.
+  selected = comp.selectedLayers;
+  for (i = 0; i < selected.length; i += 1) selected[i].selected = false;
+  layer.selected = true;
+  layer.applyPreset(file);
+  afterNames = effectMatchNames(layer);
+  if (afterNames.length === beforeNames.length)
+    fail("UNSUPPORTED", "The preset added no effects to the layer.");
+  start = presetBlockStart(beforeNames, afterNames);
+  if (start < 0)
+    fail(
+      "UNSUPPORTED",
+      "The preset changed the existing effect stack; inspect the layer and undo."
+    );
+  count = afterNames.length - beforeNames.length;
+  for (i = 1; i <= count; i += 1) {
+    mn = afterNames[start + i - 1];
+    if (!listed(contract.batch.effects.matchNames, mn)) foreign[foreign.length] = mn;
+    if (op.keep !== null && listed(op.keep, mn)) kept[kept.length] = start + i;
+  }
+  if (op.keep === null && foreign.length > 0) {
+    removeAddedEffects(layer, start, count, {});
+    fail(
+      "UNSUPPORTED",
+      "The preset adds effects outside the supported catalog (" +
+        foreign.join(", ") +
+        "); its effects were removed again."
+    );
+  }
+  if (op.keep !== null) {
+    if (kept.length !== 1) {
+      removeAddedEffects(layer, start, count, {});
+      fail(
+        "UNSUPPORTED",
+        "The preset does not hold exactly one " +
+          op.keep[0] +
+          " effect; its effects were removed again."
+      );
+    }
+    keepIndexes["$" + kept[0]] = true;
+    removed = removeAddedEffects(layer, start, count, keepIndexes);
+    count = 1;
+  }
+  report.removed = removed;
+  // Expressions the preset brought (new properties; its effects counted as new).
+  scan = scanLayerExpressions(layer, { start: start, count: count });
+  for (i = 0; i < scan.length; i += 1)
+    if (scan[i].added || !own(beforeExpr, "$" + scan[i].key)) {
+      if (op.expressions) report.expressionsKept += 1;
+      else {
+        scan[i].property.expression = "";
+        report.expressionsRemoved += 1;
+      }
+    }
+  parade = effectParade(layer);
+  if (op.keep !== null) {
+    effect = parade.property(start + 1);
+    if (op.name !== null) effect.name = op.name;
+    for (i = 0; i < op.params.length; i += 1) {
+      property = findEffectParam(effect, op.params[i].param);
+      if (!property) fail("PROPERTY_NOT_FOUND", "The preset effect has no such parameter.");
+      checkEffectValue(property, op.params[i].value, false);
+      clearEffectKeys(property);
+      property.setValue(nativeEffectValue(op.params[i].value, comp, context, layer));
+    }
+    for (j = 0; j < 1; j += 1)
+      tokens.splice(start, 0, op.effectRef === null ? "-" : "r:" + op.effectRef);
+  } else for (j = 0; j < count; j += 1) tokens.splice(start + j, 0, "-");
+  for (i = 1; i <= count; i += 1)
+    report.added[report.added.length] = {
+      index: start + i,
+      matchName: parade.property(start + i).matchName
+    };
+  return report;
 }
 function nativeEase(descriptors) {
   var result = [],
@@ -5047,6 +5691,7 @@ function applyBatch(batch, result) {
     folderIds = [],
     ownerActions = [],
     copied = [],
+    presets = [],
     copyTargetsReport,
     applyDeleted = {},
     compSelKey,
@@ -5249,14 +5894,22 @@ function applyBatch(batch, result) {
             uniqueId(result.changedLayerIds, property.id);
             layer.setTrackMatte(property, TrackMatteType[contract.batch.matteTypes[op.type]]);
           }
+        } else if (op.op === "setExpression") {
+          property = null;
+          if (op.effect !== null) property = effectTokensFor(effectTokens, op, layer);
+          applySetExpression(op, layer, property, comp);
         } else if (listed(contract.batch.effectOperations, op.op)) {
-          property = targetIdentity(op.layer);
-          if (!own(effectTokens, property)) {
-            effectTokens[property] = [];
-            for (j = 1; j <= effectParade(layer).numProperties; j += 1)
-              effectTokens[property][j - 1] = own(op.layer, "id") ? "i:" + j : "-";
+          property = applyEffect(
+            op,
+            layer,
+            effectTokensFor(effectTokens, op, layer),
+            comp,
+            context
+          );
+          if (op.op === "applyPreset") {
+            property.operationIndex = i;
+            presets[presets.length] = property;
           }
-          applyEffect(op, layer, effectTokens[property], comp, context);
         } else if (
           op.op === "setFill" ||
           op.op === "addFill" ||
@@ -5379,6 +6032,7 @@ function applyBatch(batch, result) {
     ownerActions: ownerActions
   };
   if (copied.length > 0) result.data.copied = copied;
+  if (presets.length > 0) result.data.presets = presets;
   try {
     if (comp) result.revision = stateRevision(comp);
     else result.revision = projectRevision();

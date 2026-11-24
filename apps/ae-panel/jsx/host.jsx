@@ -444,6 +444,17 @@
     if (property.expressionEnabled) {
       target.expression = true;
       try {
+        if (typeof property.expression === "string") {
+          target.expressionText = property.expression.substr(
+            0,
+            contract.batch.expressions.inspectText
+          );
+          target.expressionLength = property.expression.length;
+        }
+      } catch (textError) {
+        target.expressionLength = 0;
+      }
+      try {
         target.preExpressionValue = formatValue(property.valueAtTime(comp.time, true));
       } catch (preError) {
         target.preExpressionValue = null;
@@ -937,7 +948,13 @@
   function status() {
     var p = app.project,
       methods = [],
+      installPath = null,
       key;
+    try {
+      if (Folder.appPackage && Folder.appPackage.fsName) installPath = Folder.appPackage.fsName;
+    } catch (installError) {
+      installPath = null;
+    }
     for (key in contract.methods) if (own(contract.methods, key)) methods[methods.length] = key;
     return {
       aeVersion: app.version,
@@ -947,6 +964,7 @@
       unsavedChanges: p ? !!p.dirty : false,
       projectFilePresent: p ? !!p.file : false,
       projectRevision: p && integer(p.revision, 0) ? p.revision : null,
+      installPath: installPath,
       activeComp: p && p.activeItem instanceof CompItem ? compSummary(p.activeItem) : null,
       hostMethods: methods
     };

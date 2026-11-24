@@ -17,6 +17,7 @@ import {
   validateHostRequest,
   wildcardMatches,
   type AgentError,
+  expressionTextProblem,
   type BatchKey,
   type BatchOperation,
   type CopyLayerTarget,
@@ -65,6 +66,7 @@ export interface FakeProperty {
     roving?: boolean;
   }[];
   expressionEnabled: boolean;
+  expression?: string;
   preExpressionValue?: PropertyValue | string;
   expressionError?: string;
   dimensionsSeparated: boolean;
@@ -112,6 +114,7 @@ export interface FakeEffectParam {
   value: JsonValue;
   keys: { time: number; value: JsonValue; ease: string }[];
   expressionEnabled: boolean;
+  expression?: string;
   preExpressionValue?: JsonValue;
   expressionError?: string;
 }
@@ -153,6 +156,162 @@ export function fakeEffect(matchName: string, name?: string): FakeEffect {
       }))
   };
 }
+// What an .ffx adds to a layer in the fake: effects (appended) and the
+// expressions its effect parameters carry (param matchName -> text).
+export interface FakePreset {
+  effects: { matchName: string; name?: string; expressions?: Record<string, string> }[];
+}
+// Fake of the host's expression and preset environment (D15/D16).
+export interface FakeExpressionEnv {
+  engine: string | null;
+  // AE's expressionError after evaluating the text; null when it evaluates fine.
+  evaluate(text: string): string | null;
+  installPath: string;
+  presets: Map<string, FakePreset>;
+}
+const FAKE_USER_PRESETS = "C:/Users/test/Documents/Adobe/After Effects 2026/User Presets";
+function presetPathAllowed(reference: string, env: FakeExpressionEnv): boolean {
+  if (/^generated:[0-9a-f]{26}$/.test(reference)) return true;
+  const path = reference.replace(/\\/g, "/").replace(/\/+/g, "/").toLowerCase();
+  return [env.installPath.replace(/\\/g, "/") + "/Presets", FAKE_USER_PRESETS].some((root) =>
+    path.startsWith(root.toLowerCase() + "/")
+  );
+}
+export interface FakePresetReport {
+  file: string;
+  added: { index: number; matchName: string }[];
+  removed: string[];
+  expressionsRemoved: number;
+  expressionsKept: number;
+}
+function expressionProperty(
+  layer: FakeLayer,
+  op: Extract<BatchOperation, { op: "setExpression" }>,
+  tokens: EffectTokens
+): FakeProperty | FakeEffectParam {
+  if (op.effect === null) {
+    const path = (op.property as readonly string[]).join("/");
+    const property = layer.properties.find((entry) => entry.path.join("/") === path);
+    if (!property) reject("PROPERTY_NOT_FOUND", "Missing property.");
+    if (property.dimensionsSeparated) reject("UNSUPPORTED", "Separated Position.");
+    return property;
+  }
+  const token = "ref" in op.effect ? "r:" + op.effect.ref : "i:" + op.effect.index;
+  const effect = (layer.effects ?? []).find((entry) => tokens.get(entry) === token);
+  if (!effect) reject("PROPERTY_NOT_FOUND", "Effect missing or removed.");
+  if ("matchName" in op.effect && effect.matchName !== op.effect.matchName)
+    reject("PROPERTY_NOT_FOUND", "Effect index names another effect.");
+  const param = effect.params?.find((entry) => entry.matchName === op.property);
+  if (!param) reject("PROPERTY_NOT_FOUND", "Missing effect parameter.");
+  return param;
+}
+function editExpression(
+  layer: FakeLayer,
+  op: Extract<BatchOperation, { op: "setExpression" }>,
+  tokens: EffectTokens,
+  env: FakeExpressionEnv,
+  // The host evaluates while applying, never in preflight.
+  evaluate: boolean
+) {
+  const target = expressionProperty(layer, op, tokens);
+  if (op.expression === null) {
+    if (!target.expressionEnabled) reject("INVALID_VALUE", "No expression to remove.");
+    target.expressionEnabled = false;
+    delete target.expression;
+    return;
+  }
+  if (env.engine !== "javascript-1.0")
+    reject("UNSUPPORTED", "Expressions need the JavaScript expression engine.");
+  target.expression = op.expression;
+  target.expressionEnabled = true;
+  const error = evaluate ? env.evaluate(op.expression) : null;
+  if (error !== null) {
+    target.expressionEnabled = false;
+    delete target.expression;
+    reject("INVALID_VALUE", "setExpression expression error: " + error.slice(0, 300));
+  }
+}
+function applyFakePreset(
+  layer: FakeLayer,
+  op: Extract<BatchOperation, { op: "applyPreset" }>,
+  tokens: EffectTokens,
+  env: FakeExpressionEnv,
+  installed: Set<string>
+): FakePresetReport {
+  if (!presetPathAllowed(op.file, env)) reject("UNSUPPORTED", "Preset outside the allowed roots.");
+  const preset = env.presets.get(op.file);
+  if (!preset) reject("PROPERTY_NOT_FOUND", "The preset file does not exist.");
+  if (layer.type === "camera" || layer.type === "light")
+    reject("UNSUPPORTED", "No effects on cameras or lights.");
+  const effects = (layer.effects ??= []);
+  const start = effects.length;
+  const catalog = new Set(EFFECT_CATALOG.effects.map((entry) => entry.matchName));
+  const added = preset.effects.map((entry) => {
+    const effect = fakeEffect(
+      catalog.has(entry.matchName) ? entry.matchName : "ADBE Gaussian Blur 2",
+      entry.name
+    );
+    effect.matchName = entry.matchName;
+    for (const [param, text] of Object.entries(entry.expressions ?? {})) {
+      const found = effect.params?.find((item) => item.matchName === param);
+      if (found) {
+        found.expressionEnabled = true;
+        found.expression = text;
+      }
+    }
+    return effect;
+  });
+  const foreign = added.filter((effect) => !catalog.has(effect.matchName));
+  if (op.keep === null && foreign.length > 0)
+    reject(
+      "UNSUPPORTED",
+      "The preset adds effects outside the supported catalog (" +
+        foreign.map((effect) => effect.matchName).join(", ") +
+        "); its effects were removed again."
+    );
+  const report: FakePresetReport = {
+    file: op.file,
+    added: [],
+    removed: [],
+    expressionsRemoved: 0,
+    expressionsKept: 0
+  };
+  let kept = added;
+  if (op.keep !== null) {
+    kept = added.filter((effect) => op.keep!.includes(effect.matchName));
+    if (kept.length !== 1)
+      reject("UNSUPPORTED", "The preset does not hold exactly one kept effect.");
+    if (!installed.has(op.keep[0]!)) reject("UNSUPPORTED", "Effect not installed.");
+    report.removed = added.filter((effect) => !kept.includes(effect)).map((e) => e.matchName);
+  }
+  for (const effect of kept)
+    for (const param of effect.params ?? [])
+      if (param.expressionEnabled) {
+        if (op.expressions) report.expressionsKept += 1;
+        else {
+          param.expressionEnabled = false;
+          delete param.expression;
+          report.expressionsRemoved += 1;
+        }
+      }
+  if (op.keep !== null) {
+    const effect = kept[0]!;
+    if (op.name !== null) effect.name = op.name;
+    for (const entry of op.params) {
+      const param = effect.params?.find((item) => item.matchName === entry.param);
+      if (!param) reject("PROPERTY_NOT_FOUND", "Missing effect parameter.");
+      if (param.expressionEnabled) reject("UNSUPPORTED", "Expression-driven parameter.");
+      param.keys = [];
+      param.value = structuredClone(entry.value as JsonValue);
+    }
+    if (op.effectRef !== null) tokens.set(effect, "r:" + op.effectRef);
+  }
+  effects.push(...kept);
+  kept.forEach((effect, index) =>
+    report.added.push({ index: start + index + 1, matchName: effect.matchName })
+  );
+  return report;
+}
 // Batch-time identity of effects: "i:<n>" inspected, "r:<ref>" added by ref.
 type EffectTokens = WeakMap<FakeEffect, string>;
 function tokenEffects(layers: FakeLayer[], tokens: EffectTokens) {
@@ -165,11 +324,13 @@ function editEffects(
   tokens: EffectTokens,
   installed: Set<string>,
   layerId: (target: LayerTarget) => number,
-  frameDuration: number
-) {
+  frameDuration: number,
+  env: FakeExpressionEnv
+): FakePresetReport | undefined {
   if (layer.type === "camera" || layer.type === "light")
     reject("UNSUPPORTED", "No effects on cameras or lights.");
   const effects = (layer.effects ??= []);
+  if (op.op === "applyPreset") return applyFakePreset(layer, op, tokens, env, installed);
   const write = (effect: FakeEffect, name: string, value: JsonValue) => {
     const param = effect.params?.find((entry) => entry.matchName === name);
     if (!param) reject("PROPERTY_NOT_FOUND", "Missing effect parameter.");
@@ -195,7 +356,7 @@ function editEffects(
     }
     effects.push(effect);
     if (op.effectRef !== null) tokens.set(effect, "r:" + op.effectRef);
-    return;
+    return undefined;
   }
   const token = "ref" in op.effect ? "r:" + op.effect.ref : "i:" + op.effect.index;
   const position = effects.findIndex((effect) => tokens.get(effect) === token);
@@ -226,6 +387,7 @@ function editEffects(
     }));
     param.value = structuredClone(op.keys[0]!.value);
   }
+  return undefined;
 }
 function fakeEffectKeyEasing(ease: string): Record<string, JsonValue> {
   if (ease === "hold")
@@ -287,6 +449,12 @@ function effectsData(layer: FakeLayer, frameDuration: number): JsonValue {
               ...(param.expressionEnabled
                 ? {
                     expression: true,
+                    ...(param.expression === undefined
+                      ? {}
+                      : {
+                          expressionText: param.expression.slice(0, 500),
+                          expressionLength: param.expression.length
+                        }),
                     preExpressionValue: structuredClone(
                       param.preExpressionValue !== undefined
                         ? param.preExpressionValue
@@ -781,6 +949,13 @@ export class FakeAe implements PlanHost {
   undoDepth = 0;
   failOperation: number | undefined;
   timeoutNextMutation = false;
+  // Expression and preset environment (D15/D16); tests replace evaluate/presets.
+  readonly expressionEnv: FakeExpressionEnv = {
+    engine: "javascript-1.0",
+    evaluate: () => null,
+    installPath: "C:\\Program Files\\Adobe\\Adobe After Effects 2026\\Support Files",
+    presets: new Map()
+  };
   private generation = 1;
   private revisionNumber = 1;
   private nextId = 431;
@@ -1121,6 +1296,12 @@ export class FakeAe implements PlanHost {
               ...(property.expressionEnabled
                 ? {
                     expression: true,
+                    ...(property.expression === undefined
+                      ? {}
+                      : {
+                          expressionText: property.expression.slice(0, 500),
+                          expressionLength: property.expression.length
+                        }),
                     preExpressionValue:
                       property.preExpressionValue !== undefined
                         ? property.preExpressionValue
@@ -1332,9 +1513,14 @@ export class FakeAe implements PlanHost {
               if (!entry?.alive) reject("LAYER_NOT_FOUND", "Layer parameter target missing.");
               return entry.layer.id;
             },
-            comp.frameDuration
+            comp.frameDuration,
+            this.expressionEnv
           );
           if (op.op === "setEffectKeys") for (const key of op.keys) time(key.frame);
+          continue;
+        }
+        if (op.op === "setExpression") {
+          editExpression(model.layer, op, tokens, this.expressionEnv, false);
           continue;
         }
         if (
@@ -1942,12 +2128,32 @@ export class FakeAe implements PlanHost {
             }
           }
         }
+        // D15: expression text is copied only when the plan asks, guarded like setExpression.
+        let expressionCount = 0;
+        if (op.expressions)
+          for (const leaf of leafs) {
+            if (!leaf.src.expressionEnabled || leaf.src.expression === undefined) continue;
+            const problem = expressionTextProblem(leaf.src.expression);
+            if (problem) reject("UNSUPPORTED", "The copied expression is refused: " + problem);
+            if (this.expressionEnv.engine !== "javascript-1.0")
+              reject("UNSUPPORTED", "Expressions need the JavaScript expression engine.");
+            leaf.dst.expression = leaf.src.expression;
+            leaf.dst.expressionEnabled = true;
+            const error = this.expressionEnv.evaluate(leaf.src.expression);
+            if (error !== null) {
+              leaf.dst.expressionEnabled = false;
+              delete leaf.dst.expression;
+              reject("INVALID_VALUE", "copyAnimation expression error: " + error.slice(0, 300));
+            }
+            expressionCount += 1;
+          }
         reports.push({
           compId: dst.comp.id,
           layerId: dst.layer.id,
           keyedProperties,
           staticProperties,
           keys: keysCount,
+          expressions: expressionCount,
           timing: op.timing
         });
       }
@@ -2258,7 +2464,8 @@ export class FakeAe implements PlanHost {
         operationIndex: number;
         op: string;
         targets: { compId: number; layerId: number; [k: string]: JsonValue }[];
-      }[] = [];
+      }[] = [],
+      presets: ({ operationIndex: number } & FakePresetReport)[] = [];
     let completed = 0;
     const tokens: EffectTokens = new WeakMap();
     tokenEffects(comp.layers, tokens);
@@ -2555,15 +2762,19 @@ export class FakeAe implements PlanHost {
         } else {
           const target = layer(op.layer);
           if (!changed.includes(target.id)) changed.push(target.id);
-          if (isEffectOp(op))
-            editEffects(
+          if (isEffectOp(op)) {
+            const report = editEffects(
               target,
               op,
               tokens,
               this.effects,
               (linked) => layer(linked).id,
-              comp.frameDuration
+              comp.frameDuration,
+              this.expressionEnv
             );
+            if (report) presets.push({ operationIndex: index, ...report });
+          } else if (op.op === "setExpression")
+            editExpression(target, op, tokens, this.expressionEnv, true);
           else if (op.op === "setParent") {
             const newParentId = op.parent === null ? null : layer(op.parent).id;
             if (op.keep === "values") {
@@ -2800,7 +3011,8 @@ export class FakeAe implements PlanHost {
           createdCompRefs: compRefs,
           movedLayerIds: moved,
           ownerActions,
-          ...(copied.length > 0 ? { copied } : {})
+          ...(copied.length > 0 ? { copied } : {}),
+          ...(presets.length > 0 ? { presets: presets as unknown as JsonValue } : {})
         },
         createdLayerIds: created,
         changedLayerIds: changed,
@@ -2853,7 +3065,11 @@ export class FakeAe implements PlanHost {
       let data: JsonValue;
       let revision: string | undefined;
       if (request.method === "status")
-        data = { projectOpen: this.projectOpen, projectItems: this.comps.size + this.items.size };
+        data = {
+          projectOpen: this.projectOpen,
+          projectItems: this.comps.size + this.items.size,
+          installPath: this.expressionEnv.installPath
+        };
       else if (request.method === "inspectProject") {
         if (!this.projectOpen) reject("NO_PROJECT", "Open a project.");
         data = {

@@ -21,6 +21,7 @@
     "panel:install": "node scripts/install-panel.mjs",
     "panel:uninstall": "node scripts/uninstall-panel.mjs",
     "panel:api-key": "node scripts/set-api-key.mjs",
+    "settings": "node scripts/set-settings.mjs",
     "ae:query": "node scripts/ae-query.mjs",
     "mcp": "node scripts/mcp-server.mjs",
     "test:ae:read-only": "node scripts/run-ae-read-only.mjs",

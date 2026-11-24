@@ -372,7 +372,8 @@ background?}`. Integer 4–30000 px sizes, 1–999 fps (fractional rates allowed
 
 ### Effect operations
 
-- `addEffect {layer, effect, effectRef?, name?, params?}`, `setEffectParams
+- `addEffect {layer, effect, effectRef?, name?, params?, outputCycle?}` (the
+  Colorama Output Cycle, see "Expressions and presets"), `setEffectParams
 {layer, effect, params}`, `setEffectKeys {layer, effect, param, keys}`,
   `removeEffect`, `setEffectEnabled {enabled}` and `setEffectOrder {index}`
   (final one-based index among the layer's effects at that operation).
@@ -426,6 +427,82 @@ background?}`. Integer 4–30000 px sizes, 1–999 fps (fractional rates allowed
   keyed/expression flags. `ae_explain_comp` effect entries carry `index`.
 - Bundling: `packages/core` and `packages/contracts` are `sideEffects: false`,
   so the panel bridge, UI and query client do not bundle the catalog.
+
+### Expressions and presets (D15, D16)
+
+- `setExpression {layer, property, expression, effect?}`: `property` is a
+  transform alias (`anchorPoint|position|scale|rotation|opacity`), or with
+  `effect` (`{ref}` or `{index, matchName}`) a parameter name/matchName of that
+  effect (custom, button and layer parameters refuse `UNSUPPORTED`).
+  `expression` is 1-4000 characters, or `null` to remove the expression
+  (`INVALID_VALUE` when there is none). Separated Position refuses
+  `UNSUPPORTED` (use its X/Y). Keys stay; the expression overrides them.
+- **Off by default.** The operation exists only while the owner enabled it with
+  `npm run settings -- expressions on` (writes `~/.config/ae-motion-agent/settings.json`
+  `{"expressions": true}`; `AE_MOTION_EXPRESSIONS=1|0` overrides). The WSL
+  launchers read the file and pass `--expressions` to the Windows process. While
+  off, the core refuses `setExpression` and `copyAnimation expressions: true`
+  `UNSUPPORTED` with that hint, and `ae_apply_plan`'s description omits the
+  `setExpression` signature and the operation name from `ae_capabilities`.
+- Guards (Node `expressionTextProblem`, mirrored by ES3 `expressionTextProblem`
+  and run again in the host): at most 4000 characters; token matches outside
+  string literals and comments for `system callSystem eval Function File Folder
+Socket XMLHttpRequest require import $ app executeCommand writeln prototype
+__proto__ constructor` refuse `UNSUPPORTED`; so do `#`/`@` directives outside
+  strings and comments, backslash-u/x escapes anywhere, template literals and
+  regular-expression literals (a `/` after anything that is not clearly a value
+  is refused rather than guessed, so a regex cannot hide code from the scan).
+  The project must use the JavaScript expression engine
+  (`app.project.expressionEngine` is `"javascript-1.0"`); the legacy
+  ExtendScript engine refuses `UNSUPPORTED` in preflight, before any write.
+- Readback: after setting, the host evaluates the property at the layer's in
+  point and the comp middle and reads `expressionError`; a non-empty error (or
+  an expression AE disabled) removes the expression again and fails the
+  operation `INVALID_VALUE` with AE's text (300 characters) and the operation
+  index, so the plan reports `partial`. Later static writes to the property
+  refuse like any expression-driven property.
+- Inspection (`ae_inspect_layers`, properties and effect parameters): an
+  expression-driven property reports `expression: true`, `expressionText` (first
+  500 characters), `expressionLength`, `preExpressionValue` and `expressionError`.
+- `applyPreset {layer, file}` runs `layer.applyPreset(File)`. `file` is an
+  absolute `.ffx` path under one of three roots: the running AE's
+  `Support Files/Presets`, `Documents/Adobe/After Effects <year>/User Presets`
+  and the server's generated-preset folder (`%LOCALAPPDATA%/ae-motion-agent/presets`);
+  `..`, aliases/links, other roots and non-FFX content refuse `UNSUPPORTED` or
+  `INVALID_VALUE` in preflight, a missing file `PROPERTY_NOT_FOUND`.
+- Preset readback: the host records the layer's effect stack and the layer's
+  expression-driven properties before, then compares. Effects the preset added
+  whose matchName is outside the effect catalog are removed again together with
+  every other effect the preset added, and the operation fails `UNSUPPORTED`
+  listing them. Expressions the preset added are removed unless expressions are
+  enabled (then they stay and are reported). `data.presets[i]` is
+  `{operationIndex, file, added: [{index, matchName}], removed: [matchName],
+expressionsRemoved, expressionsKept}`; the one-based `index` addresses the
+  effects in a later plan as `{index, matchName}`. A plan cannot address those
+  effects itself: later effect operations on that layer in the same plan refuse
+  `UNSUPPORTED` ("inspect it again"), so apply presets last on a layer.
+- Colorama Output Cycle: `addEffect {effect: "APC Colorama", outputCycle:
+[{pos: 0..1, color: "#RRGGBB", alpha?: 0..1}], ...}` with 2-64 stops sorted by
+  `pos` (`setEffectParams` takes no `outputCycle`: the cycle is baked in when the
+  effect is added). The executor (not a dry run) reads the running AE's
+  `Presets/Synthetics/CD Back.ffx` (the install folder comes from `status.installPath`),
+  parses the RIFX chunk tree (big-endian sizes, padding), locates exactly one
+  `aRbp` of 520 bytes in the `aRbs` list after the `tdbs` list after the `tdmn`
+  `APC Colorama-0012`, writes the cycle there (64 entries of 8 bytes: u32
+  position 0..65535, then A R G B; then a u32 count and 4 zero bytes) and saves
+  the copy as `%LOCALAPPDATA%/ae-motion-agent/presets/colorama-<hash>.ffx`. A
+  different layout refuses `UNSUPPORTED` before any mutation. The compiled batch
+  is still one operation per plan operation: `applyPreset {file:
+"generated:<hash>", keep: ["APC Colorama"], expressions: false, effectRef, name,
+params}`. The host keeps only that Colorama, removes every other effect and every
+  expression the preset brought (the Phase Shift expression), registers
+  `effectRef`, names it and writes `params`. The Output Cycle value cannot be read
+  back through scripting (a custom parameter), so inspection does not report it;
+  verify by rendering.
+- Batch form: `applyPreset {layer, file, keep: string[]|null, expressions: bool,
+effectRef: string|null, name: string|null, params}` (an effect operation:
+  `effectRef` is bound like `addEffect`'s) and `setExpression {layer, effect:
+EffectTarget|null, property: path|string, expression: string|null}`.
 
 ### Layer switch operations
 
@@ -609,7 +686,7 @@ targets}`. Covered since `test:ae:proxrig` passed (AE 27.0x78). The host
 
 ### Copy operations (D11)
 
-- `copyAnimation {from, to, properties?, timing?, expressions?: false}` and
+- `copyAnimation {from, to, properties?, timing?, expressions?: boolean}` and
   `copyEffects {from, to, effects?, keys?, replace?}`. `from` is one layer;
   `to` is explicit layers or `{comps: int[], match: string}` (match is a layer
   name with `*` wildcards, applied in every listed comp). In a comp plan layers
@@ -629,9 +706,14 @@ targets}`. Covered since `test:ae:proxrig` passed (AE 27.0x78). The host
   keyed property under a path is copied key by key (value, time, temporal
   ease speed/influence, in/out interpolation, spatial tangents, roving,
   temporal and spatial continuous/auto-bezier); existing target keys are
-  replaced; unkeyed properties copy their static value. Expressions are never
-  copied (a pre-expression value is read for the static value);
-  `expressions: true` is `UNSUPPORTED` "expressions are not copied". A target
+  replaced; unkeyed properties copy their static value. Expressions are not
+  copied by default (a pre-expression value is read for the static value).
+  `expressions: true` also copies the expression text of every expression-driven
+  source property to its target (D15): it is `UNSUPPORTED` with the settings hint
+  while expressions are off, each text passes the same guards as `setExpression`
+  (blocked text refuses `UNSUPPORTED`), the project must use the JavaScript
+  engine, and an expression that errors on the target is removed again and
+  fails `INVALID_VALUE`; the report counts `expressions`. A target
   lacking a path, a dimension mismatch or an expression-driven target property
   refuses before any change.
 - Timing: without `timing`, a key keeps its offset from the layer start, so it

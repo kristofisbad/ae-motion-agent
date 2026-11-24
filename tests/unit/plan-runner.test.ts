@@ -95,6 +95,10 @@ test("fixture preparation uses the real compiler and writes only ignored trusted
       resolve(directory, "tests/host/CopyAnimationEffects-SelfTest.jsx")
     );
     await cp(
+      "tests/host/ExpressionsPresets-SelfTest.jsx",
+      resolve(directory, "tests/host/ExpressionsPresets-SelfTest.jsx")
+    );
+    await cp(
       "tests/host/RenderPreview-SelfTest.jsx",
       resolve(directory, "tests/host/RenderPreview-SelfTest.jsx")
     );
@@ -277,6 +281,14 @@ test("fixture preparation uses the real compiler and writes only ignored trusted
       "utf8"
     );
     assert.match(previewHarness, /renderPreview/);
+    const expressions = await readFile(
+      resolve(directory, ".local/stage-2/CompiledExpressionsPresets-SelfTest.jsx"),
+      "utf8"
+    );
+    assert.ok(!expressions.includes("/* @EXPRESSIONS_PRESETS_PLANS@ */ []"));
+    assert.match(expressions, /"op":"setExpression"/);
+    assert.match(expressions, /"op":"applyPreset"/);
+    assert.match(expressions, /"file":"generated:[0-9a-f]{26}"/);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

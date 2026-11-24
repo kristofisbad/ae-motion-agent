@@ -12,13 +12,15 @@ import {
   type HostBatch,
   type HostResult
 } from "@ae-motion-agent/contracts";
-import { compilePlan, validatePlan } from "@ae-motion-agent/core";
+import { compilePlan, setExpressionsOverride, validatePlan } from "@ae-motion-agent/core";
 import { createAeMcpServer } from "../../apps/mcp-server/src/server";
 import { FakeAe, fakeEffect, type FakeLayer } from "../fake-ae/fake-ae";
 import { card, editPlan, planContext, projectContext } from "../fixtures/plans";
 import { hostSource } from "../fixtures/host-source";
 import { nativeStub } from "../fixtures/native-stub";
 
+// The owner's settings file must not change these tests: expressions are off.
+setExpressionsOverride(false);
 function projectPlan(operations: unknown[], expectRevision = projectContext().revision): unknown {
   return {
     schemaVersion: 1,
@@ -60,23 +62,27 @@ function nativeVm() {
 
 test("planProblem and batchProblem enforce copyAnimation and copyEffects bounds, scopes and refusals", () => {
   const ctx = planContext();
-  // expressions: true refuses UNSUPPORTED with "expressions are not copied"
-  const exprIssue = planProblem({
-    schemaVersion: 1,
-    target: { compId: ctx.comp.id, expectRevision: ctx.revision },
-    intent: "Try copying expressions",
-    assumptions: [],
-    operations: [
-      {
-        op: "copyAnimation",
-        from: { id: 431 },
-        to: [{ id: 432 }],
-        expressions: true
-      }
-    ]
-  });
+  // expressions: true is a valid plan field; the core refuses it while expressions are off (D15).
+  const exprIssue = validatePlan(
+    {
+      schemaVersion: 1,
+      target: { compId: ctx.comp.id, expectRevision: ctx.revision },
+      intent: "Try copying expressions",
+      assumptions: [],
+      operations: [
+        {
+          op: "copyAnimation",
+          from: { id: 431 },
+          to: [{ id: 432 }],
+          expressions: true
+        }
+      ]
+    },
+    ctx
+  );
   assert.equal(exprIssue?.code, "UNSUPPORTED");
-  assert.match(exprIssue?.message ?? "", /expressions are not copied/);
+  assert.match(exprIssue?.message ?? "", /expressions are not copied while expressions are off/);
+  assert.match(exprIssue?.hint ?? "", /npm run settings -- expressions on/);
 
   const structuralCases: [string, unknown, AgentError["code"], boolean][] = [
     [
