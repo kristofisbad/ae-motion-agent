@@ -588,6 +588,28 @@ export function validatePlan(
         model.parent = op.parent === null ? null : layerIdentity(op.parent);
         continue;
       }
+      if (op.op === "centerAnchor") {
+        time(op.frame ?? 0);
+        const prop = (alias: keyof typeof PROPERTY_ALIASES) => {
+          const targetPath = PROPERTY_ALIASES[alias].join("/");
+          const found = model.state.properties.find((entry) => entry.path.join("/") === targetPath);
+          if (!found) reject("PROPERTY_NOT_FOUND", "The inspected property is unavailable.");
+          return found!;
+        };
+        const anchor = prop("anchorPoint");
+        if (anchor.keys.length > 0 || anchor.expressionEnabled)
+          reject("UNSUPPORTED", "centerAnchor refuses keyed or expression-driven Anchor Point.");
+        const scale = prop("scale");
+        if (scale.keys.length > 0 || scale.expressionEnabled)
+          reject("UNSUPPORTED", "centerAnchor refuses keyed or expression-driven Scale.");
+        const rotation = prop("rotation");
+        if (rotation.keys.length > 0 || rotation.expressionEnabled)
+          reject("UNSUPPORTED", "centerAnchor refuses keyed or expression-driven Rotation.");
+        const position = prop("position");
+        if (!position.dimensionsSeparated && position.expressionEnabled)
+          reject("UNSUPPORTED", "centerAnchor refuses expression-driven Position.");
+        continue;
+      }
       if (op.op === "delete") {
         if (!model.state.owned)
           reject("UNSUPPORTED", "Delete is restricted to current-version owned layers.");

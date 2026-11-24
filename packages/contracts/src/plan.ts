@@ -25,7 +25,8 @@ import {
   type MatteType,
   type LayerStyleName,
   type LayerStyleStrokePosition,
-  type LayerStyleParams
+  type LayerStyleParams,
+  type ParentKeepMode
 } from "./batch";
 import { LIMITS, type AgentError } from "./index";
 import {
@@ -136,7 +137,8 @@ export type PlanOperation =
   | { op: "setProperty"; layer: LayerTarget; property: PropertyAlias; value: PropertyValue }
   | { op: "setKeyframes"; layer: LayerTarget; property: PropertyAlias; keys: PlanKey[] }
   | { op: "removeKeyframes"; layer: LayerTarget; property: PropertyAlias; frames: number[] }
-  | { op: "setParent"; layer: LayerTarget; parent: LayerTarget | null }
+  | { op: "setParent"; layer: LayerTarget; parent: LayerTarget | null; keep?: ParentKeepMode }
+  | { op: "centerAnchor"; layer: LayerTarget; frame?: number }
   | { op: "delete"; layer: LayerTarget }
   | { op: "setText"; layer: LayerTarget; text: string }
   | { op: "setTextStyle"; layer: LayerTarget; style: PlanTextStylePatch }
@@ -515,9 +517,12 @@ export function planOperations(
             stroke: converted as { color: Rgb; opacity: number; width: number }
           };
     }
+    if (op.op === "setParent")
+      return { op: "setParent", layer: op.layer, parent: op.parent, keep: op.keep ?? "values" };
+    if (op.op === "centerAnchor")
+      return { op: "centerAnchor", layer: op.layer, frame: op.frame ?? 0 };
     if (
       op.op === "delete" ||
-      op.op === "setParent" ||
       op.op === "setText" ||
       op.op === "rename" ||
       op.op === "setOrder" ||
@@ -615,6 +620,7 @@ export function planProblem(
       setKeyframes: ["layer", "property", "keys"],
       removeKeyframes: ["layer", "property", "frames"],
       setParent: ["layer", "parent"],
+      centerAnchor: ["layer"],
       delete: ["layer"],
       setText: ["layer", "text"],
       setTextStyle: ["layer", "style"],
@@ -682,7 +688,11 @@ export function planProblem(
                   ? ["ref", "name", "params"]
                   : op.op === "setLayerStyle"
                     ? [...BATCH_CONTRACT.layerStyles.writable[op.style as LayerStyleName].fields]
-                    : ["name"];
+                    : op.op === "setParent"
+                      ? ["keep"]
+                      : op.op === "centerAnchor"
+                        ? ["frame"]
+                        : ["name"];
     if (
       !own(fields, op.op) ||
       !exact(
@@ -692,7 +702,9 @@ export function planProblem(
           op.op === "addEffect" ||
           op.op === "addMarkers" ||
           op.op === "ownerAction" ||
-          op.op === "setLayerStyle"
+          op.op === "setLayerStyle" ||
+          op.op === "setParent" ||
+          op.op === "centerAnchor"
           ? optional
           : []
       )
@@ -816,6 +828,14 @@ export function planProblem(
       )
         return issue("INVALID_VALUE", "Expected a nonempty start/end/offset trim patch.", index);
     }
+    if (op.op === "setParent" && own(op, "keep") && op.keep !== "world" && op.keep !== "values")
+      return issue("INVALID_VALUE", 'setParent keep must be "world" or "values".', index);
+    if (
+      op.op === "centerAnchor" &&
+      own(op, "frame") &&
+      !(typeof op.frame === "number" && Number.isSafeInteger(op.frame) && op.frame >= 0)
+    )
+      return issue("INVALID_VALUE", "centerAnchor frame must be a non-negative integer.", index);
     if (op.op === "setLayerStyle") {
       const styleFields = BATCH_CONTRACT.layerStyles.writable[op.style as LayerStyleName].fields;
       if (!styleFields.some((key) => own(op, key)))
@@ -1322,11 +1342,23 @@ const operationSchemas = [
       items: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER }
     }
   }),
-  objectSchema({
-    op: { const: "setParent" },
-    layer: targetSchema,
-    parent: { oneOf: [targetSchema, { type: "null" }] }
-  }),
+  objectSchema(
+    {
+      op: { const: "setParent" },
+      layer: targetSchema,
+      parent: { oneOf: [targetSchema, { type: "null" }] },
+      keep: { enum: ["world", "values"] }
+    },
+    ["keep"]
+  ),
+  objectSchema(
+    {
+      op: { const: "centerAnchor" },
+      layer: targetSchema,
+      frame: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER }
+    },
+    ["frame"]
+  ),
   objectSchema({ op: { const: "delete" }, layer: targetSchema }),
   objectSchema({
     op: { const: "setText" },

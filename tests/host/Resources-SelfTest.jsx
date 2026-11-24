@@ -402,7 +402,7 @@
     );
     batch = emptyBatch(comp, "resource_delete");
     batch.operations = [
-      { op: "setParent", layer: { id: layer.id }, parent: null },
+      { op: "setParent", layer: { id: layer.id }, parent: null, keep: "values" },
       { op: "delete", layer: { id: layer.id } },
       { op: "delete", layer: { id: nullLayer.id } }
     ];

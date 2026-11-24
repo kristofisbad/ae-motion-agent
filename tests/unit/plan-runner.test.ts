@@ -86,6 +86,10 @@ test("fixture preparation uses the real compiler and writes only ignored trusted
       "tests/host/LayerStyles-SelfTest.jsx",
       resolve(directory, "tests/host/LayerStyles-SelfTest.jsx")
     );
+    await cp(
+      "tests/host/MeasureAnchorParent-SelfTest.jsx",
+      resolve(directory, "tests/host/MeasureAnchorParent-SelfTest.jsx")
+    );
     await mkdir(resolve(directory, "dist/ae-panel/jsx"), { recursive: true });
     await writeFile(resolve(directory, "dist/ae-panel/jsx/host.jsx"), hostSource());
     await build({

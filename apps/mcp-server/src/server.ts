@@ -215,12 +215,13 @@ export const TOOLS = [
   {
     name: "ae_inspect_layers",
     description:
-      "Detailed layer state (active comp when compId omitted): transforms/keys, text style/keys/ink, vectors/keys, effects/eases, layer styles, preExpressionValue, sourceRect. Pass layerIds or omit for selection. Read-only.",
+      "Detailed layer state (active comp when compId omitted): transforms/keys, text style/keys/ink, vectors/keys, effects/eases, layer styles, preExpressionValue, sourceRect, world {box, anchor} at measureFrame. Pass layerIds or omit for selection. Read-only.",
     inputSchema: {
       type: "object",
       properties: {
         compId: idSchema,
-        layerIds: { type: "array", minItems: 1, maxItems: LIMITS.inspectLayers, items: idSchema }
+        layerIds: { type: "array", minItems: 1, maxItems: LIMITS.inspectLayers, items: idSchema },
+        measureFrame: { type: "integer", minimum: 0 }
       },
       additionalProperties: false
     }
@@ -558,7 +559,8 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
   async function inspect(
     compId: unknown,
     layerIds: number[] | "all" | undefined,
-    known?: HostReply
+    known?: HostReply,
+    measureFrame?: number
   ): Promise<{ summary: HostReply; comp: JsonValue; layers: Record<string, JsonValue>[] }> {
     const summary =
       known ??
@@ -570,7 +572,11 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
     for (const chunk of ids === undefined ? [undefined] : chunks(ids)) {
       const detail = await read(
         "inspectLayers",
-        chunk === undefined ? { compId: data.comp.id } : { compId: data.comp.id, layerIds: chunk },
+        {
+          compId: data.comp.id,
+          ...(chunk === undefined ? {} : { layerIds: chunk }),
+          ...(measureFrame === undefined ? {} : { measureFrame })
+        },
         summary.hostSessionId
       );
       if (detail.result.revision !== summary.result.revision)
@@ -648,8 +654,17 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
       )
     );
   }
-  async function inspectLayers(compId: unknown, layerIds: unknown): Promise<CallToolResult> {
-    const { summary, comp, layers } = await inspect(compId, layerIds as number[] | undefined);
+  async function inspectLayers(
+    compId: unknown,
+    layerIds: unknown,
+    measureFrame: unknown
+  ): Promise<CallToolResult> {
+    const { summary, comp, layers } = await inspect(
+      compId,
+      layerIds as number[] | undefined,
+      undefined,
+      measureFrame as number | undefined
+    );
     return text({
       compId: (comp as { id: number }).id,
       revision: summary.result.revision,
@@ -1196,7 +1211,7 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
           : await explain(input.compId, offset, limit);
       }
       if (name === "ae_inspect_layers") {
-        const input = args(raw, ["compId", "layerIds"]);
+        const input = args(raw, ["compId", "layerIds", "measureFrame"]);
         if (
           (input.compId !== undefined && !isPositiveId(input.compId)) ||
           (input.layerIds !== undefined &&
@@ -1204,13 +1219,15 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
               input.layerIds.length === 0 ||
               input.layerIds.length > LIMITS.inspectLayers ||
               !input.layerIds.every(isPositiveId) ||
-              new Set(input.layerIds).size !== input.layerIds.length))
+              new Set(input.layerIds).size !== input.layerIds.length)) ||
+          (input.measureFrame !== undefined &&
+            (!Number.isSafeInteger(input.measureFrame) || (input.measureFrame as number) < 0))
         )
           throw new McpError(
             ErrorCode.InvalidParams,
-            "compId must be a positive integer; layerIds a nonempty list of unique layer ids."
+            "compId must be a positive integer; layerIds a nonempty list of unique layer ids; measureFrame a non-negative integer."
           );
-        return await inspectLayers(input.compId, input.layerIds);
+        return await inspectLayers(input.compId, input.layerIds, input.measureFrame);
       }
       if (name === "ae_list_comps") {
         const input = args(raw, ["query", "limit"]);

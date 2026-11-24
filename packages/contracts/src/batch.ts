@@ -216,7 +216,8 @@ export const BATCH_CONTRACT = {
     setProperty: { layer: "layer", path: "path", value: "value" },
     setKeyframes: { layer: "layer", path: "path", keys: "keys" },
     removeKeyframes: { layer: "layer", path: "path", frames: "frames" },
-    setParent: { layer: "layer", parent: "parent" },
+    setParent: { layer: "layer", parent: "parent", keep: "parentKeep" },
+    centerAnchor: { layer: "layer", frame: "frame" },
     delete: { layer: "layer" },
     setText: { layer: "layer", text: "replacementText" },
     setTextStyle: { layer: "layer", style: "stylePatch" },
@@ -432,6 +433,7 @@ export const BATCH_CONTRACT = {
 export type Pair = [number, number];
 export type Rgb = [number, number, number];
 export type LayerTarget = { id: number } | { ref: string };
+export type ParentKeepMode = "world" | "values";
 export type MarkerTarget = { comp: true } | { layer: LayerTarget };
 // frame: comp frame; duration: frames; label: AE label colour 0-16.
 export interface BatchMarker {
@@ -549,9 +551,13 @@ export type BatchOperation =
   | { op: "setProperty"; layer: LayerTarget; path: PropertyPath; value: PropertyValue }
   | { op: "setKeyframes"; layer: LayerTarget; path: PropertyPath; keys: BatchKey[] }
   | { op: "removeKeyframes"; layer: LayerTarget; path: PropertyPath; frames: number[] }
-  // setParent uses setParentWithJump: keep local transforms unchanged, no implicit
-  // compensation of user keys. Position values are always in parent space.
-  | { op: "setParent"; layer: LayerTarget; parent: LayerTarget | null }
+  // setParent: "world" (default, layer.parent = parent) keeps on-screen position
+  // and lets AE rewrite transforms/keys; "values" (setParentWithJump) keeps local
+  // values and may move the layer on screen.
+  | { op: "setParent"; layer: LayerTarget; parent: LayerTarget | null; keep: ParentKeepMode }
+  // Moves Anchor Point to the centre of sourceRectAtTime(frame) and compensates
+  // static or keyed (including separated X/Y) Position so the layer stays put.
+  | { op: "centerAnchor"; layer: LayerTarget; frame: number }
   | { op: "delete"; layer: LayerTarget }
   | { op: "setText"; layer: LayerTarget; text: string }
   | { op: "setTextStyle"; layer: LayerTarget; style: TextStylePatch }
@@ -931,6 +937,10 @@ function field(value: unknown, kind: string): boolean {
       );
     case "frameOffset":
       return integer(value, -Number.MAX_SAFE_INTEGER) && value !== 0;
+    case "frame":
+      return integer(value, 0);
+    case "parentKeep":
+      return value === "world" || value === "values";
     case "signedFrame":
       return integer(value, -Number.MAX_SAFE_INTEGER);
     case "timeFactor":
@@ -1347,7 +1357,8 @@ export function batchProblem(
           "setBlendMode",
           "setLayerEnabled",
           "setGuideLayer",
-          "setLayerStyle"
+          "setLayerStyle",
+          "centerAnchor"
         ].includes(op.op)
       )
         continue;

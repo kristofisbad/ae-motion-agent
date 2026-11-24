@@ -396,7 +396,8 @@ export function compileScene(spec: unknown, fonts: string[]): CompiledScene {
       add(element.id, {
         op: "setParent",
         layer: { ref: element.id },
-        parent: { ref: element.parent }
+        parent: { ref: element.parent },
+        keep: "values"
       });
   let fxCounter = 0;
   let effectOps = 0;

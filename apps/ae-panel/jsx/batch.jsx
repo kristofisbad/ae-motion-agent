@@ -378,6 +378,8 @@ function batchField(value, type) {
     }
     return true;
   }
+  if (type === "frame") return integer(value, 0);
+  if (type === "parentKeep") return value === "world" || value === "values";
   if (type === "layerStyleName")
     return typeof value === "string" && own(contract.batch.layerStyles.writable, value);
   if (type === "layerStyleParams") {
@@ -1135,7 +1137,8 @@ function validateBatch(batch) {
         op.op === "setBlendMode" ||
         op.op === "setLayerEnabled" ||
         op.op === "setGuideLayer" ||
-        op.op === "setLayerStyle"
+        op.op === "setLayerStyle" ||
+        op.op === "centerAnchor"
       )
         continue;
       spec = writeSpec(op.path);
@@ -2434,7 +2437,7 @@ function preflightBatch(batch) {
         continue;
       }
       if (op.op === "setParent") {
-        if (layer && typeof layer.setParentWithJump !== "function")
+        if (op.keep === "values" && layer && typeof layer.setParentWithJump !== "function")
           fail("UNSUPPORTED", "Native local-preserving parenting is unavailable.");
         parent = null;
         if (op.parent !== null) {
@@ -2450,6 +2453,12 @@ function preflightBatch(batch) {
           ancestor = graph[ancestor];
         }
         graph[identity] = parent;
+        continue;
+      }
+      if (op.op === "centerAnchor") {
+        if (op.frame * comp.frameDuration >= comp.duration - 0.0000001)
+          fail("INVALID_VALUE", "centerAnchor frame must be inside the comp duration.");
+        preflightCenterAnchor(layer, identity, models);
         continue;
       }
       if (op.op === "delete") {
@@ -3435,6 +3444,141 @@ function nativeEase(descriptors) {
 function cancelRequested(requestId) {
   return new File(Folder.temp.fsName + "/ae-motion-agent-cancel/" + requestId).exists;
 }
+function preflightCenterAnchor(layer, identity, models) {
+  var group,
+    anchorProp,
+    posProp,
+    scaleProp,
+    rotProp,
+    px,
+    py,
+    checkPaths = [
+      "ADBE Transform Group/ADBE Anchor Point",
+      "ADBE Transform Group/ADBE Scale",
+      "ADBE Transform Group/ADBE Rotate Z"
+    ],
+    k,
+    mkey;
+  for (k = 0; k < checkPaths.length; k += 1) {
+    mkey = identity + "|" + checkPaths[k];
+    if (own(models, mkey) && models[mkey].length > 0)
+      fail("UNSUPPORTED", "centerAnchor refuses keyed Anchor Point, Scale or Rotation.");
+  }
+  if (!layer) return;
+  group = layer.property("ADBE Transform Group");
+  if (!group) fail("PROPERTY_NOT_FOUND", "Required 2D transform group is unavailable.");
+  anchorProp = group.property("ADBE Anchor Point");
+  posProp = group.property("ADBE Position");
+  scaleProp = group.property("ADBE Scale");
+  rotProp = group.property("ADBE Rotate Z");
+  if (!anchorProp || !posProp || !scaleProp || !rotProp)
+    fail("PROPERTY_NOT_FOUND", "Required 2D transform property is unavailable.");
+  if (anchorProp.numKeys > 0 || anchorProp.expressionEnabled)
+    fail("UNSUPPORTED", "centerAnchor refuses keyed or expression-driven Anchor Point.");
+  if (scaleProp.numKeys > 0 || scaleProp.expressionEnabled)
+    fail("UNSUPPORTED", "centerAnchor refuses keyed or expression-driven Scale.");
+  if (rotProp.numKeys > 0 || rotProp.expressionEnabled)
+    fail("UNSUPPORTED", "centerAnchor refuses keyed or expression-driven Rotation.");
+  if (posProp.dimensionsSeparated) {
+    px = group.property("ADBE Position_0");
+    py = group.property("ADBE Position_1");
+    if (!px || !py) fail("PROPERTY_NOT_FOUND", "Separated Position properties are unavailable.");
+    if (px.expressionEnabled || py.expressionEnabled)
+      fail("UNSUPPORTED", "centerAnchor refuses expression-driven Position.");
+  } else if (posProp.expressionEnabled) {
+    fail("UNSUPPORTED", "centerAnchor refuses expression-driven Position.");
+  }
+}
+function applySetParent(layer, op, context, result) {
+  var parent = null,
+    beforePos,
+    afterPos,
+    dx,
+    dy,
+    dist;
+  if (op.parent !== null) parent = context.targets[targetIdentity(op.parent)];
+  if (op.keep === "values") {
+    beforePos = layerWorldAnchor(layer, 0);
+    layer.setParentWithJump(parent);
+    afterPos = layerWorldAnchor(layer, 0);
+    if (beforePos && afterPos) {
+      dx = afterPos[0] - beforePos[0];
+      dy = afterPos[1] - beforePos[1];
+      dist = Math.sqrt(dx * dx + dy * dy);
+      if (dist > 50)
+        result.warnings[result.warnings.length] =
+          'Check: setParent keep="values" moved layer "' +
+          layer.name +
+          '" (' +
+          layer.id +
+          ") by " +
+          Math.round(dist) +
+          " px at frame 0.";
+    }
+  } else {
+    layer.parent = parent;
+  }
+}
+function applyCenterAnchor(layer, op, comp) {
+  var time = op.frame * comp.frameDuration,
+    group = layer.property("ADBE Transform Group"),
+    anchorProp = group.property("ADBE Anchor Point"),
+    posProp = group.property("ADBE Position"),
+    scaleProp = group.property("ADBE Scale"),
+    rotProp = group.property("ADBE Rotate Z"),
+    rect,
+    oldAnchor,
+    newAnchor,
+    scale,
+    rot,
+    rad,
+    cos,
+    sin,
+    sdx,
+    sdy,
+    dx,
+    dy,
+    k,
+    val,
+    px,
+    py;
+  if (typeof layer.sourceRectAtTime === "function") rect = layer.sourceRectAtTime(time, false);
+  else if (layer.source)
+    rect = { left: 0, top: 0, width: layer.source.width, height: layer.source.height };
+  else fail("UNSUPPORTED", "Layer has no measurable source rectangle.");
+  oldAnchor = anchorProp.value;
+  newAnchor = [rect.left + rect.width / 2, rect.top + rect.height / 2];
+  scale = scaleProp.value;
+  rot = rotProp.value;
+  sdx = (newAnchor[0] - oldAnchor[0]) * (scale[0] / 100);
+  sdy = (newAnchor[1] - oldAnchor[1]) * (scale[1] / 100);
+  rad = (rot * Math.PI) / 180;
+  cos = Math.cos(rad);
+  sin = Math.sin(rad);
+  dx = cos * sdx - sin * sdy;
+  dy = sin * sdx + cos * sdy;
+  anchorProp.setValue(newAnchor);
+  if (posProp.dimensionsSeparated) {
+    px = group.property("ADBE Position_0");
+    py = group.property("ADBE Position_1");
+    if (px.numKeys > 0) {
+      for (k = 1; k <= px.numKeys; k += 1) px.setValueAtKey(k, px.keyValue(k) + dx);
+    } else px.setValue(px.value + dx);
+    if (py.numKeys > 0) {
+      for (k = 1; k <= py.numKeys; k += 1) py.setValueAtKey(k, py.keyValue(k) + dy);
+    } else py.setValue(py.value + dy);
+  } else if (posProp.numKeys > 0) {
+    for (k = 1; k <= posProp.numKeys; k += 1) {
+      val = posProp.keyValue(k);
+      if (val.length >= 3) posProp.setValueAtKey(k, [val[0] + dx, val[1] + dy, val[2]]);
+      else posProp.setValueAtKey(k, [val[0] + dx, val[1] + dy]);
+    }
+  } else {
+    val = posProp.value;
+    if (val.length >= 3) posProp.setValue([val[0] + dx, val[1] + dy, val[2]]);
+    else posProp.setValue([val[0] + dx, val[1] + dy]);
+  }
+}
 function applyBatch(batch, result) {
   var context,
     comp,
@@ -3582,11 +3726,9 @@ function applyBatch(batch, result) {
           continue;
         }
         uniqueId(result.changedLayerIds, layer.id);
-        if (op.op === "setParent") {
-          property = null;
-          if (op.parent !== null) property = context.targets[targetIdentity(op.parent)];
-          layer.setParentWithJump(property);
-        } else if (op.op === "delete") {
+        if (op.op === "setParent") applySetParent(layer, op, context, result);
+        else if (op.op === "centerAnchor") applyCenterAnchor(layer, op, comp);
+        else if (op.op === "delete") {
           layer.remove();
         } else if (op.op === "setTiming") editBatchTiming(layer, op.timing, comp);
         else if (op.op === "offsetKeys" || op.op === "scaleKeyTiming")

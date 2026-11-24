@@ -21,6 +21,20 @@ export {
 } from "./scene";
 export { checkFrames, checkTargets, opacityKeys, sampleFrames, structuralWarnings } from "./checks";
 export {
+  IDENTITY_AFFINE,
+  applyAffine,
+  centerAnchorDelta,
+  chainMatrix2D,
+  invertAffine,
+  localMatrix2D,
+  measureWorld2D,
+  multiplyAffine,
+  type Affine2D,
+  type Rect2D,
+  type Transform2D,
+  type WorldMeasure
+} from "./geometry";
+export {
   collectRenders,
   planFrames,
   readReference,

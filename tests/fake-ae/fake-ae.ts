@@ -33,6 +33,18 @@ import {
   type MatteType
 } from "@ae-motion-agent/contracts";
 import { EFFECT_CATALOG } from "@ae-motion-agent/contracts/effects";
+import {
+  IDENTITY_AFFINE,
+  applyAffine,
+  centerAnchorDelta,
+  invertAffine,
+  localMatrix2D,
+  measureWorld2D,
+  multiplyAffine,
+  type Affine2D,
+  type Rect2D,
+  type WorldMeasure
+} from "@ae-motion-agent/core";
 import { MotionAgentError, type PlanHost } from "@ae-motion-agent/core";
 
 export interface FakeProperty {
@@ -827,6 +839,83 @@ export class FakeAe implements PlanHost {
       layerCount: comp.layers.length
     };
   }
+  private evalProp(layer: FakeLayer, matchName: string, time: number): number | number[] {
+    const property = layer.properties.find((entry) => entry.path[1] === matchName);
+    if (!property) return matchName === "ADBE Rotate Z" ? 0 : [0, 0];
+    const keys = property.keys;
+    if (keys.length === 0) return property.value as number | number[];
+    if (time <= keys[0]!.time) return keys[0]!.value as number | number[];
+    if (time >= keys.at(-1)!.time) return keys.at(-1)!.value as number | number[];
+    const next = keys.findIndex((key) => key.time > time);
+    const a = keys[next - 1]!,
+      b = keys[next]!,
+      t = (time - a.time) / (b.time - a.time);
+    const mix = (x: number, y: number) => x + (y - x) * t;
+    return Array.isArray(a.value)
+      ? (a.value as number[]).map((value, index) => mix(value, (b.value as number[])[index]!))
+      : mix(a.value as number, b.value as number);
+  }
+  private layerMatrix(layer: FakeLayer, comp: FakeComp, time: number, depth = 0): Affine2D | null {
+    if (
+      layer.threeD ||
+      layer.type === "camera" ||
+      layer.type === "light" ||
+      depth > LIMITS.inspectLayers
+    )
+      return null;
+    const anchor = this.evalProp(layer, "ADBE Anchor Point", time) as [number, number];
+    const position = this.evalProp(layer, "ADBE Position", time) as [number, number];
+    const scale = this.evalProp(layer, "ADBE Scale", time) as [number, number];
+    const rotation = this.evalProp(layer, "ADBE Rotate Z", time) as number;
+    const local = localMatrix2D({ anchor, position, scale, rotation });
+    if (layer.parentId === null) return local;
+    const parent = comp.layers.find((entry) => entry.id === layer.parentId);
+    if (!parent) return null;
+    const parentMatrix = this.layerMatrix(parent, comp, time, depth + 1);
+    return parentMatrix ? multiplyAffine(parentMatrix, local) : null;
+  }
+  private layerInkRect(layer: FakeLayer): Rect2D | null {
+    if (layer.type === "null" || layer.type === "camera" || layer.type === "light") return null;
+    const custom = (layer as FakeLayer & { sourceRect?: Rect2D }).sourceRect;
+    if (custom) return custom;
+    if (layer.geometry && "size" in layer.geometry) {
+      const [w, h] = layer.geometry.size;
+      return { left: -w / 2, top: -h / 2, width: w, height: h };
+    }
+    if (layer.geometry && "radius" in layer.geometry) {
+      const r = layer.geometry.radius;
+      return { left: -r, top: -r, width: r * 2, height: r * 2 };
+    }
+    if (layer.text)
+      return {
+        left: 0,
+        top: -layer.text.size,
+        width: Math.max(1, layer.text.text.length) * layer.text.size * 0.6,
+        height: layer.text.size
+      };
+    if (layer.sourceId !== undefined) {
+      const item = this.items.get(layer.sourceId);
+      if (item?.kind === "footage")
+        return { left: 0, top: 0, width: item.size[0], height: item.size[1] };
+      const precomp = this.comps.get(layer.sourceId);
+      if (precomp) return { left: 0, top: 0, width: precomp.width, height: precomp.height };
+    }
+    return { left: -50, top: -50, width: 100, height: 100 };
+  }
+  private worldAnchor(layer: FakeLayer, comp: FakeComp, time: number): [number, number] | null {
+    const matrix = this.layerMatrix(layer, comp, time);
+    if (!matrix) return null;
+    const anchor = this.evalProp(layer, "ADBE Anchor Point", time) as [number, number];
+    return applyAffine(matrix, anchor[0], anchor[1]);
+  }
+  private measureWorld(layer: FakeLayer, comp: FakeComp, time: number): WorldMeasure | null {
+    const matrix = this.layerMatrix(layer, comp, time);
+    if (!matrix) return null;
+    const rect = this.layerInkRect(layer);
+    if (!rect) return null;
+    const anchor = this.evalProp(layer, "ADBE Anchor Point", time) as [number, number];
+    return measureWorld2D(matrix, rect, anchor);
+  }
   // Independent geometry for post-apply checks: unparented, unrotated boxes
   // from position, scale and content size (text approximated from its size).
   private checkFrame(layer: FakeLayer, time: number, frame: number): JsonValue {
@@ -1239,6 +1328,27 @@ export class FakeAe implements PlanHost {
           model.parent = op.parent === null ? null : identity(op.parent);
           continue;
         }
+        if (op.op === "centerAnchor") {
+          if (op.frame * comp.frameDuration >= comp.durationSeconds - 0.0000001)
+            reject("INVALID_VALUE", "centerAnchor frame outside comp duration.");
+          const prop = (name: string) =>
+            model.layer.properties.find((entry) => entry.path[1] === name);
+          const anchor = prop("ADBE Anchor Point");
+          const scale = prop("ADBE Scale");
+          const rot = prop("ADBE Rotate Z");
+          const pos = prop("ADBE Position");
+          if (!anchor || !scale || !rot || !pos)
+            reject("PROPERTY_NOT_FOUND", "Missing 2D transform property.");
+          if (anchor!.keys.length > 0 || anchor!.expressionEnabled)
+            reject("UNSUPPORTED", "centerAnchor refuses keyed or expression-driven Anchor Point.");
+          if (scale!.keys.length > 0 || scale!.expressionEnabled)
+            reject("UNSUPPORTED", "centerAnchor refuses keyed or expression-driven Scale.");
+          if (rot!.keys.length > 0 || rot!.expressionEnabled)
+            reject("UNSUPPORTED", "centerAnchor refuses keyed or expression-driven Rotation.");
+          if (pos!.expressionEnabled)
+            reject("UNSUPPORTED", "centerAnchor refuses expression-driven Position.");
+          continue;
+        }
         if (op.op === "delete") {
           if (!ownership.test(model.layer.comment)) reject("UNSUPPORTED", "Not an owned layer.");
           if (
@@ -1461,6 +1571,7 @@ export class FakeAe implements PlanHost {
       folderIds: number[] = [],
       created: number[] = [],
       changed: number[] = [],
+      warnings: string[] = [],
       ownerActions: {
         operationIndex: number;
         action: string;
@@ -1754,9 +1865,103 @@ export class FakeAe implements PlanHost {
               (linked) => layer(linked).id,
               comp.frameDuration
             );
-          else if (op.op === "setParent")
-            target.parentId = op.parent === null ? null : layer(op.parent).id;
-          else if (op.op === "delete") comp.layers.splice(comp.layers.indexOf(target), 1);
+          else if (op.op === "setParent") {
+            const newParentId = op.parent === null ? null : layer(op.parent).id;
+            if (op.keep === "values") {
+              const beforePos = this.worldAnchor(target, comp, 0);
+              target.parentId = newParentId;
+              const afterPos = this.worldAnchor(target, comp, 0);
+              if (beforePos && afterPos) {
+                const dist = Math.hypot(afterPos[0] - beforePos[0], afterPos[1] - beforePos[1]);
+                if (dist > 50)
+                  warnings.push(
+                    'Check: setParent keep="values" moved layer "' +
+                      target.name +
+                      '" (' +
+                      target.id +
+                      ") by " +
+                      Math.round(dist) +
+                      " px at frame 0."
+                  );
+              }
+            } else {
+              const oldM = this.layerMatrix(target, comp, 0);
+              const posProp = target.properties.find((p) => p.path[1] === "ADBE Position")!;
+              const oldKeyWorlds = posProp.keys.map((k) => ({
+                time: k.time,
+                world: this.worldAnchor(target, comp, k.time)
+              }));
+              target.parentId = newParentId;
+              const parentLayer =
+                newParentId === null
+                  ? null
+                  : (comp.layers.find((entry) => entry.id === newParentId) ?? null);
+              const parentM =
+                parentLayer === null ? IDENTITY_AFFINE : this.layerMatrix(parentLayer, comp, 0);
+              const invParent = parentM ? invertAffine(parentM) : null;
+              if (oldM && invParent) {
+                const localM = multiplyAffine(invParent, oldM);
+                const anchor = this.evalProp(target, "ADBE Anchor Point", 0) as [number, number];
+                const newPos = applyAffine(localM, anchor[0], anchor[1]);
+                const sx = Math.hypot(localM[0], localM[1]);
+                const det = localM[0] * localM[3] - localM[1] * localM[2];
+                const sy = sx > 1e-12 ? det / sx : 0;
+                const newRot = (Math.atan2(localM[1], localM[0]) * 180) / Math.PI;
+                if (posProp.keys.length > 0) {
+                  for (let k = 0; k < posProp.keys.length; k += 1) {
+                    const entry = oldKeyWorlds[k]!;
+                    const pmAt =
+                      parentLayer === null
+                        ? IDENTITY_AFFINE
+                        : this.layerMatrix(parentLayer, comp, entry.time);
+                    const invAt = pmAt ? invertAffine(pmAt) : null;
+                    if (entry.world && invAt) {
+                      const rewritten = applyAffine(invAt, entry.world[0], entry.world[1]);
+                      posProp.keys[k]!.value = rewritten;
+                      posProp.keys[k]!.key.value = rewritten;
+                    }
+                  }
+                  posProp.value = structuredClone(posProp.keys[0]!.value);
+                } else {
+                  posProp.value = newPos;
+                }
+                const scaleProp = target.properties.find((p) => p.path[1] === "ADBE Scale")!;
+                if (scaleProp.keys.length === 0) scaleProp.value = [sx * 100, sy * 100];
+                const rotProp = target.properties.find((p) => p.path[1] === "ADBE Rotate Z")!;
+                if (rotProp.keys.length === 0) rotProp.value = newRot;
+              }
+            }
+          } else if (op.op === "centerAnchor") {
+            const rect = this.layerInkRect(target) ?? { left: 0, top: 0, width: 100, height: 100 };
+            const anchorProp = target.properties.find((p) => p.path[1] === "ADBE Anchor Point")!;
+            const posProp = target.properties.find((p) => p.path[1] === "ADBE Position")!;
+            const scaleProp = target.properties.find((p) => p.path[1] === "ADBE Scale")!;
+            const rotProp = target.properties.find((p) => p.path[1] === "ADBE Rotate Z")!;
+            const oldAnchor = anchorProp.value as [number, number];
+            const newAnchor: [number, number] = [
+              rect.left + rect.width / 2,
+              rect.top + rect.height / 2
+            ];
+            const [dx, dy] = centerAnchorDelta(
+              oldAnchor,
+              newAnchor,
+              scaleProp.value as [number, number],
+              rotProp.value as number
+            );
+            anchorProp.value = newAnchor;
+            if (posProp.keys.length > 0) {
+              for (const key of posProp.keys) {
+                const v = key.value as [number, number];
+                key.value = [v[0] + dx, v[1] + dy];
+                key.key.value = [v[0] + dx, v[1] + dy];
+              }
+              const v0 = posProp.value as [number, number];
+              posProp.value = [v0[0] + dx, v0[1] + dy];
+            } else {
+              const v = posProp.value as [number, number];
+              posProp.value = [v[0] + dx, v[1] + dy];
+            }
+          } else if (op.op === "delete") comp.layers.splice(comp.layers.indexOf(target), 1);
           else if (op.op === "setTiming") retime(target, op.timing, comp.frameDuration);
           else if (op.op === "offsetKeys" || op.op === "scaleKeyTiming")
             retimeKeys(target, op, comp.frameDuration);
@@ -1899,7 +2104,7 @@ export class FakeAe implements PlanHost {
         },
         createdLayerIds: created,
         changedLayerIds: changed,
-        warnings: [],
+        warnings,
         durationMs: 0,
         revision: this.revision(comp.id),
         ...(error ? { error } : {})
@@ -2079,12 +2284,26 @@ export class FakeAe implements PlanHost {
           const ids =
             request.params.layerIds ??
             comp.layers.filter((layer) => layer.selected).map((layer) => layer.id);
+          const measureFrame =
+            "measureFrame" in request.params ? request.params.measureFrame : undefined;
+          if (
+            measureFrame !== undefined &&
+            measureFrame * comp.frameDuration >= comp.durationSeconds - 0.0000001
+          )
+            reject("INVALID_VALUE", "Measure frame outside the comp.");
           data = {
             compId: comp.id,
             layers: ids.map((id) => {
               const layer = comp.layers.find((layer) => layer.id === id);
               if (!layer) reject("LAYER_NOT_FOUND", "Missing detail target.");
-              return this.layerData(layer, comp, true);
+              const detail = this.layerData(layer, comp, true) as Record<string, JsonValue>;
+              if (measureFrame !== undefined)
+                detail.world = this.measureWorld(
+                  layer,
+                  comp,
+                  measureFrame * comp.frameDuration
+                ) as unknown as JsonValue;
+              return detail;
             })
           };
         }

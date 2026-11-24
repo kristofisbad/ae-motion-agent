@@ -96,14 +96,17 @@ test("local-preserving parenting and detaching do not rewrite native transform v
     before = f.evaluate("JSON.stringify(user.transforms['ADBE Position'].value)");
   const result = f.apply([
     create,
-    { op: "setParent", layer: { id: 431 }, parent: { ref: "card" } }
+    { op: "setParent", layer: { id: 431 }, parent: { ref: "card" }, keep: "values" }
   ]);
   assert.equal(result.status, "ok", result.error?.message);
   assert.equal(f.evaluate("user.parent.id"), result.createdLayerIds[0]);
   assert.equal(f.evaluate("JSON.stringify(user.transforms['ADBE Position'].value)"), before);
   assert.equal(f.evaluate("user.comment"), "Never change this");
   assert.equal(f.evaluate("user.selected"), true);
-  assert.equal(f.apply([{ op: "setParent", layer: { id: 431 }, parent: null }]).status, "ok");
+  assert.equal(
+    f.apply([{ op: "setParent", layer: { id: 431 }, parent: null, keep: "values" }]).status,
+    "ok"
+  );
   assert.equal(f.evaluate("user.parent"), null);
 });
 for (const comment of [
@@ -154,7 +157,7 @@ for (const operation of [
   { op: "setText", layer: { id: 431 }, text: "Static text" },
   { op: "setTextStyle", layer: { id: 431 }, style: { size: 96 } },
   { op: "rename", layer: { id: 431 }, name: "Renamed target" },
-  { op: "setParent", layer: { id: 431 }, parent: null }
+  { op: "setParent", layer: { id: 431 }, parent: null, keep: "values" }
 ] as BatchOperation[])
   for (const fail of [false, true])
     test(
@@ -246,8 +249,8 @@ for (const [operations, code, index] of [
   [
     [
       create,
-      { op: "setParent", layer: { id: 431 }, parent: { ref: "card" } },
-      { op: "setParent", layer: { ref: "card" }, parent: { id: 431 } }
+      { op: "setParent", layer: { id: 431 }, parent: { ref: "card" }, keep: "world" },
+      { op: "setParent", layer: { ref: "card" }, parent: { id: 431 }, keep: "world" }
     ],
     "INVALID_VALUE",
     2
@@ -255,7 +258,7 @@ for (const [operations, code, index] of [
   [
     [
       create,
-      { op: "setParent", layer: { id: 431 }, parent: { ref: "card" } },
+      { op: "setParent", layer: { id: 431 }, parent: { ref: "card" }, keep: "world" },
       { op: "delete", layer: { ref: "card" } }
     ],
     "INVALID_VALUE",
@@ -274,12 +277,16 @@ for (const [operations, code, index] of [
     [
       create,
       { op: "delete", layer: { ref: "card" } },
-      { op: "setParent", layer: { id: 431 }, parent: { ref: "card" } }
+      { op: "setParent", layer: { id: 431 }, parent: { ref: "card" }, keep: "world" }
     ],
     "LAYER_NOT_FOUND",
     2
   ],
-  [[create, { op: "setParent", layer: { id: 431 }, parent: { id: 999 } }], "LAYER_NOT_FOUND", 1]
+  [
+    [create, { op: "setParent", layer: { id: 431 }, parent: { id: 999 }, keep: "world" }],
+    "LAYER_NOT_FOUND",
+    1
+  ]
 ] as const)
   test("native graph preflight refuses " + code + " at " + index + " before creation", () => {
     const f = fixture(),
@@ -299,7 +306,7 @@ for (const setup of [
     const f = fixture();
     f.evaluate(setup);
     const op: BatchOperation = setup.includes("Parent")
-      ? { op: "setParent", layer: { id: 431 }, parent: { ref: "card" } }
+      ? { op: "setParent", layer: { id: 431 }, parent: { ref: "card" }, keep: "values" }
       : {
           op: "setKeyframes",
           layer: { id: 431 },
@@ -317,7 +324,7 @@ for (const label of ["parent", "delete", "position:ease"])
     f.evaluate("user.comment='AEMotionAgent:v1 task=owned';failAt=" + JSON.stringify(label));
     const op: BatchOperation =
       label === "parent"
-        ? { op: "setParent", layer: { id: 431 }, parent: { ref: "card" } }
+        ? { op: "setParent", layer: { id: 431 }, parent: { ref: "card" }, keep: "values" }
         : label === "delete"
           ? { op: "delete", layer: { id: 431 } }
           : {

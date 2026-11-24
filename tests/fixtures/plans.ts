@@ -633,7 +633,7 @@ export function handwrittenPlans(context: PlanContext): Record<string, EditPlan>
     parentMove: editPlan(context, [
       { ...card, position: [300, 300] } as PlanOperation,
       { ...text, position: [60, 50] } as PlanOperation,
-      { op: "setParent", layer: { ref: "title" }, parent: { ref: "card" } },
+      { op: "setParent", layer: { ref: "title" }, parent: { ref: "card" }, keep: "values" },
       {
         op: "setKeyframes",
         layer: { ref: "card" },

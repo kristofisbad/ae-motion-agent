@@ -253,6 +253,8 @@
           fail("VALIDATION_FAILED", "Expected a positive native ID.");
         if (spec.type === "offset" && !integer(value, 0))
           fail("VALIDATION_FAILED", "Expected a non-negative integer offset.");
+        if (spec.type === "frame" && !integer(value, 0))
+          fail("VALIDATION_FAILED", "Expected a non-negative integer frame.");
         if (spec.type === "limit" && !integer(value, 1, spec.max))
           fail("VALIDATION_FAILED", "Invalid page limit.");
         if (spec.type === "frames") {
@@ -972,11 +974,19 @@
     var comp = getComp(params.compId),
       layers = [],
       ids = params.layerIds,
+      hasMeasure = own(params, "measureFrame"),
+      measureTime = 0,
       i,
       layer,
+      detail,
       selected;
     if (typeof project().layerByID !== "function")
       fail("UNSUPPORTED", "Native layer ID lookup is unavailable.");
+    if (hasMeasure) {
+      measureTime = params.measureFrame * comp.frameDuration;
+      if (measureTime >= comp.duration - 0.0000001)
+        fail("INVALID_VALUE", "Measure frame must be inside the comp duration.");
+    }
     if (typeof ids === "undefined") {
       ids = [];
       selected = comp.selectedLayers;
@@ -988,7 +998,9 @@
       layer = project().layerByID(ids[i]);
       if (!layer || !layer.containingComp || layer.containingComp.id !== comp.id)
         fail("LAYER_NOT_FOUND", "A requested layer is missing from the target comp.");
-      layers[layers.length] = layerDetail(layer, comp);
+      detail = layerDetail(layer, comp);
+      if (hasMeasure) detail.world = measureLayerWorld(layer, measureTime);
+      layers[layers.length] = detail;
     }
     return { compId: comp.id, layers: layers };
   }
@@ -1121,6 +1133,8 @@
       angle,
       cos,
       sin,
+      sx,
+      sy,
       local;
     if (layer.threeDLayer || depth > contract.limits.inspectLayers) return null;
     if (!group) return null;
@@ -1147,9 +1161,11 @@
     angle = (angle * Math.PI) / 180;
     cos = Math.cos(angle);
     sin = Math.sin(angle);
+    sx = scale[0] / 100;
+    sy = scale[1] / 100;
     local = multiply(
       [cos, sin, -sin, cos, position[0], position[1]],
-      [scale[0] / 100, 0, 0, scale[1] / 100, -anchor[0], -anchor[1]]
+      [sx, 0, 0, sy, -anchor[0] * sx, -anchor[1] * sy]
     );
     if (!layer.parent) return local;
     group = layerMatrix(layer.parent, time, depth + 1);
@@ -1163,6 +1179,64 @@
     }
     if (layer.nullLayer || !layer.source) return null;
     return [0, 0, layer.source.width, layer.source.height];
+  }
+  function layerInkRect(layer, time) {
+    var rect;
+    if (
+      layer.nullLayer ||
+      !(layer instanceof AVLayer || layer instanceof TextLayer || layer instanceof ShapeLayer)
+    )
+      return null;
+    if (typeof layer.sourceRectAtTime === "function") {
+      try {
+        rect = layer.sourceRectAtTime(time, false);
+        if (rect && typeof rect.left === "number" && typeof rect.width === "number")
+          return [rect.left, rect.top, rect.left + rect.width, rect.top + rect.height];
+      } catch (rectErr) {}
+    }
+    if (!layer.source) return null;
+    return [0, 0, layer.source.width, layer.source.height];
+  }
+  function layerWorldAnchor(layer, time) {
+    var matrix = layerMatrix(layer, time, 0),
+      group,
+      anchor;
+    if (!matrix) return null;
+    group = layer.property("ADBE Transform Group");
+    if (!group) return null;
+    anchor = evaluated(group, "ADBE Anchor Point", time);
+    if (!anchor || anchor.length < 2) return null;
+    return [
+      matrix[0] * anchor[0] + matrix[2] * anchor[1] + matrix[4],
+      matrix[1] * anchor[0] + matrix[3] * anchor[1] + matrix[5]
+    ];
+  }
+  function measureLayerWorld(layer, time) {
+    var matrix, rect, group, anchor, corners, k, x, y, box;
+    matrix = layerMatrix(layer, time, 0);
+    if (!matrix) return null;
+    rect = layerInkRect(layer, time);
+    if (!rect) return null;
+    group = layer.property("ADBE Transform Group");
+    if (!group) return null;
+    anchor = evaluated(group, "ADBE Anchor Point", time);
+    if (!anchor || anchor.length < 2) return null;
+    corners = [rect[0], rect[1], rect[2], rect[1], rect[2], rect[3], rect[0], rect[3]];
+    box = null;
+    for (k = 0; k < 8; k += 2) {
+      x = matrix[0] * corners[k] + matrix[2] * corners[k + 1] + matrix[4];
+      y = matrix[1] * corners[k] + matrix[3] * corners[k + 1] + matrix[5];
+      if (!box) box = [x, y, x, y];
+      else
+        box = [Math.min(box[0], x), Math.min(box[1], y), Math.max(box[2], x), Math.max(box[3], y)];
+    }
+    return {
+      box: [box[0], box[1], box[2] - box[0], box[3] - box[1]],
+      anchor: [
+        matrix[0] * anchor[0] + matrix[2] * anchor[1] + matrix[4],
+        matrix[1] * anchor[0] + matrix[3] * anchor[1] + matrix[5]
+      ]
+    };
   }
   // Read-only geometry/visibility per layer and frame for post-apply checks.
   function checkLayers(params) {

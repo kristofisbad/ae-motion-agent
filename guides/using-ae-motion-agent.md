@@ -164,11 +164,19 @@ ease: "easeOut"}, {frame: 20, value: 100, ease: "easeIn"}], offset: 0}`.
   `setOrder` with `index` equal to the comp's layer count after the creation
   (one-based, bottom of the stack). The comp background color itself is not
   editable by this tool; say which one you changed.
-- Parent layers: `setParent` keeps the child's own values, so its Position
-  becomes relative to the parent and the layer moves on screen unless you
-  compensate. To keep it in place, set its static `position` in the same plan to
-  `old position − parent position + parent anchorPoint` (unrotated, 100%
-  parent). A new `createNull` has anchorPoint `[0, 0]`.
+- Parent layers: `setParent {layer, parent, keep?}` defaults to `keep: "values"`
+  (values stay as given, in parent space; the layer may move on screen, and a
+  `Check:` warning fires if it moves by >50 px at frame 0). Pass
+  `keep: "world"` to keep the layer where it is on screen (AE's normal
+  parenting; AE rewrites its transform values, including keyed values), e.g.
+  when parenting layers whose values were copied in comp space.
+- Centre anchor: `centerAnchor {layer, frame?}` (default frame 0) moves Anchor
+  Point to the layer's `sourceRectAtTime` centre and compensates static or
+  keyed (including separated X/Y) Position so nothing moves on screen. Call it
+  per copied text layer so each centres on its own content.
+- Measure world geometry: pass `measureFrame` (integer frame) to
+  `ae_inspect_layers` to get `world: {box: [left, top, width, height], anchor: [x, y]}`
+  in comp space through the 2D parent chain (`world: null` for 3D/null/camera/light).
 - Group layers: `precompose`; the result maps old ids to new ids
   (`movedLayerIds`).
 

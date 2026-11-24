@@ -17,6 +17,7 @@ Read the section for the feature you change.
 | D8  | Revision vs. time/selection  | Comp time and layer selection leave the comp revision; native project revision, layer IDs/order and comp settings still fence plans.                                                                                                                                                                                                                                                                                                      | 2026-10-26, AE 26.5x89: native `Project.revision` stayed 2132 while the owner scrubbed and selected; only our signature changed. After the change a plan inspected before an owner scrub/selection applied; read-only 7/7, batch 46/46 and all eight plan harnesses passed.                                                   |
 | D9  | Target AE version            | AE 2027 primary, AE 2026 supported and tested (app.version 26.x or 27.x): the harness gates accept both and `requireRunningAe()` in `scripts/ae-session.mjs` pins the runner to the one running install; effect-catalog capture stays 2027-only (per-version data). The CEP manifest lets the panel load in AE 2024 or newer ([24.0,99.9]; 24.0 is the first version with `app.fonts`, and the bundle needs CEP 12), untested below 2026. | 2026-11-12 the owner moved to 2027 only; 2026-11-18 the owner asked for 2026 again because they still use it. 2026-11-18 all real-AE suites pass on both AE 27.0x78 and AE 26.5.3x9 (read-only 8/8, batch 46/46, ten plan harnesses).                                                                                         |
 | D10 | Panel API-key backend        | A Windows Node 22 process (`dist/api-agent.cjs` via `scripts/api-agent.mjs`) that hosts `createAeMcpServer` in process and emits Claude Code's stream-json, so the panel runner handles both backends alike; official `@anthropic-ai/sdk`; key in a 0600 WSL user file passed by path only. Not in CEP Node: CEP's Node 17 has no `fetch`, which the SDK needs.                                                                           | 2026-11-18: the bundle on Windows Node started the in-process MCP server, sent a request and reported a fake key's 401 as text; the key appeared in neither the session file nor the audit log.                                                                                                                               |
+| D12 | Read-only measure text width | `ae_inspect_layers {measureFrame}` measures existing 2D layers via 2D affine parent-chain math in the host, and does **not** measure arbitrary strings in a font/size. Measuring an arbitrary string in ExtendScript requires creating a temporary text layer, which would make a read-only tool mutate the project/revision. Font-preserving layout changes are handled by a dedicated mutating `fitFont` operation in a later batch.    | 2026-11-24: read-only invariant (PLAN.md §2, §6); `ae_inspect_layers(measureFrame)` creates no undo entries and leaves project revision unchanged. (D11 is reserved for cross-comp plans.)                                                                                                                                    |
 
 ## Host, bridge and panel transport
 
@@ -111,7 +112,12 @@ Read the section for the feature you change.
   property counts, expression flags, text string, vector item count) from one
   pinned summary+detail read; `ae_inspect_layers` returns full detail for
   unique `layerIds` or, when omitted, the host's selection, fenced by the same
-  revision. `ae_capabilities` is derived from contracts without an AE call.
+  revision. Passing optional integer `measureFrame` (inside comp duration) adds
+  `world: {box: [left, top, width, height], anchor: [x, y]}` to each returned 2D
+  text/shape/solid/footage/precomp layer via 2D affine parent-chain matrices
+  (`T(pos) * R(rot) * S(scale/100) * T(-anchor)`, including separated Position)
+  at that frame, or `world: null` for 3D layers, layers with a 3D parent, nulls,
+  cameras and lights; read-only (no undo entries, no revision change). `ae_capabilities` is derived from contracts without an AE call.
   `ae_undo_last` reports the last applied (or partial) plan of the session and
   the manual Ctrl+Z; it never contacts AE (D5).
 - Each applied plan is one AE undo group named `AE Motion Agent: <intent>`.

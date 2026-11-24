@@ -460,6 +460,133 @@ writeFileSync(
   layerStylesSource.replace(layerStylesMarker, () => JSON.stringify(layerStylesFixtures)),
   "utf8"
 );
+const measureAnchorParentPlan: EditPlan = {
+  schemaVersion: 1,
+  target: { compId: context.comp.id, expectRevision: context.revision },
+  intent: "Measure, centerAnchor and setParent fixture setup",
+  assumptions: [],
+  operations: [
+    {
+      op: "createShape",
+      ref: "gp",
+      name: "Grandparent",
+      shape: "rect",
+      size: [200, 100],
+      fill: "#334455",
+      position: [500, 400]
+    },
+    { op: "setProperty", layer: { ref: "gp" }, property: "scale", value: [50, 50] },
+    { op: "setProperty", layer: { ref: "gp" }, property: "rotation", value: 90 },
+    {
+      op: "createShape",
+      ref: "mid",
+      name: "MidParent",
+      shape: "rect",
+      size: [100, 100],
+      fill: "#445566",
+      position: [100, 0]
+    },
+    { op: "setProperty", layer: { ref: "mid" }, property: "scale", value: [200, 200] },
+    { op: "setProperty", layer: { ref: "mid" }, property: "rotation", value: -90 },
+    { op: "setParent", layer: { ref: "mid" }, parent: { ref: "gp" }, keep: "values" },
+    {
+      op: "createShape",
+      ref: "leaf",
+      name: "Leaf",
+      shape: "rect",
+      size: [40, 20],
+      fill: "#556677",
+      position: [20, 30]
+    },
+    { op: "setProperty", layer: { ref: "leaf" }, property: "anchorPoint", value: [-10, 0] },
+    { op: "setParent", layer: { ref: "leaf" }, parent: { ref: "mid" }, keep: "values" },
+    {
+      op: "createText",
+      ref: "textStatic",
+      name: "StaticText",
+      text: "HELLO",
+      style: { font: context.fonts[0]!, size: 80, fill: "#FFFFFF" },
+      position: [600, 300]
+    },
+    { op: "setProperty", layer: { ref: "textStatic" }, property: "scale", value: [50, 50] },
+    { op: "setProperty", layer: { ref: "textStatic" }, property: "rotation", value: 90 },
+    {
+      op: "createText",
+      ref: "textKeyed",
+      name: "KeyedText",
+      text: "MOTION",
+      style: { font: context.fonts[0]!, size: 70, fill: "#FFFFFF" },
+      position: [400, 600]
+    },
+    {
+      op: "setKeyframes",
+      layer: { ref: "textKeyed" },
+      property: "position",
+      keys: [
+        { frame: 0, value: [400, 600], ease: "linear" },
+        { frame: 15, value: [700, 750], ease: "easeOut" }
+      ]
+    },
+    {
+      op: "createShape",
+      ref: "shapeKeyed",
+      name: "KeyedShape",
+      shape: "rect",
+      size: [160, 80],
+      fill: "#22AA66",
+      position: [300, 800]
+    },
+    { op: "setProperty", layer: { ref: "shapeKeyed" }, property: "anchorPoint", value: [-40, -20] },
+    {
+      op: "setKeyframes",
+      layer: { ref: "shapeKeyed" },
+      property: "position",
+      keys: [
+        { frame: 0, value: [300, 800], ease: "linear" },
+        { frame: 15, value: [600, 850], ease: "easeIn" }
+      ]
+    },
+    {
+      op: "createShape",
+      ref: "parentBox",
+      name: "ParentBox",
+      shape: "rect",
+      size: [100, 100],
+      fill: "#111111",
+      position: [900, 500]
+    },
+    {
+      op: "createShape",
+      ref: "childWorld",
+      name: "ChildWorld",
+      shape: "rect",
+      size: [60, 60],
+      fill: "#222222",
+      position: [400, 300]
+    },
+    {
+      op: "createShape",
+      ref: "childValues",
+      name: "ChildValues",
+      shape: "rect",
+      size: [60, 60],
+      fill: "#333333",
+      position: [400, 300]
+    }
+  ]
+};
+const measureAnchorParentFixtures = [
+  { name: "measureAnchorParent", batch: compilePlan(measureAnchorParentPlan, context).batch }
+];
+const mapSource = readFileSync("tests/host/MeasureAnchorParent-SelfTest.jsx", "utf8"),
+  mapMarker = "/* @MEASURE_ANCHOR_PARENT_PLANS@ */ []";
+if (mapSource.split(mapMarker).length !== 2)
+  throw new Error("Expected one MeasureAnchorParent fixture marker.");
+writeFileSync(
+  ".local/stage-2/CompiledMeasureAnchorParent-SelfTest.jsx",
+  mapSource.replace(mapMarker, () => JSON.stringify(measureAnchorParentFixtures)),
+  "utf8"
+);
 process.stdout.write(
   "Prepared seven baseline, three resource, three geometry, three timing, three duplication, three vector style, two effect and six composition compiler fixtures. No AE requests sent.\n"
 );

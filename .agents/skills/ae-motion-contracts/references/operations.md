@@ -80,7 +80,7 @@ The unit the AI submits for create/edit work.
 - Operation set v1: `createText`, `createShape` (rect/ellipse/polygon/path),
   `createNull`, `createSolid`, `createImage` (absolute PNG/JPEG path; see runtime.md "Scenes"), `setProperty`, `setKeyframes`, `removeKeyframes`,
   `setText`, `setTextStyle`, `setFill`, `setStroke`, `setRoundness`, `setTrimPaths`,
-  `setParent`, `setOrder`, `setTiming` (in/out/start), `rename`, `duplicate`,
+  `setParent`, `centerAnchor`, `setOrder`, `setTiming` (in/out/start), `rename`, `duplicate`,
   `delete` (owned layers only unless the user explicitly asked), `createComp`,
   `precompose`.
 - Macro: `stagger`. Key retiming: `offsetKeys`, `scaleKeyTiming`. Effects and
@@ -304,9 +304,24 @@ background?}`. Integer 4–30000 px sizes, 1–999 fps (fractional rates allowed
   in the plan; native preflight additionally checks existing handles/modes,
   which are not present in the normalized inspection. Dry run is not native
   approval. These rules pass the guarded native suite.
-- Parenting explicitly preserves local transforms via `setParentWithJump`,
-  without AE's implicit compensation/rewriting of user keys. Position values
-  are in parent space. Detect cycles in the simulated complete parent graph.
+- `setParent {layer, parent, keep?: "world" | "values"}`: `"values"` (default,
+  the original contract; native `setParentWithJump`) preserves local transform
+  values, so AE never rewrites user keys, and may move the layer on screen.
+  `"world"` (native `layer.parent = parent`, AE's UI parenting) keeps the
+  layer's on-screen position and lets AE rewrite its transform values
+  (including keyed values). The default stayed `"values"` (2026-11-24) because
+  existing plans and scenes rely on parent-space positions; when `"values"` moves a layer's world anchor at frame 0 by more
+  than 50 px, the host appends a `Check:` warning. Both modes report the target
+  in `changedLayerIds` and detect cycles in the simulated parent graph.
+- `centerAnchor {layer, frame?: int}` (default `frame: 0`, never comp current
+  time; compiled batch carries integer `frame`): moves `ADBE Anchor Point` to
+  the centre of `sourceRectAtTime(frame * frameDuration, false)` and compensates
+  `ADBE Position` (static, every key, or separated `ADBE Position_0`/`_1`
+  static/keyed) by `R(rot) * S(scale / 100) * (newAnchor - oldAnchor)` so the
+  layer stays motionless on screen. Refuses `UNSUPPORTED` for 3D layers, keyed
+  or expression-driven Anchor Point, Scale or Rotation, or expression-driven
+  Position (including separated X/Y), and `INVALID_VALUE` for frames outside the
+  comp duration. Each copied text layer centres on its own content.
   Delete refuses non-owned layers, use-after-delete, and parents with live
   children; detach or delete children explicitly first. It also refuses an
   owned precomp layer (or a copy of one) whose comp holds a non-owned layer at

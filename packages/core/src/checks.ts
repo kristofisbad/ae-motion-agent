@@ -18,6 +18,7 @@ const VISUAL = new Set<string>([
   "setKeyframes",
   "removeKeyframes",
   "setParent",
+  "centerAnchor",
   "setTiming",
   "duplicate",
   "setText",

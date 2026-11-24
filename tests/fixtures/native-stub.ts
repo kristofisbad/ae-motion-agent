@@ -76,6 +76,7 @@ function nativeProperty(initial, label) {
     keyLabel: function(i) { return p.keys[i-1].label || 0; }, setLabelAtKey: function(i, value) { write(label + ":label"); p.keys[i-1].label = value; },
     setRovingAtKey: function(i, value) { write(label + ":roving"); p.keys[i-1].roving = value; },
     setValue: function (value) { write(label + ":value"); if (p.keys.length) throw { description: "Static write over keys" }; p.value = value; },
+    setValueAtKey: function (i, value) { write(label + ":key"); p.keys[i-1].value = value; },
     setValueAtTime: function (time, value) { write(label + ":key"); var index = p.keys.findIndex(function (key) { return Math.abs(key.time - time) < 0.0000001; }); if (index >= 0) p.keys[index].value = value; else p.keys.push({time: time, value: value}); p.keys.sort(function(a,b) {return a.time-b.time}); },
     nearestKeyIndex: function (time) { var best = 0; for (var i = 1; i < p.keys.length; i++) if (Math.abs(p.keys[i].time-time) < Math.abs(p.keys[best].time-time)) best = i; return best+1; },
     keyTime: function (i) { return p.keys[i-1].time; }, keyValue: function (i) { return p.keys[i-1].value; },
@@ -236,7 +237,9 @@ function makeLayer(type) {
   }});
   Object.defineProperty(layer, 'inPoint', {get: function() {return inPoint;}, set: function(value) {write('timing:in'); inPoint=value; if(outPoint<inPoint)outPoint=inPoint;}});
   Object.defineProperty(layer, 'outPoint', {get: function() {return outPoint;}, set: function(value) {write('timing:out'); if(value<inPoint){outPoint=inPoint;inPoint=value;}else outPoint=value;}});
-  layer.locked = false; layer.enabled = true; layer.selected = true; layer.parent = null; layer.threeDLayer = false; layer.stretch = 100;
+  layer.locked = false; layer.enabled = true; layer.selected = true; layer.threeDLayer = false; layer.stretch = 100;
+  var parentLayer = null;
+  Object.defineProperty(layer, "parent", {get: function () { return parentLayer; }, set: function (value) { if (groupDepth > 0 || failAt === "parent") write("parent"); parentLayer = value; }});
   var blending = BlendingMode.NORMAL, adjustment = false;
   Object.defineProperty(layer, "blendingMode", {get: function () { return blending; }, set: function (value) { write("blend"); blending = value; }});
   Object.defineProperty(layer, "adjustmentLayer", {get: function () { return adjustment; }, set: function (value) { write("adjustment"); adjustment = value; }});
@@ -256,7 +259,7 @@ function makeLayer(type) {
   layer.marker = marker;
   layer.property = function(name) { if (typeof name === "number") return topLevel()[name-1] || null; if (name === "ADBE Marker") return marker; if (name === "ADBE Transform Group") return {property: function(key) {return layer.transforms[key] || null;}}; if (name === "ADBE Text Properties") return {property: function(key) {return key === "ADBE Text Document" ? layer.sourceText : null;}}; if (name === "ADBE Root Vectors Group") return layer.root; if (name === "ADBE Effect Parade") return layer.effects; return null; };
   layer.sourceRectAtTime = function () { return {left:0, top:0, width:100, height:100}; };
-  layer.setParentWithJump = function (parent) { write("parent"); layer.parent = parent; };
+  layer.setParentWithJump = function (parent) { write("parent"); parentLayer = parent; };
   layer.remove = function () { write("delete"); allLayers.splice(allLayers.indexOf(layer), 1); };
   layer.moveBefore = function (other) { write("order:before"); allLayers.splice(allLayers.indexOf(layer), 1); allLayers.splice(allLayers.indexOf(other), 0, layer); };
   layer.moveAfter = function (other) { write("order:after"); allLayers.splice(allLayers.indexOf(layer), 1); allLayers.splice(allLayers.indexOf(other) + 1, 0, layer); };
