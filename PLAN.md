@@ -447,6 +447,10 @@ Other observations:
       size/width per key (needed before any font change).
 - [ ] Six frames at 512 px in one `ae_render_frame` worked today (see the
       Backlog PNG-size note; recheck the limit).
+- [ ] Inspect does not report guide layers (`guideLayer`); a page's full-page
+      PNG looked enabled but never renders. Also no `setGuideLayer` op.
+- [ ] `ae_render_frame` takes one comp per call; checking several UI precomps
+      needed one call each (a `compIds` list would help).
 
 ### Stage 13 — Template library v1 (M–L)
 
