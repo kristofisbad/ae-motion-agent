@@ -42,6 +42,16 @@ export function expandPlan(plan: EditPlan, context: PlanContext): PlanExpansion 
     // Expansion reads inspected timing and stack order, so no earlier operation
     // may already have changed them for these layers.
     for (const earlier of plan.operations.slice(0, operationIndex)) {
+      if (earlier.op === "copyAnimation" && earlier.timing === true) {
+        if (
+          !Array.isArray(earlier.to) ||
+          earlier.to.some((target) => "id" in target && ids.has(target.id))
+        )
+          reject(
+            "UNSUPPORTED",
+            "Stagger reads inspected timing; place it before other timing, order or delete edits of its layers."
+          );
+      }
       const targets =
         earlier.op === "precompose" || earlier.op === "stagger"
           ? earlier.layers

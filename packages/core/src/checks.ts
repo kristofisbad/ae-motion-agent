@@ -29,7 +29,9 @@ const VISUAL = new Set<string>([
   "offsetKeys",
   "scaleKeyTiming",
   "precompose",
-  "ownerAction"
+  "ownerAction",
+  "copyAnimation",
+  "copyEffects"
 ]);
 // Evenly samples sorted distinct frames down to the render/check frame limit.
 export function sampleFrames(frames: Iterable<number>): number[] {
@@ -43,7 +45,8 @@ export function sampleFrames(frames: Iterable<number>): number[] {
 // Layers a compiled batch created or visibly changed, after deletions.
 export function checkTargets(
   operations: BatchOperation[],
-  createdRefs: Record<string, number>
+  createdRefs: Record<string, number>,
+  changedLayerIds: number[] = []
 ): number[] {
   const ids: number[] = [],
     deleted = new Set<number>();
@@ -56,6 +59,17 @@ export function checkTargets(
       continue;
     }
     if (!VISUAL.has(op.op)) continue;
+    if (op.op === "copyAnimation" || op.op === "copyEffects") {
+      if (Array.isArray(op.to)) {
+        for (const target of op.to) {
+          const resolved = resolve(target);
+          if (resolved !== undefined) ids.push(resolved);
+        }
+      } else {
+        ids.push(...changedLayerIds);
+      }
+      continue;
+    }
     if (op.op === "ownerAction") {
       if (op.ref !== null && createdRefs[op.ref] !== undefined) ids.push(createdRefs[op.ref]!);
       for (const target of op.targets) {

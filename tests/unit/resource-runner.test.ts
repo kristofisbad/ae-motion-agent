@@ -24,6 +24,8 @@ const batchAReport = "PASS CompiledLayerInfo-SelfTest.jsx: 15 passed, 0 failed; 
 const layerStylesReport = "PASS CompiledLayerStyles-SelfTest.jsx: 25 passed, 0 failed; AE 27.0\n";
 const measureAnchorParentReport =
   "PASS CompiledMeasureAnchorParent-SelfTest.jsx: 22 passed, 0 failed; AE 27.0\n";
+const copyAnimationEffectsReport =
+  "PASS CompiledCopyAnimationEffects-SelfTest.jsx: 36 passed, 0 failed; AE 27.0\n";
 const allReports =
   planReport +
   resourceReport +
@@ -39,7 +41,8 @@ const allReports =
   sceneEffectsReport +
   batchAReport +
   layerStylesReport +
-  measureAnchorParentReport;
+  measureAnchorParentReport +
+  copyAnimationEffectsReport;
 for (const [label, output, complete, failed] of [
   ["all complete", allReports, true, false],
   ["only baseline", planReport, false, true],
@@ -61,6 +64,18 @@ for (const [label, output, complete, failed] of [
   [
     "trusted shape text FAIL",
     allReports.replace("PASS CompiledShapeText", "FAIL CompiledShapeText"),
+    true,
+    true
+  ],
+  [
+    "missing copy animation effects",
+    allReports.replace(copyAnimationEffectsReport, ""),
+    false,
+    true
+  ],
+  [
+    "trusted copy animation effects FAIL",
+    allReports.replace("PASS CompiledCopyAnimationEffects", "FAIL CompiledCopyAnimationEffects"),
     true,
     true
   ],
@@ -199,7 +214,7 @@ for (const [label, output, complete, failed] of [
     assert.equal(released, complete);
     assert.equal(launched, true);
     assert.equal(dispatched.length, 1);
-    assert.equal(dispatched[0]!.filter((arg) => arg.endsWith("-SelfTest.jsx")).length, 15);
+    assert.equal(dispatched[0]!.filter((arg) => arg.endsWith("-SelfTest.jsx")).length, 16);
     assert.deepEqual(JSON.parse(writes.get("/fixture/.local/stage-2/selftest-owner.json")!), owner);
     const review = JSON.parse(writes.get("/fixture/.local/stage-2/native-session.json")!) as {
       knownHostCompletion: boolean;

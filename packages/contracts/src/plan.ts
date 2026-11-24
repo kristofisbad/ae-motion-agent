@@ -26,7 +26,9 @@ import {
   type LayerStyleName,
   type LayerStyleStrokePosition,
   type LayerStyleParams,
-  type ParentKeepMode
+  type ParentKeepMode,
+  type CopyLayerTarget,
+  type CopyDestinations
 } from "./batch";
 import { LIMITS, type AgentError } from "./index";
 import {
@@ -260,6 +262,23 @@ export type PlanOperation =
       ref?: string;
       name?: string;
       params?: Record<string, OwnerActionParamValue>;
+    }
+  // Cross-comp or single-comp animation and effect copying (D11).
+  | {
+      op: "copyAnimation";
+      from: CopyLayerTarget;
+      to: CopyDestinations;
+      properties?: string[];
+      timing?: boolean;
+      expressions?: false;
+    }
+  | {
+      op: "copyEffects";
+      from: CopyLayerTarget;
+      to: CopyDestinations;
+      effects?: (number | string)[];
+      keys?: boolean;
+      replace?: boolean;
     };
 // frame: integer comp frame; comment "", duration 0 frames and label 0 by default.
 export interface PlanMarker {
@@ -521,6 +540,29 @@ export function planOperations(
       return { op: "setParent", layer: op.layer, parent: op.parent, keep: op.keep ?? "values" };
     if (op.op === "centerAnchor")
       return { op: "centerAnchor", layer: op.layer, frame: op.frame ?? 0 };
+    if (op.op === "copyAnimation") {
+      const rawProps = op.properties ?? ["ADBE Transform Group"];
+      const properties = rawProps.map((prop) =>
+        own(PROPERTY_ALIASES, prop) ? PROPERTY_ALIASES[prop as PropertyAlias].join("/") : prop
+      );
+      return {
+        op: "copyAnimation",
+        from: op.from,
+        to: op.to,
+        properties,
+        timing: op.timing ?? false,
+        expressions: false
+      };
+    }
+    if (op.op === "copyEffects")
+      return {
+        op: "copyEffects",
+        from: op.from,
+        to: op.to,
+        effects: op.effects ?? null,
+        keys: op.keys ?? true,
+        replace: op.replace ?? false
+      };
     if (
       op.op === "delete" ||
       op.op === "setText" ||
@@ -654,7 +696,9 @@ export function planProblem(
       setLayerStyle: ["layer", "style"],
       addMarkers: ["target", "markers"],
       removeOwnedMarkers: ["target"],
-      ownerAction: ["action", "targets"]
+      ownerAction: ["action", "targets"],
+      copyAnimation: ["from", "to"],
+      copyEffects: ["from", "to"]
     };
     if (op.op === "createShape") {
       if (typeof op.shape !== "string" || !own(BATCH_CONTRACT.shapeFields, op.shape))
@@ -692,7 +736,11 @@ export function planProblem(
                       ? ["keep"]
                       : op.op === "centerAnchor"
                         ? ["frame"]
-                        : ["name"];
+                        : op.op === "copyAnimation"
+                          ? ["properties", "timing", "expressions"]
+                          : op.op === "copyEffects"
+                            ? ["effects", "keys", "replace"]
+                            : ["name"];
     if (
       !own(fields, op.op) ||
       !exact(
@@ -704,7 +752,9 @@ export function planProblem(
           op.op === "ownerAction" ||
           op.op === "setLayerStyle" ||
           op.op === "setParent" ||
-          op.op === "centerAnchor"
+          op.op === "centerAnchor" ||
+          op.op === "copyAnimation" ||
+          op.op === "copyEffects"
           ? optional
           : []
       )
@@ -836,6 +886,48 @@ export function planProblem(
       !(typeof op.frame === "number" && Number.isSafeInteger(op.frame) && op.frame >= 0)
     )
       return issue("INVALID_VALUE", "centerAnchor frame must be a non-negative integer.", index);
+    if (op.op === "copyAnimation") {
+      if (own(op, "expressions")) {
+        if (op.expressions === true)
+          return issue("UNSUPPORTED", "copyAnimation: expressions are not copied.", index);
+        if (op.expressions !== false)
+          return issue("INVALID_VALUE", "copyAnimation expressions must be false.", index);
+      }
+      if (own(op, "timing") && typeof op.timing !== "boolean")
+        return issue("INVALID_VALUE", "copyAnimation timing must be a boolean.", index);
+      if (
+        own(op, "properties") &&
+        (!Array.isArray(op.properties) ||
+          op.properties.length === 0 ||
+          !op.properties.every((p) => typeof p === "string" && p.length >= 1 && p.length <= 512))
+      )
+        return issue(
+          "INVALID_VALUE",
+          "copyAnimation properties must be a nonempty list of matchName paths.",
+          index
+        );
+    }
+    if (op.op === "copyEffects") {
+      if (own(op, "keys") && typeof op.keys !== "boolean")
+        return issue("INVALID_VALUE", "copyEffects keys must be a boolean.", index);
+      if (own(op, "replace") && typeof op.replace !== "boolean")
+        return issue("INVALID_VALUE", "copyEffects replace must be a boolean.", index);
+      if (
+        own(op, "effects") &&
+        (!Array.isArray(op.effects) ||
+          op.effects.length === 0 ||
+          !op.effects.every(
+            (e) =>
+              (typeof e === "number" && Number.isSafeInteger(e) && e >= 1) ||
+              (typeof e === "string" && e.length >= 1 && e.length <= 256 && !e.includes("\0"))
+          ))
+      )
+        return issue(
+          "INVALID_VALUE",
+          "copyEffects effects must be a nonempty list of 1-based indices or matchNames.",
+          index
+        );
+    }
     if (op.op === "setLayerStyle") {
       const styleFields = BATCH_CONTRACT.layerStyles.writable[op.style as LayerStyleName].fields;
       if (!styleFields.some((key) => own(op, key)))
@@ -1606,6 +1698,111 @@ const operationSchemas = [
       }
     },
     ["ref", "name", "params"]
+  ),
+  objectSchema(
+    {
+      op: { const: "copyAnimation" },
+      from: {
+        oneOf: [
+          ...targetSchema.oneOf,
+          objectSchema({
+            compId: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+            id: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER }
+          })
+        ]
+      },
+      to: {
+        oneOf: [
+          {
+            type: "array",
+            minItems: 1,
+            maxItems: BATCH_CONTRACT.copyLimits.maxTargets,
+            items: {
+              oneOf: [
+                ...targetSchema.oneOf,
+                objectSchema({
+                  compId: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+                  id: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER }
+                })
+              ]
+            }
+          },
+          objectSchema({
+            comps: {
+              type: "array",
+              minItems: 1,
+              maxItems: BATCH_CONTRACT.copyLimits.maxComps,
+              items: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER }
+            },
+            match: nameSchema
+          })
+        ]
+      },
+      properties: {
+        type: "array",
+        minItems: 1,
+        maxItems: BATCH_CONTRACT.copyLimits.maxProperties,
+        items: stringSchema(512)
+      },
+      timing: { type: "boolean" },
+      expressions: { const: false }
+    },
+    ["properties", "timing", "expressions"]
+  ),
+  objectSchema(
+    {
+      op: { const: "copyEffects" },
+      from: {
+        oneOf: [
+          ...targetSchema.oneOf,
+          objectSchema({
+            compId: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+            id: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER }
+          })
+        ]
+      },
+      to: {
+        oneOf: [
+          {
+            type: "array",
+            minItems: 1,
+            maxItems: BATCH_CONTRACT.copyLimits.maxTargets,
+            items: {
+              oneOf: [
+                ...targetSchema.oneOf,
+                objectSchema({
+                  compId: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+                  id: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER }
+                })
+              ]
+            }
+          },
+          objectSchema({
+            comps: {
+              type: "array",
+              minItems: 1,
+              maxItems: BATCH_CONTRACT.copyLimits.maxComps,
+              items: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER }
+            },
+            match: nameSchema
+          })
+        ]
+      },
+      effects: {
+        type: "array",
+        minItems: 1,
+        maxItems: BATCH_CONTRACT.limits.inspectEffects,
+        items: {
+          oneOf: [
+            { type: "integer", minimum: 1, maximum: BATCH_CONTRACT.limits.inspectEffects },
+            nameSchema
+          ]
+        }
+      },
+      keys: { type: "boolean" },
+      replace: { type: "boolean" }
+    },
+    ["effects", "keys", "replace"]
   ),
   objectSchema({
     op: { const: "stagger" },

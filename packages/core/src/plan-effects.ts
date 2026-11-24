@@ -15,7 +15,8 @@ const EFFECT_OPS = [
   "setEffectKeys",
   "removeEffect",
   "setEffectEnabled",
-  "setEffectOrder"
+  "setEffectOrder",
+  "copyEffects"
 ];
 const LISTED_HINT = "Use ae_list_effects and ae_describe_effect for matchNames, types and ranges.";
 function record(value: unknown): value is Record<string, unknown> {
@@ -185,6 +186,17 @@ export function resolvePlanEffects(plan: unknown): unknown {
   const operations = plan.operations.map((op: unknown, operationIndex: number) => {
     if (!record(op) || !EFFECT_OPS.includes(op.op as string)) return op;
     try {
+      if (op.op === "copyEffects") {
+        if (!Array.isArray(op.effects)) return op;
+        return {
+          ...op,
+          effects: op.effects.map((item: unknown) =>
+            typeof item === "string" && item.length >= 1 && item.length <= 256
+              ? catalogEffect(item).matchName
+              : item
+          )
+        };
+      }
       if (op.op === "addEffect") {
         if (typeof op.effect !== "string") return op;
         const effect = catalogEffect(op.effect);

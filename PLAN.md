@@ -413,7 +413,7 @@ hand-written ExtendScript because these were missing. Ordered by value.
 - [ ] **`setExpression` (validated).** Orbit/pivot rigs needed expressions.
       Needs the recorded decision in "Later → AI-written expressions" first
       (scope, guards, readback of `expressionError`, removal on failure).
-- [ ] **Copy keys between layers**, eases, spatial tangents and roving
+- [x] **Copy keys between layers** (verified AE 26.5), eases, spatial tangents and roving
       included (the owner asked for keys instead of follow-expressions).
       Also across comps: "copy restaurant-1's animation to restaurant-2…7"
       came up four times in one hour (effect keys, transform keys + layer
@@ -483,7 +483,7 @@ Other observations:
       `applyPreset`, then removing the other effects and the Phase Shift
       expression it brings.
 - [ ] **applyPreset op** for `.ffx` files (user presets or generated ones).
-- [ ] **Same setup across comps**: one effect stack on 7 card precomps
+- [x] **Same setup across comps** (verified AE 26.5): one effect stack on 7 card precomps
       needs 7 plans with 7 revisions; a `copyEffects` op (layer → layers in
       other comps, keys included) or multi-comp plans would help.
 - [x] Layer params that point to the layer itself (Gradient Wipe's

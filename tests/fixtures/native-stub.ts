@@ -275,7 +275,7 @@ function makeLayer(type) {
     allLayers.forEach(function(other){other.selected=false;});copy.selected=true;
     allLayers.splice(allLayers.indexOf(layer),0,copy);return copy;
   };
-  Object.defineProperty(layer, "index", {get: function() {return allLayers.indexOf(layer)+1;}});
+  Object.defineProperty(layer, "index", {configurable: true, get: function() {return allLayers.indexOf(layer)+1;}});
   return layer;
 }
 comp.layers = {addText: function (text) {write("create:text"); var layer = makeLayer("text"); layer.sourceText.value.text = text; allLayers.forEach(function(l) {l.selected=false;}); allLayers.unshift(layer); return layer;}, addShape: function () {write("create:shape"); var layer=makeLayer("shape"); allLayers.forEach(function(l) {l.selected=false;}); allLayers.unshift(layer); return layer;}};

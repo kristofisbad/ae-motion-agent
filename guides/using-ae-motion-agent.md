@@ -50,7 +50,7 @@ and `ae_describe_effect` describe built-in effects and their parameters
 - `target.compId` and `expectRevision` come from the latest inspection. Any
   change in AE after that inspection makes the plan stale: inspect again.
 - New comps: target `{"project": true, "expectRevision": projectRevision}`
-  with only `createComp` operations, then inspect the new comp and build in
+  with `createComp` operations (project plans also take the copy ops below), then inspect the new comp and build in
   it with a second plan.
 - Existing layers: `{"id": 431}` from the inspection. Layers created earlier in
   the same plan: `{"ref": "title"}`. Never guess ids or use names as identity.
@@ -179,6 +179,21 @@ ease: "easeOut"}, {frame: 20, value: 100, ease: "easeIn"}], offset: 0}`.
   in comp space through the 2D parent chain (`world: null` for 3D/null/camera/light).
 - Group layers: `precompose`; the result maps old ids to new ids
   (`movedLayerIds`).
+
+### Copy animation and effects across comps
+
+Use a project plan (`target: {project: true, expectRevision}` from
+`ae_status`) and address layers as `{compId, id}`:
+
+```json
+{"op": "copyAnimation", "from": {"compId": 12, "id": 431},
+ "to": {"comps": [13, 14], "match": "restaurant-*"}, "timing": true}
+{"op": "copyEffects", "from": {"compId": 12, "id": 431},
+ "to": [{"compId": 13, "id": 502}], "replace": true}
+```
+
+Keys, eases, tangents and roving are copied exactly; expressions never.
+Inside one comp the same ops work in a comp plan with `{id}` layers.
 
 ## Results and failures
 

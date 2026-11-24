@@ -20,7 +20,8 @@ import {
   type PropertyState,
   type VectorState,
   type EffectsState,
-  type EffectTarget
+  type EffectTarget,
+  type CopyLayerTarget
 } from "@ae-motion-agent/contracts";
 import { EFFECT_CATALOG } from "@ae-motion-agent/contracts/effects";
 import { MotionAgentError } from "./errors";
@@ -181,7 +182,7 @@ export function validatePlan(
       "Project plans need a project inspection; comp plans need a comp inspection."
     );
   if ("project" in inspection) {
-    // Project plans contain only structurally bounded createComp operations.
+    // Project plans contain createComp, copyAnimation or copyEffects.
     const problem = projectContextProblem(inspection);
     if (problem) return problem;
     if (typed.target.expectRevision === inspection.revision) return undefined;
@@ -190,7 +191,10 @@ export function validatePlan(
       "STALE_STATE",
       diff
         ? "The plan revision does not match its inspection (" + diff + " changed)."
-        : "The plan revision does not match its inspection."
+        : "The plan revision does not match its inspection.",
+      {
+        hint: "Nothing was changed. Call ae_status or ae_list_comps for the current projectRevision and resubmit."
+      }
     );
   }
   const context: PlanContext = inspection;
@@ -469,6 +473,158 @@ export function validatePlan(
               reject("INVALID_VALUE", "Marker frame must be inside the actual comp duration.");
             if (marker.frame + duration > frames)
               reject("INVALID_VALUE", "A marker must end inside the actual comp duration.");
+          }
+        }
+        continue;
+      }
+      if (op.op === "copyAnimation" || op.op === "copyEffects") {
+        const toLocal = (target: CopyLayerTarget): LayerTarget =>
+          "compId" in target ? { id: target.id } : target;
+        const sourceModel = models.get(layerIdentity(toLocal(op.from)));
+        if (!sourceModel?.alive)
+          reject(
+            "LAYER_NOT_FOUND",
+            "The source layer is missing or was deleted earlier in the plan."
+          );
+        if (
+          sourceModel.state.threeD ||
+          sourceModel.state.type === "camera" ||
+          sourceModel.state.type === "light"
+        )
+          reject("UNSUPPORTED", "Only 2D layers are supported.");
+        let selectedFx: string[] = [];
+        if (op.op === "copyEffects") {
+          if (sourceModel.effects === null)
+            reject("UNSUPPORTED", "Source layer cannot hold effects.");
+          if (sourceModel.effects === "incomplete")
+            reject("LIMIT_EXCEEDED", "Source layer exceeds the inspected effect bound.");
+          const srcSlots = sourceModel.effects;
+          if (!op.effects) {
+            if (srcSlots.length === 0)
+              reject("INVALID_VALUE", "Source layer has no effects to copy.");
+            for (const slot of srcSlots) {
+              if (!BATCH_CONTRACT.effects.matchNames.includes(slot.matchName))
+                reject(
+                  "UNSUPPORTED",
+                  'Effect "' + slot.matchName + '" is outside the supported catalog.'
+                );
+              selectedFx.push(slot.matchName);
+            }
+          } else {
+            const picked = new Set<number>();
+            for (const sel of op.effects) {
+              if (typeof sel === "number") {
+                const slot = srcSlots[sel - 1];
+                if (!slot)
+                  reject("PROPERTY_NOT_FOUND", "Source effect index " + sel + " does not exist.");
+                if (!BATCH_CONTRACT.effects.matchNames.includes(slot.matchName))
+                  reject(
+                    "UNSUPPORTED",
+                    'Effect "' + slot.matchName + '" is outside the supported catalog.'
+                  );
+                if (picked.has(sel - 1))
+                  reject("INVALID_VALUE", "Duplicate source effect selected.");
+                picked.add(sel - 1);
+                selectedFx.push(slot.matchName);
+              } else {
+                let matched = 0;
+                for (const [idx, slot] of srcSlots.entries()) {
+                  if (slot.matchName !== sel) continue;
+                  if (picked.has(idx)) reject("INVALID_VALUE", "Duplicate source effect selected.");
+                  picked.add(idx);
+                  selectedFx.push(slot.matchName);
+                  matched += 1;
+                }
+                if (matched === 0)
+                  reject("PROPERTY_NOT_FOUND", 'Source layer has no effect "' + sel + '".');
+              }
+            }
+          }
+        }
+        if (Array.isArray(op.to)) {
+          const targets = op.to.map((t) => resolve(toLocal(t)));
+          if (op.op === "copyAnimation") {
+            const props = op.properties ?? ["ADBE Transform Group"];
+            for (const targetModel of targets) {
+              if (op.timing === true) targetModel.state.timing = { ...sourceModel.state.timing };
+              for (const rawPath of props) {
+                const normalized = Object.prototype.hasOwnProperty.call(PROPERTY_ALIASES, rawPath)
+                  ? PROPERTY_ALIASES[rawPath as keyof typeof PROPERTY_ALIASES].join("/")
+                  : rawPath;
+                if (normalized === "ADBE Transform Group") {
+                  for (const srcProp of sourceModel.state.properties) {
+                    if (srcProp.path[0] !== "ADBE Transform Group") continue;
+                    const dstProp = targetModel.state.properties.find(
+                      (p) => p.path.join("/") === srcProp.path.join("/")
+                    );
+                    if (!dstProp) continue;
+                    if (dstProp.expressionEnabled)
+                      reject(
+                        "UNSUPPORTED",
+                        "Expression-driven target properties are not writable."
+                      );
+                    if (srcProp.dimensionsSeparated !== dstProp.dimensionsSeparated)
+                      reject(
+                        "UNSUPPORTED",
+                        "Position separated-dimensions state differs between source and target."
+                      );
+                    const delta = op.timing
+                      ? 0
+                      : targetModel.state.timing.startSeconds -
+                        sourceModel.state.timing.startSeconds;
+                    dstProp.keys = srcProp.keys.map((k) => ({
+                      timeSeconds: k.timeSeconds + delta,
+                      value: structuredClone(k.value)
+                    }));
+                    dstProp.value = structuredClone(srcProp.value);
+                    customEasing.delete(dstProp);
+                  }
+                } else if (normalized.startsWith("ADBE Transform Group/")) {
+                  const srcProp = sourceModel.state.properties.find(
+                    (p) => p.path.join("/") === normalized
+                  );
+                  const dstProp = targetModel.state.properties.find(
+                    (p) => p.path.join("/") === normalized
+                  );
+                  if (!srcProp || !dstProp)
+                    reject("PROPERTY_NOT_FOUND", "Transform property path is unavailable.");
+                  if (dstProp.expressionEnabled)
+                    reject("UNSUPPORTED", "Expression-driven target properties are not writable.");
+                  if (srcProp.dimensionsSeparated || dstProp.dimensionsSeparated)
+                    reject("UNSUPPORTED", "Separated Position is unsupported by transform path.");
+                  const delta = op.timing
+                    ? 0
+                    : targetModel.state.timing.startSeconds - sourceModel.state.timing.startSeconds;
+                  dstProp.keys = srcProp.keys.map((k) => ({
+                    timeSeconds: k.timeSeconds + delta,
+                    value: structuredClone(k.value)
+                  }));
+                  dstProp.value = structuredClone(srcProp.value);
+                  customEasing.delete(dstProp);
+                }
+              }
+            }
+          } else {
+            const replaceSet = new Set(selectedFx);
+            for (const targetModel of targets) {
+              if (targetModel.effects === null)
+                reject("UNSUPPORTED", "Target layer type cannot hold effects.");
+              if (targetModel.effects === "incomplete")
+                reject("LIMIT_EXCEEDED", "Target layer exceeds the inspected effect bound.");
+              const dstSlots = targetModel.effects;
+              if (op.replace === true) {
+                for (let idx = dstSlots.length - 1; idx >= 0; idx -= 1)
+                  if (replaceSet.has(dstSlots[idx]!.matchName)) dstSlots.splice(idx, 1);
+              }
+              if (dstSlots.length + selectedFx.length > BATCH_CONTRACT.limits.effectsPerLayer)
+                reject(
+                  "LIMIT_EXCEEDED",
+                  "A layer holds at most " +
+                    BATCH_CONTRACT.limits.effectsPerLayer +
+                    " effects after copyEffects."
+                );
+              for (const matchName of selectedFx) dstSlots.push(addedEffect(matchName, "copied"));
+            }
           }
         }
         continue;

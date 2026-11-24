@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  BATCH_CONTRACT,
   LIMITS,
   OWNER_ACTIONS,
   PLAN_LIMITS,
@@ -559,6 +560,48 @@ export async function applyPlan(
       )
         fail("PROTOCOL_MISMATCH", "Created project items did not match the compiled plan.", true);
       const allowedChanges = new Set(result.createdLayerIds);
+      const copyOps = compiled.batch.operations
+        .map((op, index) => ({ op, index }))
+        .filter((entry) => entry.op.op === "copyAnimation" || entry.op.op === "copyEffects");
+      if (copyOps.length > 0) {
+        if (!Array.isArray(data.copied) || data.copied.length !== copyOps.length)
+          fail("PROTOCOL_MISMATCH", "Host omitted copy operation results.", true);
+        for (const [idx, entry] of data.copied.entries()) {
+          const expected = copyOps[idx]!;
+          const copyOp = expected.op as Extract<
+            (typeof compiled.batch.operations)[number],
+            { op: "copyAnimation" | "copyEffects" }
+          >;
+          if (
+            !isRecord(entry) ||
+            entry.operationIndex !== expected.index ||
+            entry.op !== copyOp.op ||
+            !Array.isArray(entry.targets) ||
+            entry.targets.length < 1 ||
+            entry.targets.length > BATCH_CONTRACT.copyLimits.maxTargets ||
+            (Array.isArray(copyOp.to) && entry.targets.length !== copyOp.to.length)
+          )
+            fail("PROTOCOL_MISMATCH", "Copy operation result did not match the plan.", true);
+          const seenTargets = new Set<number>();
+          for (const target of entry.targets) {
+            if (
+              !isRecord(target) ||
+              typeof target.compId !== "number" ||
+              !Number.isSafeInteger(target.compId) ||
+              target.compId < 1 ||
+              typeof target.layerId !== "number" ||
+              !Number.isSafeInteger(target.layerId) ||
+              target.layerId < 1 ||
+              seenTargets.has(target.layerId) ||
+              !result.changedLayerIds.includes(target.layerId) ||
+              (!Array.isArray(copyOp.to) && !copyOp.to.comps.includes(target.compId))
+            )
+              fail("PROTOCOL_MISMATCH", "Copy target result was invalid.", true);
+            seenTargets.add(target.layerId);
+            allowedChanges.add(target.layerId);
+          }
+        }
+      }
       for (const op of compiled.batch.operations) {
         if ("layer" in op && op.op !== "duplicate" && "id" in op.layer)
           allowedChanges.add(op.layer.id);
@@ -589,7 +632,8 @@ export async function applyPlan(
         const comp = (current.result.data as { comp?: Record<string, number> }).comp ?? {};
         const ids = checkTargets(
           compiled.batch.operations,
-          (result.data as { createdRefs?: Record<string, number> } | null)?.createdRefs ?? {}
+          (result.data as { createdRefs?: Record<string, number> } | null)?.createdRefs ?? {},
+          result.changedLayerIds
         );
         if (ids.length > 0) {
           const frames = checkFrames(

@@ -587,6 +587,45 @@ writeFileSync(
   mapSource.replace(mapMarker, () => JSON.stringify(measureAnchorParentFixtures)),
   "utf8"
 );
+const copyProjCtx = projectContext();
+const copyAnimationEffectsPlan: EditPlan = {
+  schemaVersion: 1,
+  target: { project: true, expectRevision: copyProjCtx.revision },
+  intent: "Copy restaurant-1 animation and effects across comps",
+  assumptions: [],
+  operations: [
+    {
+      op: "copyAnimation",
+      from: { compId: 1001, id: 2001 },
+      to: { comps: [1001, 1002], match: "restaurant-*" },
+      properties: ["ADBE Transform Group", "ADBE Root Vectors Group"],
+      timing: true
+    },
+    {
+      op: "copyEffects",
+      from: { compId: 1001, id: 2001 },
+      to: { comps: [1001, 1002], match: "restaurant-*" },
+      effects: ["Gaussian Blur", "ADBE Displacement Map"],
+      keys: true,
+      replace: true
+    }
+  ]
+};
+const copyAnimationEffectsFixtures = [
+  {
+    name: "copyAnimationEffects",
+    batch: compilePlan(copyAnimationEffectsPlan, copyProjCtx).batch
+  }
+];
+const copySource = readFileSync("tests/host/CopyAnimationEffects-SelfTest.jsx", "utf8"),
+  copyMarker = "/* @COPY_ANIMATION_EFFECTS_PLANS@ */ []";
+if (copySource.split(copyMarker).length !== 2)
+  throw new Error("Expected one CopyAnimationEffects fixture marker.");
+writeFileSync(
+  ".local/stage-2/CompiledCopyAnimationEffects-SelfTest.jsx",
+  copySource.replace(copyMarker, () => JSON.stringify(copyAnimationEffectsFixtures)),
+  "utf8"
+);
 process.stdout.write(
   "Prepared seven baseline, three resource, three geometry, three timing, three duplication, three vector style, two effect and six composition compiler fixtures. No AE requests sent.\n"
 );

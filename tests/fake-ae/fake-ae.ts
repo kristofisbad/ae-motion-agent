@@ -15,9 +15,11 @@ import {
   batchProblem,
   errorResult,
   validateHostRequest,
+  wildcardMatches,
   type AgentError,
   type BatchKey,
   type BatchOperation,
+  type CopyLayerTarget,
   type HostBatch,
   type HostReply,
   type HostRequest,
@@ -57,6 +59,10 @@ export interface FakeProperty {
     temporalAutoBezier?: boolean;
     temporalContinuous?: boolean;
     spatialAutoBezier?: boolean;
+    spatialContinuous?: boolean;
+    spatialInTangent?: number[];
+    spatialOutTangent?: number[];
+    roving?: boolean;
   }[];
   expressionEnabled: boolean;
   preExpressionValue?: PropertyValue | string;
@@ -78,6 +84,7 @@ export interface FakeVectorNode {
   color?: FakePaint;
   opacity?: FakePaint;
   width?: FakePaint;
+  shapeProps?: Record<string, FakeProperty>;
 }
 const VECTORS = BATCH_CONTRACT.shapes;
 export function fakePaint(
@@ -489,7 +496,7 @@ function newLayer(
 function flatten(nodes: FakeVectorNode[], prefix: number[] = []): JsonValue[] {
   return nodes.flatMap((node, index) => {
     const path = [...prefix, index + 1];
-    const { children, ...item } = node;
+    const { children, shapeProps: _shapeProps, ...item } = node;
     return [
       { path, ...structuredClone(item) } as unknown as JsonValue,
       ...(children ? flatten(children, path) : [])
@@ -798,6 +805,43 @@ export class FakeAe implements PlanHost {
     const layer = newLayer(this.nextId++, type, [0, 0], this.comps.get(12)!.durationSeconds);
     layer.comment = comment;
     this.comps.get(12)!.layers.unshift(layer);
+    this.revisionNumber++;
+    return layer;
+  }
+  addComp(
+    id: number,
+    name: string,
+    fps = 30,
+    durationSeconds = 2,
+    width = 1920,
+    height = 1080
+  ): FakeComp {
+    const created: FakeComp = {
+      id,
+      name,
+      width,
+      height,
+      pixelAspect: 1,
+      frameRate: fps,
+      frameDuration: 1 / fps,
+      durationSeconds,
+      layers: []
+    };
+    this.comps.set(id, created);
+    this.revisionNumber++;
+    return created;
+  }
+  addLayerTo(
+    compId: number,
+    type: FakeLayer["type"] = "shape",
+    name = "Layer",
+    comment = ""
+  ): FakeLayer {
+    const targetComp = this.comps.get(compId)!;
+    const layer = newLayer(this.nextId++, type, [0, 0], targetComp.durationSeconds);
+    layer.name = name;
+    layer.comment = comment;
+    targetComp.layers.unshift(layer);
     this.revisionNumber++;
     return layer;
   }
@@ -1173,8 +1217,14 @@ export class FakeAe implements PlanHost {
       return time;
     }
     const shadowComp: { markers: FakeMarker[] } = { markers: structuredClone(comp.markers ?? []) };
+    const keyBudgets = new Map<string, number>();
+    const effectOpsState = { count: 0 };
     for (const [operationIndex, op] of batch.operations.entries()) {
       try {
+        if (op.op === "copyAnimation" || op.op === "copyEffects") {
+          this.runFakeCopy(op, comp, models, tokens, keyBudgets, effectOpsState, false);
+          continue;
+        }
         if (op.op === "addMarkers" || op.op === "removeOwnedMarkers") {
           if ("comp" in op.target) editMarkers(op, shadowComp.markers, comp);
           else {
@@ -1268,6 +1318,8 @@ export class FakeAe implements PlanHost {
         }
         const model = target(op.layer);
         if (isEffectOp(op)) {
+          if (++effectOpsState.count > BATCH_CONTRACT.limits.effectOperations)
+            reject("LIMIT_EXCEEDED", "Too many effect operations in one batch.");
           editEffects(
             model.layer,
             op,
@@ -1485,14 +1537,627 @@ export class FakeAe implements PlanHost {
       }
     }
   }
-  // Project-scoped batches only create comps (structurally enforced).
+  private resolveFakeCopyNode(
+    layer: FakeLayer,
+    pathString: string
+  ):
+    | { kind: "prop"; prop: FakeProperty; path: string }
+    | { kind: "fxParam"; param: FakeEffectParam; path: string }
+    | { kind: "vecGroup"; nodes: FakeVectorNode[]; path: string }
+    | { kind: "vecNode"; node: FakeVectorNode; path: string }
+    | { kind: "fxGroup"; effect: FakeEffect; path: string }
+    | { kind: "transformGroup"; layer: FakeLayer; path: string } {
+    if (pathString === "ADBE Transform Group")
+      return { kind: "transformGroup", layer, path: pathString };
+    const parts = pathString.split("/");
+    if (parts[0] === "ADBE Transform Group" && parts.length === 2) {
+      const prop = layer.properties.find((p) => p.path.join("/") === pathString);
+      if (!prop) reject("PROPERTY_NOT_FOUND", 'Missing property "' + pathString + '".');
+      return { kind: "prop", prop: prop!, path: pathString };
+    }
+    if (parts[0] === "ADBE Text Properties" && parts.length === 2) {
+      const prop = layer.properties.find((p) => p.path.join("/") === pathString);
+      if (!prop) reject("PROPERTY_NOT_FOUND", 'Missing property "' + pathString + '".');
+      return { kind: "prop", prop: prop!, path: pathString };
+    }
+    if (parts[0] === "ADBE Effect Parade") {
+      if (layer.type === "camera" || layer.type === "light")
+        reject("PROPERTY_NOT_FOUND", "Layer cannot hold effects.");
+      const fxList = layer.effects ?? [];
+      if (parts.length === 1) reject("PROPERTY_NOT_FOUND", "Specify an effect under Parade.");
+      const fxSeg = parts[1]!;
+      let effect: FakeEffect | undefined;
+      if (/^[1-9][0-9]*$/.test(fxSeg)) {
+        effect = fxList[parseInt(fxSeg, 10) - 1];
+      } else {
+        const matches = fxList.filter((e) => e.matchName === fxSeg);
+        if (matches.length > 1) reject("INVALID_VALUE", "Ambiguous effect matchName.");
+        effect = matches[0];
+      }
+      if (!effect) reject("PROPERTY_NOT_FOUND", 'Missing effect in "' + pathString + '".');
+      if (parts.length === 2) return { kind: "fxGroup", effect: effect!, path: pathString };
+      if (parts.length === 3) {
+        const param = (effect!.params ?? []).find((p) => p.matchName === parts[2]);
+        if (!param) reject("PROPERTY_NOT_FOUND", 'Missing effect param "' + pathString + '".');
+        return { kind: "fxParam", param: param!, path: pathString };
+      }
+      reject("PROPERTY_NOT_FOUND", 'Invalid effect path "' + pathString + '".');
+    }
+    if (parts[0] === "ADBE Root Vectors Group") {
+      if (layer.type !== "shape" || !layer.vectors || layer.vectors === "incomplete")
+        reject("PROPERTY_NOT_FOUND", "Target layer has no shape vector contents.");
+      if (parts.length === 1) return { kind: "vecGroup", nodes: layer.vectors, path: pathString };
+      let curNodes: FakeVectorNode[] | undefined = layer.vectors;
+      let curNode: FakeVectorNode | undefined;
+      for (let i = 1; i < parts.length; i += 1) {
+        const seg = parts[i]!;
+        if (curNode && seg === VECTORS.contents) {
+          if (!curNode.children) reject("PROPERTY_NOT_FOUND", "Vector item is not a group.");
+          curNodes = curNode.children;
+          curNode = undefined;
+          continue;
+        }
+        if (curNode && i === parts.length - 1 && curNode.shapeProps?.[seg]) {
+          return { kind: "prop", prop: curNode.shapeProps[seg]!, path: pathString };
+        }
+        if (!curNodes) reject("PROPERTY_NOT_FOUND", 'Missing vector path "' + pathString + '".');
+        if (/^[1-9][0-9]*$/.test(seg)) {
+          curNode = curNodes![parseInt(seg, 10) - 1];
+        } else {
+          const matches = curNodes!.filter((n) => n.matchName === seg);
+          if (matches.length > 1) reject("INVALID_VALUE", "Ambiguous vector matchName.");
+          curNode = matches[0];
+        }
+        if (!curNode) reject("PROPERTY_NOT_FOUND", 'Missing vector item in "' + pathString + '".');
+        curNodes = undefined;
+      }
+      if (curNodes) return { kind: "vecGroup", nodes: curNodes, path: pathString };
+      return { kind: "vecNode", node: curNode!, path: pathString };
+    }
+    reject("PROPERTY_NOT_FOUND", 'Property path "' + pathString + '" does not exist.');
+  }
+  private collectFakeCopyLeafs(
+    srcLayer: FakeLayer,
+    dstLayer: FakeLayer,
+    pathString: string
+  ): (
+    | { kind: "prop"; src: FakeProperty; dst: FakeProperty; path: string }
+    | { kind: "fxParam"; src: FakeEffectParam; dst: FakeEffectParam; path: string }
+  )[] {
+    const sResolved = this.resolveFakeCopyNode(srcLayer, pathString);
+    const dResolved = this.resolveFakeCopyNode(dstLayer, pathString);
+    if (sResolved.kind !== dResolved.kind)
+      reject("PROPERTY_NOT_FOUND", "Source and target property structure differ.");
+    if (sResolved.kind === "transformGroup") {
+      const out: { kind: "prop"; src: FakeProperty; dst: FakeProperty; path: string }[] = [];
+      for (const spec of BATCH_CONTRACT.properties) {
+        const pName = spec.path.join("/");
+        const sP = srcLayer.properties.find((p) => p.path.join("/") === pName);
+        const dP = dstLayer.properties.find((p) => p.path.join("/") === pName);
+        if (!sP || !dP) reject("PROPERTY_NOT_FOUND", "Missing transform property.");
+        if (sP!.dimensionsSeparated !== dP!.dimensionsSeparated)
+          reject("UNSUPPORTED", "Separated Position mismatch.");
+        out.push({ kind: "prop", src: sP!, dst: dP!, path: pName });
+      }
+      return out;
+    }
+    if (sResolved.kind === "prop" && dResolved.kind === "prop")
+      return [{ kind: "prop", src: sResolved.prop, dst: dResolved.prop, path: pathString }];
+    if (sResolved.kind === "fxParam" && dResolved.kind === "fxParam")
+      return [{ kind: "fxParam", src: sResolved.param, dst: dResolved.param, path: pathString }];
+    if (sResolved.kind === "fxGroup" && dResolved.kind === "fxGroup") {
+      if (
+        sResolved.effect.matchName !== dResolved.effect.matchName ||
+        !sResolved.effect.params ||
+        !dResolved.effect.params
+      )
+        reject("PROPERTY_NOT_FOUND", "Target effect structure does not match source.");
+      return sResolved.effect.params
+        .filter((sp) => {
+          const catFx = EFFECT_CATALOG.effects.find(
+            (e) => e.matchName === sResolved.effect.matchName
+          );
+          const catP = catFx?.params?.find((cp) => cp.matchName === sp.matchName);
+          return catP?.type !== "layer";
+        })
+        .map((sp) => {
+          const dp = dResolved.effect.params!.find((p) => p.matchName === sp.matchName);
+          if (!dp) reject("PROPERTY_NOT_FOUND", "Missing target effect parameter.");
+          return {
+            kind: "fxParam" as const,
+            src: sp,
+            dst: dp!,
+            path: pathString + "/" + sp.matchName
+          };
+        });
+    }
+    const walkVecNodes = (
+      sNodes: FakeVectorNode[],
+      dNodes: FakeVectorNode[],
+      curPath: string
+    ): { kind: "prop"; src: FakeProperty; dst: FakeProperty; path: string }[] => {
+      if (sNodes.length !== dNodes.length)
+        reject("PROPERTY_NOT_FOUND", "Target vector structure differs from source.");
+      const out: { kind: "prop"; src: FakeProperty; dst: FakeProperty; path: string }[] = [];
+      for (let i = 0; i < sNodes.length; i += 1) {
+        const sn = sNodes[i]!,
+          dn = dNodes[i]!;
+        if (sn.matchName !== dn.matchName)
+          reject("PROPERTY_NOT_FOUND", "Target vector item matchName differs from source.");
+        for (const [k, sp] of Object.entries(sn.shapeProps ?? {})) {
+          const dp = dn.shapeProps?.[k];
+          if (!dp) reject("PROPERTY_NOT_FOUND", "Target shape lacks property " + k + ".");
+          out.push({ kind: "prop", src: sp, dst: dp, path: curPath + "/" + (i + 1) + "/" + k });
+        }
+        if (sn.children || dn.children) {
+          if (!sn.children || !dn.children)
+            reject("PROPERTY_NOT_FOUND", "Target vector group nesting differs.");
+          out.push(...walkVecNodes(sn.children, dn.children, curPath + "/" + (i + 1)));
+        }
+      }
+      return out;
+    };
+    if (sResolved.kind === "vecGroup" && dResolved.kind === "vecGroup")
+      return walkVecNodes(sResolved.nodes, dResolved.nodes, pathString);
+    if (sResolved.kind === "vecNode" && dResolved.kind === "vecNode")
+      return walkVecNodes([sResolved.node], [dResolved.node], pathString);
+    return [];
+  }
+  private runFakeCopy(
+    op: Extract<BatchOperation, { op: "copyAnimation" | "copyEffects" }>,
+    defaultComp: FakeComp | null,
+    shadowModels: Map<string, Shadow> | null,
+    effectTokens: EffectTokens | null,
+    keyBudgets: Map<string, number>,
+    effectOpsState: { count: number },
+    mutate: boolean
+  ): { compId: number; layerId: number; [k: string]: JsonValue }[] {
+    const getCompById = (cid: number): FakeComp => {
+      const c = this.comps.get(cid);
+      if (!c) reject("COMP_NOT_FOUND", "The comp no longer exists.");
+      return c!;
+    };
+    const resolveLayerInComp = (
+      target: CopyLayerTarget,
+      forWrite: boolean
+    ): { comp: FakeComp; layer: FakeLayer } => {
+      const comp = "compId" in target ? getCompById(target.compId) : defaultComp;
+      if (!comp) reject("COMP_NOT_FOUND", "Missing target comp.");
+      if (shadowModels && comp!.id === defaultComp?.id) {
+        const key = "ref" in target ? "ref:" + target.ref : "id:" + target.id;
+        const entry = shadowModels.get(key);
+        if (!entry?.alive) reject("LAYER_NOT_FOUND", "Layer missing or deleted.");
+        if (forWrite && entry.layer.locked) reject("LAYER_LOCKED", "Target is locked.");
+        if (entry.layer.threeD || entry.layer.type === "camera" || entry.layer.type === "light")
+          reject("UNSUPPORTED", "Only 2D layers supported.");
+        return { comp: comp!, layer: entry.layer };
+      }
+      if ("ref" in target) reject("LAYER_NOT_FOUND", "Unknown layer ref.");
+      const found = comp!.layers.find((l) => l.id === target.id);
+      if (!found) reject("LAYER_NOT_FOUND", "Layer missing from comp " + comp!.id + ".");
+      if (forWrite && found!.locked) reject("LAYER_LOCKED", "Target is locked.");
+      if (found!.threeD || found!.type === "camera" || found!.type === "light")
+        reject("UNSUPPORTED", "Only 2D layers supported.");
+      return { comp: comp!, layer: found! };
+    };
+    const src = resolveLayerInComp(op.from, false);
+    const dstList: { comp: FakeComp; layer: FakeLayer }[] = [];
+    if (Array.isArray(op.to)) {
+      for (const item of op.to) {
+        const dst = resolveLayerInComp(item, true);
+        if (dst.comp.id === src.comp.id && src.layer.id !== 0 && dst.layer.id === src.layer.id)
+          reject("INVALID_VALUE", "Target layer cannot be the source layer itself.");
+        dstList.push(dst);
+      }
+    } else {
+      const pattern = op.to.match;
+      const hasWildcard = pattern.includes("*");
+      for (const cid of op.to.comps) {
+        const dstComp = getCompById(cid);
+        const layers =
+          shadowModels && dstComp.id === defaultComp?.id
+            ? [...shadowModels.values()].filter((m) => m.alive).map((m) => m.layer)
+            : dstComp.layers;
+        const matches = layers.filter(
+          (l) =>
+            !(dstComp.id === src.comp.id && src.layer.id !== 0 && l.id === src.layer.id) &&
+            wildcardMatches(pattern, l.name)
+        );
+        if (matches.length === 0)
+          reject(
+            "INVALID_VALUE",
+            `Pattern "${pattern}" matched 0 layers in comp "${dstComp.name ?? dstComp.id}" (${dstComp.id}).`
+          );
+        if (matches.length > 1 && !hasWildcard)
+          reject(
+            "INVALID_VALUE",
+            `Pattern "${pattern}" matched ${matches.length} layers in comp "${dstComp.name ?? dstComp.id}" (${dstComp.id}); * required.`
+          );
+        for (const m of matches) {
+          if (m.locked) reject("LAYER_LOCKED", "Matched target is locked.");
+          if (m.threeD || m.type === "camera" || m.type === "light")
+            reject("UNSUPPORTED", "Only 2D targets supported.");
+          dstList.push({ comp: dstComp, layer: m });
+          if (dstList.length > BATCH_CONTRACT.copyLimits.maxTargets)
+            reject("LIMIT_EXCEEDED", "Pattern matched more than 50 target layers.");
+        }
+      }
+    }
+    const mapTime = (
+      srcTime: number,
+      srcStart: number,
+      dstStart: number,
+      dstComp: FakeComp,
+      roving = false
+    ): number => {
+      const raw = dstStart + (srcTime - srcStart);
+      const rawFrame = raw / dstComp.frameDuration;
+      const rounded = Math.round(rawFrame);
+      if (!roving && Math.abs(rawFrame - rounded) > BATCH_CONTRACT.copyLimits.frameTolerance)
+        reject(
+          "INVALID_VALUE",
+          `Copied key lands at frame ${rawFrame.toFixed(3)} in comp ${dstComp.id} (>0.01 frame off).`
+        );
+      const out = roving ? raw : rounded * dstComp.frameDuration;
+      if (!Number.isFinite(out) || Math.abs(out) > BATCH_CONTRACT.timingSeconds)
+        reject("INVALID_VALUE", "Copied key time overflow.");
+      return out;
+    };
+    const convertTiming = (t: number, dstComp: FakeComp): number => {
+      const rawFrame = t / dstComp.frameDuration;
+      const rounded = Math.round(rawFrame);
+      if (Math.abs(rawFrame - rounded) > BATCH_CONTRACT.copyLimits.frameTolerance)
+        reject("INVALID_VALUE", `Source timing off whole frame in comp ${dstComp.id}.`);
+      const out = rounded * dstComp.frameDuration;
+      if (!Number.isFinite(out) || Math.abs(out) > BATCH_CONTRACT.timingSeconds)
+        reject("INVALID_VALUE", "Copied timing overflow.");
+      return out;
+    };
+    if (op.op === "copyAnimation") {
+      const srcSnapshotLayer = structuredClone(src.layer);
+      const reports: { compId: number; layerId: number; [k: string]: JsonValue }[] = [];
+      const plans: {
+        dst: { comp: FakeComp; layer: FakeLayer };
+        newTiming: { startTime: number; inPoint: number; outPoint: number } | null;
+        leafs: ReturnType<FakeAe["collectFakeCopyLeafs"]>;
+        dstStart: number;
+      }[] = [];
+      for (const dst of dstList) {
+        let newTiming: { startTime: number; inPoint: number; outPoint: number } | null = null;
+        if (op.timing) {
+          newTiming = {
+            startTime: convertTiming(srcSnapshotLayer.timing.startTime, dst.comp),
+            inPoint: convertTiming(srcSnapshotLayer.timing.inPoint, dst.comp),
+            outPoint: convertTiming(srcSnapshotLayer.timing.outPoint, dst.comp)
+          };
+          if (newTiming.inPoint >= newTiming.outPoint)
+            reject("UNSUPPORTED", "Invalid copied timing interval.");
+        }
+        const dstStart = newTiming ? newTiming.startTime : dst.layer.timing.startTime;
+        const allLeafs: ReturnType<FakeAe["collectFakeCopyLeafs"]> = [];
+        const seenPaths = new Set<string>();
+        for (const p of op.properties) {
+          for (const leaf of this.collectFakeCopyLeafs(srcSnapshotLayer, dst.layer, p)) {
+            if (seenPaths.has(leaf.path)) continue;
+            seenPaths.add(leaf.path);
+            if (leaf.dst.expressionEnabled)
+              reject("UNSUPPORTED", "Expression-driven target property.");
+            const sSample = leaf.src.keys.length > 0 ? leaf.src.keys[0]!.value : leaf.src.value;
+            const dSample = leaf.dst.keys.length > 0 ? leaf.dst.keys[0]!.value : leaf.dst.value;
+            if (
+              Array.isArray(sSample) !== Array.isArray(dSample) ||
+              (Array.isArray(sSample) &&
+                Array.isArray(dSample) &&
+                sSample.length !== dSample.length) ||
+              typeof sSample !== typeof dSample
+            )
+              reject("INVALID_VALUE", 'Value dimensions differ at "' + leaf.path + '".');
+            if (leaf.src.keys.length > 0) {
+              if ("canVaryOverTime" in leaf.dst && !leaf.dst.canVaryOverTime)
+                reject("PROPERTY_NOT_ANIMATABLE", "Target property cannot be animated.");
+              const bKey = `${dst.comp.id}:${dst.layer.id}:${leaf.path}`;
+              const nextCount = (keyBudgets.get(bKey) ?? 0) + leaf.src.keys.length;
+              if (nextCount > BATCH_CONTRACT.limits.keys)
+                reject("LIMIT_EXCEEDED", "Too many keys for one property in this batch.");
+              keyBudgets.set(bKey, nextCount);
+              let prev = -Infinity;
+              for (const k of leaf.src.keys) {
+                const isRov = "roving" in k && !!k.roving;
+                const mapped = mapTime(
+                  k.time,
+                  srcSnapshotLayer.timing.startTime,
+                  dstStart,
+                  dst.comp,
+                  isRov
+                );
+                if (mapped <= prev + 1e-7) reject("INVALID_VALUE", "Copied keys collide.");
+                prev = mapped;
+              }
+            }
+            allLeafs.push(leaf);
+          }
+        }
+        plans.push({ dst, newTiming, leafs: allLeafs, dstStart });
+      }
+      if (!mutate && !shadowModels) return [];
+      for (const plan of plans) {
+        const { dst, newTiming, leafs, dstStart } = plan;
+        if (newTiming) dst.layer.timing = { ...newTiming };
+        let keyedProperties = 0,
+          staticProperties = 0,
+          keysCount = 0;
+        for (const leaf of leafs) {
+          if (leaf.kind === "prop") {
+            const sVal =
+              leaf.src.expressionEnabled && leaf.src.preExpressionValue !== undefined
+                ? leaf.src.preExpressionValue
+                : leaf.src.value;
+            if (leaf.src.keys.length > 0) {
+              leaf.dst.keys = leaf.src.keys.map((k) => {
+                const mappedTime = mapTime(
+                  k.time,
+                  srcSnapshotLayer.timing.startTime,
+                  dstStart,
+                  dst.comp,
+                  !!k.roving
+                );
+                const cloned = structuredClone(k);
+                cloned.time = mappedTime;
+                cloned.key = {
+                  ...cloned.key,
+                  frame: Math.round(mappedTime / dst.comp.frameDuration)
+                };
+                return cloned;
+              });
+              leaf.dst.rovingKeys = leaf.src.rovingKeys;
+              leaf.dst.value = structuredClone(sVal);
+              keyedProperties += 1;
+              keysCount += leaf.dst.keys.length;
+            } else {
+              leaf.dst.keys = [];
+              leaf.dst.rovingKeys = false;
+              leaf.dst.value = structuredClone(sVal);
+              staticProperties += 1;
+            }
+          } else {
+            const sVal =
+              leaf.src.expressionEnabled && leaf.src.preExpressionValue !== undefined
+                ? leaf.src.preExpressionValue
+                : leaf.src.value;
+            if (leaf.src.keys.length > 0) {
+              leaf.dst.keys = leaf.src.keys.map((k) => ({
+                time: mapTime(k.time, srcSnapshotLayer.timing.startTime, dstStart, dst.comp, false),
+                value: structuredClone(k.value),
+                ease: k.ease
+              }));
+              leaf.dst.value = structuredClone(sVal);
+              keyedProperties += 1;
+              keysCount += leaf.dst.keys.length;
+            } else {
+              leaf.dst.keys = [];
+              leaf.dst.value = structuredClone(sVal);
+              staticProperties += 1;
+            }
+          }
+        }
+        reports.push({
+          compId: dst.comp.id,
+          layerId: dst.layer.id,
+          keyedProperties,
+          staticProperties,
+          keys: keysCount,
+          timing: op.timing
+        });
+      }
+      return reports;
+    }
+    // copyEffects
+    if (src.layer.type === "camera" || src.layer.type === "light")
+      reject("UNSUPPORTED", "Source layer cannot hold effects.");
+    const srcFxList = structuredClone(src.layer.effects ?? []);
+    if (srcFxList.length > BATCH_CONTRACT.limits.inspectEffects)
+      reject("LIMIT_EXCEEDED", "Source layer exceeds effect inspection limit.");
+    const selectedFx: FakeEffect[] = [];
+    if (op.effects === null) {
+      if (srcFxList.length === 0) reject("INVALID_VALUE", "Source layer has no effects to copy.");
+      selectedFx.push(...srcFxList);
+    } else {
+      const picked = new Set<number>();
+      for (const sel of op.effects) {
+        if (typeof sel === "number") {
+          const fx = srcFxList[sel - 1];
+          if (!fx) reject("PROPERTY_NOT_FOUND", `Source effect index ${sel} does not exist.`);
+          if (picked.has(sel - 1)) reject("INVALID_VALUE", "Duplicate source effect selected.");
+          picked.add(sel - 1);
+          selectedFx.push(fx!);
+        } else {
+          let count = 0;
+          srcFxList.forEach((fx, idx) => {
+            if (fx.matchName !== sel) return;
+            if (picked.has(idx)) reject("INVALID_VALUE", "Duplicate source effect selected.");
+            picked.add(idx);
+            selectedFx.push(fx);
+            count += 1;
+          });
+          if (count === 0) reject("PROPERTY_NOT_FOUND", `Source layer has no effect "${sel}".`);
+        }
+      }
+    }
+    for (const fx of selectedFx) {
+      if (!BATCH_CONTRACT.effects.matchNames.includes(fx.matchName) || !fx.params)
+        reject("UNSUPPORTED", `Effect "${fx.matchName}" is outside the supported catalog.`);
+      if (!this.effects.has(fx.matchName))
+        reject("UNSUPPORTED", `Effect "${fx.matchName}" is not installed.`);
+    }
+    effectOpsState.count += dstList.length * selectedFx.length;
+    if (effectOpsState.count > BATCH_CONTRACT.limits.effectOperations)
+      reject("LIMIT_EXCEEDED", "Too many effect operations in one batch.");
+    const replaceSet = new Set(selectedFx.map((f) => f.matchName));
+    const fxPlans: {
+      dst: { comp: FakeComp; layer: FakeLayer };
+      clones: FakeEffect[];
+      paramCount: number;
+      keyCount: number;
+    }[] = [];
+    for (const dst of dstList) {
+      const existing = dst.layer.effects ?? [];
+      if (existing.length > BATCH_CONTRACT.limits.inspectEffects)
+        reject("LIMIT_EXCEEDED", "Target layer exceeds effect inspection limit.");
+      const surviving = op.replace
+        ? existing.filter((e) => !replaceSet.has(e.matchName)).length
+        : existing.length;
+      if (surviving + selectedFx.length > BATCH_CONTRACT.limits.effectsPerLayer)
+        reject("LIMIT_EXCEEDED", "Too many effects on target layer after copyEffects.");
+      const clones: FakeEffect[] = [];
+      let paramCount = 0,
+        keyCount = 0;
+      for (const [fxIdx, fx] of selectedFx.entries()) {
+        const catFx = EFFECT_CATALOG.effects.find((e) => e.matchName === fx.matchName)!;
+        const clone: FakeEffect = {
+          matchName: fx.matchName,
+          name: fx.name,
+          enabled: fx.enabled,
+          params: []
+        };
+        for (const sp of fx.params!) {
+          const catParam = catFx.params?.find((cp) => cp.matchName === sp.matchName);
+          const rawVal =
+            sp.expressionEnabled && sp.preExpressionValue !== undefined
+              ? sp.preExpressionValue
+              : sp.value;
+          if (catParam?.type === "layer") {
+            let mappedVal: number | null = null;
+            if (typeof rawVal === "number") {
+              if (rawVal === src.layer.id) {
+                mappedVal = dst.layer.id;
+              } else {
+                const refLayer = src.comp.layers.find((l) => l.id === rawVal);
+                if (!refLayer) reject("INVALID_VALUE", "Referenced source layer missing.");
+                const candidateLayers =
+                  shadowModels && dst.comp.id === defaultComp?.id
+                    ? [...shadowModels.values()].filter((m) => m.alive).map((m) => m.layer)
+                    : dst.comp.layers;
+                const named = candidateLayers.filter((l) => l.name === refLayer!.name);
+                if (named.length !== 1)
+                  reject(
+                    "INVALID_VALUE",
+                    `Layer param "${sp.name}" could not uniquely resolve "${refLayer!.name}" in comp ${dst.comp.id}.`
+                  );
+                mappedVal = named[0]!.id;
+              }
+            }
+            clone.params!.push({
+              matchName: sp.matchName,
+              name: sp.name,
+              value: mappedVal,
+              keys: [],
+              expressionEnabled: false
+            });
+            paramCount += 1;
+          } else if (op.keys && sp.keys.length > 0) {
+            const bKey = `${dst.comp.id}:${dst.layer.id}:fx:${fxIdx}:${sp.matchName}`;
+            const nextCount = (keyBudgets.get(bKey) ?? 0) + sp.keys.length;
+            if (nextCount > BATCH_CONTRACT.limits.keys)
+              reject("LIMIT_EXCEEDED", "Too many keys for one property in this batch.");
+            keyBudgets.set(bKey, nextCount);
+            let prev = -Infinity;
+            const mappedKeys = sp.keys.map((k) => {
+              const t = mapTime(
+                k.time,
+                src.layer.timing.startTime,
+                dst.layer.timing.startTime,
+                dst.comp,
+                false
+              );
+              if (t <= prev + 1e-7) reject("INVALID_VALUE", "Copied effect keys collide.");
+              prev = t;
+              return { time: t, value: structuredClone(k.value), ease: k.ease };
+            });
+            clone.params!.push({
+              matchName: sp.matchName,
+              name: sp.name,
+              value: structuredClone(rawVal),
+              keys: mappedKeys,
+              expressionEnabled: false
+            });
+            paramCount += 1;
+            keyCount += mappedKeys.length;
+          } else {
+            clone.params!.push({
+              matchName: sp.matchName,
+              name: sp.name,
+              value: structuredClone(rawVal),
+              keys: [],
+              expressionEnabled: false
+            });
+            paramCount += 1;
+          }
+        }
+        clones.push(clone);
+      }
+      fxPlans.push({ dst, clones, paramCount, keyCount });
+    }
+    if (!mutate && !shadowModels) return [];
+    const reports: { compId: number; layerId: number; [k: string]: JsonValue }[] = [];
+    for (const plan of fxPlans) {
+      const fxArr = (plan.dst.layer.effects ??= []);
+      let removedEffects = 0;
+      if (op.replace) {
+        for (let idx = fxArr.length - 1; idx >= 0; idx -= 1) {
+          if (replaceSet.has(fxArr[idx]!.matchName)) {
+            fxArr.splice(idx, 1);
+            removedEffects += 1;
+          }
+        }
+      }
+      for (const c of plan.clones) {
+        const added = structuredClone(c);
+        fxArr.push(added);
+        if (effectTokens) effectTokens.set(added, "-");
+      }
+      reports.push({
+        compId: plan.dst.comp.id,
+        layerId: plan.dst.layer.id,
+        effects: plan.clones.length,
+        removedEffects,
+        params: plan.paramCount,
+        keys: plan.keyCount
+      });
+    }
+    return reports;
+  }
+  // Project-scoped batches run createComp, copyAnimation and copyEffects.
   private executeProject(request: Extract<HostRequest, { method: "applyBatch" }>): HostReply {
     const batch = request.params.batch;
     if (!this.projectOpen) reject("NO_PROJECT", "Open a project.");
     if (batch.expectRevision !== this.revision("p"))
       reject("STALE_STATE", "The project changed since inspection.");
+    const preflightKeyBudgets = new Map<string, number>();
+    const preflightEffectOps = { count: 0 };
+    for (const [operationIndex, op] of batch.operations.entries()) {
+      try {
+        if (op.op === "copyAnimation" || op.op === "copyEffects") {
+          this.runFakeCopy(op, null, null, null, preflightKeyBudgets, preflightEffectOps, false);
+        } else if (op.op !== "createComp") {
+          reject(
+            "VALIDATION_FAILED",
+            "Project batches contain only createComp, copyAnimation or copyEffects."
+          );
+        }
+      } catch (error) {
+        if (error instanceof MotionAgentError)
+          throw new MotionAgentError({ ...error.detail, operationIndex });
+        throw error;
+      }
+    }
     const compRefs: Record<string, number> = {},
-      itemIds: number[] = [];
+      itemIds: number[] = [],
+      changed: number[] = [],
+      copied: {
+        operationIndex: number;
+        op: string;
+        targets: { compId: number; layerId: number; [k: string]: JsonValue }[];
+      }[] = [];
     let completed = 0,
       error: AgentError | undefined;
     this.undoGroups++;
@@ -1501,23 +2166,30 @@ export class FakeAe implements PlanHost {
       for (const [index, op] of batch.operations.entries()) {
         if (this.failOperation === index)
           throw new MotionAgentError(agentError("HOST_EXCEPTION", "Injected native failure."));
-        if (op.op !== "createComp") reject("VALIDATION_FAILED", "Project batches create comps.");
-        const id = this.nextItemId++;
-        this.comps.set(id, {
-          id,
-          name: op.name,
-          comment: "AEMotionAgent:v1 task=" + batch.taskId,
-          background: [...op.background],
-          width: op.size[0],
-          height: op.size[1],
-          pixelAspect: op.pixelAspect,
-          frameRate: op.frameRate,
-          frameDuration: 1 / op.frameRate,
-          durationSeconds: op.durationFrames / op.frameRate,
-          layers: []
-        });
-        compRefs[op.ref] = id;
-        itemIds.push(id);
+        if (op.op === "createComp") {
+          const id = this.nextItemId++;
+          this.comps.set(id, {
+            id,
+            name: op.name,
+            comment: "AEMotionAgent:v1 task=" + batch.taskId,
+            background: [...op.background],
+            width: op.size[0],
+            height: op.size[1],
+            pixelAspect: op.pixelAspect,
+            frameRate: op.frameRate,
+            frameDuration: 1 / op.frameRate,
+            durationSeconds: op.durationFrames / op.frameRate,
+            layers: []
+          });
+          compRefs[op.ref] = id;
+          itemIds.push(id);
+        } else if (op.op === "copyAnimation" || op.op === "copyEffects") {
+          const targets = this.runFakeCopy(op, null, null, null, new Map(), { count: 0 }, true);
+          for (const t of targets) if (!changed.includes(t.layerId)) changed.push(t.layerId);
+          copied.push({ operationIndex: index, op: op.op, targets });
+        } else {
+          reject("VALIDATION_FAILED", "Invalid project batch operation.");
+        }
         completed++;
       }
     } catch (caught) {
@@ -1547,10 +2219,11 @@ export class FakeAe implements PlanHost {
           createdItemIds: itemIds,
           createdFolderIds: [],
           createdCompRefs: compRefs,
-          movedLayerIds: {}
+          movedLayerIds: {},
+          ...(copied.length > 0 ? { copied } : {})
         },
         createdLayerIds: [],
-        changedLayerIds: [],
+        changedLayerIds: changed,
         warnings: [],
         durationMs: 0,
         revision: this.revision("p"),
@@ -1578,6 +2251,11 @@ export class FakeAe implements PlanHost {
         controlLayerId: number;
         createdLayerIds: number[];
         changedLayerIds: number[];
+      }[] = [],
+      copied: {
+        operationIndex: number;
+        op: string;
+        targets: { compId: number; layerId: number; [k: string]: JsonValue }[];
       }[] = [];
     let completed = 0;
     const tokens: EffectTokens = new WeakMap();
@@ -1718,6 +2396,25 @@ export class FakeAe implements PlanHost {
             if (!changed.includes(holder.id)) changed.push(holder.id);
             editMarkers(op, (holder.markers ??= []), comp);
           }
+        } else if (op.op === "copyAnimation" || op.op === "copyEffects") {
+          const resolveRefTarget = (t: CopyLayerTarget): CopyLayerTarget =>
+            "ref" in t ? { id: refs[t.ref]! } : t;
+          const resolvedOp = {
+            ...op,
+            from: resolveRefTarget(op.from),
+            to: Array.isArray(op.to) ? op.to.map(resolveRefTarget) : op.to
+          };
+          const targets = this.runFakeCopy(
+            resolvedOp,
+            comp,
+            null,
+            tokens,
+            new Map(),
+            { count: 0 },
+            true
+          );
+          for (const t of targets) if (!changed.includes(t.layerId)) changed.push(t.layerId);
+          copied.push({ operationIndex: index, op: op.op, targets });
         } else if ("ref" in op) {
           const createdLayer = newLayer(
             this.nextId++,
@@ -2100,7 +2797,8 @@ export class FakeAe implements PlanHost {
           createdFolderIds: folderIds,
           createdCompRefs: compRefs,
           movedLayerIds: moved,
-          ownerActions
+          ownerActions,
+          ...(copied.length > 0 ? { copied } : {})
         },
         createdLayerIds: created,
         changedLayerIds: changed,

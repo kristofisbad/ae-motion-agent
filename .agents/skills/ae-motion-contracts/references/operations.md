@@ -75,7 +75,8 @@ The unit the AI submits for create/edit work.
   against stale state (`STALE_STATE`).
 - `target` is either `{compId, expectRevision}` (edit layers in that comp) or
   `{project: true, expectRevision}` from the read-only `inspectProject`. Project
-  plans contain only `createComp`; comp plans can never create comps. The AI
+  plans contain only `createComp`, `copyAnimation` and `copyEffects` (D11);
+  comp plans can never create comps. The AI
   inspects a new comp and fills it with a following comp plan (two undo steps).
 - Operation set v1: `createText`, `createShape` (rect/ellipse/polygon/path),
   `createNull`, `createSolid`, `createImage` (absolute PNG/JPEG path; see runtime.md "Scenes"), `setProperty`, `setKeyframes`, `removeKeyframes`,
@@ -459,7 +460,13 @@ Shadow` 9000) with only the target layer selected, inside the plan's undo
   script) and reopens the previously active comp afterwards. Native-verified on
   AE 26.5 (2026-11-24): `app.findMenuCommandId("Stroke")` and `("Drop Shadow")`
   return the same-named **effects**, so name lookup is never used, and the
-  command does nothing for a comp that is not the active viewer. No comp viewer
+  command does nothing for a comp that is not the active viewer. In a freshly
+  started AE the Layer Styles commands also do nothing until any Effect menu
+  command has run in the session, so once per host load the host applies
+  Effect > Generate > Stroke to the target layer, removes exactly that effect,
+  re-selects the layer (removal leaves none selected) and then runs the style
+  command; the layer's effect stack ends unchanged. Verified on AE 26.5 in a
+  primed session; a cold-start run is still pending. No comp viewer
   refuses `UNSUPPORTED` before mutating. Removing a style sets `enabled: false`
   (never deletes). Inspection (`ae_inspect_layers`) reports enabled styles
   compactly in `styles` for all 8 styles (`stroke`, `dropShadow`, `outerGlow`,
@@ -599,6 +606,50 @@ targets}`. Covered since `test:ae:proxrig` passed (AE 27.0x78). The host
   prompt `owner-tools`) documents when to use `autocarousel.create`,
   `cascade.create`, and `proxrig.create` instead of `stagger` or hand-keying,
   plus their limits and minimal EditPlan examples.
+
+### Copy operations (D11)
+
+- `copyAnimation {from, to, properties?, timing?, expressions?: false}` and
+  `copyEffects {from, to, effects?, keys?, replace?}`. `from` is one layer;
+  `to` is explicit layers or `{comps: int[], match: string}` (match is a layer
+  name with `*` wildcards, applied in every listed comp). In a comp plan layers
+  are `{id}`/`{ref}` and `comps` may list only the plan's comp; in a project
+  plan (`{project: true, expectRevision}`) every layer is `{compId, id}` and
+  the native project revision fences all comps (`STALE_STATE`). One plan is
+  one undo group; selection is restored in every touched comp.
+- Bounds: at most 50 target layers and 20 comps per op, 8 wildcards per
+  pattern, 32 property paths of at most 16 segments. The source layer is never
+  its own target (wildcard matches skip it; an explicit self target is
+  `INVALID_VALUE`). Zero matches in a listed comp, or several matches without
+  `*`, is `INVALID_VALUE` naming the comp. Existing per-plan key and effect
+  budgets apply to the expanded writes.
+- `copyAnimation`: `properties` are matchName paths under
+  `ADBE Transform Group` (default), `ADBE Effect Parade/<index|matchName>/...`
+  or `ADBE Root Vectors Group/...`; other roots are `INVALID_VALUE`. Every
+  keyed property under a path is copied key by key (value, time, temporal
+  ease speed/influence, in/out interpolation, spatial tangents, roving,
+  temporal and spatial continuous/auto-bezier); existing target keys are
+  replaced; unkeyed properties copy their static value. Expressions are never
+  copied (a pre-expression value is read for the static value);
+  `expressions: true` is `UNSUPPORTED` "expressions are not copied". A target
+  lacking a path, a dimension mismatch or an expression-driven target property
+  refuses before any change.
+- Timing: without `timing`, a key keeps its offset from the layer start, so it
+  lands at `target.startTime + (key - source.startTime)` (what pasting at the
+  same layer time does). With `timing: true` the target also takes the
+  source's startTime, inPoint and outPoint (converted to the target comp's
+  frame rate). Across frame rates times convert by seconds; a key or timing
+  value more than 0.01 frame off a whole frame is `INVALID_VALUE`.
+- `copyEffects`: `effects` picks source effects by 1-based index or matchName
+  (default all); catalog effects only (`UNSUPPORTED` otherwise). Copies are
+  appended in order with every parameter and, unless `keys: false`, keys with
+  eases. `replace: true` first removes target effects with the same matchNames.
+  Layer parameters map to the layer with the same unique name in the target's
+  comp; a reference to the source layer maps to the target itself; no match is
+  `INVALID_VALUE`.
+- The result's `data.copied[i]` lists per target `{compId, layerId, ...counts}`
+  (keyedProperties, staticProperties, keys; effects, removedEffects, params,
+  keys). The `changedLayerIds` are the targets.
 
 ### Macro operations
 

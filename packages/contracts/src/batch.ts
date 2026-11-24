@@ -286,7 +286,32 @@ export const BATCH_CONTRACT = {
       ref: "optionalRef",
       name: "optionalName",
       params: "ownerActionParams"
+    },
+    // Cross-comp or single-comp animation and effect copying (D11).
+    copyAnimation: {
+      from: "copyLayer",
+      to: "copyTargets",
+      properties: "copyProperties",
+      timing: "boolean",
+      expressions: "copyExpressions"
+    },
+    copyEffects: {
+      from: "copyLayer",
+      to: "copyTargets",
+      effects: "copyEffectSelectors",
+      keys: "boolean",
+      replace: "boolean"
     }
+  },
+  projectOperations: ["createComp", "copyAnimation", "copyEffects"],
+  copyLimits: {
+    maxTargets: 50,
+    maxComps: 20,
+    maxWildcards: 8,
+    maxProperties: 32,
+    maxPathSegments: 16,
+    frameTolerance: 0.01,
+    roots: ["ADBE Transform Group", "ADBE Effect Parade", "ADBE Root Vectors Group"]
   },
   effectOperations: [
     "addEffect",
@@ -315,7 +340,9 @@ export const BATCH_CONTRACT = {
     "setFill",
     "setStroke",
     "setTrimPaths",
-    "addTrimPaths"
+    "addTrimPaths",
+    "copyAnimation",
+    "copyEffects"
   ],
   timeFactor: { min: 0.01, max: 100 },
   // Marker operations: markers per operation, comment length, AE label colours
@@ -433,6 +460,12 @@ export const BATCH_CONTRACT = {
 export type Pair = [number, number];
 export type Rgb = [number, number, number];
 export type LayerTarget = { id: number } | { ref: string };
+export type CopyLayerTarget = LayerTarget | { compId: number; id: number };
+export interface CopyPatternTargets {
+  comps: number[];
+  match: string;
+}
+export type CopyDestinations = CopyLayerTarget[] | CopyPatternTargets;
 export type ParentKeepMode = "world" | "values";
 export type MarkerTarget = { comp: true } | { layer: LayerTarget };
 // frame: comp frame; duration: frames; label: AE label colour 0-16.
@@ -637,6 +670,22 @@ export type BatchOperation =
       ref: string | null;
       name: string | null;
       params: Record<string, OwnerActionParamValue>;
+    }
+  | {
+      op: "copyAnimation";
+      from: CopyLayerTarget;
+      to: CopyDestinations;
+      properties: string[];
+      timing: boolean;
+      expressions: false;
+    }
+  | {
+      op: "copyEffects";
+      from: CopyLayerTarget;
+      to: CopyDestinations;
+      effects: (number | string)[] | null;
+      keys: boolean;
+      replace: boolean;
     };
 export type BlendMode = keyof typeof BATCH_CONTRACT.blendModes;
 export type MatteType = keyof typeof BATCH_CONTRACT.matteTypes;
@@ -1028,9 +1077,117 @@ function field(value: unknown, kind: string): boolean {
       return typeof value === "string" && own(BATCH_CONTRACT.layerStyles.writable, value);
     case "layerStyleParams":
       return record(value) && Object.keys(value).length > 0;
+    case "copyLayer":
+      return copyLayerField(value);
+    case "copyTargets":
+      return copyTargetsField(value);
+    case "copyProperties":
+      return copyPropertiesField(value);
+    case "copyExpressions":
+      return value === false;
+    case "copyEffectSelectors":
+      return copyEffectSelectorsField(value);
     default:
       return false;
   }
+}
+// Linear-time wildcard matcher (* matches 0+ chars; all other chars are literal).
+export function wildcardMatches(pattern: string, name: string): boolean {
+  let p = 0,
+    n = 0,
+    starIdx = -1,
+    matchIdx = 0;
+  while (n < name.length) {
+    if (p < pattern.length && pattern.charAt(p) === name.charAt(n)) {
+      p += 1;
+      n += 1;
+    } else if (p < pattern.length && pattern.charAt(p) === "*") {
+      starIdx = p;
+      matchIdx = n;
+      p += 1;
+    } else if (starIdx !== -1) {
+      p = starIdx + 1;
+      matchIdx += 1;
+      n = matchIdx;
+    } else return false;
+  }
+  while (p < pattern.length && pattern.charAt(p) === "*") p += 1;
+  return p === pattern.length;
+}
+export function wildcardCount(pattern: string): number {
+  let count = 0;
+  for (let i = 0; i < pattern.length; i += 1) if (pattern.charAt(i) === "*") count += 1;
+  return count;
+}
+function copyLayerKey(target: CopyLayerTarget): string {
+  if ("compId" in target) return "comp:" + target.compId + ":id:" + target.id;
+  return "id" in target ? "id:" + target.id : "ref:" + target.ref;
+}
+function copyLayerField(value: unknown): value is CopyLayerTarget {
+  return (
+    record(value) &&
+    ((exact(value, ["id"]) && integer(value.id, 1)) ||
+      (exact(value, ["ref"]) && ref(value.ref)) ||
+      (exact(value, ["compId", "id"]) && integer(value.compId, 1) && integer(value.id, 1)))
+  );
+}
+function copyTargetsField(value: unknown): value is CopyDestinations {
+  if (Array.isArray(value)) {
+    if (value.length < 1) return false;
+    const keys: string[] = [];
+    for (const item of value) {
+      if (!copyLayerField(item)) return false;
+      keys.push(copyLayerKey(item));
+    }
+    return new Set(keys).size === keys.length;
+  }
+  return (
+    record(value) &&
+    exact(value, ["comps", "match"]) &&
+    Array.isArray(value.comps) &&
+    value.comps.length >= 1 &&
+    Array.from(value.comps).every((c) => integer(c, 1)) &&
+    new Set(value.comps).size === value.comps.length &&
+    text(value.match, 256)
+  );
+}
+export function validCopyPropertyPath(value: unknown): value is string {
+  if (!text(value, 512)) return false;
+  const parts = value.split("/");
+  if (parts.length < 1 || parts.length > BATCH_CONTRACT.copyLimits.maxPathSegments) return false;
+  return parts.every(
+    (part) =>
+      part.length >= 1 &&
+      part.length <= 256 &&
+      !["__proto__", "constructor", "prototype"].includes(part)
+  );
+}
+function copyPropertiesField(value: unknown): value is string[] {
+  return (
+    Array.isArray(value) &&
+    value.length >= 1 &&
+    Array.from(value).every(validCopyPropertyPath) &&
+    new Set(value).size === value.length
+  );
+}
+function copyEffectSelectorsField(value: unknown): value is (number | string)[] | null {
+  if (value === null) return true;
+  if (!Array.isArray(value) || value.length < 1) return false;
+  const seen = new Set<string>();
+  for (const item of value) {
+    if (typeof item === "number") {
+      if (!integer(item, 1) || item > BATCH_CONTRACT.limits.inspectEffects) return false;
+      const key = "i:" + item;
+      if (seen.has(key)) return false;
+      seen.add(key);
+    } else if (typeof item === "string") {
+      if (!text(item, 256)) return false;
+      const key = "m:" + item;
+      if (seen.has(key)) return false;
+      seen.add(key);
+    } else return false;
+  }
+  return true;
 }
 function layerStyleParamsValid(style: LayerStyleName, params: Record<string, unknown>): boolean {
   const ls = BATCH_CONTRACT.layerStyles;
@@ -1190,15 +1347,22 @@ export function batchProblem(
         ...fields,
         ...BATCH_CONTRACT.shapeFields[op.shape as keyof typeof BATCH_CONTRACT.shapeFields]
       };
-    if ((op.op === "createComp") !== (batch.compId === null))
+    if (op.op === "createComp" && batch.compId !== null)
+      return problem("VALIDATION_FAILED", "Comp batches cannot create comps.", index);
+    if (
+      batch.compId === null &&
+      !(BATCH_CONTRACT.projectOperations as readonly string[]).includes(op.op)
+    )
       return problem(
         "VALIDATION_FAILED",
-        "Project-scoped batches contain only createComp; comp batches cannot create comps.",
+        "Project-scoped batches contain only createComp, copyAnimation or copyEffects.",
         index
       );
     const optionalFields = op.op === "createShape" && op.shape === "rect" ? ["roundness"] : [];
     if (!exact(op, ["op", ...Object.keys(fields)], optionalFields))
       return problem("VALIDATION_FAILED", "Missing or unexpected operation field.", index);
+    if (op.op === "copyAnimation" && op.expressions === true)
+      return problem("UNSUPPORTED", "copyAnimation: expressions are not copied.", index);
     for (const [key, kind] of Object.entries(fields)) {
       if (!field(op[key], kind))
         return problem(
@@ -1300,6 +1464,11 @@ export function batchProblem(
         const frames = op.op === "addMarkers" ? (op.markers as BatchMarker[]) : [];
         if (new Set(frames.map((marker) => marker.frame)).size !== frames.length)
           return problem("INVALID_VALUE", "Two markers in one operation share a frame.", index);
+        continue;
+      }
+      if (op.op === "copyAnimation" || op.op === "copyEffects") {
+        const copyIssue = copyOperationProblem(op, batch.compId as number | null, refs, index);
+        if (copyIssue) return copyIssue;
         continue;
       }
       const layer = op.layer as LayerTarget;
@@ -1445,6 +1614,119 @@ function effectProblem(
     );
   return undefined;
 }
+function copyOperationProblem(
+  op: Record<string, unknown>,
+  compId: number | null,
+  refs: Set<string>,
+  index: number
+): AgentError | undefined {
+  const limits = BATCH_CONTRACT.copyLimits;
+  const from = op.from as CopyLayerTarget;
+  const checkTargetScope = (target: CopyLayerTarget): AgentError | undefined => {
+    if (compId === null) {
+      if (!("compId" in target))
+        return problem(
+          "VALIDATION_FAILED",
+          "Project-targeted copy operations must address layers as {compId, id}.",
+          index
+        );
+      return undefined;
+    }
+    if ("compId" in target && target.compId !== compId)
+      return problem(
+        "VALIDATION_FAILED",
+        "Cross-comp copy requires a project-targeted plan ({project: true, expectRevision}).",
+        index
+      );
+    if ("ref" in target && !refs.has(target.ref))
+      return problem("VALIDATION_FAILED", "Layer reference must be created before use.", index);
+    return undefined;
+  };
+  const fromIssue = checkTargetScope(from);
+  if (fromIssue) return fromIssue;
+  const normalizeId = (target: CopyLayerTarget): string => {
+    const resolvedComp = "compId" in target ? target.compId : compId;
+    if ("ref" in target) return "ref:" + target.ref;
+    return resolvedComp === null ? "id:" + target.id : "comp:" + resolvedComp + ":id:" + target.id;
+  };
+  const fromKey = normalizeId(from);
+  const to = op.to as CopyDestinations;
+  if (Array.isArray(to)) {
+    if (to.length > limits.maxTargets)
+      return problem(
+        "LIMIT_EXCEEDED",
+        "Copy operations accept at most " + limits.maxTargets + " target layers.",
+        index
+      );
+    const seen = new Set<string>();
+    const comps = new Set<number>();
+    for (const target of to) {
+      const targetIssue = checkTargetScope(target);
+      if (targetIssue) return targetIssue;
+      const key = normalizeId(target);
+      if (key === fromKey)
+        return problem("INVALID_VALUE", "Target layer cannot be the source layer itself.", index);
+      if (seen.has(key))
+        return problem("INVALID_VALUE", "Duplicate target layer in copy operation.", index);
+      seen.add(key);
+      if ("compId" in target) comps.add(target.compId);
+      else if (compId !== null) comps.add(compId);
+    }
+    if (comps.size > limits.maxComps)
+      return problem(
+        "LIMIT_EXCEEDED",
+        "Copy operations accept at most " + limits.maxComps + " target comps.",
+        index
+      );
+  } else {
+    if (to.comps.length > limits.maxComps)
+      return problem(
+        "LIMIT_EXCEEDED",
+        "Copy operations accept at most " + limits.maxComps + " target comps.",
+        index
+      );
+    if (wildcardCount(to.match) > limits.maxWildcards)
+      return problem(
+        "LIMIT_EXCEEDED",
+        "Wildcard pattern accepts at most " + limits.maxWildcards + " * wildcards.",
+        index
+      );
+    if (compId !== null && to.comps.some((c) => c !== compId))
+      return problem(
+        "VALIDATION_FAILED",
+        "Cross-comp copy requires a project-targeted plan ({project: true, expectRevision}).",
+        index
+      );
+  }
+  if (op.op === "copyAnimation") {
+    const props = op.properties as string[];
+    if (props.length > limits.maxProperties)
+      return problem(
+        "LIMIT_EXCEEDED",
+        "copyAnimation accepts at most " + limits.maxProperties + " property paths.",
+        index
+      );
+    for (const path of props)
+      if (!(limits.roots as readonly string[]).includes(path.split("/")[0]!))
+        return problem(
+          "INVALID_VALUE",
+          "copyAnimation property paths start at " + limits.roots.join(", ") + ".",
+          index
+        );
+  } else if (op.effects !== null) {
+    const selectors = op.effects as (number | string)[];
+    if (selectors.length > BATCH_CONTRACT.limits.inspectEffects)
+      return problem("LIMIT_EXCEEDED", "Too many effect selectors in copyEffects.", index);
+    for (const sel of selectors)
+      if (typeof sel === "string" && !BATCH_CONTRACT.effects.matchNames.includes(sel))
+        return problem(
+          "UNSUPPORTED",
+          'Effect "' + sel + '" is not a supported catalog effect.',
+          index
+        );
+  }
+  return undefined;
+}
 function keyRetimeConflict(operations: BatchOperation[]): AgentError | undefined {
   const retimed = new Set<number>();
   for (const op of operations)
@@ -1464,7 +1746,20 @@ function keyRetimeConflict(operations: BatchOperation[]): AgentError | undefined
       !Array.isArray(op.trim.offset)
     )
       continue;
-    const targets = op.op === "precompose" ? op.layers : "layer" in op ? [op.layer] : [];
+    if ((op.op === "copyAnimation" || op.op === "copyEffects") && !Array.isArray(op.to))
+      return problem(
+        "VALIDATION_FAILED",
+        "Wildcard copy operations cannot share a batch with key retiming.",
+        index
+      );
+    const targets: (LayerTarget | CopyLayerTarget)[] =
+      op.op === "precompose"
+        ? op.layers
+        : op.op === "copyAnimation" || op.op === "copyEffects"
+          ? (op.to as CopyLayerTarget[])
+          : "layer" in op
+            ? [op.layer]
+            : [];
     for (const target of targets) {
       if (!("id" in target) || !retimed.has(target.id)) continue;
       const retiming = op.op === "offsetKeys" || op.op === "scaleKeyTiming";

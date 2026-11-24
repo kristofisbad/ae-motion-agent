@@ -28,7 +28,8 @@ const harnesses = [
   "CompiledSceneEffects-SelfTest.jsx",
   "CompiledLayerInfo-SelfTest.jsx",
   "CompiledLayerStyles-SelfTest.jsx",
-  "CompiledMeasureAnchorParent-SelfTest.jsx"
+  "CompiledMeasureAnchorParent-SelfTest.jsx",
+  "CompiledCopyAnimationEffects-SelfTest.jsx"
 ];
 if (!existsSync(runner) || !existsSync(resolve(root, "dist/ae-panel/jsx/host.jsx")))
   throw new Error("Build first and link the required ae-extendscript-wsl skill.");

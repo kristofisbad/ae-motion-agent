@@ -90,6 +90,10 @@ test("fixture preparation uses the real compiler and writes only ignored trusted
       "tests/host/MeasureAnchorParent-SelfTest.jsx",
       resolve(directory, "tests/host/MeasureAnchorParent-SelfTest.jsx")
     );
+    await cp(
+      "tests/host/CopyAnimationEffects-SelfTest.jsx",
+      resolve(directory, "tests/host/CopyAnimationEffects-SelfTest.jsx")
+    );
     await mkdir(resolve(directory, "dist/ae-panel/jsx"), { recursive: true });
     await writeFile(resolve(directory, "dist/ae-panel/jsx/host.jsx"), hostSource());
     await build({
@@ -256,6 +260,14 @@ test("fixture preparation uses the real compiler and writes only ignored trusted
     assert.match(sceneEffects, /"name":"sceneEffects"/);
     assert.match(sceneEffects, /"effect":"ADBE Displacement Map"/);
     assert.match(sceneEffects, /"effect":"APC Colorama"/);
+    const copyFx = await readFile(
+      resolve(directory, ".local/stage-2/CompiledCopyAnimationEffects-SelfTest.jsx"),
+      "utf8"
+    );
+    assert.ok(!copyFx.includes("/* @COPY_ANIMATION_EFFECTS_PLANS@ */ []"));
+    assert.match(copyFx, /"op":"copyAnimation"/);
+    assert.match(copyFx, /"op":"copyEffects"/);
+    assert.match(copyFx, /"ADBE Gaussian Blur 2"/);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
