@@ -404,6 +404,50 @@ paths. The order is now 12, 14, 13, 15.
 
 Rules for all of these are in `ae-motion-contracts`. Stage 6 was never used.
 
+### Fix list from the OpenTable session (owner, 2026-11-24)
+
+Found while Claude built the OpenTable rigs and brand pass
+(`video-scripts/practice/opentable`). About half the work fell back to
+hand-written ExtendScript because these were missing. Ordered by value.
+
+- [ ] **`setExpression` (validated).** Orbit/pivot rigs needed expressions.
+      Needs the recorded decision in "Later → AI-written expressions" first
+      (scope, guards, readback of `expressionError`, removal on failure).
+- [ ] **Copy keys between layers**, eases, spatial tangents and roving
+      included (the owner asked for keys instead of follow-expressions).
+- [ ] **`setParent` keep mode**: "keep world position" (AE default, rewrites
+      values) vs "keep values" (`setParentWithJump`). Parenting after copying
+      values silently moved cards by ~1900 px.
+- [ ] **Read-only measure tool**: a layer's world ink box / anchor at a frame
+      (`sourceRectAtTime` + `toComp`), and text width for a string in a
+      font/size. Used for every orbit, fit and font check.
+- [ ] **Recolor**: hex → hex map across chosen comps, covering static values,
+      colour keys, text document fill/stroke (keyed too) and enabled layer
+      styles; report counts; skip listed comps.
+- [ ] **Font swap that keeps layout**: new font sized to the old width,
+      centre kept; letter groups re-spaced by a constant offset on all
+      position keys. A plain swap broke the owner's layouts (fonts 10–40%
+      wider).
+- [ ] **Layer styles**: add/edit at least Stroke (size, colour, position);
+      inspect should list enabled styles.
+- [ ] **Preview without committing**: apply-render-revert in one call (e.g.
+      `ae_render_frame` with temporary property overrides). Previewing an
+      orbit angle needed a plan plus an inverse plan.
+
+Other observations:
+
+- [ ] `ae_list_comps` `query` does not support `|` alternatives
+      (`ae_list_fonts` does): "Frame|No|Main" matched 0 comps.
+- [ ] Check whether non-content changes (playhead, selection) bump comp
+      revisions: two inspects with no plan between returned different
+      revisions, then a plan failed with `STALE_STATE`.
+- [ ] Panel reconnect after an AE restart: tools return `AE_NOT_CONNECTED`
+      until the owner reopens the panel; auto-open or a clearer hint.
+- [ ] Inspect hides layer-style state; inspect of text layers lacks font
+      size/width per key (needed before any font change).
+- [ ] Six frames at 512 px in one `ae_render_frame` worked today (see the
+      Backlog PNG-size note; recheck the limit).
+
 ### Stage 13 — Template library v1 (M–L)
 
 Goal: good-looking motion from the owner's taste.
