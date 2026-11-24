@@ -456,6 +456,27 @@ Other observations:
       map over the photo in 7 card precomps needed a script.
 - [ ] Inspect has no `width`/`height` for footage layers or `sourceName`;
       matching an image to a layer needed the files read from disk.
+- [ ] **Colorama Output Cycle** (`custom`, now `UNSUPPORTED`): brand
+      colours needed a patched `.ffx`. Format found: the `aRbp` chunk (520
+      bytes) under the `APC Colorama-0012` `tdbs` = 64 entries of 8 bytes
+      (u32 BE position 0–65535, then A R G B bytes) + u32 count + 4 zero
+      bytes. Support `outputCycle: [{pos, color, alpha}]` by writing a
+      template ffx (e.g. a copy of `Presets/Synthetics/CD Back.ffx`) and
+      `applyPreset`, then removing the other effects and the Phase Shift
+      expression it brings.
+- [ ] **applyPreset op** for `.ffx` files (user presets or generated ones).
+- [ ] **Same setup across comps**: one effect stack on 7 card precomps
+      needs 7 plans with 7 revisions; a `copyEffects` op (layer → layers in
+      other comps, keys included) or multi-comp plans would help.
+- [ ] Layer params that point to the layer itself (Gradient Wipe's
+      Gradient Layer = own depth layer): allow `{"self": true}` and document
+      whether AE reads the source or the effected result.
+- [ ] `ae_describe_effect` says `units: percent` with `0..1` for Gradient
+      Wipe Completion/Softness; say "0–1 (UI shows 0–100%)" so callers don't
+      send 25.
+- [ ] `ae_render_frame` ran >120 s at 320–384 px on a 1392×1604 precomp
+      with Colorama + Gradient Wipe (twice) and was moved to the background;
+      add a timeout, progress, and a clean cancel (stop gave no confirmation).
 
 ### Stage 13 — Template library v1 (M–L)
 
