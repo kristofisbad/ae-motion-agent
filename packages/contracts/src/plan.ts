@@ -211,6 +211,7 @@ export type PlanOperation =
   // Stage 9b-4 layer switches (operations contract). matte null removes the layer's track matte.
   | { op: "setBlendMode"; layer: LayerTarget; mode: BlendMode }
   | { op: "setLayerEnabled"; layer: LayerTarget; enabled: boolean }
+  | { op: "setGuideLayer"; layer: LayerTarget; guide: boolean }
   | { op: "setTrackMatte"; layer: LayerTarget; matte: LayerTarget; type: MatteType }
   | { op: "setTrackMatte"; layer: LayerTarget; matte: null }
   // Marker operations (operations contract): comp markers or one layer's.
@@ -491,7 +492,8 @@ export function planOperations(
       op.op === "offsetKeys" ||
       op.op === "scaleKeyTiming" ||
       op.op === "setBlendMode" ||
-      op.op === "setLayerEnabled"
+      op.op === "setLayerEnabled" ||
+      op.op === "setGuideLayer"
     )
       return { ...op };
     const path = PROPERTY_ALIASES[op.property];
@@ -597,6 +599,7 @@ export function planProblem(
       setEffectOrder: ["layer", "effect", "index"],
       setBlendMode: ["layer", "mode"],
       setLayerEnabled: ["layer", "enabled"],
+      setGuideLayer: ["layer", "guide"],
       setTrackMatte: op.matte === null ? ["layer", "matte"] : ["layer", "matte", "type"],
       addMarkers: ["target", "markers"],
       removeOwnedMarkers: ["target"],
@@ -1066,6 +1069,12 @@ const effectValueSchema = {
     },
     targetSchema.oneOf[0],
     targetSchema.oneOf[1],
+    {
+      type: "object",
+      properties: { self: { const: true } },
+      required: ["self"],
+      additionalProperties: false
+    },
     { type: "null" }
   ]
 };
@@ -1428,6 +1437,11 @@ const operationSchemas = [
     op: { const: "setLayerEnabled" },
     layer: targetSchema,
     enabled: { type: "boolean" }
+  }),
+  objectSchema({
+    op: { const: "setGuideLayer" },
+    layer: targetSchema,
+    guide: { type: "boolean" }
   }),
   objectSchema({
     op: { const: "setTrackMatte" },

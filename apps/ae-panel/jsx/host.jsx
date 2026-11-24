@@ -318,11 +318,33 @@
       type: enumName(contract.batch.matteTypes, TrackMatteType, layer.trackMatteType)
     };
   }
+  function layerSourceSummary(layer) {
+    var source = layer.source,
+      entry;
+    if (!source) return null;
+    entry = {
+      name: source.name,
+      width: source.width,
+      height: source.height,
+      kind: "other"
+    };
+    if (source instanceof CompItem) {
+      entry.kind = "comp";
+      entry.compId = source.id;
+    } else if (typeof SolidSource !== "undefined" && source.mainSource instanceof SolidSource) {
+      entry.kind = "solid";
+    } else if (typeof FileSource !== "undefined" && source.mainSource instanceof FileSource) {
+      entry.kind = "file";
+    }
+    return entry;
+  }
   function layerSummary(layer) {
-    var blendMode = null;
+    var blendMode = null,
+      summary,
+      src;
     if (typeof layer.blendingMode !== "undefined" && typeof BlendingMode !== "undefined")
       blendMode = enumName(contract.batch.blendModes, BlendingMode, layer.blendingMode);
-    return {
+    summary = {
       id: layer.id,
       index: layer.index,
       name: layer.name,
@@ -340,6 +362,10 @@
       blendMode: blendMode,
       trackMatte: trackMatteState(layer)
     };
+    if (layer.guideLayer) summary.guide = true;
+    src = layerSourceSummary(layer);
+    if (src) summary.source = src;
+    return summary;
   }
   function compSummary(comp) {
     return {

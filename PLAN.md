@@ -445,26 +445,29 @@ hand-written ExtendScript because these were missing. Ordered by value.
 
 Other observations:
 
-- [ ] `ae_list_comps` `query` does not support `|` alternatives
+- [x] `ae_list_comps` `query` does not support `|` alternatives
       (`ae_list_fonts` does): "Frame|No|Main" matched 0 comps.
-- [ ] Check whether non-content changes (playhead, selection) bump comp
+- [x] Check whether non-content changes (playhead, selection) bump comp
       revisions: two inspects with no plan between returned different
-      revisions, then a plan failed with `STALE_STATE`.
+      revisions, then a plan failed with `STALE_STATE`. 2026-11-24 probe in AE
+      26.5: inspect, render, list_comps and inspect_layers between two inspects
+      left the revision unchanged; STALE_STATE now names the changed part to
+      catch the real cause.
 - [ ] Panel reconnect after an AE restart: tools return `AE_NOT_CONNECTED`
       until the owner reopens the panel; auto-open or a clearer hint.
 - [ ] Inspect hides layer-style state; inspect of text layers lacks font
       size/width per key (needed before any font change).
 - [ ] Six frames at 512 px in one `ae_render_frame` worked today (see the
       Backlog PNG-size note; recheck the limit).
-- [ ] Inspect does not report guide layers (`guideLayer`); a page's full-page
-      PNG looked enabled but never renders. Also no `setGuideLayer` op.
+- [x] Inspect does not report guide layers (`guideLayer`); a page's full-page
+      PNG looked enabled but never renders. Also no `setGuideLayer` op (verified AE 26.5).
 - [ ] `ae_render_frame` takes one comp per call; checking several UI precomps
       needed one call each (a `compIds` list would help).
 - [ ] No op to import a file and add it as a layer matching another layer
       (same transform, track matte, timing; placed above it). Adding a depth
       map over the photo in 7 card precomps needed a script.
-- [ ] Inspect has no `width`/`height` for footage layers or `sourceName`;
-      matching an image to a layer needed the files read from disk.
+- [x] Inspect has no `width`/`height` for footage layers or `sourceName`;
+      matching an image to a layer needed the files read from disk (verified AE 26.5).
 - [ ] **Colorama Output Cycle** (`custom`, now `UNSUPPORTED`): brand
       colours needed a patched `.ffx`. Format found: the `aRbp` chunk (520
       bytes) under the `APC Colorama-0012` `tdbs` = 64 entries of 8 bytes
@@ -477,10 +480,10 @@ Other observations:
 - [ ] **Same setup across comps**: one effect stack on 7 card precomps
       needs 7 plans with 7 revisions; a `copyEffects` op (layer → layers in
       other comps, keys included) or multi-comp plans would help.
-- [ ] Layer params that point to the layer itself (Gradient Wipe's
+- [x] Layer params that point to the layer itself (Gradient Wipe's
       Gradient Layer = own depth layer): allow `{"self": true}` and document
-      whether AE reads the source or the effected result.
-- [ ] `ae_describe_effect` says `units: percent` with `0..1` for Gradient
+      whether AE reads the source or the effected result (verified AE 26.5).
+- [x] `ae_describe_effect` says `units: percent` with `0..1` for Gradient
       Wipe Completion/Softness; say "0–1 (UI shows 0–100%)" so callers don't
       send 25.
 - [ ] **Inspect misses shape-content keys**: `vectors` lists roundness,

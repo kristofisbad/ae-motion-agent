@@ -136,6 +136,7 @@ function effectValue(value) {
     (value instanceof Array &&
       (value.length === 2 || value.length === 3) &&
       vectorMatches(value, value.length, -bound, bound)) ||
+    (exactFields(value, ["self"]) && value.self === true) ||
     batchField(value, "layer")
   );
 }
@@ -1094,7 +1095,8 @@ function validateBatch(batch) {
         op.op === "setTrimPaths" ||
         op.op === "addTrimPaths" ||
         op.op === "setBlendMode" ||
-        op.op === "setLayerEnabled"
+        op.op === "setLayerEnabled" ||
+        op.op === "setGuideLayer"
       )
         continue;
       spec = writeSpec(op.path);
@@ -2458,7 +2460,7 @@ function preflightBatch(batch) {
           }
         continue;
       }
-      if (op.op === "rename" || op.op === "setLayerEnabled") continue;
+      if (op.op === "rename" || op.op === "setLayerEnabled" || op.op === "setGuideLayer") continue;
       if (op.op === "setBlendMode") {
         if (
           typeof BlendingMode === "undefined" ||
@@ -3092,7 +3094,7 @@ function checkEffectValue(property, value, keyed) {
       fail("INVALID_VALUE", "Dropdown values are 1-based item indexes.");
   }
 }
-function nativeEffectValue(value, comp, context) {
+function nativeEffectValue(value, comp, context, selfLayer) {
   var layer;
   if (typeof value === "boolean") return value ? 1 : 0;
   if (typeof value === "string")
@@ -3104,6 +3106,7 @@ function nativeEffectValue(value, comp, context) {
     ];
   if (value === null) return 0;
   if (record(value)) {
+    if (own(value, "self") && value.self === true) return selfLayer.index;
     layer = context.targets[targetIdentity(value)];
     if (!layer || !layer.containingComp || layer.containingComp.id !== comp.id)
       fail("LAYER_NOT_FOUND", "A layer parameter names a missing layer.");
@@ -3111,10 +3114,11 @@ function nativeEffectValue(value, comp, context) {
   }
   return value;
 }
-// Layer parameters may name any live layer of the comp, locked or not.
+// Layer parameters may name any live layer of the comp, locked or not, or {self: true}.
 function preflightEffectLink(value, comp, context, deleted) {
   var identity, layer;
   if (!record(value)) return;
+  if (own(value, "self") && value.self === true) return;
   identity = targetIdentity(value);
   if (own(deleted, identity))
     fail("LAYER_NOT_FOUND", "A layer parameter names a deleted or precomposed layer.");
@@ -3233,7 +3237,7 @@ function applyEffect(op, layer, tokens, comp, context) {
       property = findEffectParam(effect, op.params[i].param);
       if (!property) fail("PROPERTY_NOT_FOUND", "The added effect has no such parameter.");
       checkEffectValue(property, op.params[i].value, false);
-      property.setValue(nativeEffectValue(op.params[i].value, comp, context));
+      property.setValue(nativeEffectValue(op.params[i].value, comp, context, layer));
     }
     tokens[tokens.length] = "-";
     if (op.effectRef !== null) tokens[tokens.length - 1] = "r:" + op.effectRef;
@@ -3261,7 +3265,7 @@ function applyEffect(op, layer, tokens, comp, context) {
       checkEffectValue(property, op.params[i].value, false);
       // A static value replaces the parameter's keys (operations contract).
       clearEffectKeys(property);
-      property.setValue(nativeEffectValue(op.params[i].value, comp, context));
+      property.setValue(nativeEffectValue(op.params[i].value, comp, context, layer));
     }
   else {
     property = findEffectParam(effect, op.param);
@@ -3460,6 +3464,7 @@ function applyBatch(batch, result) {
         else if (op.op === "setBlendMode")
           layer.blendingMode = BlendingMode[contract.batch.blendModes[op.mode]];
         else if (op.op === "setLayerEnabled") layer.enabled = op.enabled;
+        else if (op.op === "setGuideLayer") layer.guideLayer = op.guide;
         else if (op.op === "setTrackMatte") {
           if (op.matte === null) layer.removeTrackMatte();
           else {

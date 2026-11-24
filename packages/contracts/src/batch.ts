@@ -269,6 +269,7 @@ export const BATCH_CONTRACT = {
     // Stage 9b-4 layer switches. matte null removes the link (type null with it).
     setBlendMode: { layer: "layer", mode: "blendMode" },
     setLayerEnabled: { layer: "layer", enabled: "boolean" },
+    setGuideLayer: { layer: "layer", guide: "boolean" },
     setTrackMatte: { layer: "layer", matte: "parent", type: "matteType" },
     // Markers on the comp ({comp: true}) or one layer ({layer}); replaceOwned
     // first removes the target's owned markers (and nothing else).
@@ -356,7 +357,8 @@ export type EffectTarget = { ref: string } | { index: number; matchName: string 
 // Self-describing values: number (slider, angle, 1-based dropdown index),
 // boolean (checkbox), "#RRGGBB" (color), [x, y] / [x, y, z] (points) and a
 // same-comp layer or null (layer parameters). The host checks the native type.
-export type EffectValue = number | boolean | string | number[] | LayerTarget | null;
+export type EffectValue =
+  number | boolean | string | number[] | LayerTarget | { self: true } | null;
 export interface EffectParamValue {
   param: string;
   value: EffectValue;
@@ -512,6 +514,8 @@ export type BatchOperation =
   | { op: "setBlendMode"; layer: LayerTarget; mode: BlendMode }
   // The video switch; hidden layers still serve as mattes and effect layer inputs.
   | { op: "setLayerEnabled"; layer: LayerTarget; enabled: boolean }
+  // Guide layer switch; guide layers never render in parent comps or the render queue.
+  | { op: "setGuideLayer"; layer: LayerTarget; guide: boolean }
   | { op: "setTrackMatte"; layer: LayerTarget; matte: LayerTarget; type: MatteType }
   | { op: "setTrackMatte"; layer: LayerTarget; matte: null; type: null }
   | { op: "addMarkers"; target: MarkerTarget; markers: BatchMarker[]; replaceOwned: boolean }
@@ -909,6 +913,7 @@ export function effectValue(value: unknown): value is EffectValue {
     (Array.isArray(value) &&
       (value.length === 2 || value.length === 3) &&
       vector(value, value.length, -bound, bound)) ||
+    (record(value) && exact(value, ["self"]) && value.self === true) ||
     field(value, "layer")
   );
 }
@@ -1189,7 +1194,8 @@ export function batchProblem(
           "setTrimPaths",
           "addTrimPaths",
           "setBlendMode",
-          "setLayerEnabled"
+          "setLayerEnabled",
+          "setGuideLayer"
         ].includes(op.op)
       )
         continue;

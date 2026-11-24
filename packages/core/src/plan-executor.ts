@@ -20,6 +20,7 @@ import {
 } from "@ae-motion-agent/contracts";
 import { compilePlan } from "./plan-compiler";
 import { MotionAgentError } from "./errors";
+import { describeRevisionMismatch } from "./stale-state";
 import { checkFrames, checkTargets, opacityKeys, structuralWarnings } from "./checks";
 
 export interface PlanHost {
@@ -346,8 +347,15 @@ export async function applyPlan(
       compId === null ? request("inspectProject", {}) : request("inspectComp", { compId }),
       compiled.hostSessionId
     );
-    if (current.result.revision !== compiled.batch.expectRevision)
-      fail("STALE_STATE", "The inspected comp or project changed before execution.");
+    if (current.result.revision !== compiled.batch.expectRevision) {
+      const diff = describeRevisionMismatch(compiled.batch.expectRevision, current.result.revision);
+      fail(
+        "STALE_STATE",
+        diff
+          ? "The inspected comp or project changed before execution (" + diff + " changed)."
+          : "The inspected comp or project changed before execution."
+      );
+    }
     if (dryRun)
       return {
         ...base,

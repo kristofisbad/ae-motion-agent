@@ -25,7 +25,8 @@ const harnesses = [
   "CompiledEffects-SelfTest.jsx",
   "CompiledSwitches-SelfTest.jsx",
   "CompiledShapeText-SelfTest.jsx",
-  "CompiledSceneEffects-SelfTest.jsx"
+  "CompiledSceneEffects-SelfTest.jsx",
+  "CompiledLayerInfo-SelfTest.jsx"
 ];
 if (!existsSync(runner) || !existsSync(resolve(root, "dist/ae-panel/jsx/host.jsx")))
   throw new Error("Build first and link the required ae-extendscript-wsl skill.");

@@ -358,9 +358,12 @@ background?}`. Integer 4–30000 px sizes, 1–999 fps (fractional rates allowed
   and parameter names (matchName, else a unique name) against the captured
   catalog before validation, and checks values by captured type: number within
   min/max (whole when `integer`), checkbox `true`/`false`/0/1, dropdown 1-based
-  index or item name, `[x, y]`/`[x, y, z]`, `#RRGGBB`, and `{id}`/`{ref}`/`null`
-  for layer parameters (a live layer of the comp at that operation, locked
-  allowed). Non-catalog or blocked effects refuse `UNSUPPORTED`; ambiguous
+  index or item name, `[x, y]`/`[x, y, z]`, `#RRGGBB`, and
+  `{id}`/`{ref}`/`{self: true}`/`null` for layer parameters (a live layer of the
+  comp at that operation, locked allowed; `{self: true}` resolves to the
+  effect's own layer). AE samples a control layer's source without its masks
+  and effects (Adobe's documented behaviour), so a `{self: true}` reference reads
+  the layer's source; precompose to include effects. Non-catalog or blocked effects refuse `UNSUPPORTED`; ambiguous
   names, out-of-range values and unknown dropdown items `INVALID_VALUE`;
   unknown parameters `PROPERTY_NOT_FOUND`; mask, custom and button parameters
   `UNSUPPORTED`. Params are written in the given object order (a dropdown can
@@ -403,6 +406,14 @@ background?}`. Integer 4–30000 px sizes, 1–999 fps (fractional rates allowed
   e.g. `SILHOUETE_ALPHA`); a key the running AE lacks refuses `UNSUPPORTED`.
 - `setLayerEnabled {layer, enabled}` is the video switch. Hidden layers still
   serve as mattes and effect layer inputs (Displacement Map Layer).
+- `setGuideLayer {layer, guide}` toggles `layer.guideLayer` on a live, unlocked
+  2D layer. Guide layers never render in a parent comp or the render queue;
+  `ae_render_frame` calls `comp.saveFrameToPng`, so rendering the comp itself
+  shows its own guide layers like AE's viewer (while hiding guide layers inside
+  nested precomps). Inspection (`ae_inspect_comp` and `ae_inspect_layers`)
+  reports `guide: true` when enabled (omitted when false) and `source: {name,
+width, height, kind, compId?}` (`"file"`, `"solid"`, `"other"`, or `"comp"`)
+  for AV layers with a source.
 - `setTrackMatte {layer, matte, type}` uses AE 23+ `setTrackMatte` (`alpha`,
   `alphaInverted`, `luma`, `lumaInverted`; the matte may sit anywhere in the
   stack); `{matte: null}` without a type uses `removeTrackMatte`. The matte is a

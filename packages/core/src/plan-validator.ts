@@ -26,6 +26,7 @@ import { EFFECT_CATALOG } from "@ae-motion-agent/contracts/effects";
 import { MotionAgentError } from "./errors";
 import { expandPlan } from "./plan-expander";
 import { resolvePlanEffects } from "./plan-effects";
+import { describeRevisionMismatch } from "./stale-state";
 
 export function layerIdentity(target: LayerTarget): string {
   return "id" in target ? "id:" + target.id : "ref:" + target.ref;
@@ -181,11 +182,15 @@ export function validatePlan(
     );
   if ("project" in inspection) {
     // Project plans contain only structurally bounded createComp operations.
-    return (
-      projectContextProblem(inspection) ??
-      (typed.target.expectRevision === inspection.revision
-        ? undefined
-        : agentError("STALE_STATE", "The plan revision does not match its inspection."))
+    const problem = projectContextProblem(inspection);
+    if (problem) return problem;
+    if (typed.target.expectRevision === inspection.revision) return undefined;
+    const diff = describeRevisionMismatch(typed.target.expectRevision, inspection.revision);
+    return agentError(
+      "STALE_STATE",
+      diff
+        ? "The plan revision does not match its inspection (" + diff + " changed)."
+        : "The plan revision does not match its inspection."
     );
   }
   const context: PlanContext = inspection;
@@ -193,13 +198,21 @@ export function validatePlan(
   if (structural) return structural;
   if (!("compId" in typed.target) || typed.target.compId !== context.comp.id)
     return agentError("COMP_NOT_FOUND", "The plan targets a different comp than the inspection.");
-  if (typed.target.expectRevision !== context.revision)
-    return agentError("STALE_STATE", "The plan revision does not match its inspection.", {
-      hint:
-        "Nothing was changed. Every applied plan (in any comp) and every edit in AE changes the revision. Call ae_inspect_comp for comp " +
-        context.comp.id +
-        " again and resubmit with its revision; inspect layers again only if they may have been edited."
-    });
+  if (typed.target.expectRevision !== context.revision) {
+    const diff = describeRevisionMismatch(typed.target.expectRevision, context.revision);
+    return agentError(
+      "STALE_STATE",
+      diff
+        ? "The plan revision does not match its inspection (" + diff + " changed)."
+        : "The plan revision does not match its inspection.",
+      {
+        hint:
+          "Nothing was changed. Every applied plan (in any comp) and every edit in AE changes the revision. Call ae_inspect_comp for comp " +
+          context.comp.id +
+          " again and resubmit with its revision; inspect layers again only if they may have been edited."
+      }
+    );
+  }
   if (typed.operations.some((op) => op.op === "stagger")) {
     let expanded: EditPlan;
     try {
@@ -654,7 +667,13 @@ export function validatePlan(
         }
         continue;
       }
-      if (op.op === "rename" || op.op === "setBlendMode" || op.op === "setLayerEnabled") continue;
+      if (
+        op.op === "rename" ||
+        op.op === "setBlendMode" ||
+        op.op === "setLayerEnabled" ||
+        op.op === "setGuideLayer"
+      )
+        continue;
       if (op.op === "setTrackMatte") {
         if (op.matte === null) {
           model.matte = null;
@@ -712,10 +731,11 @@ export function validatePlan(
             : op.op === "setEffectParams"
               ? Object.values(op.params)
               : [];
-        // Layer parameters name a live layer of this comp at this operation.
+        // Layer parameters name a live layer of this comp at this operation, or {self: true}.
         for (const value of values)
           if (value !== null && typeof value === "object" && !Array.isArray(value)) {
-            const linked = models.get(layerIdentity(value));
+            if ("self" in value && value.self === true) continue;
+            const linked = models.get(layerIdentity(value as LayerTarget));
             if (!linked?.alive)
               reject("LAYER_NOT_FOUND", "A layer parameter names a missing or deleted layer.");
           }

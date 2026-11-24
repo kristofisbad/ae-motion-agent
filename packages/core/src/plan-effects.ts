@@ -130,12 +130,13 @@ export function effectParamValue(param: EffectParam, value: unknown): unknown {
         value === null ||
         (record(value) &&
           ((Object.keys(value).length === 1 && Number.isSafeInteger(value.id)) ||
-            (Object.keys(value).length === 1 && typeof value.ref === "string")))
+            (Object.keys(value).length === 1 && typeof value.ref === "string") ||
+            (Object.keys(value).length === 1 && value.self === true)))
       )
         return value;
       return reject(
         "INVALID_VALUE",
-        label + " needs a layer in this comp ({id} or {ref}) or null."
+        label + " needs a layer in this comp ({id}, {ref}, or {self: true}) or null."
       );
     default:
       return reject(

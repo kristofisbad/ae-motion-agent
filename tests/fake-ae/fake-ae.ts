@@ -155,7 +155,9 @@ function editEffects(
       param,
       value:
         value !== null && typeof value === "object" && !Array.isArray(value)
-          ? layerId(value as LayerTarget)
+          ? "self" in value && value.self === true
+            ? layer.id
+            : layerId(value as LayerTarget)
           : value
     };
   };
@@ -294,6 +296,7 @@ export interface FakeLayer {
   vectors?: FakeVectorNode[] | "incomplete";
   // Layer switches (Stage 9b-4); absent means AE's defaults.
   enabled?: boolean;
+  guide?: boolean;
   adjustment?: boolean;
   blendMode?: BlendMode;
   trackMatte?: { layerId: number; type: MatteType };
@@ -873,7 +876,28 @@ export class FakeAe implements PlanHost {
       incomplete: false
     };
   }
+  private layerSourceSummary(layer: FakeLayer): JsonValue | undefined {
+    if (layer.sourceId === undefined) return undefined;
+    const comp = this.comps.get(layer.sourceId);
+    if (comp)
+      return {
+        name: comp.name ?? "Comp " + comp.id,
+        width: comp.width,
+        height: comp.height,
+        kind: "comp",
+        compId: comp.id
+      };
+    const item = this.items.get(layer.sourceId);
+    if (!item || item.kind === "folder") return undefined;
+    return {
+      name: item.name,
+      width: item.size[0],
+      height: item.size[1],
+      kind: item.fill !== null ? "solid" : "file"
+    };
+  }
   private layerData(layer: FakeLayer, comp: FakeComp, detail = false): JsonValue {
+    const source = this.layerSourceSummary(layer);
     return {
       id: layer.id,
       name: layer.name,
@@ -884,6 +908,8 @@ export class FakeAe implements PlanHost {
       threeD: layer.threeD,
       selected: layer.selected,
       enabled: layer.enabled ?? true,
+      ...(layer.guide ? { guide: true } : {}),
+      ...(source ? { source } : {}),
       owned: ownership.test(layer.comment),
       adjustment: layer.adjustment ?? false,
       blendMode:
@@ -1143,7 +1169,13 @@ export class FakeAe implements PlanHost {
           retimeKeys(model.layer, op, comp.frameDuration);
           continue;
         }
-        if (op.op === "rename" || op.op === "setBlendMode" || op.op === "setLayerEnabled") continue;
+        if (
+          op.op === "rename" ||
+          op.op === "setBlendMode" ||
+          op.op === "setLayerEnabled" ||
+          op.op === "setGuideLayer"
+        )
+          continue;
         if (op.op === "setTrackMatte") {
           let link = op.matte === null ? null : identity(op.matte);
           if (op.matte !== null) target(op.matte);
@@ -1638,6 +1670,7 @@ export class FakeAe implements PlanHost {
           else if (op.op === "rename") target.name = op.name;
           else if (op.op === "setBlendMode") target.blendMode = op.mode;
           else if (op.op === "setLayerEnabled") target.enabled = op.enabled;
+          else if (op.op === "setGuideLayer") target.guide = op.guide;
           else if (op.op === "setTrackMatte") {
             if (op.matte === null) delete target.trackMatte;
             else {

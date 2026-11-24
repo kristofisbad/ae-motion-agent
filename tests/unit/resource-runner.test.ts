@@ -20,6 +20,7 @@ const effectReport = "PASS CompiledEffects-SelfTest.jsx: 40 passed, 0 failed; AE
 const switchReport = "PASS CompiledSwitches-SelfTest.jsx: 60 passed, 0 failed; AE 27.0\n";
 const shapeTextReport = "PASS CompiledShapeText-SelfTest.jsx: 80 passed, 0 failed; AE 27.0\n";
 const sceneEffectsReport = "PASS CompiledSceneEffects-SelfTest.jsx: 20 passed, 0 failed; AE 27.0\n";
+const batchAReport = "PASS CompiledLayerInfo-SelfTest.jsx: 15 passed, 0 failed; AE 27.0\n";
 const allReports =
   planReport +
   resourceReport +
@@ -32,7 +33,8 @@ const allReports =
   effectReport +
   switchReport +
   shapeTextReport +
-  sceneEffectsReport;
+  sceneEffectsReport +
+  batchAReport;
 for (const [label, output, complete, failed] of [
   ["all complete", allReports, true, false],
   ["only baseline", planReport, false, true],
@@ -192,7 +194,7 @@ for (const [label, output, complete, failed] of [
     assert.equal(released, complete);
     assert.equal(launched, true);
     assert.equal(dispatched.length, 1);
-    assert.equal(dispatched[0]!.filter((arg) => arg.endsWith("-SelfTest.jsx")).length, 12);
+    assert.equal(dispatched[0]!.filter((arg) => arg.endsWith("-SelfTest.jsx")).length, 13);
     assert.deepEqual(JSON.parse(writes.get("/fixture/.local/stage-2/selftest-owner.json")!), owner);
     const review = JSON.parse(writes.get("/fixture/.local/stage-2/native-session.json")!) as {
       knownHostCompletion: boolean;

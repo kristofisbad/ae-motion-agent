@@ -78,6 +78,10 @@ test("fixture preparation uses the real compiler and writes only ignored trusted
       "tests/host/SceneEffects-SelfTest.jsx",
       resolve(directory, "tests/host/SceneEffects-SelfTest.jsx")
     );
+    await cp(
+      "tests/host/LayerInfo-SelfTest.jsx",
+      resolve(directory, "tests/host/LayerInfo-SelfTest.jsx")
+    );
     await mkdir(resolve(directory, "dist/ae-panel/jsx"), { recursive: true });
     await writeFile(resolve(directory, "dist/ae-panel/jsx/host.jsx"), hostSource());
     await build({

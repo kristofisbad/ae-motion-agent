@@ -352,6 +352,43 @@ writeFileSync(
   ),
   "utf8"
 );
+const batchAPlan: EditPlan = {
+  schemaVersion: 1,
+  target: { compId: context.comp.id, expectRevision: context.revision },
+  intent: "Layer info: guide layer and self gradient wipe",
+  assumptions: [],
+  operations: [
+    {
+      op: "createSolid",
+      ref: "card",
+      name: "Guide Card",
+      size: [800, 600],
+      fill: "#336699",
+      position: [960, 540]
+    },
+    { op: "setGuideLayer", layer: { ref: "card" }, guide: true },
+    {
+      op: "addEffect",
+      layer: { ref: "card" },
+      effect: "ADBE Gradient Wipe",
+      params: {
+        "Transition Completion": 0.25,
+        "Transition Softness": 0.1,
+        "Gradient Layer": { self: true }
+      }
+    }
+  ]
+};
+const batchAFixtures = [{ name: "batchA", batch: compilePlan(batchAPlan, context).batch }];
+const batchASource = readFileSync("tests/host/LayerInfo-SelfTest.jsx", "utf8"),
+  batchAMarker = "/* @BATCH_A_PLANS@ */ []";
+if (batchASource.split(batchAMarker).length !== 2)
+  throw new Error("Expected one LayerInfo fixture marker.");
+writeFileSync(
+  ".local/stage-2/CompiledLayerInfo-SelfTest.jsx",
+  batchASource.replace(batchAMarker, () => JSON.stringify(batchAFixtures)),
+  "utf8"
+);
 process.stdout.write(
   "Prepared seven baseline, three resource, three geometry, three timing, three duplication, three vector style, two effect and six composition compiler fixtures. No AE requests sent.\n"
 );

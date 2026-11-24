@@ -202,7 +202,7 @@ export const TOOLS = [
   {
     name: "ae_list_comps",
     description:
-      "List project comps: id, name, folder, size, fps, duration, layer count, active, usedIn (0 = top-level). Optional case-insensitive name/folder query. Read-only.",
+      "List project comps: id, name, folder, size, fps, duration, layer count, active, usedIn (0 = top-level). Optional case-insensitive name/folder query (| for alternatives). Read-only.",
     inputSchema: {
       type: "object",
       properties: {
@@ -691,12 +691,18 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
         comps: { name: string; folder: string }[];
       };
       total = page.total;
-      for (const comp of page.comps)
-        if (
-          query === undefined ||
-          (comp.folder + "/" + comp.name).toLowerCase().includes((query as string).toLowerCase())
-        )
+      const wanted =
+        typeof query === "string"
+          ? query
+              .split("|")
+              .map((part) => part.trim().toLowerCase())
+              .filter((part) => part.length > 0)
+          : [];
+      for (const comp of page.comps) {
+        const haystack = (comp.folder + "/" + comp.name).toLowerCase();
+        if (wanted.length === 0 || wanted.some((part) => haystack.includes(part)))
           found.push(comp as unknown as JsonValue);
+      }
       offset += page.comps.length;
       if (page.comps.length === 0 || offset >= total) break;
     }
@@ -972,11 +978,30 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
           hint: "Pick another effect from ae_list_effects."
         })
       );
+    const params = (effect.params ?? []).map((param) =>
+      param.units === "percent" && param.max !== undefined && param.max <= 1
+        ? {
+            ...param,
+            units: "fraction",
+            note:
+              param.min !== undefined && param.min < 0
+                ? param.min +
+                  "–" +
+                  param.max +
+                  " (UI shows " +
+                  Math.round(param.min * 100) +
+                  "–" +
+                  Math.round(param.max * 100) +
+                  "%)"
+                : "0–1 (UI shows 0–100%)"
+          }
+        : param
+    );
     return text({
       matchName: effect.matchName,
       displayName: effect.displayName,
       category: effect.category,
-      params: effect.params ?? [],
+      params,
       notes: [
         "Address parameters by matchName. Dropdown values are 1-based item indexes; colors are #RRGGBB; layer parameters take a layer in the same comp.",
         "Parameters of type " +
