@@ -451,6 +451,11 @@ Other observations:
       PNG looked enabled but never renders. Also no `setGuideLayer` op.
 - [ ] `ae_render_frame` takes one comp per call; checking several UI precomps
       needed one call each (a `compIds` list would help).
+- [ ] No op to import a file and add it as a layer matching another layer
+      (same transform, track matte, timing; placed above it). Adding a depth
+      map over the photo in 7 card precomps needed a script.
+- [ ] Inspect has no `width`/`height` for footage layers or `sourceName`;
+      matching an image to a layer needed the files read from disk.
 
 ### Stage 13 — Template library v1 (M–L)
 
