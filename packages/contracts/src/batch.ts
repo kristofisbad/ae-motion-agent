@@ -26,6 +26,9 @@ export const BATCH_CONTRACT = {
     // Larger layers inspect as incomplete; their vector paint edits refuse.
     vectorItems: 256,
     vectorDepth: 16,
+    // Bounded recursion for comp-placement cycle checks (D18).
+    compNestDepth: 16,
+    compNestComps: 256,
     // Stage 9b effects: per layer after an add, per batch, per inspected layer.
     effectsPerLayer: 16,
     effectOperations: 64,
@@ -47,7 +50,8 @@ export const BATCH_CONTRACT = {
     createNull: "null",
     createSolid: "footage",
     createImage: "footage",
-    createAdjustment: "footage"
+    createAdjustment: "footage",
+    placeComp: "precomp"
   },
   // Stage 9b-4: plan blend mode name -> native BlendingMode enum key (AE's own
   // spelling, including SILHOUETE_ALPHA). The host refuses a key AE lacks.
@@ -242,6 +246,15 @@ export const BATCH_CONTRACT = {
     },
     // A comp-size white solid with Adjustment Layer on, centered and spanning the comp.
     createAdjustment: { ref: "ref", name: "name" },
+    // Place an existing project CompItem as a layer in the target comp (D18).
+    placeComp: {
+      ref: "ref",
+      comp: "index",
+      name: "optionalName",
+      position: "optionalPair",
+      startFrame: "frame",
+      above: "optionalLayer"
+    },
     setProperty: { layer: "layer", path: "path", value: "value" },
     setKeyframes: { layer: "layer", path: "path", keys: "keys" },
     removeKeyframes: { layer: "layer", path: "path", frames: "frames" },
@@ -670,6 +683,15 @@ export type BatchOperation =
     }
   | { op: "createSolid"; ref: string; name: string; size: Pair; fill: Rgb; position: Pair }
   | { op: "createAdjustment"; ref: string; name: string }
+  | {
+      op: "placeComp";
+      ref: string;
+      comp: number;
+      name: string | null;
+      position: Pair | null;
+      startFrame: number;
+      above: LayerTarget | null;
+    }
   | { op: "setProperty"; layer: LayerTarget; path: PropertyPath; value: PropertyValue }
   | { op: "setKeyframes"; layer: LayerTarget; path: PropertyPath; keys: BatchKey[] }
   | { op: "removeKeyframes"; layer: LayerTarget; path: PropertyPath; frames: number[] }
@@ -907,6 +929,8 @@ function field(value: unknown, kind: string): boolean {
       return ref(value);
     case "name":
       return text(value, 256);
+    case "optionalName":
+      return value === null || text(value, 256);
     case "text":
       return text(value, BATCH_CONTRACT.limits.textLength);
     case "replacementText":
@@ -1048,6 +1072,7 @@ function field(value: unknown, kind: string): boolean {
           (exact(value, ["ref"]) && ref(value.ref)))
       );
     case "parent":
+    case "optionalLayer":
       return value === null || field(value, "layer");
     case "markerTarget":
       return (
@@ -1198,8 +1223,6 @@ function field(value: unknown, kind: string): boolean {
       return typeof value === "string" && /^[a-z][a-z0-9_.-]{0,63}$/.test(value);
     case "optionalRef":
       return value === null || ref(value);
-    case "optionalName":
-      return value === null || text(value, 256);
     case "ownerActionParams":
       return (
         record(value) &&
@@ -1703,6 +1726,11 @@ export function batchProblem(
       if (op.op === "duplicate") {
         const source = op.layer as LayerTarget;
         if ("ref" in source && !refs.has(source.ref))
+          return problem("VALIDATION_FAILED", "Layer reference must be created before use.", index);
+      }
+      if (op.op === "placeComp") {
+        const above = op.above as LayerTarget | null;
+        if (above !== null && "ref" in above && !refs.has(above.ref))
           return problem("VALIDATION_FAILED", "Layer reference must be created before use.", index);
       }
       if (op.op === "createImage") {

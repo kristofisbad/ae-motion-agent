@@ -84,7 +84,7 @@ The unit the AI submits for create/edit work.
   `setText`, `setTextStyle`, `setFill`, `setStroke`, `setRoundness`, `setTrimPaths`,
   `setParent`, `centerAnchor`, `setOrder`, `setTiming` (in/out/start), `rename`, `duplicate`,
   `delete` (owned layers only unless the user explicitly asked), `createComp`,
-  `precompose`.
+  `placeComp`, `precompose`.
 - Macro: `stagger`. Key retiming: `offsetKeys`, `scaleKeyTiming`. Effects and
   layer switches: see their sections below.
 - Ease classes: `linear`, `hold`, `ease`, `easeIn`, `easeOut`, plus
@@ -280,6 +280,23 @@ background?}`. Integer 4–30000 px sizes, 1–999 fps (fractional rates allowed
   its ID before metadata writes and verifies native size/PAR/fps/exact frame count.
   Results carry `createdCompRefs` (ref → comp ID); comp IDs are `createdItemIds`.
   Verified in a genuinely empty owner project (zero items).
+- `placeComp {ref, comp, name?, position?, startFrame?, above?}` (comp-target
+  plans only, D18): adds an existing project `CompItem` by numeric `comp` id to
+  the target comp (`comp.layers.add(item)`) as an owned `precomp` layer (`ref`
+  returned in `createdRefs`, addressable by `{ref}` later in the same plan).
+  Defaults: `name` = source comp's name, `position` = target comp centre,
+  `startFrame` = 0 (integer frames at the target comp's frame rate, inside the
+  target comp duration), stack order = top (or directly above `above`, which may
+  be an existing `{id}` or same-plan `{ref}`). Never modifies the source comp
+  (layers, settings, comment) and creates no project items (`createdItemIds` /
+  `createdSourceRefs` / `createdFolderIds` stay empty). Refuses before mutation:
+  unknown id (`COMP_NOT_FOUND`), non-comp item (`INVALID_VALUE`), `startFrame`
+  outside target comp duration (`INVALID_VALUE`), missing/deleted `above`
+  (`LAYER_NOT_FOUND`), target comp itself or any comp containing the target comp
+  directly or through nested precomps (`UNSUPPORTED`), and cycle-check recursion
+  exceeding `compNestDepth: 16` or `compNestComps: 256` (`LIMIT_EXCEEDED`).
+  Placed layers whose source comp holds non-owned layers at any depth cannot be
+  deleted by `delete` (`UNSUPPORTED`).
 - `precompose`: `{layers: [targets], ref, name?}` moves all attributes of 1–1000
   explicit, distinct, unlocked 2D layers into a new comp with the original comp's
   size/PAR/fps/duration and folder. Moved layers keep stack order, comments, keys,

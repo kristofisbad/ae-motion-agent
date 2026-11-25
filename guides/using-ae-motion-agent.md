@@ -180,6 +180,18 @@ ease: "easeOut"}, {frame: 20, value: 100, ease: "easeIn"}], offset: 0}`.
 - Group layers: `precompose`; the result maps old ids to new ids
   (`movedLayerIds`).
 
+### Place existing comps (Figma to AE screens)
+
+Screens from Figma to AE arrive as comps: find them with `ae_list_comps`, look
+inside with `ae_inspect_comp`/`ae_inspect_layers` on that comp, place them in
+the main comp with `placeComp`, then animate the placed layer
+(position/scale/opacity keys, effects) like any layer; edit inside the screen
+comp with a plan targeting that comp.
+
+```json
+{ "op": "placeComp", "ref": "screen", "comp": 42, "startFrame": 15, "above": { "id": 10 } }
+```
+
 ### Copy animation and effects across comps
 
 Use a project plan (`target: {project: true, expectRevision}` from

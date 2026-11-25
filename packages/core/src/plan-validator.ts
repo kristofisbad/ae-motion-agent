@@ -417,6 +417,50 @@ export function validatePlan(
         if (op.op === "createText" && !context.fonts.includes(op.style.font))
           reject("FONT_MISSING", "The exact PostScript font is not installed.");
         const center: [number, number] = [context.comp.width / 2, context.comp.height / 2];
+        if (op.op === "placeComp") {
+          if (op.comp === context.comp.id)
+            reject("UNSUPPORTED", "Cannot place a composition inside itself.");
+          const startFrame = op.startFrame ?? 0;
+          if (startFrame * context.comp.frameDuration >= context.comp.durationSeconds - 1e-7)
+            reject("INVALID_VALUE", "placeComp startFrame must be inside the comp duration.");
+          if (op.above !== undefined) {
+            const aboveModel = models.get(layerIdentity(op.above));
+            if (!aboveModel?.alive)
+              reject(
+                "LAYER_NOT_FOUND",
+                "The above layer is missing or was deleted earlier in the plan."
+              );
+          }
+          const startSeconds = startFrame * context.comp.frameDuration;
+          models.set("ref:" + op.ref, {
+            alive: true,
+            parent: null,
+            matte: null,
+            effects: [],
+            vectors: null,
+            state: {
+              id: 0,
+              parentId: null,
+              trackMatte: null,
+              type: "precomp",
+              locked: false,
+              threeD: false,
+              owned: true,
+              timing: {
+                startSeconds,
+                inSeconds: startSeconds,
+                outSeconds: Math.max(
+                  startSeconds + context.comp.frameDuration,
+                  context.comp.durationSeconds
+                )
+              },
+              properties: defaultProperties(op.position ?? center, [0, 0], 100),
+              vectors: null,
+              effects: { complete: true, items: [] }
+            }
+          });
+          continue;
+        }
         if (op.op === "createImage" && op.like !== undefined) {
           const likeTarget: LayerTarget = "compId" in op.like ? { id: op.like.id } : op.like;
           const likeModel = models.get(layerIdentity(likeTarget));

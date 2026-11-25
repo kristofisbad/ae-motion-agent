@@ -454,9 +454,7 @@ decision here: continue (with a new stage plan), park, or drop.
   builds"): `ae_render_frame` returns corrupt PNGs (IDAT "chunk too big")
   once a frame's PNG reaches about 100 KB (photo-heavy UI at 512 px, or six
   frames in one call); 384 px and one frame per call worked. Fixed
-  2026-11-24 (stdout relay in the WSL launchers, D13). No operation
-  places an existing project comp as a layer, so native UI precomps can't be
-  used. Rect size and roundness can't be keyed. No 3D layers or camera.
+  2026-11-24 (stdout relay in the WSL launchers, D13). Rect size and roundness can't be keyed. No 3D layers or camera.
 - OpenTable fix list leftovers: its suites ran on AE 26.5 only (rerun
   `test:ae:plans` when AE 2027 is open); bridge reconnect after a real AE
   restart and render cancel between frames are unit-tested only.

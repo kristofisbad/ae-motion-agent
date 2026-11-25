@@ -14,6 +14,7 @@ const VISUAL = new Set<string>([
   "createSolid",
   "createImage",
   "createAdjustment",
+  "placeComp",
   "setProperty",
   "setKeyframes",
   "removeKeyframes",
@@ -116,6 +117,7 @@ export function checkFrames(
       for (const frame of [op.timing.startFrame, op.timing.inFrame])
         if (frame !== undefined) frames.push(frame);
     if (op.op === "fitFont") frames.push(op.frame);
+    if (op.op === "placeComp") frames.push(op.startFrame);
   }
   const inside = frames.filter((frame) => frame >= 0 && frame < durationFrames);
   return inside.length > 0

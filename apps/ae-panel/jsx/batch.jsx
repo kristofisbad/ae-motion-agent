@@ -415,6 +415,7 @@ function batchField(value, type) {
     return true;
   }
   if (type === "name") return boundedText(value, 256);
+  if (type === "optionalName") return value === null || boundedText(value, 256);
   if (type === "blendMode")
     return typeof value === "string" && own(contract.batch.blendModes, value);
   if (type === "matteType")
@@ -430,6 +431,7 @@ function batchField(value, type) {
   if (type === "pair") return vectorMatches(value, 2, -100000, 100000);
   if (type === "optionalPair") return value === null || vectorMatches(value, 2, -100000, 100000);
   if (type === "optionalCopyLayer") return value === null || batchField(value, "copyLayer");
+  if (type === "optionalLayer") return value === null || batchField(value, "layer");
   if (type === "size") return vectorMatches(value, 2, 1, 32000);
   if (type === "solidSize")
     return vectorMatches(value, 2, 4, 30000) && integer(value[0], 4) && integer(value[1], 4);
@@ -470,7 +472,6 @@ function batchField(value, type) {
   if (type === "actionId")
     return typeof value === "string" && /^[a-z][a-z0-9_.-]{0,63}$/.test(value);
   if (type === "optionalRef") return value === null || batchRef(value);
-  if (type === "optionalName") return value === null || boundedText(value, 256);
   if (type === "ownerActionParams") {
     if (!record(value)) return false;
     i = 0;
@@ -1649,6 +1650,13 @@ function validateBatch(batch) {
     ) {
       if (op.op === "duplicate" && own(op.layer, "ref") && !own(refs, "$" + op.layer.ref))
         batchFail("VALIDATION_FAILED", "Layer reference must be created before use.", i);
+      if (
+        op.op === "placeComp" &&
+        op.above !== null &&
+        own(op.above, "ref") &&
+        !own(refs, "$" + op.above.ref)
+      )
+        batchFail("VALIDATION_FAILED", "Layer reference must be created before use.", i);
       if (op.op === "createImage") {
         if (op.position === null && op.like === null)
           batchFail("VALIDATION_FAILED", "createImage requires position unless like is given.", i);
@@ -2276,19 +2284,54 @@ function ownedLayer(layer) {
 }
 // A precomp layer is only as deletable as its contents: precompose may move user
 // layers, and deleting their owned container would remove them from the comp.
-function holdsUserLayers(layer, seen) {
-  var source = layer ? layer.source : null,
-    i,
-    inner;
-  if (!(source instanceof CompItem)) return false;
+function compHoldsUserLayers(sourceComp, seen) {
+  var i, inner;
+  if (!(sourceComp instanceof CompItem)) return false;
   seen = seen || {};
-  if (own(seen, "$" + source.id)) return false;
-  seen["$" + source.id] = true;
-  for (i = 1; i <= source.numLayers; i += 1) {
-    inner = source.layer(i);
+  if (own(seen, "$" + sourceComp.id)) return false;
+  seen["$" + sourceComp.id] = true;
+  for (i = 1; i <= sourceComp.numLayers; i += 1) {
+    inner = sourceComp.layer(i);
     if (!ownedLayer(inner) || holdsUserLayers(inner, seen)) return true;
   }
   return false;
+}
+function holdsUserLayers(layer, seen) {
+  return compHoldsUserLayers(layer ? layer.source : null, seen);
+}
+function findProjectItemById(itemId) {
+  var p = project(),
+    i,
+    item;
+  for (i = 1; i <= p.numItems; i += 1) {
+    item = p.item(i);
+    if (item && item.id === itemId) return item;
+  }
+  return null;
+}
+function compContainsComp(rootComp, targetCompId) {
+  var maxDepth = contract.batch.limits.compNestDepth,
+    maxComps = contract.batch.limits.compNestComps,
+    visited = {},
+    visitedCount = 0;
+  function walk(current, depth) {
+    var i, layer, src;
+    if (current.id === targetCompId) return true;
+    if (own(visited, "$" + current.id)) return false;
+    if (depth > maxDepth)
+      fail("LIMIT_EXCEEDED", "Composition nesting exceeds the safe cycle-check depth limit.");
+    visitedCount += 1;
+    if (visitedCount > maxComps)
+      fail("LIMIT_EXCEEDED", "Composition nesting exceeds the safe cycle-check item limit.");
+    visited["$" + current.id] = true;
+    for (i = 1; i <= current.numLayers; i += 1) {
+      layer = current.layer(i);
+      src = layer ? layer.source : null;
+      if (src instanceof CompItem && walk(src, depth + 1)) return true;
+    }
+    return false;
+  }
+  return walk(rootComp, 0);
 }
 function nextBatchTiming(previous, patch, comp) {
   var start = previous.startTime,
@@ -3997,6 +4040,7 @@ function preflightBatch(batch) {
     origins = {},
     originalLayers = {},
     fonts = {},
+    placedComps = {},
     createdTypes = {},
     models = {},
     keyStates = {},
@@ -4023,6 +4067,9 @@ function preflightBatch(batch) {
     op,
     identity,
     likeIdent,
+    sourceItem,
+    aboveIdent,
+    aboveLayer,
     layer,
     parent,
     ancestor,
@@ -4087,6 +4134,42 @@ function preflightBatch(batch) {
           if (op.like !== null)
             preflightImageLike(op, comp, targets, origins, deleted, compSelections);
         }
+        if (op.op === "placeComp") {
+          if (typeof comp.layers.add !== "function")
+            fail("UNSUPPORTED", "Native comp placement is unavailable.");
+          sourceItem = findProjectItemById(op.comp);
+          if (!sourceItem) fail("COMP_NOT_FOUND", "The requested source comp does not exist.");
+          if (!(sourceItem instanceof CompItem))
+            fail("INVALID_VALUE", "placeComp target item is not a composition.");
+          if (sourceItem.id === comp.id)
+            fail("UNSUPPORTED", "Cannot place a composition inside itself.");
+          if (compContainsComp(sourceItem, comp.id))
+            fail("UNSUPPORTED", "Cannot place a composition that contains the target composition.");
+          if (op.startFrame * comp.frameDuration >= comp.duration - 0.0000001)
+            fail("INVALID_VALUE", "placeComp startFrame must be inside the comp duration.");
+          if (op.above !== null) {
+            aboveIdent = targetIdentity(op.above);
+            if (own(deleted, aboveIdent))
+              fail(
+                "LAYER_NOT_FOUND",
+                "The above layer was deleted or precomposed earlier in this batch."
+              );
+            if (own(op.above, "id")) {
+              aboveLayer = project().layerByID(op.above.id);
+              if (
+                !aboveLayer ||
+                !aboveLayer.containingComp ||
+                aboveLayer.containingComp.id !== comp.id
+              )
+                fail("LAYER_NOT_FOUND", "The above layer is not in the target comp.");
+              targets[aboveIdent] = aboveLayer;
+            } else if (!own(targets, aboveIdent)) {
+              fail("VALIDATION_FAILED", "Layer reference must be created before use.");
+            }
+          }
+          placedComps["$" + op.ref] = sourceItem;
+          if (compHoldsUserLayers(sourceItem)) userContent["$ref:" + op.ref] = true;
+        }
         if (
           op.op === "createNull" ||
           op.op === "createSolid" ||
@@ -4127,12 +4210,20 @@ function preflightBatch(batch) {
         createdTypes["$ref:" + op.ref] = op.op;
         vectorModels["$ref:" + op.ref] = createdVectorNodes(op);
         effectModels["$ref:" + op.ref] = [];
-        timingModels["$ref:" + op.ref] = {
-          startTime: 0,
-          inPoint: 0,
-          outPoint: comp.duration,
-          shift: 0
-        };
+        timingModels["$ref:" + op.ref] =
+          op.op === "placeComp"
+            ? {
+                startTime: op.startFrame * comp.frameDuration,
+                inPoint: op.startFrame * comp.frameDuration,
+                outPoint: op.startFrame * comp.frameDuration + sourceItem.duration,
+                shift: 0
+              }
+            : {
+                startTime: 0,
+                inPoint: 0,
+                outPoint: comp.duration,
+                shift: 0
+              };
         if (op.op === "createText") {
           fonts["$" + op.ref] = installedFont(op.style.font);
           if (own(op.style, "justify")) justifyEnum(op.style.justify);
@@ -4652,6 +4743,7 @@ function preflightBatch(batch) {
     targets: targets,
     originalLayers: originalLayers,
     fonts: fonts,
+    placedComps: placedComps,
     selections: selections,
     compSelections: compSelections,
     installed: installed,
@@ -7251,6 +7343,7 @@ function applyBatch(batch, result) {
     createdImages = [],
     likeTargetComp,
     likeSourceLayer,
+    aboveTargetLayer,
     copyTargetsReport,
     applyDeleted = {},
     compSelKey,
@@ -7446,6 +7539,7 @@ function applyBatch(batch, result) {
             comp.pixelAspect,
             comp.duration
           );
+        else if (op.op === "placeComp") layer = comp.layers.add(context.placedComps["$" + op.ref]);
         else
           layer = comp.layers.addSolid(
             op.fill,
@@ -7462,7 +7556,19 @@ function applyBatch(batch, result) {
         if (op.op === "createNull" || op.op === "createSolid" || op.op === "createAdjustment")
           recordBatchSource(layer, op, batch.taskId, context, sourceRefs, itemIds, folderIds);
         markCreated(layer, batch.taskId);
-        if (op.op === "createImage" && op.like !== null) {
+        if (op.op === "placeComp") {
+          if (op.name !== null) layer.name = op.name;
+          layer
+            .property("ADBE Transform Group")
+            .property("ADBE Position")
+            .setValue(op.position !== null ? op.position : [comp.width / 2, comp.height / 2]);
+          layer.startTime = op.startFrame * comp.frameDuration;
+          if (op.above !== null) {
+            aboveTargetLayer = context.targets[targetIdentity(op.above)];
+            if (!aboveTargetLayer) fail("LAYER_NOT_FOUND", "The above layer is missing.");
+            layer.moveBefore(aboveTargetLayer);
+          }
+        } else if (op.op === "createImage" && op.like !== null) {
           // Preflight resolves {id}/{compId, id} sources without caching them in targets.
           if (own(op.like, "ref")) likeSourceLayer = context.targets[targetIdentity(op.like)];
           else likeSourceLayer = project().layerByID(op.like.id);

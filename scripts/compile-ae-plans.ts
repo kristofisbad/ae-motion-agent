@@ -951,6 +951,57 @@ writeFileSync(
   imgLikeSource.replace(imgLikeMarker, () => JSON.stringify(createImageLikeFixtures)),
   "utf8"
 );
+const placeCompCtx = planContext();
+const placeCompAnchorId = placeCompCtx.layers[0]!.id;
+const placeCompFixtures = [
+  {
+    name: "placeDefaultsAndOptions",
+    batch: compilePlan(
+      {
+        schemaVersion: 1,
+        target: { compId: 12, expectRevision: placeCompCtx.revision },
+        intent: "Place comp with defaults and explicit options",
+        assumptions: [],
+        operations: [
+          { op: "placeComp", ref: "def", comp: 99 },
+          {
+            op: "placeComp",
+            ref: "opt",
+            comp: 99,
+            name: "Custom Screen",
+            position: [400, 300],
+            startFrame: 15,
+            above: { id: placeCompAnchorId }
+          },
+          { op: "setProperty", layer: { ref: "def" }, property: "opacity", value: 75 }
+        ]
+      },
+      placeCompCtx
+    ).batch
+  },
+  {
+    name: "placeSingle",
+    batch: compilePlan(
+      {
+        schemaVersion: 1,
+        target: { compId: 12, expectRevision: placeCompCtx.revision },
+        intent: "Place single comp",
+        assumptions: [],
+        operations: [{ op: "placeComp", ref: "single", comp: 99 }]
+      },
+      placeCompCtx
+    ).batch
+  }
+];
+const placeCompSource = readFileSync("tests/host/PlaceComp-SelfTest.jsx", "utf8"),
+  placeCompMarker = "/* @PLACE_COMP_PLANS@ */ []";
+if (placeCompSource.split(placeCompMarker).length !== 2)
+  throw new Error("Expected one PlaceComp fixture marker.");
+writeFileSync(
+  ".local/stage-2/CompiledPlaceComp-SelfTest.jsx",
+  placeCompSource.replace(placeCompMarker, () => JSON.stringify(placeCompFixtures)),
+  "utf8"
+);
 process.stdout.write(
   "Prepared seven baseline, three resource, three geometry, three timing, three duplication, three vector style, two effect and six composition compiler fixtures. No AE requests sent.\n"
 );

@@ -154,6 +154,16 @@ export type PlanOperation =
     }
   // Comp-size adjustment layer, centered and spanning the comp (Stage 9b-4).
   | { op: "createAdjustment"; ref: string; name?: string }
+  // Place an existing project comp as a layer in the target comp (D18).
+  | {
+      op: "placeComp";
+      ref: string;
+      comp: number;
+      name?: string;
+      position?: Pair;
+      startFrame?: number;
+      above?: LayerTarget;
+    }
   | { op: "setProperty"; layer: LayerTarget; property: PropertyAlias; value: PropertyValue }
   | { op: "setKeyframes"; layer: LayerTarget; property: PropertyAlias; keys: PlanKey[] }
   | { op: "removeKeyframes"; layer: LayerTarget; property: PropertyAlias; frames: number[] }
@@ -580,6 +590,16 @@ export function planOperations(
         fit: op.size ?? [0, 0],
         like: op.like ?? null
       };
+    if (op.op === "placeComp")
+      return {
+        op: op.op,
+        ref: op.ref,
+        comp: op.comp,
+        name: op.name ?? null,
+        position: op.position ?? null,
+        startFrame: op.startFrame ?? 0,
+        above: op.above ?? null
+      };
     if (op.op === "createComp")
       return {
         ...op,
@@ -787,6 +807,7 @@ export function planProblem(
       createSolid: ["ref", "size", "fill", "position"],
       createImage: own(op, "like") ? ["ref", "file", "like"] : ["ref", "file", "position"],
       createAdjustment: ["ref"],
+      placeComp: ["ref", "comp"],
       setProperty: ["layer", "property", "value"],
       setKeyframes: ["layer", "property", "keys"],
       removeKeyframes: ["layer", "property", "frames"],
@@ -857,31 +878,33 @@ export function planProblem(
           ? own(op, "like")
             ? ["name", "position", "size"]
             : ["name", "size"]
-          : op.op === "createShape" && op.shape === "rect"
-            ? ["name", "roundness"]
-            : op.op === "addEffect"
-              ? ["effectRef", "name", "params", "outputCycle"]
-              : op.op === "addMarkers"
-                ? ["replaceOwned"]
-                : op.op === "ownerAction"
-                  ? ["ref", "name", "params"]
-                  : op.op === "setLayerStyle"
-                    ? [...BATCH_CONTRACT.layerStyles.writable[op.style as LayerStyleName].fields]
-                    : op.op === "setExpression"
-                      ? ["effect"]
-                      : op.op === "setParent"
-                        ? ["keep"]
-                        : op.op === "centerAnchor"
-                          ? ["frame"]
-                          : op.op === "copyAnimation"
-                            ? ["properties", "timing", "expressions"]
-                            : op.op === "copyEffects"
-                              ? ["effects", "keys", "replace"]
-                              : op.op === "recolor"
-                                ? ["comps", "skipComps", "layers"]
-                                : op.op === "fitFont"
-                                  ? ["keep", "respace", "frame"]
-                                  : ["name"];
+          : op.op === "placeComp"
+            ? ["name", "position", "startFrame", "above"]
+            : op.op === "createShape" && op.shape === "rect"
+              ? ["name", "roundness"]
+              : op.op === "addEffect"
+                ? ["effectRef", "name", "params", "outputCycle"]
+                : op.op === "addMarkers"
+                  ? ["replaceOwned"]
+                  : op.op === "ownerAction"
+                    ? ["ref", "name", "params"]
+                    : op.op === "setLayerStyle"
+                      ? [...BATCH_CONTRACT.layerStyles.writable[op.style as LayerStyleName].fields]
+                      : op.op === "setExpression"
+                        ? ["effect"]
+                        : op.op === "setParent"
+                          ? ["keep"]
+                          : op.op === "centerAnchor"
+                            ? ["frame"]
+                            : op.op === "copyAnimation"
+                              ? ["properties", "timing", "expressions"]
+                              : op.op === "copyEffects"
+                                ? ["effects", "keys", "replace"]
+                                : op.op === "recolor"
+                                  ? ["comps", "skipComps", "layers"]
+                                  : op.op === "fitFont"
+                                    ? ["keep", "respace", "frame"]
+                                    : ["name"];
     if (
       !own(fields, op.op) ||
       !exact(
@@ -966,6 +989,7 @@ export function planProblem(
       op.op !== "createNull" &&
       op.op !== "createImage" &&
       op.op !== "createAdjustment" &&
+      op.op !== "placeComp" &&
       (typeof color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(color))
     )
       return issue("INVALID_VALUE", "Colors must be #RRGGBB.", index);
@@ -1626,6 +1650,18 @@ const operationSchemas = [
     ["name", "position", "size", "like"]
   ),
   objectSchema({ op: { const: "createAdjustment" }, ref: refSchema, name: nameSchema }, ["name"]),
+  objectSchema(
+    {
+      op: { const: "placeComp" },
+      ref: refSchema,
+      comp: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+      name: nameSchema,
+      position: vectorSchema(2, -100000, 100000),
+      startFrame: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+      above: targetSchema
+    },
+    ["name", "position", "startFrame", "above"]
+  ),
   objectSchema({
     op: { const: "setProperty" },
     layer: targetSchema,

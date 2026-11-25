@@ -1377,6 +1377,29 @@ export class FakeAe implements PlanHost {
         : {})
     };
   }
+  private compContainsComp(rootComp: FakeComp, targetCompId: number): boolean {
+    const maxDepth = BATCH_CONTRACT.limits.compNestDepth;
+    const maxComps = BATCH_CONTRACT.limits.compNestComps;
+    const visited = new Set<number>();
+    let visitedCount = 0;
+    const walk = (current: FakeComp, depth: number): boolean => {
+      if (current.id === targetCompId) return true;
+      if (visited.has(current.id)) return false;
+      if (depth > maxDepth)
+        reject("LIMIT_EXCEEDED", "Composition nesting exceeds the safe cycle-check depth limit.");
+      if (++visitedCount > maxComps)
+        reject("LIMIT_EXCEEDED", "Composition nesting exceeds the safe cycle-check item limit.");
+      visited.add(current.id);
+      for (const l of current.layers) {
+        if (l.type === "precomp" && l.sourceId !== undefined) {
+          const nested = this.comps.get(l.sourceId);
+          if (nested && walk(nested, depth + 1)) return true;
+        }
+      }
+      return false;
+    };
+    return walk(rootComp, 0);
+  }
   private preflight(batch: HostBatch, comp: FakeComp): void {
     if (batch.expectRevision !== this.revision(comp.id))
       reject("STALE_STATE", "The comp changed since inspection.");
@@ -1521,6 +1544,31 @@ export class FakeAe implements PlanHost {
           // Fake files exist unless named missing.png (native checks File.exists).
           if (op.op === "createImage" && /missing\.png$/i.test(op.file))
             reject("INVALID_VALUE", "The image file does not exist.");
+          if (op.op === "placeComp") {
+            const sourceComp = this.comps.get(op.comp);
+            if (!sourceComp) {
+              if (this.items.has(op.comp))
+                reject("INVALID_VALUE", "placeComp target item is not a composition.");
+              reject("COMP_NOT_FOUND", "The requested source comp does not exist.");
+            }
+            if (sourceComp!.id === comp.id)
+              reject("UNSUPPORTED", "Cannot place a composition inside itself.");
+            if (this.compContainsComp(sourceComp!, comp.id))
+              reject(
+                "UNSUPPORTED",
+                "Cannot place a composition that contains the target composition."
+              );
+            if (op.startFrame * comp.frameDuration >= comp.durationSeconds - 1e-7)
+              reject("INVALID_VALUE", "placeComp startFrame must be inside the comp duration.");
+            if (op.above !== null) {
+              const aboveKey = "ref" in op.above ? "ref:" + op.above.ref : "id:" + op.above.id;
+              if (!models.get(aboveKey)?.alive)
+                reject(
+                  "LAYER_NOT_FOUND",
+                  "The above layer is missing or was deleted earlier in the plan."
+                );
+            }
+          }
           if (op.op === "createImage" && op.like !== null) {
             const likeKey = "ref" in op.like ? "ref:" + op.like.ref : "id:" + op.like.id;
             const likeModel = models.get(likeKey);
@@ -1537,16 +1585,30 @@ export class FakeAe implements PlanHost {
           if (op.op === "createText" && !this.fonts.includes(op.style.font))
             reject("FONT_MISSING", "Exact font missing.");
           const center: Pair = [comp.width / 2, comp.height / 2];
+          const placedSource = op.op === "placeComp" ? this.comps.get(op.comp)! : undefined;
           const layer = newLayer(
             0,
             BATCH_CONTRACT.layerTypes[op.op],
             op.op === "createAdjustment"
               ? center
-              : op.op === "createImage" && op.position === null
+              : (op.op === "createImage" || op.op === "placeComp") && op.position === null
                 ? center
                 : op.position!,
-            comp.durationSeconds
+            placedSource ? placedSource.durationSeconds : comp.durationSeconds
           );
+          if (op.op === "placeComp" && placedSource) {
+            const startSeconds = op.startFrame * comp.frameDuration;
+            layer.sourceId = placedSource.id;
+            layer.timing = {
+              startTime: startSeconds,
+              inPoint: startSeconds,
+              outPoint: startSeconds + placedSource.durationSeconds
+            };
+            layer.properties.find((property) => property.path[1] === "ADBE Anchor Point")!.value = [
+              placedSource.width / 2,
+              placedSource.height / 2
+            ];
+          }
           if (op.op === "createAdjustment")
             layer.properties.find((property) => property.path[1] === "ADBE Anchor Point")!.value =
               center;
@@ -3449,6 +3511,37 @@ export class FakeAe implements PlanHost {
         } else if (op.op === "fitFont") {
           const report = this.runFakeFitFont(op, comp, layer, changed);
           fitFonts.push({ operationIndex: index, ...report });
+        } else if (op.op === "placeComp") {
+          const sourceComp = this.comps.get(op.comp)!;
+          const startSeconds = op.startFrame * comp.frameDuration;
+          const createdLayer = newLayer(
+            this.nextId++,
+            "precomp",
+            op.position !== null ? structuredClone(op.position) : [comp.width / 2, comp.height / 2],
+            sourceComp.durationSeconds
+          );
+          createdLayer.name = op.name ?? sourceComp.name ?? op.ref;
+          createdLayer.comment = "AEMotionAgent:v1 task=" + batch.taskId;
+          createdLayer.sourceId = sourceComp.id;
+          createdLayer.timing = {
+            startTime: startSeconds,
+            inPoint: startSeconds,
+            outPoint: startSeconds + sourceComp.durationSeconds
+          };
+          createdLayer.properties.find(
+            (property) => property.path[1] === "ADBE Anchor Point"
+          )!.value = [sourceComp.width / 2, sourceComp.height / 2];
+          created.push(createdLayer.id);
+          changed.push(createdLayer.id);
+          refs[op.ref] = createdLayer.id;
+          if (op.above !== null) {
+            const aboveLayer = layer(op.above);
+            const aboveIdx = comp.layers.findIndex((entry) => entry.id === aboveLayer.id);
+            if (aboveIdx >= 0) comp.layers.splice(aboveIdx, 0, createdLayer);
+            else comp.layers.unshift(createdLayer);
+          } else {
+            comp.layers.unshift(createdLayer);
+          }
         } else if (op.op === "createImage") {
           const likeLayer =
             op.like === null ? null : layer("compId" in op.like ? { id: op.like.id } : op.like);

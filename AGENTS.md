@@ -119,15 +119,16 @@ same commit as the feature) and `ae-bridge-verification` (live bridge and
 real-AE suites; never kill AE); shared `ae-extendscript-wsl`. `guides/` are
 product content for the MCP client AI, not agent skills.
 
-## Delegating to Gemini (agy)
+## Delegating to external agents
 
-The owner may run this repository's milestones with Antigravity CLI (`agy`).
-Start it from the repo root with
-`--add-dir ~/agent-config/skills/ae-extendscript-wsl` (agy skips
-skill links that point outside the repo); `ae-motion-agent` is registered as
-an agy MCP server. Brief agy builders to render one frame per call at 512 px or
-less and compare with `image: false`: agy's MCP client breaks on tool replies
-over about 1 MB. Review, verify in real AE and commit Gemini's work yourself.
+Builds and reviews go to Gemini (agy) or Pi models first, per the shared
+`external-agents` skill. Here run the driver with
+`AGY_ADD_DIRS=~/agent-config/skills/ae-extendscript-wsl` (agy
+skips skill links that point outside the repo) and, only when the brief needs
+live AE, `AGY_MCP_ALLOW=ae-motion-agent`. Brief agy builders to render one
+frame per call at 512 px or less and compare with `image: false`: agy's MCP
+client breaks on tool replies over about 1 MB. External agents never run
+`test:ae:*`; review, verify in real AE and commit their work yourself.
 
 ## Verification
 
