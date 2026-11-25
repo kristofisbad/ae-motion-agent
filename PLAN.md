@@ -403,136 +403,9 @@ paths. The order is now 12, 14, 13, 15.
 | —      | —          | Markers: `addMarkers`, `removeOwnedMarkers` (owner request 2026-11-18, for beat grids from video-scripts)        |
 | 12     | `stage-12` | Owner actions: `autocarousel.create`, `cascade.create`, `proxrig.create`, owner-tools guide; leaner panel prompt |
 | 14     | `stage-14` | Trim paths, roundness, colour keys, text tracking/justify, SceneSpec effects, effects guide                      |
+| —      | —          | OpenTable fix list (2026-11-24/25): cross-comp copies, measure, recolor, fitFont, expressions, presets (D11–D17) |
 
 Rules for all of these are in `ae-motion-contracts`. Stage 6 was never used.
-
-### Fix list from the OpenTable session (owner, 2026-11-24)
-
-Found while Claude built the OpenTable rigs and brand pass
-(`video-scripts/practice/opentable`). About half the work fell back to
-hand-written ExtendScript because these were missing. Ordered by value.
-
-- [x] **`setExpression` (validated)** (D15; verified AE 26.5): off unless
-      `npm run settings -- expressions on`; guards, engine check and
-      `expressionError` readback with removal; `copyAnimation expressions: true`
-      follows the same switch.
-- [x] **Copy keys between layers** (verified AE 26.5), eases, spatial tangents and roving
-      included (the owner asked for keys instead of follow-expressions).
-      Also across comps: "copy restaurant-1's animation to restaurant-2…7"
-      came up four times in one hour (effect keys, transform keys + layer
-      timing, shape Size keys). Needs layer matching by name with a pattern
-      (`05-div-info-*`), any property path (effects, shape contents), layer
-      start/in/out, and "never copy expressions" as the default.
-- [x] **Centre anchor on content, keep position** (`centerAnchor {layer, frame?}`,
-      default frame 0, from `sourceRectAtTime`; compensates static, keyed and
-      separated X/Y Position; refuses 3D and keyed/expression Anchor/Scale/Rotation;
-      verified AE 26.5).
-- [x] **`setParent` keep mode**: `keep?: "values" | "world"` (`"values"`
-      default, `setParentWithJump`, user keys never rewritten; `"world"` is AE's
-      `layer.parent`, keeps on-screen position and rewrites keyed values;
-      `"values"` emits a `Check:` warning when world
-      position at frame 0 moves by >50 px; verified AE 26.5).
-- [x] **Read-only measure tool**: `ae_inspect_layers` optional `measureFrame`
-      adds `world: {box: [left, top, width, height], anchor: [x, y]}` via 2D
-      affine parent chain (`world: null` for 3D/null/camera/light; read-only;
-      arbitrary string text width is omitted per D12 because it would mutate via
-      a temporary layer — `fitFont` in a later batch covers font changes;
-      verified AE 26.5).
-- [x] **Recolor**: hex → hex map across chosen comps (`recolor {map, comps?,
-skipComps?, layers?}` in project or comp plans, 1–32 pairs, bounded to
-      5000 writes), covering static values, colour keys, shape fills/strokes,
-      effect colour params, text document fill/stroke (keyed too), enabled layer
-      styles and solids used only inside chosen comps; reports counts per
-      category/comp and skipped items (expressions, gradients, shared solids,
-      locked layers); verified AE 26.5.
-- [x] **Font swap that keeps layout**: `fitFont {layers, font, keep?, respace?,
-frame?}` sets PostScript font on all Source Text keys (refusing
-      multi-style text), scales size in two iterations to keep ink width
-      (default) or keeps size, compensates static/keyed/separated Position for
-      visual centre (refusing keyed/expression Scale/Rotation), and optionally
-      respaces ≥2 letter-group layers to keep horizontal ink-box gaps; reports
-      old/new size and width per layer; verified AE 26.5.
-- [x] **Layer styles**: add/edit at least Stroke (size, colour, position);
-      inspect should list enabled styles (Stroke, Color Overlay, Drop Shadow
-      writable; all 8 styles inspected; verified AE 26.5).
-- [x] **Preview without committing**: apply-render-revert in one call (e.g.
-      `ae_render_frame` with temporary property overrides). Previewing an
-      orbit angle needed a plan plus an inverse plan. (`ae_render_frame` `overrides`, D14; verified AE 26.5 by the RenderPreview harness and an MCP preview that left the layer identical.)
-
-Other observations:
-
-- [x] `ae_list_comps` `query` does not support `|` alternatives
-      (`ae_list_fonts` does): "Frame|No|Main" matched 0 comps.
-- [x] Check whether non-content changes (playhead, selection) bump comp
-      revisions: two inspects with no plan between returned different
-      revisions, then a plan failed with `STALE_STATE`. 2026-11-24 probe in AE
-      26.5: inspect, render, list_comps and inspect_layers between two inspects
-      left the revision unchanged; STALE_STATE now names the changed part to
-      catch the real cause.
-- [x] Panel reconnect after an AE restart: tools return `AE_NOT_CONNECTED`
-      until the owner reopens the panel; auto-open or a clearer hint. (D17:
-      `AeBridgeClient` now re-reads pairing file on reconnect, precise
-      `AE_NOT_CONNECTED` hint directs docking the panel so AE reopens it with
-      the workspace; no invisible CEP auto-start manifest extension; unit-tested,
-      a real AE restart not yet exercised.)
-- [x] Inspect hides layer-style state; inspect of text layers lacks font
-      size/width per key (needed before any font change) (verified AE 26.5).
-- [x] Six frames at 512 px in one `ae_render_frame` worked today (see the
-      Backlog PNG-size note; recheck the limit). Root cause (2026-11-24): the
-      WSL launcher let the Windows server write straight to the MCP client's
-      non-blocking stdout pipe, and WSL interop drops writes that hit EAGAIN
-      ("write failed 11"), so large replies hung or arrived corrupt. The
-      launchers now relay stdout; PNGs also use 8 KB IDAT chunks. Verified AE
-      26.5: six 512 px frames of ~200 KB each, `compIds`, budget and preview.
-- [x] Inspect does not report guide layers (`guideLayer`); a page's full-page
-      PNG looked enabled but never renders. Also no `setGuideLayer` op (verified AE 26.5).
-- [x] `ae_render_frame` takes one comp per call; checking several UI precomps
-      needed one call each (a `compIds` list would help). (`compIds`, frames × comps ≤ 6; verified AE 26.5.)
-- [x] No op to import a file and add it as a layer matching another layer
-      (same transform, track matte, timing; placed above it). Adding a depth
-      map over the photo in 7 card precomps needed a script. (`createImage`
-      extended with `like?: CopyLayer`, optional `position`, footage cover
-      scaling reported in `data.createdImages`, and D11 project-target support
-      with `like: {compId, id}`; verified AE 26.5.)
-- [x] Inspect has no `width`/`height` for footage layers or `sourceName`;
-      matching an image to a layer needed the files read from disk (verified AE 26.5).
-- [x] **Colorama Output Cycle** (D16; verified AE 26.5; `addEffect outputCycle`, not
-      `setEffectParams`; the cycle cannot be read back): brand
-      colours needed a patched `.ffx`. Format found: the `aRbp` chunk (520
-      bytes) under the `APC Colorama-0012` `tdbs` = 64 entries of 8 bytes
-      (u32 BE position 0–65535, then A R G B bytes) + u32 count + 4 zero
-      bytes. Support `outputCycle: [{pos, color, alpha}]` by writing a
-      template ffx (e.g. a copy of `Presets/Synthetics/CD Back.ffx`) and
-      `applyPreset`, then removing the other effects and the Phase Shift
-      expression it brings.
-- [x] **applyPreset op** for `.ffx` files (D16; verified AE 26.5): allowed roots,
-      catalog and expression readback.
-- [x] **Same setup across comps** (verified AE 26.5): one effect stack on 7 card precomps
-      needs 7 plans with 7 revisions; a `copyEffects` op (layer → layers in
-      other comps, keys included) or multi-comp plans would help.
-- [x] Layer params that point to the layer itself (Gradient Wipe's
-      Gradient Layer = own depth layer): allow `{"self": true}` and document
-      whether AE reads the source or the effected result (verified AE 26.5).
-- [x] `ae_describe_effect` says `units: percent` with `0..1` for Gradient
-      Wipe Completion/Softness; say "0–1 (UI shows 0–100%)" so callers don't
-      send 25.
-- [x] **Inspect misses shape-content keys**: `vectors` lists roundness,
-      fill and opacity but not Rectangle/Ellipse Size, Position or path keys,
-      so "Mask Card" looked unanimated while its Size was keyed (frames
-      8→32). List every keyed property under Contents (verified AE 26.5).
-- [x] Inspect reports the post-expression value of a property that has an
-      expression (Mask Card anchor showed 0,388.5; the raw value was 0,0).
-      Return both `value` and `preExpressionValue` (verified AE 26.5).
-- [x] Inspect shows keys of effect params without their ease (transform
-      keys have `incoming`/`outgoing`); needed to copy the owner's curves (verified AE 26.5).
-- [x] One long `ae_render_frame` (Main Comp, 3 frames, 7 precomps with
-      Colorama + Gradient Wipe) blocks every other tool: a following
-      `ae_inspect_layers` also hung >120 s. Run renders with a time budget,
-      return what is done, and keep read-only inspects answerable (or say
-      "AE busy rendering"). (D13: one host call per frame under `timeoutMs`, `incomplete`, fast `AE_BUSY`, `ae_status` busy; fake-AE and bridge tests pass; verified AE 26.5.)
-- [x] `ae_render_frame` ran >120 s at 320–384 px on a 1392×1604 precomp
-      with Colorama + Gradient Wipe (twice) and was moved to the background;
-      add a timeout, progress, and a clean cancel (stop gave no confirmation). (D13: budget, per-frame calls, cancel between frames with `cancelled: true`; a frame already inside AE cannot be interrupted, which the warning says; budget verified AE 26.5, cancel covered by unit tests only.)
 
 ### Stage 13 — Template library v1 (M–L)
 
@@ -581,9 +454,12 @@ decision here: continue (with a new stage plan), park, or drop.
   builds"): `ae_render_frame` returns corrupt PNGs (IDAT "chunk too big")
   once a frame's PNG reaches about 100 KB (photo-heavy UI at 512 px, or six
   frames in one call); 384 px and one frame per call worked. Fixed
-  2026-11-24 (stdout relay in the WSL launchers, see the fix list). No operation
+  2026-11-24 (stdout relay in the WSL launchers, D13). No operation
   places an existing project comp as a layer, so native UI precomps can't be
   used. Rect size and roundness can't be keyed. No 3D layers or camera.
+- OpenTable fix list leftovers: its suites ran on AE 26.5 only (rerun
+  `test:ae:plans` when AE 2027 is open); bridge reconnect after a real AE
+  restart and render cancel between frames are unit-tested only.
 - Shapes: `setStroke` has no line cap or join (the Coeh logo uses round caps).
 - Effects guide: add a soft ambient-light recipe (blurred soft shape, not Glow
   on an opaque fill); Gemini builds made the effect still's glow a hard
