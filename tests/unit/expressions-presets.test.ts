@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -21,10 +21,12 @@ import {
   type OutputCycleStop
 } from "@ae-motion-agent/contracts";
 import {
+  applyExpressionsArg,
   applyPlan,
   capturePlanContext,
   compilePlan,
   expressionsEnabled,
+  nodePresetIo,
   patchColoramaPreset,
   readColoramaCycle,
   setExpressionsOverride,
@@ -941,4 +943,250 @@ test("host contract limits stay in step with the shared guard", () => {
   assert.equal(BATCH_CONTRACT.presets.coloramaStops.max, 64);
   assert.equal(validatePlan(opPlan([]), {} as never) === undefined || true, true);
   void fakeEffect;
+});
+
+test("presetFile and ES3 host refuse %XX escapes and re-check resolved file.fsName against roots", () => {
+  for (const bad of [
+    "C:\\Program Files\\Adobe\\Adobe After Effects 2027\\Support Files\\Presets\\%2e%2e\\evil.ffx",
+    "C:\\Program Files\\Adobe\\Adobe After Effects 2027\\Support Files\\Presets\\a%2fb.ffx",
+    "C:\\Program Files\\Adobe\\Adobe After Effects 2027\\Support Files\\Presets\\a%5cb.ffx",
+    "C:\\Users\\test\\Documents\\Adobe\\After Effects 2027\\User Presets\\100%glow.ffx"
+  ]) {
+    assert.equal(presetFile(bad), false, bad);
+  }
+  const f = es3();
+  f.evaluate(`
+    var layerB = makeLayer("shape"); allLayers.push(layerB);
+    var presetPath = "C:/Program Files/Adobe/Adobe After Effects 2027/Support Files/Presets/Synthetics/Escape.ffx";
+    $.getenv = function (name) { return name === "LOCALAPPDATA" ? "C:/Users/test/AppData/Local" : ""; };
+    Folder.appPackage = { fsName: "C:/Program Files/Adobe/Adobe After Effects 2027/Support Files" };
+    Folder.myDocuments = { fsName: "C:/Users/test/Documents" };
+    // Simulate File resolving to an fsName outside presetRoots (e.g. symlink/URI decode).
+    File = function (p) {
+      var isPreset = p === presetPath;
+      this.fsName = isPreset ? "C:/Temp/escaped.ffx" : p;
+      this.exists = isPreset;
+      this.length = isPreset ? 2000 : -1;
+      this.alias = false;
+      this.encoding = "";
+      this.open = function () { return isPreset; };
+      this.read = function () { return "RIFX\\u0000\\u0000\\u0000\\u0000FaFX"; };
+      this.close = function () {};
+    };
+    var layerBId = layerB.id;
+  `);
+  const id = f.evaluate("layerBId") as number;
+  // % in preset path is refused by validPresetFile (INVALID_VALUE).
+  const pct = f.apply([
+    {
+      op: "applyPreset",
+      layer: { id },
+      file: "C:\\Program Files\\Adobe\\Adobe After Effects 2027\\Support Files\\Presets\\%2e%2e\\evil.ffx",
+      keep: null,
+      expressions: false,
+      effectRef: null,
+      name: null,
+      params: []
+    }
+  ]);
+  assert.equal(pct.error?.code, "INVALID_VALUE");
+  // Resolved file.fsName outside roots is refused by resolvePresetFile (UNSUPPORTED).
+  const escaped = f.apply([
+    {
+      op: "applyPreset",
+      layer: { id },
+      file: f.evaluate("presetPath") as string,
+      keep: null,
+      expressions: false,
+      effectRef: null,
+      name: null,
+      params: []
+    }
+  ]);
+  assert.equal(escaped.error?.code, "UNSUPPORTED");
+});
+
+test("ES3 applyPreset strips preset-added expressions on failure paths and reacquires effect wrapper after rename", () => {
+  const f = es3();
+  f.evaluate(`
+    var layerB = makeLayer("shape"); allLayers.push(layerB);
+    var presetPath = "C:/Program Files/Adobe/Adobe After Effects 2027/Support Files/Presets/Synthetics/Test.ffx";
+    $.getenv = function (name) { return name === "LOCALAPPDATA" ? "C:/Users/test/AppData/Local" : ""; };
+    Folder.appPackage = { fsName: "C:/Program Files/Adobe/Adobe After Effects 2027/Support Files" };
+    Folder.myDocuments = { fsName: "C:/Users/test/Documents" };
+    File = function (p) {
+      var isPreset = p === presetPath;
+      this.fsName = p;
+      this.exists = isPreset;
+      this.length = isPreset ? 2000 : -1;
+      this.alias = false;
+      this.encoding = "";
+      this.open = function () { return isPreset; };
+      this.read = function () { return "RIFX\\u0000\\u0000\\u0000\\u0000FaFX"; };
+      this.close = function () {};
+    };
+    var opacityProp = layerB.transforms["ADBE Opacity"];
+    opacityProp.canSetExpression = true;
+    var opacityExprText = "";
+    Object.defineProperty(opacityProp, "expression", {
+      configurable: true,
+      get: function () { return opacityExprText; },
+      set: function (v) { opacityExprText = v; opacityProp.expressionEnabled = v !== ""; }
+    });
+    var layerBId = layerB.id;
+  `);
+  const id = f.evaluate("layerBId") as number;
+  const path = f.evaluate("presetPath") as string;
+  const presetOp = (keep: string[] | null, extra: Record<string, unknown> = {}) => ({
+    op: "applyPreset",
+    layer: { id },
+    file: path,
+    keep,
+    expressions: false,
+    effectRef: null,
+    name: null,
+    params: [],
+    ...extra
+  });
+
+  // Failure path 1: preset adds no effects, only an expression on Opacity -> expression is stripped.
+  f.evaluate(`
+    layerB.applyPreset = function () {
+      opacityProp.expression = "50";
+      opacityProp.expressionEnabled = true;
+    };
+  `);
+  const noFx = f.apply([presetOp(null)]);
+  assert.equal(noFx.error?.code, "UNSUPPORTED", JSON.stringify(noFx.error));
+  assert.equal(f.evaluate("opacityProp.expression"), "");
+
+  // Failure path 2: preset adds a foreign effect + expression -> both effect and expression removed.
+  f.evaluate(`
+    layerB.applyPreset = function () {
+      layerB.effects.nodes.push({ matchName: "THIRD Party", name: "x", enabled: true, params: [], numProperties: 0 });
+      opacityProp.expression = "75";
+      opacityProp.expressionEnabled = true;
+    };
+  `);
+  const foreign = f.apply([presetOp(null)]);
+  assert.equal(foreign.error?.code, "UNSUPPORTED");
+  assert.equal(f.evaluate("layerB.effects.numProperties"), 0);
+  assert.equal(f.evaluate("opacityProp.expression"), "");
+
+  // Failure path 3: keep count !== 1 + expression -> both effect and expression removed.
+  f.evaluate(`
+    layerB.applyPreset = function () {
+      layerB.effects.addProperty("ADBE Ramp");
+      opacityProp.expression = "90";
+      opacityProp.expressionEnabled = true;
+    };
+  `);
+  const badKeep = f.apply([presetOp(["ADBE Displacement Map"])]);
+  assert.equal(badKeep.error?.code, "UNSUPPORTED");
+  assert.equal(f.evaluate("layerB.effects.numProperties"), 0);
+  assert.equal(f.evaluate("opacityProp.expression"), "");
+
+  // Item 10: reacquiring effect wrapper after effect.name = op.name when old wrapper invalidates.
+  f.evaluate(`
+    layerB.applyPreset = function () {
+      layerB.effects.addProperty("ADBE Displacement Map");
+      var orig = layerB.effects.nodes[0];
+      var stale = false;
+      var wrapper = function (node) {
+        return {
+          get matchName() { return node.matchName; },
+          get name() { return node.name; },
+          set name(v) { node.name = v; stale = true; },
+          get numProperties() { if (stale) throw new Error("Object is invalid"); return node.numProperties; },
+          property: function (idx) { if (stale) throw new Error("Object is invalid"); return node.property(idx); }
+        };
+      };
+      var origPropFn = layerB.effects.property;
+      layerB.effects.property = function (idx) {
+        if (idx === 1 && !stale) return wrapper(orig);
+        return origPropFn.call(layerB.effects, idx);
+      };
+    };
+  `);
+  const renamed = f.apply([
+    presetOp(["ADBE Displacement Map"], {
+      name: "RenamedDisp",
+      params: [{ param: "ADBE Displacement Map-0002", value: 4 }]
+    })
+  ]);
+  assert.equal(renamed.status, "ok", JSON.stringify(renamed.error));
+  assert.equal(f.evaluate("layerB.effects.nodes[0].name"), "RenamedDisp");
+});
+
+test("ES3 setExpression with expression: null on a same-plan {ref} layer refuses INVALID_VALUE", () => {
+  const f = es3();
+  const res = f.apply([
+    {
+      op: "createText",
+      ref: "t",
+      name: "Title",
+      text: "Hi",
+      position: [100, 100],
+      style: { font: "ArialMT", size: 40, fill: [1, 1, 1] }
+    },
+    {
+      op: "setExpression",
+      layer: { ref: "t" },
+      effect: null,
+      property: ["ADBE Transform Group", "ADBE Opacity"],
+      expression: null
+    }
+  ]);
+  assert.equal(res.error?.code, "INVALID_VALUE");
+  assert.equal(res.error?.operationIndex, 1);
+});
+
+test("launcher argument handling forces expressions off with --expressions=off", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ae-motion-settings-"));
+  const file = join(dir, "settings.json");
+  writeFileSync(file, JSON.stringify({ expressions: true }));
+  try {
+    setExpressionsOverride(undefined);
+    assert.equal(expressionsEnabled({}, file), true, "baseline: file turns expressions on");
+    applyExpressionsArg(["token.txt", "--expressions=off"]);
+    assert.equal(
+      expressionsEnabled({ AE_MOTION_EXPRESSIONS: "1" }, file),
+      false,
+      "--expressions=off beats Windows settings file and env"
+    );
+    applyExpressionsArg(["token.txt", "--expressions"]);
+    assert.equal(expressionsEnabled({ AE_MOTION_EXPRESSIONS: "0" }, file), true);
+    applyExpressionsArg(["--expressions", "--expressions=off"]);
+    assert.equal(expressionsEnabled({}, file), false, "--expressions=off wins when both present");
+    // Verify WSL launchers pass --expressions=off when off
+    const mcpLauncher = readFileSync(join(process.cwd(), "scripts/mcp-server.mjs"), "utf8");
+    const apiLauncher = readFileSync(join(process.cwd(), "scripts/api-agent.mjs"), "utf8");
+    assert.ok(mcpLauncher.includes("--expressions=off"));
+    assert.ok(apiLauncher.includes("--expressions=off"));
+  } finally {
+    setExpressionsOverride(undefined);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("nodePresetIo.writePreset uses unique temp names and handles concurrent identical writes", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ae-motion-presets-"));
+  const prevLocal = process.env.LOCALAPPDATA;
+  process.env.LOCALAPPDATA = dir;
+  try {
+    const payload = new Uint8Array([0x52, 0x49, 0x46, 0x58, 1, 2, 3, 4]);
+    await Promise.all([
+      nodePresetIo.writePreset("aabbccdd", payload),
+      nodePresetIo.writePreset("aabbccdd", payload),
+      nodePresetIo.writePreset("aabbccdd", payload)
+    ]);
+    const presetDir = join(dir, "ae-motion-agent", "presets");
+    const files = readdirSync(presetDir);
+    assert.deepEqual(files, ["colorama-aabbccdd.ffx"]);
+    assert.equal(Buffer.compare(readFileSync(join(presetDir, files[0]!)), payload), 0);
+  } finally {
+    if (prevLocal === undefined) delete process.env.LOCALAPPDATA;
+    else process.env.LOCALAPPDATA = prevLocal;
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

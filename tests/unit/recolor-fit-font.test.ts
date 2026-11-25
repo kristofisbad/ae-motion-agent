@@ -550,3 +550,368 @@ test("fitFont refuses missing font, non-text, multi-style text, and keyed scale/
   assert.equal(multiRes.error?.code, "UNSUPPORTED");
   assert.equal(multiRes.error?.partialChanges, false);
 });
+
+test("recolor skips solid shared with a locked layer with reason locked regardless of layers, and skips deleted layers", async () => {
+  const ae = new FakeAe();
+  // Two solid layers sharing the same red SolidSource; one is locked.
+  const s1 = ae.addLayerTo(12, "footage", "RedSolid1");
+  const s2 = ae.addLayerTo(12, "footage", "RedSolid2");
+  const solidItemId = 7001;
+  ae.items.set(solidItemId, {
+    kind: "footage",
+    id: solidItemId,
+    name: "RedSolid",
+    parentId: 1,
+    comment: "",
+    size: [100, 100],
+    fill: [1, 0, 0],
+    pixelAspect: 1,
+    durationSeconds: 0
+  });
+  ae.edit(s1, (l) => {
+    l.sourceId = solidItemId;
+  });
+  ae.edit(s2, (l) => {
+    l.sourceId = solidItemId;
+    l.locked = true;
+  });
+
+  // Whole-comp recolor: solid shared with locked s2 is skipped with reason "locked".
+  let ctx = await capturePlanContext(ae, 12);
+  const whole = await applyPlan(
+    ae,
+    compPlan(12, ctx.revision, [{ op: "recolor", map: { "#FF0000": "#0000FF" } }]),
+    ctx,
+    { requestId: "rec-locked-whole" }
+  );
+  assert.equal(whole.status, "ok", JSON.stringify(whole.error));
+  const wholeRec = (
+    whole.data as {
+      recolored: { totalWrites: number; skipped: { category: string; reason: string }[] }[];
+    }
+  ).recolored[0]!;
+  assert.equal(wholeRec.totalWrites, 0);
+  assert.ok(wholeRec.skipped.some((s) => s.category === "solids" && s.reason === "locked"));
+
+  // Explicit layers=[s1]: still skipped with reason "locked" (not recolored).
+  ctx = await capturePlanContext(ae, 12);
+  const explicit = await applyPlan(
+    ae,
+    compPlan(12, ctx.revision, [
+      { op: "recolor", map: { "#FF0000": "#0000FF" }, layers: [{ id: s1.id }] }
+    ]),
+    ctx,
+    { requestId: "rec-locked-explicit" }
+  );
+  assert.equal(explicit.status, "ok", JSON.stringify(explicit.error));
+  const expRec = (
+    explicit.data as {
+      recolored: { totalWrites: number; skipped: { category: string; reason: string }[] }[];
+    }
+  ).recolored[0]!;
+  assert.equal(expRec.totalWrites, 0);
+  assert.ok(expRec.skipped.some((s) => s.category === "solids" && s.reason === "locked"));
+
+  // Item 10: whole-comp recolor skips layers deleted earlier in the same plan.
+  const ownedShape = ae.addLayerTo(12, "shape", "DelMe", "AEMotionAgent:v1 task=t0");
+  ae.edit(ownedShape, (l) => {
+    l.vectors = [fakePaint("fill", [1, 0, 0])];
+  });
+  ctx = await capturePlanContext(ae, 12);
+  const delThenRec = await applyPlan(
+    ae,
+    compPlan(12, ctx.revision, [
+      { op: "delete", layer: { id: ownedShape.id } },
+      { op: "recolor", map: { "#FF0000": "#00FF00" } }
+    ]),
+    ctx,
+    { requestId: "rec-after-del" }
+  );
+  assert.equal(delThenRec.status, "ok", JSON.stringify(delThenRec.error));
+  assert.equal(
+    (delThenRec.data as { recolored: { totalWrites: number }[] }).recolored[0]!.totalWrites,
+    0
+  );
+});
+
+test("fitFont refuses same-plan {ref} targets in validator and ES3 host", async () => {
+  const ae = new FakeAe();
+  ae.fonts = ["ArialMT", "Inter-Bold"];
+  const ctx = await capturePlanContext(ae, 12);
+  const err = validatePlan(
+    compPlan(12, ctx.revision, [
+      {
+        op: "createText",
+        ref: "t",
+        name: "T",
+        text: "Hello",
+        position: [200, 200],
+        style: { font: "ArialMT", size: 40, fill: "#FFFFFF" }
+      },
+      { op: "fitFont", layers: [{ ref: "t" }], font: "Inter-Bold" }
+    ]),
+    ctx
+  );
+  assert.equal(err?.code, "UNSUPPORTED");
+  assert.equal(err?.operationIndex, 1);
+
+  // ES3 host preflight also refuses same-plan {ref} targets.
+  const vm = createContext({});
+  runInContext(nativeStub, vm);
+  runInContext(hostSource(), vm);
+  const rev = JSON.parse(
+    runInContext(
+      '$.global.AEMotionAgent.execute(JSON.stringify({schemaVersion:1,requestId:"i",method:"inspectComp",params:{compId:12}}))',
+      vm
+    ) as string
+  ).revision as string;
+  const hostRes = JSON.parse(
+    runInContext(
+      "$.global.AEMotionAgent.execute(" +
+        JSON.stringify(
+          JSON.stringify({
+            schemaVersion: 1,
+            requestId: "ff",
+            method: "applyBatch",
+            params: {
+              batch: {
+                schemaVersion: 1,
+                taskId: "t_ff",
+                summary: "fit ref",
+                compId: 12,
+                expectRevision: rev,
+                operations: [
+                  {
+                    op: "createText",
+                    ref: "t",
+                    name: "T",
+                    text: "Hello",
+                    position: [200, 200],
+                    style: { font: "ArialMT", size: 40, fill: [1, 1, 1] }
+                  },
+                  {
+                    op: "fitFont",
+                    layers: [{ ref: "t" }],
+                    font: "ArialMT",
+                    keep: "width",
+                    respace: false,
+                    frame: 0
+                  }
+                ]
+              }
+            }
+          })
+        ) +
+        ")",
+      vm
+    ) as string
+  ) as { error?: { code: string; operationIndex?: number } };
+  assert.equal(hostRes.error?.code, "UNSUPPORTED");
+  assert.equal(hostRes.error?.operationIndex, 1);
+});
+
+test("ES3 preflightCenterAnchor and preflightFitFont use / model keys and refuse after setExpression", () => {
+  const vm = createContext({});
+  runInContext(nativeStub, vm);
+  runInContext(hostSource(), vm);
+  runInContext(
+    `
+    groupDepth = 1;
+    app.project.expressionEngine = "javascript-1.0";
+    var txt = makeLayer("text");
+    txt.name = "Txt";
+    allLayers.push(txt);
+    var tf = txt.property("ADBE Transform Group");
+    tf.property("ADBE Anchor Point").canSetExpression = true;
+    tf.property("ADBE Position").canSetExpression = true;
+    tf.property("ADBE Scale").canSetExpression = true;
+    tf.property("ADBE Rotate Z").canSetExpression = true;
+    groupDepth = 0;
+    events = [];
+    var txtId = txt.id;
+    `,
+    vm
+  );
+  const txtId = runInContext("txtId", vm) as number;
+  const rev = JSON.parse(
+    runInContext(
+      '$.global.AEMotionAgent.execute(JSON.stringify({schemaVersion:1,requestId:"i",method:"inspectComp",params:{compId:12}}))',
+      vm
+    ) as string
+  ).revision as string;
+  const apply = (operations: unknown[]) =>
+    JSON.parse(
+      runInContext(
+        "$.global.AEMotionAgent.execute(" +
+          JSON.stringify(
+            JSON.stringify({
+              schemaVersion: 1,
+              requestId: "ca",
+              method: "applyBatch",
+              params: {
+                batch: {
+                  schemaVersion: 1,
+                  taskId: "t_ca",
+                  summary: "ca",
+                  compId: 12,
+                  expectRevision: rev,
+                  operations
+                }
+              }
+            })
+          ) +
+          ")",
+        vm
+      ) as string
+    ) as { error?: { code: string; operationIndex?: number } };
+
+  // setKeyframes on Scale then centerAnchor must refuse (real "/" model key).
+  const keyedScale = apply([
+    {
+      op: "setKeyframes",
+      layer: { id: txtId },
+      path: ["ADBE Transform Group", "ADBE Scale"],
+      keys: [
+        { frame: 0, value: [100, 100], interpolation: "linear" },
+        { frame: 10, value: [120, 120], interpolation: "linear" }
+      ]
+    },
+    { op: "centerAnchor", layer: { id: txtId }, frame: 0 }
+  ]);
+  assert.equal(keyedScale.error?.code, "UNSUPPORTED");
+  assert.equal(keyedScale.error?.operationIndex, 1);
+
+  // setExpression on Position then centerAnchor must refuse.
+  const exprCenter = apply([
+    {
+      op: "setExpression",
+      layer: { id: txtId },
+      effect: null,
+      property: ["ADBE Transform Group", "ADBE Position"],
+      expression: "value"
+    },
+    { op: "centerAnchor", layer: { id: txtId }, frame: 0 }
+  ]);
+  assert.equal(exprCenter.error?.code, "UNSUPPORTED");
+  assert.equal(exprCenter.error?.operationIndex, 1);
+
+  // setExpression on Anchor Point then fitFont must refuse.
+  const exprFit = apply([
+    {
+      op: "setExpression",
+      layer: { id: txtId },
+      effect: null,
+      property: ["ADBE Transform Group", "ADBE Anchor Point"],
+      expression: "value"
+    },
+    {
+      op: "fitFont",
+      layers: [{ id: txtId }],
+      font: "ArialMT",
+      keep: "width",
+      respace: false,
+      frame: 0
+    }
+  ]);
+  assert.equal(exprFit.error?.code, "UNSUPPORTED");
+  assert.equal(exprFit.error?.operationIndex, 1);
+});
+
+test("plan-executor keeps unexpected-change check when recolor is in a plan", async () => {
+  let sneakyId = 0;
+  class SneakyRecolorHost extends FakeAe {
+    mode: "extraChanged" | "outOfScope" = "extraChanged";
+    override async request(req: Parameters<FakeAe["request"]>[0], pin?: string) {
+      const reply = await super.request(req, pin);
+      if (req.method === "applyBatch" && reply.result.status === "ok") {
+        if (this.mode === "extraChanged") {
+          reply.result.changedLayerIds.push(sneakyId);
+        } else {
+          const rec = (
+            reply.result.data as {
+              recolored: { byComp: { changedLayerIds: number[] }[] }[];
+            }
+          ).recolored[0]!;
+          rec.byComp[0]!.changedLayerIds.push(sneakyId);
+          reply.result.changedLayerIds.push(sneakyId);
+        }
+      }
+      return reply;
+    }
+  }
+  const host = new SneakyRecolorHost();
+  const s1 = host.addLayerTo(12, "shape", "S1");
+  const s2 = host.addLayerTo(12, "shape", "S2");
+  sneakyId = s2.id;
+  host.edit(s1, (l) => {
+    l.vectors = [fakePaint("fill", [1, 0, 0])];
+  });
+  const ctx = await capturePlanContext(host, 12);
+
+  // Unexpected changedLayerId not reported by recolor -> PROTOCOL_MISMATCH.
+  const res1 = await applyPlan(
+    host,
+    compPlan(12, ctx.revision, [
+      { op: "recolor", map: { "#FF0000": "#00FF00" }, layers: [{ id: s1.id }] }
+    ]),
+    ctx,
+    { requestId: "rec-sneaky-1" }
+  );
+  assert.equal(res1.status, "partial");
+  assert.equal(res1.error?.code, "PROTOCOL_MISMATCH");
+
+  // recolor reports a layer outside its explicit layers filter -> PROTOCOL_MISMATCH.
+  host.mode = "outOfScope";
+  const ctx2 = await capturePlanContext(host, 12);
+  const res2 = await applyPlan(
+    host,
+    compPlan(12, ctx2.revision, [
+      { op: "recolor", map: { "#00FF00": "#0000FF" }, layers: [{ id: s1.id }] }
+    ]),
+    ctx2,
+    { requestId: "rec-sneaky-2" }
+  );
+  assert.equal(res2.status, "partial");
+  assert.equal(res2.error?.code, "PROTOCOL_MISMATCH");
+});
+
+test("plan-executor accepts a recolor whose chosen comps include one without listed layers or changes", async () => {
+  class AllCompsHost extends FakeAe {
+    emptyComp = 0;
+    override async request(req: Parameters<FakeAe["request"]>[0], pin?: string) {
+      const reply = await super.request(req, pin);
+      if (req.method === "applyBatch" && reply.result.status === "ok") {
+        const rec = (
+          reply.result.data as {
+            recolored: { byComp: Record<string, unknown>[] }[];
+          }
+        ).recolored[0]!;
+        // The host reports every chosen comp, also one with no writes.
+        if (!rec.byComp.some((entry) => entry.compId === this.emptyComp))
+          rec.byComp.push({ compId: this.emptyComp, writes: 0, counts: {}, changedLayerIds: [] });
+      }
+      return reply;
+    }
+  }
+  const host = new AllCompsHost();
+  host.emptyComp = host.addComp(20, "Comp B").id;
+  const s1 = host.addLayerTo(12, "shape", "S1");
+  host.edit(s1, (l) => {
+    l.vectors = [fakePaint("fill", [1, 0, 0])];
+  });
+  const projCtx = await captureProjectContext(host);
+  const res = await applyPlan(
+    host,
+    projectPlan(projCtx.revision, [
+      {
+        op: "recolor",
+        map: { "#FF0000": "#00FF00" },
+        comps: [12, host.emptyComp],
+        layers: [{ compId: 12, id: s1.id }]
+      }
+    ]),
+    projCtx,
+    { requestId: "rec-all-comps" }
+  );
+  assert.equal(res.status, "ok", JSON.stringify(res.error));
+});

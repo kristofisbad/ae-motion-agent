@@ -1444,6 +1444,17 @@
       item.name.substr(0, PREVIEW_PREFIX.length) === PREVIEW_PREFIX
     );
   }
+  function restoreProjectSelection(p, ids) {
+    var i, item;
+    for (i = 1; i <= p.numItems; i += 1) {
+      item = p.item(i);
+      item.selected = false;
+    }
+    for (i = 1; i <= p.numItems; i += 1) {
+      item = p.item(i);
+      if (listedId(ids, item.id)) item.selected = true;
+    }
+  }
   function renderPreview(params, requestId) {
     var comp = getComp(params.compId),
       p = project(),
@@ -1458,6 +1469,10 @@
       layer = p.layerByID(params.overrides[i].layer);
       if (!layer || !layer.containingComp || layer.containingComp.id !== comp.id)
         fail("LAYER_NOT_FOUND", "An override names a layer outside the comp.");
+    }
+    for (i = 0; i < params.frames.length; i += 1) {
+      if (params.frames[i] * comp.frameDuration >= comp.duration - 0.0000001)
+        fail("INVALID_VALUE", "Render frames must be inside the comp duration.");
     }
     if (typeof comp.duplicate !== "function")
       fail("UNSUPPORTED", "Duplicating comps is unavailable; preview needs it.");
@@ -1488,6 +1503,9 @@
             error.partialChanges = true;
           }
         }
+        try {
+          restoreProjectSelection(p, selected);
+        } catch (selError) {}
         throw error;
       }
     } finally {
@@ -1497,21 +1515,12 @@
   function removePreview(params) {
     var comp = getComp(params.compId),
       p = project(),
-      i,
-      item,
       ids = previewSelection;
     if (!isPreviewComp(comp)) fail("INVALID_VALUE", "That comp is not a preview copy.");
     app.beginUndoGroup("AE Motion Agent: remove preview");
     try {
       comp.remove();
-      for (i = 1; i <= p.numItems; i += 1) {
-        item = p.item(i);
-        item.selected = false;
-      }
-      for (i = 1; i <= p.numItems; i += 1) {
-        item = p.item(i);
-        if (listedId(ids, item.id)) item.selected = true;
-      }
+      restoreProjectSelection(p, ids);
     } finally {
       app.endUndoGroup();
     }

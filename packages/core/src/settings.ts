@@ -15,6 +15,11 @@ let override: boolean | undefined;
 export function setExpressionsOverride(value: boolean | undefined): void {
   override = value;
 }
+/** Launcher CLI hook (D15): --expressions=off forces false; --expressions forces true. */
+export function applyExpressionsArg(args: readonly string[]): void {
+  if (args.includes("--expressions=off")) setExpressionsOverride(false);
+  else if (args.includes("--expressions")) setExpressionsOverride(true);
+}
 /** Order: override, AE_MOTION_EXPRESSIONS=1|0, then {"expressions": true} in the settings file. */
 export function expressionsEnabled(
   env: Record<string, string | undefined> = process.env,

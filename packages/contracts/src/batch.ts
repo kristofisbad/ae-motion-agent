@@ -888,7 +888,7 @@ export function presetFile(value: unknown): value is string {
     value.length <= presets.maxPath &&
     /^[A-Za-z]:[\\/]/.test(value) &&
     value.toLowerCase().endsWith(presets.extension) &&
-    !/[<>"|?*]/.test(value.slice(2)) &&
+    !/[<>"|?*%]/.test(value.slice(2)) &&
     !value.slice(2).includes(":") &&
     !value.split(/[\\/]/).some((part) => part === ".." || part === ".")
   );

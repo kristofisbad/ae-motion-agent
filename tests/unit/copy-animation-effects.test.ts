@@ -12,7 +12,14 @@ import {
   type HostBatch,
   type HostResult
 } from "@ae-motion-agent/contracts";
-import { compilePlan, setExpressionsOverride, validatePlan } from "@ae-motion-agent/core";
+import {
+  applyPlan,
+  capturePlanContext,
+  captureProjectContext,
+  compilePlan,
+  setExpressionsOverride,
+  validatePlan
+} from "@ae-motion-agent/core";
 import { createAeMcpServer } from "../../apps/mcp-server/src/server";
 import { FakeAe, fakeEffect, type FakeLayer } from "../fake-ae/fake-ae";
 import { card, editPlan, planContext, projectContext } from "../fixtures/plans";
@@ -695,4 +702,283 @@ test("ES3 host executes cross-comp copyAnimation and copyEffects in one undo gro
   assert.equal(verify.dstAEffects, 2);
   assert.equal(verify.dstBBlurKeys, 2);
   assert.equal(verify.dstBDispLayerIndex, ids.mapBIndex);
+});
+
+test("compilePlan and dryRun run batchProblem to refuse invalid project and copy batches", async () => {
+  const ae = new FakeAe();
+  const l1 = ae.addLayerTo(12, "shape", "One");
+  const proj = await captureProjectContext(ae);
+  const comp = await capturePlanContext(ae, 12);
+
+  // Project-target plan with non-allowed op (rename) refused via dryRun.
+  const badProj = await applyPlan(
+    ae,
+    {
+      schemaVersion: 1,
+      target: { project: true, expectRevision: proj.revision },
+      intent: "Bad project op",
+      assumptions: [],
+      operations: [{ op: "rename", layer: { id: l1.id }, name: "Two" }]
+    } as unknown as EditPlan,
+    proj,
+    { dryRun: true, requestId: "dry-proj" }
+  );
+  assert.equal(badProj.status, "error");
+  assert.equal(badProj.error?.code, "VALIDATION_FAILED");
+
+  // Copy op targeting self refused via dryRun.
+  const selfCopy = await applyPlan(
+    ae,
+    {
+      schemaVersion: 1,
+      target: { compId: 12, expectRevision: comp.revision },
+      intent: "Self copy",
+      assumptions: [],
+      operations: [{ op: "copyAnimation", from: { id: l1.id }, to: [{ id: l1.id }] }]
+    },
+    comp,
+    { dryRun: true, requestId: "dry-self" }
+  );
+  assert.equal(selfCopy.status, "error");
+  assert.equal(selfCopy.error?.code, "INVALID_VALUE");
+
+  // Duplicate copy targets refused via dryRun.
+  const l2 = ae.addLayerTo(12, "shape", "Two");
+  const comp2 = await capturePlanContext(ae, 12);
+  const dupTarget = await applyPlan(
+    ae,
+    {
+      schemaVersion: 1,
+      target: { compId: 12, expectRevision: comp2.revision },
+      intent: "Dup copy",
+      assumptions: [],
+      operations: [{ op: "copyAnimation", from: { id: l1.id }, to: [{ id: l2.id }, { id: l2.id }] }]
+    },
+    comp2,
+    { dryRun: true, requestId: "dry-dup" }
+  );
+  assert.equal(dupTarget.status, "error");
+  assert.equal(dupTarget.error?.code, "INVALID_VALUE");
+});
+
+test("plan-executor rejects copyAnimation/copyEffects when host reports wrong explicit {compId, layerId} pairs", async () => {
+  let swapId = 0;
+  class LyingCopyHost extends FakeAe {
+    override async request(req: Parameters<FakeAe["request"]>[0], pin?: string) {
+      const reply = await super.request(req, pin);
+      if (req.method === "applyBatch" && reply.result.status === "ok") {
+        const data = reply.result.data as {
+          copied?: { targets: { compId: number; layerId: number }[] }[];
+        };
+        if (data.copied?.[0]?.targets[0]) {
+          data.copied[0].targets[0].layerId = swapId;
+          reply.result.changedLayerIds = [swapId];
+        }
+      }
+      return reply;
+    }
+  }
+  const host = new LyingCopyHost();
+  const src = host.addLayerTo(12, "shape", "Src");
+  const dst = host.addLayerTo(12, "shape", "Dst");
+  const other = host.addLayerTo(12, "shape", "Other");
+  swapId = other.id;
+  const ctx = await capturePlanContext(host, 12);
+  const res = await applyPlan(
+    host,
+    {
+      schemaVersion: 1,
+      target: { compId: 12, expectRevision: ctx.revision },
+      intent: "Explicit copy check",
+      assumptions: [],
+      operations: [{ op: "copyAnimation", from: { id: src.id }, to: [{ id: dst.id }] }]
+    },
+    ctx,
+    { requestId: "req-lying-copy" }
+  );
+  assert.equal(res.status, "partial");
+  assert.equal(res.error?.code, "PROTOCOL_MISMATCH");
+});
+
+test("validator refuses copyEffects from or to a layer sealed by applyPreset in the same plan", async () => {
+  const ae = new FakeAe();
+  const a = ae.addLayerTo(12, "shape", "A");
+  const b = ae.addLayerTo(12, "shape", "B");
+  ae.edit(a, (l) => {
+    l.effects = [fakeEffect("ADBE Gaussian Blur 2")];
+  });
+  const ctx = await capturePlanContext(ae, 12);
+  const presetPath =
+    "C:\\Users\\test\\Documents\\Adobe\\After Effects 2027\\User Presets\\Glow.ffx";
+
+  const fromSealed = validatePlan(
+    {
+      schemaVersion: 1,
+      target: { compId: 12, expectRevision: ctx.revision },
+      intent: "copy from sealed",
+      assumptions: [],
+      operations: [
+        { op: "applyPreset", layer: { id: a.id }, file: presetPath },
+        { op: "copyEffects", from: { id: a.id }, to: [{ id: b.id }] }
+      ]
+    },
+    ctx
+  );
+  assert.equal(fromSealed?.code, "UNSUPPORTED");
+  assert.equal(fromSealed?.operationIndex, 1);
+
+  const toSealed = validatePlan(
+    {
+      schemaVersion: 1,
+      target: { compId: 12, expectRevision: ctx.revision },
+      intent: "copy to sealed",
+      assumptions: [],
+      operations: [
+        { op: "applyPreset", layer: { id: b.id }, file: presetPath },
+        { op: "copyEffects", from: { id: a.id }, to: [{ id: b.id }] }
+      ]
+    },
+    ctx
+  );
+  assert.equal(toSealed?.code, "UNSUPPORTED");
+  assert.equal(toSealed?.operationIndex, 1);
+});
+
+test("ES3 preflight refuses same-plan edits after copyAnimation/copyEffects and reversed destination timing", () => {
+  const f = nativeVm();
+  f.evaluate(`
+    groupDepth = 1;
+    var src = makeLayer("shape"); src.name = "Src";
+    src.effects.nodes.push(effectNode("ADBE Gaussian Blur 2"));
+    var dst = makeLayer("shape"); dst.name = "Dst";
+    var revDst = makeLayer("shape"); revDst.name = "RevDst";
+    revDst.fixtureTiming(0, 2, 1);
+    allLayers.push(src, dst, revDst);
+    groupDepth = 0;
+    events = [];
+    var srcId = src.id, dstId = dst.id, revDstId = revDst.id;
+  `);
+  const ids = f.evaluate<{ srcId: number; dstId: number; revDstId: number }>(
+    "({ srcId: srcId, dstId: dstId, revDstId: revDstId })"
+  );
+  const rev = f.call("inspectComp", { compId: 12 }).revision!;
+  const runBatch = (operations: unknown[]) =>
+    f.call("applyBatch", {
+      batch: {
+        schemaVersion: 1,
+        taskId: "t_cp",
+        summary: "copy preflight",
+        compId: 12,
+        expectRevision: rev,
+        operations
+      }
+    });
+
+  // Item 9: copyAnimation timing: true refuses destination with inPoint >= outPoint.
+  const revRes = runBatch([
+    {
+      op: "copyAnimation",
+      from: { id: ids.srcId },
+      to: [{ id: ids.revDstId }],
+      properties: ["ADBE Transform Group"],
+      timing: true,
+      expressions: false
+    }
+  ]);
+  assert.equal(revRes.error?.code, "UNSUPPORTED");
+
+  // Item 8(a): copyAnimation followed by setProperty on copied property refuses VALIDATION_FAILED.
+  const afterAnim = runBatch([
+    {
+      op: "copyAnimation",
+      from: { id: ids.srcId },
+      to: [{ id: ids.dstId }],
+      properties: ["ADBE Transform Group"],
+      timing: false,
+      expressions: false
+    },
+    {
+      op: "setProperty",
+      layer: { id: ids.dstId },
+      path: ["ADBE Transform Group", "ADBE Opacity"],
+      value: 50
+    }
+  ]);
+  assert.equal(afterAnim.error?.code, "VALIDATION_FAILED");
+  assert.equal(afterAnim.error?.operationIndex, 1);
+
+  // Item 8(a): copyEffects followed by addEffect on destination refuses VALIDATION_FAILED.
+  const afterFx = runBatch([
+    {
+      op: "copyEffects",
+      from: { id: ids.srcId },
+      to: [{ id: ids.dstId }],
+      effects: null,
+      keys: true,
+      replace: false
+    },
+    {
+      op: "addEffect",
+      layer: { id: ids.dstId },
+      matchName: "ADBE Gaussian Blur 2",
+      effectRef: null,
+      name: null,
+      params: []
+    }
+  ]);
+  assert.equal(afterFx.error?.code, "VALIDATION_FAILED");
+  assert.equal(afterFx.error?.operationIndex, 1);
+});
+
+test("ES3 preflight lets placement ops follow unrelated copies and duplicates keep expression state", () => {
+  const f = nativeVm();
+  f.evaluate(`
+    groupDepth = 1;
+    var src = makeLayer("shape"); src.name = "Src";
+    var dst = makeLayer("shape"); dst.name = "Dst";
+    allLayers.push(src, dst);
+    var rot = src.property("ADBE Transform Group").property("ADBE Rotate Z");
+    rot.expressionEnabled = true; rot.expression = "time * 10";
+    groupDepth = 0;
+    events = [];
+    var srcId = src.id, dstId = dst.id;
+  `);
+  const ids = f.evaluate<{ srcId: number; dstId: number }>("({ srcId: srcId, dstId: dstId })");
+  const rev = f.call("inspectComp", { compId: 12 }).revision!;
+  const runBatch = (operations: unknown[]) =>
+    f.call("applyBatch", {
+      batch: {
+        schemaVersion: 1,
+        taskId: "t_cp2",
+        summary: "copy preflight 2",
+        compId: 12,
+        expectRevision: rev,
+        operations
+      }
+    });
+  // An opacity-only copy does not block centerAnchor (it neither reads nor writes Opacity).
+  const anchor = runBatch([
+    {
+      op: "copyAnimation",
+      from: { id: ids.srcId },
+      to: [{ id: ids.dstId }],
+      properties: ["ADBE Transform Group/ADBE Opacity"],
+      timing: false,
+      expressions: false
+    },
+    { op: "centerAnchor", layer: { id: ids.dstId }, frame: 0 }
+  ]);
+  assert.ok(!/copyAnimation/.test(anchor.error?.message ?? ""), JSON.stringify(anchor.error));
+  // A duplicate inherits its origin's expression, so removing it on the clone is valid.
+  const dup = runBatch([
+    { op: "duplicate", layer: { id: ids.srcId }, ref: "copy", name: "Copy" },
+    {
+      op: "setExpression",
+      layer: { ref: "copy" },
+      effect: null,
+      property: ["ADBE Transform Group", "ADBE Rotate Z"],
+      expression: null
+    }
+  ]);
+  assert.ok(!/no expression to remove/.test(dup.error?.message ?? ""), JSON.stringify(dup.error));
 });

@@ -9,7 +9,8 @@
 // The cycle lives in `aRbp` (520 bytes) inside the `aRbs` LIST that follows the
 // `tdbs` LIST that follows the `tdmn` named "APC Colorama-0012": 64 entries of
 // 8 bytes (u32 position 0..65535, then A R G B), a u32 stop count and 4 zero bytes.
-import { mkdir, rename, stat, readFile, writeFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   agentError,
@@ -172,9 +173,20 @@ export const nodePresetIo: PresetIo = {
     const folder = generatedPresetFolder();
     await mkdir(folder, { recursive: true });
     const file = join(folder, "colorama-" + hash + ".ffx");
-    const temporary = file + ".tmp";
+    const temporary = `${file}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
     await writeFile(temporary, bytes);
-    await rename(temporary, file);
+    try {
+      await rename(temporary, file);
+    } catch (error) {
+      await rm(temporary, { force: true }).catch(() => undefined);
+      try {
+        const existing = await readFile(file);
+        if (Buffer.compare(existing, bytes) === 0) return;
+      } catch {
+        // Fall through and rethrow the original rename error.
+      }
+      throw error;
+    }
   }
 };
 /** Writes one generated preset per distinct cycle; throws UNSUPPORTED on any structural surprise. */

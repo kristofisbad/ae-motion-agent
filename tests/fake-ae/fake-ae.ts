@@ -2514,6 +2514,12 @@ export class FakeAe implements PlanHost {
     const skipped: JsonValue[] = [];
     let skippedTruncated = false;
     const handledSolids = new Set<number>();
+    const changedByComp = new Map<number, number[]>();
+    for (const c of chosenComps) changedByComp.set(c.id, []);
+    const recordCompChanged = (compId: number, layerId: number) => {
+      const list = changedByComp.get(compId);
+      if (list && !list.includes(layerId)) list.push(layerId);
+    };
     const recordSkip = (
       compId: number,
       layerId: number,
@@ -2543,9 +2549,21 @@ export class FakeAe implements PlanHost {
         counts[cat] += 1;
         compCounts[cat] += 1;
         compWrites += 1;
-        if (doWrite && changed && !changed.includes(layerObj.id)) changed.push(layerObj.id);
+        if (doWrite) {
+          if (changed && !changed.includes(layerObj.id)) changed.push(layerObj.id);
+          recordCompChanged(c.id, layerObj.id);
+        }
       };
-      const layersList = explicitByComp !== null ? (explicitByComp.get(c.id) ?? []) : c.layers;
+      const layersList =
+        explicitByComp !== null
+          ? (explicitByComp.get(c.id) ?? [])
+          : c.layers.filter((l) => {
+              if (models && defaultComp && c.id === defaultComp.id) {
+                const shadow = models.get("id:" + l.id);
+                if (shadow && !shadow.alive) return false;
+              }
+              return true;
+            });
       for (const layerObj of layersList) {
         if (layerObj.locked) {
           recordSkip(c.id, layerObj.id, "layer", null, "locked");
@@ -2719,10 +2737,19 @@ export class FakeAe implements PlanHost {
             ) {
               handledSolids.add(item.id);
               let allInside = true;
+              let hasLocked = false;
               for (const otherComp of this.comps.values()) {
                 for (const otherLayer of otherComp.layers) {
                   if (otherLayer.sourceId === item.id) {
-                    if (!chosenCompSet.has(otherComp.id)) allInside = false;
+                    if (models && defaultComp && otherComp.id === defaultComp.id) {
+                      const shadow = models.get("id:" + otherLayer.id);
+                      if (shadow && !shadow.alive) continue;
+                    }
+                    if (!chosenCompSet.has(otherComp.id)) {
+                      allInside = false;
+                      continue;
+                    }
+                    if (otherLayer.locked) hasLocked = true;
                     if (
                       explicitLayerSet !== null &&
                       !explicitLayerSet.has(otherComp.id + ":" + otherLayer.id)
@@ -2731,18 +2758,21 @@ export class FakeAe implements PlanHost {
                   }
                 }
               }
-              if (!allInside) {
+              if (hasLocked) {
+                recordSkip(c.id, layerObj.id, "solids", item.name, "locked");
+              } else if (!allInside) {
                 recordSkip(c.id, layerObj.id, "solids", item.name, "sharedOutsideScope");
               } else {
                 const entry = colorMap.get(hex)!;
                 countWrite("solids", layerObj);
                 if (doWrite) {
                   item.fill = [...entry.rgb];
-                  if (changed) {
-                    for (const otherComp of this.comps.values()) {
-                      for (const otherLayer of otherComp.layers) {
-                        if (otherLayer.sourceId === item.id && !changed.includes(otherLayer.id))
+                  for (const otherComp of this.comps.values()) {
+                    for (const otherLayer of otherComp.layers) {
+                      if (otherLayer.sourceId === item.id) {
+                        if (changed && !changed.includes(otherLayer.id))
                           changed.push(otherLayer.id);
+                        recordCompChanged(otherComp.id, otherLayer.id);
                       }
                     }
                   }
@@ -2752,7 +2782,12 @@ export class FakeAe implements PlanHost {
           }
         }
       }
-      byComp.push({ compId: c.id, writes: compWrites, counts: compCounts });
+      byComp.push({
+        compId: c.id,
+        writes: compWrites,
+        counts: compCounts,
+        changedLayerIds: changedByComp.get(c.id) ?? []
+      });
     }
     return {
       totalWrites,

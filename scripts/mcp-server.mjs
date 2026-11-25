@@ -17,7 +17,7 @@ if (!existsSync(bundle) || !existsSync(token))
 // stream pipe handles back-pressure.
 const child = spawn(
   windowsNode(),
-  [native(bundle), native(token), ...(expressionsOn() ? ["--expressions"] : [])],
+  [native(bundle), native(token), expressionsOn() ? "--expressions" : "--expressions=off"],
   { stdio: ["pipe", "pipe", "inherit"] }
 );
 child.stdout.pipe(process.stdout);

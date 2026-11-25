@@ -4,7 +4,13 @@ export { AE_NOT_CONNECTED_HINT, MISMATCH_HINT, MotionAgentError } from "./errors
 export { cancellable } from "./cancel";
 export { callHost, hostScript, type CepHost } from "./host-call";
 export { validatePlan } from "./plan-validator";
-export { SETTINGS_ENV, expressionsEnabled, setExpressionsOverride, settingsFile } from "./settings";
+export {
+  SETTINGS_ENV,
+  applyExpressionsArg,
+  expressionsEnabled,
+  setExpressionsOverride,
+  settingsFile
+} from "./settings";
 export {
   CYCLE_PARAM,
   generatedPresetFolder,

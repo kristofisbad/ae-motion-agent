@@ -582,6 +582,8 @@ export function validatePlan(
           reject("UNSUPPORTED", "Only 2D layers are supported.");
         let selectedFx: string[] = [];
         if (op.op === "copyEffects") {
+          if (sealedEffects.has(layerIdentity(toLocal(op.from))))
+            reject("UNSUPPORTED", SEALED_EFFECTS_MESSAGE);
           if (sourceModel.effects === null)
             reject("UNSUPPORTED", "Source layer cannot hold effects.");
           if (sourceModel.effects === "incomplete")
@@ -694,7 +696,10 @@ export function validatePlan(
             }
           } else {
             const replaceSet = new Set(selectedFx);
-            for (const targetModel of targets) {
+            for (let tIdx = 0; tIdx < targets.length; tIdx += 1) {
+              if (sealedEffects.has(layerIdentity(toLocal(op.to[tIdx]!))))
+                reject("UNSUPPORTED", SEALED_EFFECTS_MESSAGE);
+              const targetModel = targets[tIdx]!;
               if (targetModel.effects === null)
                 reject("UNSUPPORTED", "Target layer type cannot hold effects.");
               if (targetModel.effects === "incomplete")
@@ -739,6 +744,11 @@ export function validatePlan(
         if (op.respace === true && op.layers.length < 2)
           reject("INVALID_VALUE", "fitFont with respace: true requires at least 2 layers.");
         for (const target of op.layers) {
+          if ("ref" in target)
+            reject(
+              "UNSUPPORTED",
+              "fitFont refuses same-plan layer refs; apply fitFont in a later plan."
+            );
           const targetModel = resolve(target);
           if (targetModel.state.type !== "text")
             reject("UNSUPPORTED", "fitFont requires text layers.");

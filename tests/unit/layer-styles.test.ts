@@ -12,6 +12,7 @@ import {
 import { applyPlan, capturePlanContext, compilePlan, validatePlan } from "@ae-motion-agent/core";
 import { FakeAe } from "../fake-ae/fake-ae";
 import { hostSource } from "../fixtures/host-source";
+import { nativeStub } from "../fixtures/native-stub";
 
 function runHost(setup: string) {
   const context = createContext({});
@@ -693,4 +694,123 @@ test("setLayerStyle contract validation and FakeAe end-to-end", async () => {
     )?.code,
     "UNSUPPORTED"
   );
+});
+
+test("ES3 applyLayerStyle restores previous viewer on error and primeLayerStyleCommands sets flag only on success", () => {
+  const vm = createContext({});
+  runInContext(nativeStub, vm);
+  runInContext(hostSource(), vm);
+  runInContext(
+    `
+    var targetComp = app.project.item(1);
+    var otherComp = new CompItem();
+    otherComp.id = 88;
+    otherComp.name = "OtherComp";
+    var reopenedOther = 0;
+    otherComp.openInViewer = function () { reopenedOther += 1; };
+    targetComp.openInViewer = function () {};
+    app.project.activeItem = otherComp;
+    app.activeViewer = { setActive: function () {} };
+
+    var layer = makeLayer("shape");
+    allLayers.push(layer);
+    var layerId = layer.id;
+    var strokeStyle = { canSetEnabled: false, enabled: false, property: function () { return null; } };
+    var stylesGroup = { property: function (mn) { return mn === "frameFX/enabled" ? strokeStyle : null; } };
+    var effectNodes = [];
+    var parade = {
+      get numProperties() { return effectNodes.length; },
+      property: function (i) { return effectNodes[i - 1]; }
+    };
+    var origProp = layer.property;
+    layer.property = function (mn) {
+      if (mn === "ADBE Layer Styles") return stylesGroup;
+      if (mn === "ADBE Effect Parade") return parade;
+      return origProp.call(layer, mn);
+    };
+
+    var primeAttempts = 0;
+    var primeSucceeds = false;
+    var styleCmdThrows = true;
+    app.findMenuCommandId = function (name) {
+      if (name === "Stroke") {
+        primeAttempts += 1;
+        return primeSucceeds ? 5001 : 0;
+      }
+      return 0;
+    };
+    app.executeCommand = function (cmd) {
+      if (cmd === 5001) {
+        effectNodes.push({
+          matchName: "ADBE Stroke",
+          remove: function () { effectNodes.pop(); }
+        });
+        return;
+      }
+      if (styleCmdThrows) throw new Error("boom");
+      strokeStyle.canSetEnabled = true;
+      strokeStyle.enabled = true;
+    };
+    `,
+    vm
+  );
+  const layerId = runInContext("layerId", vm) as number;
+  const callApply = (rev: string) =>
+    JSON.parse(
+      runInContext(
+        "$.global.AEMotionAgent.execute(" +
+          JSON.stringify(
+            JSON.stringify({
+              schemaVersion: 1,
+              requestId: "ls",
+              method: "applyBatch",
+              params: {
+                batch: {
+                  schemaVersion: 1,
+                  taskId: "t_ls",
+                  summary: "style",
+                  compId: 12,
+                  expectRevision: rev,
+                  operations: [
+                    {
+                      op: "setLayerStyle",
+                      layer: { id: layerId },
+                      style: "stroke",
+                      params: { enabled: true }
+                    }
+                  ]
+                }
+              }
+            })
+          ) +
+          ")",
+        vm
+      ) as string
+    ) as { status: string; error?: { code: string } };
+  const currentRev = () =>
+    JSON.parse(
+      runInContext(
+        '$.global.AEMotionAgent.execute(JSON.stringify({schemaVersion:1,requestId:"i",method:"inspectComp",params:{compId:12}}))',
+        vm
+      ) as string
+    ).revision as string;
+
+  // First call: prime returns 0 (not primed) and style command throws; previous viewer MUST still reopen.
+  const first = callApply(currentRev());
+  assert.notEqual(first.status, "ok");
+  assert.equal(runInContext("reopenedOther", vm), 1, "previous viewer restored in finally");
+  assert.equal(runInContext("primeAttempts", vm), 1);
+
+  // Second call: priming now succeeds and style command succeeds; prime runs again because first failed.
+  runInContext("primeSucceeds = true; styleCmdThrows = false;", vm);
+  const second = callApply(currentRev());
+  assert.equal(second.status, "ok", JSON.stringify(second));
+  assert.equal(runInContext("primeAttempts", vm), 2, "priming retried after earlier no-op");
+  assert.equal(runInContext("reopenedOther", vm), 2);
+
+  // Third call on a reset style: priming is NOT retried now that it succeeded.
+  runInContext("strokeStyle.canSetEnabled = false; strokeStyle.enabled = false;", vm);
+  const third = callApply(currentRev());
+  assert.equal(third.status, "ok", JSON.stringify(third));
+  assert.equal(runInContext("primeAttempts", vm), 2, "primed flag stays true after success");
 });

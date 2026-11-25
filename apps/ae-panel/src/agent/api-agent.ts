@@ -11,7 +11,7 @@ import { createInterface } from "node:readline";
 import Anthropic from "@anthropic-ai/sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { AeBridgeClient, createAuditLog, setExpressionsOverride } from "@ae-motion-agent/core";
+import { AeBridgeClient, applyExpressionsArg, createAuditLog } from "@ae-motion-agent/core";
 import { createAeMcpServer } from "../../../mcp-server/src/server";
 import { createApiSession, describeError, SESSION_ID, type ToolHost } from "./api-session";
 
@@ -43,7 +43,7 @@ export function readKey(path: string): string {
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   // The WSL launcher read the owner's settings file and passes the result (D15).
-  if (args.includes("--expressions")) setExpressionsOverride(true);
+  applyExpressionsArg(args);
   const keyFile = flag(args, "--key-file");
   const tokenFile = flag(args, "--token-file");
   const sessionsDir = flag(args, "--sessions");

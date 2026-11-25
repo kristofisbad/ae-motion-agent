@@ -124,7 +124,7 @@ function validPresetFile(value) {
   if (value.substr(value.length - presets.extension.length).toLowerCase() !== presets.extension)
     return false;
   rest = value.substr(2);
-  if (/[<>"|?*]/.test(rest) || rest.indexOf(":") !== -1) return false;
+  if (/[<>"|?*%]/.test(rest) || rest.indexOf(":") !== -1) return false;
   parts = rest.split(/[\\\/]/);
   for (i = 0; i < parts.length; i += 1) if (parts[i] === ".." || parts[i] === ".") return false;
   return true;
@@ -3323,6 +3323,41 @@ function checkAndPrepareCopyPair(pair, srcStart, dstStart, dstComp, dstLayerKey,
   }
   return { pair: pair, keyed: true, staticValue: null, keys: snapshots, times: times };
 }
+function hasCopiedProp(copiedProps, layerKey, propPath) {
+  var prefix = layerKey + "/",
+    key,
+    rec;
+  if (!copiedProps) return false;
+  if (own(copiedProps, prefix + propPath)) return true;
+  for (key in copiedProps) {
+    if (!own(copiedProps, key) || key.indexOf(prefix) !== 0) continue;
+    rec = key.substr(prefix.length);
+    if (propPath.indexOf(rec + "/") === 0 || rec.indexOf(propPath + "/") === 0) return true;
+  }
+  return false;
+}
+// fitFont and centerAnchor read or write only these transform properties.
+var PLACEMENT_PATHS = [
+  "ADBE Transform Group/ADBE Anchor Point",
+  "ADBE Transform Group/ADBE Position",
+  "ADBE Transform Group/ADBE Position_0",
+  "ADBE Transform Group/ADBE Position_1",
+  "ADBE Transform Group/ADBE Scale",
+  "ADBE Transform Group/ADBE Rotate Z"
+];
+function hasCopiedPlacement(copiedProps, layerKey) {
+  var k;
+  for (k = 0; k < PLACEMENT_PATHS.length; k += 1)
+    if (hasCopiedProp(copiedProps, layerKey, PLACEMENT_PATHS[k])) return true;
+  return false;
+}
+function hasCopiedLayer(copiedProps, layerKey) {
+  var key;
+  if (!copiedProps) return false;
+  for (key in copiedProps)
+    if (own(copiedProps, key) && key.indexOf(layerKey + "/") === 0) return true;
+  return false;
+}
 function runCopyAnimation(
   op,
   defaultComp,
@@ -3332,6 +3367,7 @@ function runCopyAnimation(
   compSelections,
   timingModels,
   keyBudgets,
+  copiedProps,
   mutate
 ) {
   var srcInfo = resolveCopySource(
@@ -3367,13 +3403,20 @@ function runCopyAnimation(
     staticCount,
     keyTotal,
     exprItems,
-    dstKey;
+    dstKey,
+    copiedLayerKey;
   if (!srcInfo.layer) return [];
   srcStart = srcInfo.layer.startTime;
   if (srcInfo.refIdentity && timingModels && own(timingModels, srcInfo.refIdentity))
     srcStart = timingModels[srcInfo.refIdentity].startTime;
   for (i = 0; i < dstList.length; i += 1) {
     dst = dstList[i];
+    if (defaultComp && dst.comp.id === defaultComp.id) {
+      copiedLayerKey = dst.refIdentity ? dst.refIdentity : "$id:" + dst.layer.id;
+    } else {
+      copiedLayerKey =
+        "$comp:" + dst.comp.id + ":id:" + (dst.layer ? dst.layer.id : dst.refIdentity);
+    }
     if (!dst.layer) {
       if (op.timing && dst.refIdentity && timingModels) {
         dstTiming = computeTargetTiming(srcInfo.layer, dst.comp);
@@ -3384,10 +3427,25 @@ function runCopyAnimation(
           shift: 0
         };
       }
+      if (!mutate && copiedProps) {
+        for (p = 0; p < op.properties.length; p += 1) {
+          if (hasCopiedProp(copiedProps, copiedLayerKey, op.properties[p]))
+            fail(
+              "VALIDATION_FAILED",
+              "Cannot write to a property copied earlier in this plan; split into a later plan."
+            );
+          copiedProps[copiedLayerKey + "/" + op.properties[p]] = true;
+        }
+      }
       continue;
     }
     dstTiming = null;
     if (op.timing) {
+      if (dst.layer.inPoint >= dst.layer.outPoint)
+        fail(
+          "UNSUPPORTED",
+          "Copying timing onto a layer with reversed or empty timing is unsupported."
+        );
       dstTiming = computeTargetTiming(srcInfo.layer, dst.comp);
       dstStart = dstTiming.startTime;
       if (defaultComp && dst.comp.id === defaultComp.id && timingModels) {
@@ -3419,6 +3477,14 @@ function runCopyAnimation(
     for (j = 0; j < pairs.length; j += 1) {
       if (own(seenPaths, "$" + pairs[j].path)) continue;
       seenPaths["$" + pairs[j].path] = true;
+      if (!mutate && copiedProps) {
+        if (hasCopiedProp(copiedProps, copiedLayerKey, pairs[j].path))
+          fail(
+            "VALIDATION_FAILED",
+            "Cannot write to a property copied earlier in this plan; split into a later plan."
+          );
+        copiedProps[copiedLayerKey + "/" + pairs[j].path] = true;
+      }
       item = checkAndPrepareCopyPair(pairs[j], srcStart, dstStart, dst.comp, dstKey, keyBudgets);
       if (item) prepared[prepared.length] = item;
     }
@@ -3651,6 +3717,7 @@ function runCopyEffects(
   keyBudgets,
   effectOpsState,
   installed,
+  copiedEffects,
   mutate
 ) {
   var srcInfo = resolveCopySource(
@@ -3674,6 +3741,9 @@ function runCopyEffects(
     targetPlans = [],
     reports = [],
     srcStart,
+    srcIdent,
+    srcEffectKey,
+    dstEffectKey,
     i,
     j,
     p,
@@ -3701,6 +3771,27 @@ function runCopyEffects(
     paramCount,
     keyCount,
     tokens;
+  if (!mutate && defaultComp && srcInfo.comp && srcInfo.comp.id === defaultComp.id) {
+    srcIdent = srcInfo.refIdentity ? srcInfo.refIdentity : "$id:" + srcInfo.layer.id;
+    if (effectModels && own(effectModels, srcIdent) && effectModels[srcIdent].sealed)
+      fail("UNSUPPORTED", sealedEffectsMessage());
+  }
+  if (!mutate && copiedEffects && srcInfo.comp) {
+    if (defaultComp && srcInfo.comp.id === defaultComp.id) {
+      srcEffectKey = srcInfo.refIdentity ? srcInfo.refIdentity : "$id:" + srcInfo.layer.id;
+    } else {
+      srcEffectKey =
+        "$comp:" +
+        srcInfo.comp.id +
+        ":id:" +
+        (srcInfo.layer ? srcInfo.layer.id : srcInfo.refIdentity);
+    }
+    if (own(copiedEffects, srcEffectKey))
+      fail(
+        "VALIDATION_FAILED",
+        "Cannot copy effects from a layer written by copyEffects in the same plan; split into a later plan."
+      );
+  }
   if (!srcInfo.layer) return [];
   fxSnapshots = snapshotSourceEffects(srcInfo.layer, srcInfo.comp, op, installed);
   effectOpsState.count += dstList.length * fxSnapshots.length;
@@ -3713,6 +3804,24 @@ function runCopyEffects(
   for (i = 0; i < dstList.length; i += 1) {
     dst = dstList[i];
     dstIdent = dst.refIdentity ? dst.refIdentity : "$id:" + dst.layer.id;
+    if (!mutate && defaultComp && dst.comp.id === defaultComp.id) {
+      if (effectModels && own(effectModels, dstIdent) && effectModels[dstIdent].sealed)
+        fail("UNSUPPORTED", sealedEffectsMessage());
+    }
+    if (!mutate && copiedEffects) {
+      if (defaultComp && dst.comp.id === defaultComp.id) {
+        dstEffectKey = dstIdent;
+      } else {
+        dstEffectKey =
+          "$comp:" + dst.comp.id + ":id:" + (dst.layer ? dst.layer.id : dst.refIdentity);
+      }
+      if (own(copiedEffects, dstEffectKey))
+        fail(
+          "VALIDATION_FAILED",
+          "Cannot edit effects on a layer written by copyEffects in the same plan; split into a later plan."
+        );
+      copiedEffects[dstEffectKey] = true;
+    }
     if (!dst.layer) {
       if (effectModels && own(effectModels, dstIdent) && effectModels[dstIdent] instanceof Array) {
         slots = effectModels[dstIdent];
@@ -3898,6 +4007,8 @@ function preflightBatch(batch) {
     markerModels = {},
     compSelections = {},
     copyKeyBudgets = {},
+    copiedProps = {},
+    copiedEffects = {},
     effectOpsState = { count: 0 },
     installed = null,
     graph = {},
@@ -3911,6 +4022,7 @@ function preflightBatch(batch) {
     j,
     op,
     identity,
+    likeIdent,
     layer,
     parent,
     ancestor,
@@ -4005,7 +4117,13 @@ function preflightBatch(batch) {
         if (layerCount > contract.limits.inspectLayers)
           fail("LIMIT_EXCEEDED", "Created layers would exceed the comp state-fencing limit.");
         targets["$ref:" + op.ref] = null;
-        graph["$ref:" + op.ref] = null;
+        if (op.op === "createImage" && op.like !== null) {
+          likeIdent = targetIdentity(op.like);
+          graph["$ref:" + op.ref] = own(graph, likeIdent) ? graph[likeIdent] : null;
+          if (own(mattes, likeIdent)) mattes["$ref:" + op.ref] = mattes[likeIdent];
+        } else {
+          graph["$ref:" + op.ref] = null;
+        }
         createdTypes["$ref:" + op.ref] = op.op;
         vectorModels["$ref:" + op.ref] = createdVectorNodes(op);
         effectModels["$ref:" + op.ref] = [];
@@ -4128,6 +4246,7 @@ function preflightBatch(batch) {
           compSelections,
           timingModels,
           copyKeyBudgets,
+          copiedProps,
           false
         );
         continue;
@@ -4147,6 +4266,7 @@ function preflightBatch(batch) {
           copyKeyBudgets,
           effectOpsState,
           installed,
+          copiedEffects,
           false
         );
         continue;
@@ -4159,17 +4279,48 @@ function preflightBatch(batch) {
         if (op.frame * comp.frameDuration >= comp.duration - 0.0000001)
           fail("INVALID_VALUE", "fitFont frame must be inside the comp duration.");
         fonts["$op:" + i] = installedFont(op.font);
-        preflightFitFont(op, comp, targets, createdTypes, deleted, models);
+        for (j = 0; j < op.layers.length; j += 1) {
+          if (hasCopiedPlacement(copiedProps, targetIdentity(op.layers[j])))
+            fail(
+              "VALIDATION_FAILED",
+              "Cannot run fitFont on a layer written by copyAnimation in the same plan; split into a later plan."
+            );
+        }
+        preflightFitFont(op, comp, targets, createdTypes, deleted, models, expressionModels);
         continue;
       }
       identity = targetIdentity(op.layer);
       layer = resolve(op.layer);
       if (op.op === "offsetKeys" || op.op === "scaleKeyTiming") {
+        if (op.properties && op.properties.length > 0) {
+          for (j = 0; j < op.properties.length; j += 1) {
+            if (hasCopiedProp(copiedProps, identity, op.properties[j].join("/")))
+              fail(
+                "VALIDATION_FAILED",
+                "Cannot retime a property written by copyAnimation in the same plan; split into a later plan."
+              );
+          }
+        } else if (hasCopiedLayer(copiedProps, identity)) {
+          fail(
+            "VALIDATION_FAILED",
+            "Cannot retime a layer written by copyAnimation in the same plan; split into a later plan."
+          );
+        }
         retimeTargets(layer, op, comp);
         continue;
       }
       if (op.op === "setExpression") {
+        if (op.effect === null && hasCopiedProp(copiedProps, identity, op.property.join("/")))
+          fail(
+            "VALIDATION_FAILED",
+            "Cannot edit a property written by copyAnimation in the same plan; split into a later plan."
+          );
         if (op.effect !== null) {
+          if (own(copiedEffects, identity))
+            fail(
+              "VALIDATION_FAILED",
+              "Cannot edit effects on a layer written by copyEffects in the same plan; split into a later plan."
+            );
           effectModels[identity] = ensureEffectModel(effectModels, identity, op, layer);
           if (typeof effectModels[identity] === "string")
             fail(
@@ -4179,7 +4330,8 @@ function preflightBatch(batch) {
         }
         preflightExpression(
           op,
-          layer,
+          // A same-plan duplicate reads its unchanged native origin, like other models.
+          !layer && op.effect === null && own(origins, identity) ? origins[identity] : layer,
           op.effect === null ? null : effectModels[identity],
           expressionModels,
           identity
@@ -4187,6 +4339,11 @@ function preflightBatch(batch) {
         continue;
       }
       if (listed(contract.batch.effectOperations, op.op)) {
+        if (own(copiedEffects, identity))
+          fail(
+            "VALIDATION_FAILED",
+            "Cannot edit effects on a layer written by copyEffects in the same plan; split into a later plan."
+          );
         effectOpsState.count += 1;
         if (effectOpsState.count > contract.batch.limits.effectOperations)
           fail("LIMIT_EXCEEDED", "Too many effect operations in one batch.");
@@ -4223,6 +4380,9 @@ function preflightBatch(batch) {
         createdTypes[cloneIdentity] = createdTypes[identity];
         if (layer instanceof TextLayer) createdTypes[cloneIdentity] = "createText";
         // Without an ordered model, the clone reads its unchanged native origin.
+        for (key in expressionModels)
+          if (own(expressionModels, key) && key.indexOf(identity + "/") === 0)
+            expressionModels[cloneIdentity + key.substr(identity.length)] = expressionModels[key];
         if (own(vectorModels, identity))
           vectorModels[cloneIdentity] = copyVectorNodes(vectorModels[identity]);
         if (own(markerModels, identity))
@@ -4281,7 +4441,12 @@ function preflightBatch(batch) {
       if (op.op === "centerAnchor") {
         if (op.frame * comp.frameDuration >= comp.duration - 0.0000001)
           fail("INVALID_VALUE", "centerAnchor frame must be inside the comp duration.");
-        preflightCenterAnchor(layer, identity, models);
+        if (hasCopiedPlacement(copiedProps, identity))
+          fail(
+            "VALIDATION_FAILED",
+            "Cannot run centerAnchor on a layer written by copyAnimation in the same plan; split into a later plan."
+          );
+        preflightCenterAnchor(layer, identity, models, expressionModels);
         continue;
       }
       if (op.op === "delete") {
@@ -4411,6 +4576,11 @@ function preflightBatch(batch) {
         continue;
       }
       property = null;
+      if (hasCopiedProp(copiedProps, identity, op.path.join("/")))
+        fail(
+          "VALIDATION_FAILED",
+          "Cannot edit a property written by copyAnimation in the same plan; split into a later plan."
+        );
       if (own(expressionModels, identity + "/" + op.path.join("/")))
         if (expressionModels[identity + "/" + op.path.join("/")])
           fail("UNSUPPORTED", "Expression-driven properties are not writable.");
@@ -4492,6 +4662,8 @@ function preflightProject(batch) {
   var compSelections = {},
     targets = {},
     copyKeyBudgets = {},
+    copiedProps = {},
+    copiedEffects = {},
     effectOpsState = { count: 0 },
     installed = null,
     originalItems = null,
@@ -4531,7 +4703,18 @@ function preflightProject(batch) {
             originalItems["$" + project().item(j).id] = true;
         }
       } else if (op.op === "copyAnimation") {
-        runCopyAnimation(op, null, targets, null, {}, compSelections, null, copyKeyBudgets, false);
+        runCopyAnimation(
+          op,
+          null,
+          targets,
+          null,
+          {},
+          compSelections,
+          null,
+          copyKeyBudgets,
+          copiedProps,
+          false
+        );
       } else if (op.op === "copyEffects") {
         if (installed === null) installed = installedEffects();
         runCopyEffects(
@@ -4547,6 +4730,7 @@ function preflightProject(batch) {
           copyKeyBudgets,
           effectOpsState,
           installed,
+          copiedEffects,
           false
         );
       } else if (op.op === "recolor") {
@@ -4852,18 +5036,35 @@ function scaleEaseData(eases, factor) {
     out[out.length] = { speed: eases[i].speed * factor, influence: eases[i].influence };
   return out;
 }
+function scaleVectorXY(arr, mul) {
+  var out = arr.slice(0);
+  if (out.length >= 1) out[0] = out[0] * mul;
+  if (out.length >= 2) out[1] = out[1] * mul;
+  return out;
+}
+function scaleVectorAll(arr, mul) {
+  var out = [],
+    i;
+  for (i = 0; i < arr.length; i += 1) out[out.length] = arr[i] * mul;
+  return out;
+}
+function mapAnchorVector(arr, anchorInfo) {
+  var out = arr.slice(0);
+  if (out.length >= 1)
+    out[0] = anchorInfo.newCx + (out[0] - anchorInfo.likeCx) * anchorInfo.invFactor;
+  if (out.length >= 2)
+    out[1] = anchorInfo.newCy + (out[1] - anchorInfo.likeCy) * anchorInfo.invFactor;
+  return out;
+}
 function copyLikeTransformProp(srcProp, dstProp, scaleMul, anchorInfo) {
-  var val, snaps, times, k, v, tIn, tOut;
+  var val, snaps, times, k;
   if (!srcProp || !dstProp) return;
   if (srcProp.numKeys === 0) {
     val = readStaticPropValue(srcProp);
     if (scaleMul !== null && val instanceof Array) {
-      val = [val[0] * scaleMul, val[1] * scaleMul];
+      val = scaleVectorXY(val, scaleMul);
     } else if (anchorInfo !== null && val instanceof Array) {
-      val = [
-        anchorInfo.newCx + (val[0] - anchorInfo.likeCx) * anchorInfo.invFactor,
-        anchorInfo.newCy + (val[1] - anchorInfo.likeCy) * anchorInfo.invFactor
-      ];
+      val = mapAnchorVector(val, anchorInfo);
     }
     dstProp.setValue(val);
     return;
@@ -4873,23 +5074,16 @@ function copyLikeTransformProp(srcProp, dstProp, scaleMul, anchorInfo) {
   for (k = 0; k < snaps.length; k += 1) {
     times[times.length] = snaps[k].srcTime;
     if (scaleMul !== null && snaps[k].value instanceof Array) {
-      v = snaps[k].value;
-      snaps[k].value = [v[0] * scaleMul, v[1] * scaleMul];
+      snaps[k].value = scaleVectorXY(snaps[k].value, scaleMul);
       snaps[k].inEase = scaleEaseData(snaps[k].inEase, scaleMul);
       snaps[k].outEase = scaleEaseData(snaps[k].outEase, scaleMul);
     } else if (anchorInfo !== null && snaps[k].value instanceof Array) {
-      v = snaps[k].value;
-      snaps[k].value = [
-        anchorInfo.newCx + (v[0] - anchorInfo.likeCx) * anchorInfo.invFactor,
-        anchorInfo.newCy + (v[1] - anchorInfo.likeCy) * anchorInfo.invFactor
-      ];
+      snaps[k].value = mapAnchorVector(snaps[k].value, anchorInfo);
       if (snaps[k].inTangent) {
-        tIn = snaps[k].inTangent;
-        snaps[k].inTangent = [tIn[0] * anchorInfo.invFactor, tIn[1] * anchorInfo.invFactor];
+        snaps[k].inTangent = scaleVectorAll(snaps[k].inTangent, anchorInfo.invFactor);
       }
       if (snaps[k].outTangent) {
-        tOut = snaps[k].outTangent;
-        snaps[k].outTangent = [tOut[0] * anchorInfo.invFactor, tOut[1] * anchorInfo.invFactor];
+        snaps[k].outTangent = scaleVectorAll(snaps[k].outTangent, anchorInfo.invFactor);
       }
       snaps[k].inEase = scaleEaseData(snaps[k].inEase, anchorInfo.invFactor);
       snaps[k].outEase = scaleEaseData(snaps[k].outEase, anchorInfo.invFactor);
@@ -5183,7 +5377,6 @@ var layerStyleCommandsPrimed = false;
 function primeLayerStyleCommands(layer) {
   var parade, before, added, id;
   if (layerStyleCommandsPrimed) return;
-  layerStyleCommandsPrimed = true;
   id = typeof app.findMenuCommandId === "function" ? app.findMenuCommandId("Stroke") : 0;
   parade = layer.property("ADBE Effect Parade");
   if (!id || !parade) return;
@@ -5197,6 +5390,7 @@ function primeLayerStyleCommands(layer) {
     // command; select the target again (native-verified AE 26.5).
     layer.selected = false;
     layer.selected = true;
+    layerStyleCommandsPrimed = true;
   } else if (parade.numProperties !== before)
     fail("HOST_EXCEPTION", "Priming layer style commands changed the effect stack.");
 }
@@ -5222,14 +5416,17 @@ function applyLayerStyle(comp, layer, op) {
     // The command acts on the selected layers of the comp in the active
     // viewer; a comp created in the same script needs setActive() as well.
     previous = project().activeItem;
-    comp.openInViewer();
-    if (app.activeViewer) app.activeViewer.setActive();
-    selected = comp.selectedLayers;
-    for (k = 0; k < selected.length; k += 1) selected[k].selected = false;
-    layer.selected = true;
-    primeLayerStyleCommands(layer);
-    app.executeCommand(spec.command);
-    if (previous instanceof CompItem && previous !== comp) previous.openInViewer();
+    try {
+      comp.openInViewer();
+      if (app.activeViewer) app.activeViewer.setActive();
+      selected = comp.selectedLayers;
+      for (k = 0; k < selected.length; k += 1) selected[k].selected = false;
+      layer.selected = true;
+      primeLayerStyleCommands(layer);
+      app.executeCommand(spec.command);
+    } finally {
+      if (previous instanceof CompItem && previous !== comp) previous.openInViewer();
+    }
     stylesGroup = layer.property(ls.group);
     styleGroup = stylesGroup ? stylesGroup.property(spec.matchName) : null;
     if (!styleGroup || !styleGroup.canSetEnabled)
@@ -5707,7 +5904,7 @@ function preflightExpression(op, layer, slots, expressionModels, identity) {
     if (property) model = !!property.expressionEnabled;
     expressionModels[key] = model;
   }
-  if (op.expression === null && !expressionModels[key] && property)
+  if (op.expression === null && !expressionModels[key])
     fail("INVALID_VALUE", "The property has no expression to remove.");
   expressionModels[key] = op.expression !== null;
 }
@@ -5742,15 +5939,19 @@ function presetRoots() {
 function normalizeRoot(path) {
   return String(path).replace(/\\/g, "/").replace(/\/+/g, "/").replace(/\/$/, "");
 }
+function pathInsideRoots(path, roots) {
+  var lower = normalizeRoot(path).toLowerCase(),
+    i;
+  for (i = 0; i < roots.length; i += 1)
+    if (lower.substr(0, roots[i].length + 1) === roots[i].toLowerCase() + "/") return true;
+  return false;
+}
 // The File for a preset reference: "generated:<hash>" or an allowed absolute path.
 function resolvePresetFile(reference) {
   var presets = contract.batch.presets,
     roots = presetRoots(),
     folder,
     path,
-    lower,
-    i,
-    inside = false,
     file;
   if (reference.substr(0, presets.generated.length) === presets.generated) {
     folder = $.getenv("LOCALAPPDATA");
@@ -5761,15 +5962,17 @@ function resolvePresetFile(reference) {
       reference.substr(presets.generated.length) +
       presets.extension;
   } else path = normalizeRoot(reference);
-  lower = path.toLowerCase();
-  for (i = 0; i < roots.length; i += 1)
-    if (lower.substr(0, roots[i].length + 1) === roots[i].toLowerCase() + "/") inside = true;
-  if (!inside)
+  if (!pathInsideRoots(path, roots))
     fail(
       "UNSUPPORTED",
       "Presets load only from After Effects' own Presets folder, the user's Adobe/After Effects <year>/User Presets folder or the generated preset folder."
     );
   file = new File(path);
+  if (!file.fsName || !pathInsideRoots(file.fsName, roots))
+    fail(
+      "UNSUPPORTED",
+      "Presets load only from After Effects' own Presets folder, the user's Adobe/After Effects <year>/User Presets folder or the generated preset folder."
+    );
   if (!file.exists) fail("PROPERTY_NOT_FOUND", "The preset file does not exist.");
   if (file.alias) fail("UNSUPPORTED", "Preset links and aliases are refused.");
   if (!(file.length > 12) || file.length > 20 * 1024 * 1024)
@@ -5898,6 +6101,14 @@ function applyPresetOperation(op, layer, tokens, comp, context) {
     i,
     j,
     mn;
+  function stripPresetExpressions(block) {
+    var exprScan, idx;
+    if (op.expressions) return;
+    exprScan = scanLayerExpressions(layer, block);
+    for (idx = 0; idx < exprScan.length; idx += 1)
+      if (exprScan[idx].added || !own(beforeExpr, "$" + exprScan[idx].key))
+        exprScan[idx].property.expression = "";
+  }
   file = resolvePresetFile(op.file);
   checkPresetHeader(file);
   scan = scanLayerExpressions(layer, null);
@@ -5910,14 +6121,18 @@ function applyPresetOperation(op, layer, tokens, comp, context) {
   layer.selected = true;
   layer.applyPreset(file);
   afterNames = effectMatchNames(layer);
-  if (afterNames.length === beforeNames.length)
+  if (afterNames.length === beforeNames.length) {
+    stripPresetExpressions(null);
     fail("UNSUPPORTED", "The preset added no effects to the layer.");
+  }
   start = presetBlockStart(beforeNames, afterNames);
-  if (start < 0)
+  if (start < 0) {
+    stripPresetExpressions(null);
     fail(
       "UNSUPPORTED",
       "The preset changed the existing effect stack; inspect the layer and undo."
     );
+  }
   count = afterNames.length - beforeNames.length;
   for (i = 1; i <= count; i += 1) {
     mn = afterNames[start + i - 1];
@@ -5926,6 +6141,7 @@ function applyPresetOperation(op, layer, tokens, comp, context) {
   }
   if (op.keep === null && foreign.length > 0) {
     removeAddedEffects(layer, start, count, {});
+    stripPresetExpressions(null);
     fail(
       "UNSUPPORTED",
       "The preset adds effects outside the supported catalog (" +
@@ -5936,6 +6152,7 @@ function applyPresetOperation(op, layer, tokens, comp, context) {
   if (op.keep !== null) {
     if (kept.length !== 1) {
       removeAddedEffects(layer, start, count, {});
+      stripPresetExpressions(null);
       fail(
         "UNSUPPORTED",
         "The preset does not hold exactly one " +
@@ -5961,7 +6178,11 @@ function applyPresetOperation(op, layer, tokens, comp, context) {
   parade = effectParade(layer);
   if (op.keep !== null) {
     effect = parade.property(start + 1);
-    if (op.name !== null) effect.name = op.name;
+    if (op.name !== null) {
+      effect.name = op.name;
+      parade = effectParade(layer);
+      effect = parade.property(start + 1);
+    }
     for (i = 0; i < op.params.length; i += 1) {
       property = findEffectParam(effect, op.params[i].param);
       if (!property) fail("PROPERTY_NOT_FOUND", "The preset effect has no such parameter.");
@@ -5991,7 +6212,7 @@ function nativeEase(descriptors) {
 function cancelRequested(requestId) {
   return new File(Folder.temp.fsName + "/ae-motion-agent-cancel/" + requestId).exists;
 }
-function preflightCenterAnchor(layer, identity, models) {
+function preflightCenterAnchor(layer, identity, models, expressionModels) {
   var group,
     anchorProp,
     posProp,
@@ -6004,12 +6225,29 @@ function preflightCenterAnchor(layer, identity, models) {
       "ADBE Transform Group/ADBE Scale",
       "ADBE Transform Group/ADBE Rotate Z"
     ],
+    exprPaths = [
+      "ADBE Transform Group/ADBE Anchor Point",
+      "ADBE Transform Group/ADBE Scale",
+      "ADBE Transform Group/ADBE Rotate Z",
+      "ADBE Transform Group/ADBE Position",
+      "ADBE Transform Group/ADBE Position_0",
+      "ADBE Transform Group/ADBE Position_1"
+    ],
     k,
     mkey;
   for (k = 0; k < checkPaths.length; k += 1) {
-    mkey = identity + "|" + checkPaths[k];
+    mkey = identity + "/" + checkPaths[k];
     if (own(models, mkey) && models[mkey].length > 0)
       fail("UNSUPPORTED", "centerAnchor refuses keyed Anchor Point, Scale or Rotation.");
+  }
+  if (expressionModels) {
+    for (k = 0; k < exprPaths.length; k += 1) {
+      if (own(expressionModels, identity + "/" + exprPaths[k]))
+        fail(
+          "UNSUPPORTED",
+          "centerAnchor refuses layers whose transform expressions changed earlier in this plan."
+        );
+    }
   }
   if (!layer) return;
   group = layer.property("ADBE Transform Group");
@@ -6176,6 +6414,7 @@ function runRecolor(
     chosenComps = [],
     chosenCompSet = {},
     compById = {},
+    changedByComp = {},
     explicitByComp = null,
     explicitLayerSet = null,
     totalWrites = 0,
@@ -6199,6 +6438,9 @@ function runRecolor(
     ident,
     layerCompId,
     k;
+  function recordCompChanged(cId, lId) {
+    if (own(changedByComp, "$" + cId)) uniqueId(changedByComp["$" + cId], lId);
+  }
   function recordSkip(cId, lId, category, propName, reason) {
     var entry;
     if (skipped.length >= maxSkipped) {
@@ -6216,7 +6458,10 @@ function runRecolor(
     counts[category] += 1;
     compCounts[category] += 1;
     compWrites += 1;
-    if (doWrite && changedLayerIds && layerObj) uniqueId(changedLayerIds, layerObj.id);
+    if (doWrite && layerObj) {
+      if (changedLayerIds) uniqueId(changedLayerIds, layerObj.id);
+      if (comp) recordCompChanged(comp.id, layerObj.id);
+    }
   }
   function recolorColorProp(prop, cId, lId, category, propLabel, layerObj) {
     var hex, entry, oldVal, kIdx, val;
@@ -6437,7 +6682,8 @@ function runRecolor(
       uComp,
       lIdx,
       otherLayer,
-      allInside = true;
+      allInside = true,
+      hasLocked = false;
     if (
       layerObj instanceof TextLayer ||
       layerObj instanceof ShapeLayer ||
@@ -6460,21 +6706,31 @@ function runRecolor(
         uComp = used[uIdx];
         if (!own(chosenCompSet, "$" + uComp.id)) {
           allInside = false;
-          break;
+          continue;
         }
-        if (explicitLayerSet !== null) {
-          for (lIdx = 1; lIdx <= uComp.numLayers; lIdx += 1) {
-            otherLayer = uComp.layer(lIdx);
-            if (otherLayer.source && otherLayer.source.id === src.id) {
-              if (!own(explicitLayerSet, "$" + uComp.id + ":" + otherLayer.id)) {
-                allInside = false;
-                break;
-              }
-            }
+        for (lIdx = 1; lIdx <= uComp.numLayers; lIdx += 1) {
+          otherLayer = uComp.layer(lIdx);
+          if (otherLayer.source && otherLayer.source.id === src.id) {
+            if (
+              deletedMap &&
+              defaultComp &&
+              uComp.id === defaultComp.id &&
+              own(deletedMap, "$id:" + otherLayer.id)
+            )
+              continue;
+            if (otherLayer.locked) hasLocked = true;
+            if (
+              explicitLayerSet !== null &&
+              !own(explicitLayerSet, "$" + uComp.id + ":" + otherLayer.id)
+            )
+              allInside = false;
           }
-          if (!allInside) break;
         }
       }
+    }
+    if (hasLocked) {
+      recordSkip(cId, layerObj.id, "solids", src.name, "locked");
+      return;
     }
     if (!allInside) {
       recordSkip(cId, layerObj.id, "solids", src.name, "sharedOutsideScope");
@@ -6485,13 +6741,15 @@ function runRecolor(
     if (doWrite) {
       mainSrc.color = [entry.rgb[0], entry.rgb[1], entry.rgb[2]];
       // Also record every other matching layer in the chosen comps that uses this solid
-      if (changedLayerIds && used) {
+      if (used) {
         for (uIdx = 0; uIdx < used.length; uIdx += 1) {
           uComp = used[uIdx];
           for (lIdx = 1; lIdx <= uComp.numLayers; lIdx += 1) {
             otherLayer = uComp.layer(lIdx);
-            if (otherLayer.source && otherLayer.source.id === src.id)
-              uniqueId(changedLayerIds, otherLayer.id);
+            if (otherLayer.source && otherLayer.source.id === src.id) {
+              if (changedLayerIds) uniqueId(changedLayerIds, otherLayer.id);
+              recordCompChanged(uComp.id, otherLayer.id);
+            }
           }
         }
       }
@@ -6570,6 +6828,7 @@ function runRecolor(
       }
     }
   }
+  for (i = 0; i < chosenComps.length; i += 1) changedByComp["$" + chosenComps[i].id] = [];
   for (i = 0; i < chosenComps.length; i += 1) {
     comp = chosenComps[i];
     captureCompSelection(comp, compSelections);
@@ -6579,7 +6838,17 @@ function runRecolor(
       layersList = own(explicitByComp, "$" + comp.id) ? explicitByComp["$" + comp.id] : [];
     } else {
       layersList = [];
-      for (j = 1; j <= comp.numLayers; j += 1) layersList[layersList.length] = comp.layer(j);
+      for (j = 1; j <= comp.numLayers; j += 1) {
+        layer = comp.layer(j);
+        if (
+          deletedMap &&
+          defaultComp &&
+          comp.id === defaultComp.id &&
+          own(deletedMap, "$id:" + layer.id)
+        )
+          continue;
+        layersList[layersList.length] = layer;
+      }
     }
     for (j = 0; j < layersList.length; j += 1) {
       layer = layersList[j];
@@ -6614,7 +6883,8 @@ function runRecolor(
     byComp[byComp.length] = {
       compId: comp.id,
       writes: compWrites,
-      counts: compCounts
+      counts: compCounts,
+      changedLayerIds: changedByComp["$" + comp.id]
     };
   }
   item = {
@@ -6656,7 +6926,15 @@ function textDocHasMultipleStyles(doc) {
   } catch (charErr) {}
   return false;
 }
-function preflightFitFont(op, comp, targetsMap, createdTypes, deletedMap, models) {
+function preflightFitFont(
+  op,
+  comp,
+  targetsMap,
+  createdTypes,
+  deletedMap,
+  models,
+  expressionModels
+) {
   var path = contract.batch.textDocumentPath,
     time = op.frame * comp.frameDuration,
     i,
@@ -6672,11 +6950,21 @@ function preflightFitFont(op, comp, targetsMap, createdTypes, deletedMap, models
     px,
     py,
     checkPaths = ["ADBE Transform Group/ADBE Scale", "ADBE Transform Group/ADBE Rotate Z"],
+    exprPaths = [
+      "ADBE Transform Group/ADBE Anchor Point",
+      "ADBE Transform Group/ADBE Scale",
+      "ADBE Transform Group/ADBE Rotate Z",
+      "ADBE Transform Group/ADBE Position",
+      "ADBE Transform Group/ADBE Position_0",
+      "ADBE Transform Group/ADBE Position_1"
+    ],
     mkey;
   if (op.respace === true && op.layers.length < 2)
     fail("INVALID_VALUE", "fitFont with respace: true requires at least 2 layers.");
   for (i = 0; i < op.layers.length; i += 1) {
     target = op.layers[i];
+    if (own(target, "ref"))
+      fail("UNSUPPORTED", "fitFont refuses same-plan layer refs; apply fitFont in a later plan.");
     ident = targetIdentity(target);
     if (own(deletedMap, ident))
       fail("LAYER_NOT_FOUND", "Target layer was deleted earlier in the batch.");
@@ -6686,12 +6974,18 @@ function preflightFitFont(op, comp, targetsMap, createdTypes, deletedMap, models
       targetsMap[ident] = layer;
     }
     for (k = 0; k < checkPaths.length; k += 1) {
-      mkey = ident + "|" + checkPaths[k];
-      if (own(models, mkey) && models[mkey].length > 0)
-        fail("UNSUPPORTED", "fitFont refuses keyed Scale or Rotation.");
       mkey = ident + "/" + checkPaths[k];
       if (own(models, mkey) && models[mkey].length > 0)
         fail("UNSUPPORTED", "fitFont refuses keyed Scale or Rotation.");
+    }
+    if (expressionModels) {
+      for (k = 0; k < exprPaths.length; k += 1) {
+        if (own(expressionModels, ident + "/" + exprPaths[k]))
+          fail(
+            "UNSUPPORTED",
+            "fitFont refuses layers whose transform expressions changed earlier in this plan."
+          );
+      }
     }
     if (!layer) {
       if (createdTypes[ident] !== "createText")
@@ -7013,6 +7307,7 @@ function applyBatch(batch, result) {
             context.compSelections,
             null,
             {},
+            null,
             true
           );
         else
@@ -7029,6 +7324,7 @@ function applyBatch(batch, result) {
             {},
             { count: 0 },
             context.installed || installedEffects(),
+            null,
             true
           );
         for (j = 0; j < copyTargetsReport.length; j += 1)

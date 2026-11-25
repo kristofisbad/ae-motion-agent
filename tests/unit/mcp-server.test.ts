@@ -110,6 +110,22 @@ test("lists exactly the Stage 3-4 tools with the contracts' EditPlan schema and 
   assert.ok(!tools.some((tool) => /raw/.test(tool.name)));
   assert.match(client.getInstructions()!, /never send scripts/);
 });
+test("tool definitions stay compact when expressions are enabled", async () => {
+  setExpressionsOverride(true);
+  try {
+    const { client } = await connect(new FakeAe());
+    const { tools } = await client.listTools();
+    const apply = tools.find((tool) => tool.name === "ae_apply_plan")!;
+    assert.ok(apply.description!.includes('{op: "setExpression"'));
+    // 19,500 base budget + ~140-char setExpression signature
+    assert.ok(
+      JSON.stringify(tools).length < 19650,
+      `tool definitions with expressions ON stay compact (${JSON.stringify(tools).length} chars)`
+    );
+  } finally {
+    setExpressionsOverride(undefined);
+  }
+});
 test("status, inspection and fonts are read-only and carry the fences a plan needs", async () => {
   const ae = new FakeAe(),
     user = ae.addLayer("text", "User comment");

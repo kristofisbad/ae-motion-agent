@@ -27,7 +27,7 @@ const child = spawn(
     native(token),
     "--sessions",
     native(API_SESSIONS_DIR),
-    ...(expressionsOn() ? ["--expressions"] : []),
+    expressionsOn() ? "--expressions" : "--expressions=off",
     ...passed
   ],
   { stdio: ["pipe", "pipe", "inherit"] }

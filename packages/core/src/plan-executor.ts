@@ -595,6 +595,24 @@ export async function applyPlan(
             (Array.isArray(copyOp.to) && entry.targets.length !== copyOp.to.length)
           )
             fail("PROTOCOL_MISMATCH", "Copy operation result did not match the plan.", true);
+          const expectedPairs = new Set<string>();
+          if (Array.isArray(copyOp.to)) {
+            for (const targetSpec of copyOp.to) {
+              const expectedCompId = "compId" in targetSpec ? targetSpec.compId : compId;
+              const expectedLayerId =
+                "ref" in targetSpec ? createdRefs[targetSpec.ref] : targetSpec.id;
+              if (
+                typeof expectedCompId !== "number" ||
+                !Number.isSafeInteger(expectedCompId) ||
+                expectedCompId < 1 ||
+                typeof expectedLayerId !== "number" ||
+                !Number.isSafeInteger(expectedLayerId) ||
+                expectedLayerId < 1
+              )
+                fail("PROTOCOL_MISMATCH", "Copy target could not be resolved.", true);
+              expectedPairs.add(`${expectedCompId}:${expectedLayerId}`);
+            }
+          }
           const seenTargets = new Set<number>();
           for (const target of entry.targets) {
             if (
@@ -607,7 +625,9 @@ export async function applyPlan(
               target.layerId < 1 ||
               seenTargets.has(target.layerId) ||
               !result.changedLayerIds.includes(target.layerId) ||
-              (!Array.isArray(copyOp.to) && !copyOp.to.comps.includes(target.compId))
+              (Array.isArray(copyOp.to)
+                ? !expectedPairs.has(`${target.compId}:${target.layerId}`)
+                : !copyOp.to.comps.includes(target.compId))
             )
               fail("PROTOCOL_MISMATCH", "Copy target result was invalid.", true);
             seenTargets.add(target.layerId);
@@ -636,10 +656,15 @@ export async function applyPlan(
       if (recolorOps.length > 0) {
         if (!Array.isArray(data.recolored) || data.recolored.length !== recolorOps.length)
           fail("PROTOCOL_MISMATCH", "Host omitted recolor results.", true);
-        for (const [idx, entry] of data.recolored.entries())
+        for (const [idx, entry] of data.recolored.entries()) {
+          const expected = recolorOps[idx]!;
+          const recolorOp = expected.op as Extract<
+            (typeof compiled.batch.operations)[number],
+            { op: "recolor" }
+          >;
           if (
             !isRecord(entry) ||
-            entry.operationIndex !== recolorOps[idx]!.index ||
+            entry.operationIndex !== expected.index ||
             typeof entry.totalWrites !== "number" ||
             !Number.isSafeInteger(entry.totalWrites) ||
             entry.totalWrites < 0 ||
@@ -648,6 +673,70 @@ export async function applyPlan(
             !Array.isArray(entry.skipped)
           )
             fail("PROTOCOL_MISMATCH", "recolor result did not match the plan.", true);
+          let allowedRecolorPairs: Set<string> | null = null;
+          let allowedLayerComps: Set<number> | null = null;
+          if (recolorOp.layers !== null) {
+            allowedRecolorPairs = new Set<string>();
+            allowedLayerComps = new Set<number>();
+            for (const targetSpec of recolorOp.layers) {
+              const targetCompId = "compId" in targetSpec ? targetSpec.compId : compId;
+              const targetLayerId =
+                "ref" in targetSpec ? createdRefs[targetSpec.ref] : targetSpec.id;
+              if (
+                typeof targetCompId !== "number" ||
+                !Number.isSafeInteger(targetCompId) ||
+                targetCompId < 1 ||
+                typeof targetLayerId !== "number" ||
+                !Number.isSafeInteger(targetLayerId) ||
+                targetLayerId < 1
+              )
+                fail("PROTOCOL_MISMATCH", "recolor target could not be resolved.", true);
+              allowedRecolorPairs.add(`${targetCompId}:${targetLayerId}`);
+              allowedLayerComps.add(targetCompId);
+            }
+          }
+          for (const compEntry of entry.byComp) {
+            if (
+              !isRecord(compEntry) ||
+              typeof compEntry.compId !== "number" ||
+              !Number.isSafeInteger(compEntry.compId) ||
+              compEntry.compId < 1 ||
+              typeof compEntry.writes !== "number" ||
+              !Number.isSafeInteger(compEntry.writes) ||
+              compEntry.writes < 0 ||
+              !isRecord(compEntry.counts) ||
+              !Array.isArray(compEntry.changedLayerIds)
+            )
+              fail("PROTOCOL_MISMATCH", "recolor comp result was invalid.", true);
+            if (compId !== null && compEntry.compId !== compId)
+              fail("PROTOCOL_MISMATCH", "recolor touched a comp outside the plan target.", true);
+            if (recolorOp.comps !== null && !recolorOp.comps.includes(compEntry.compId))
+              fail("PROTOCOL_MISMATCH", "recolor touched a comp outside its comps filter.", true);
+            if (recolorOp.skipComps !== null && recolorOp.skipComps.includes(compEntry.compId))
+              fail("PROTOCOL_MISMATCH", "recolor touched a comp in skipComps.", true);
+            // Every chosen comp is reported; only comps with changes must hold a listed layer.
+            if (
+              allowedLayerComps !== null &&
+              (compEntry.writes > 0 || compEntry.changedLayerIds.length > 0) &&
+              !allowedLayerComps.has(compEntry.compId)
+            )
+              fail("PROTOCOL_MISMATCH", "recolor touched a comp outside its layers filter.", true);
+            for (const layerId of compEntry.changedLayerIds) {
+              if (typeof layerId !== "number" || !Number.isSafeInteger(layerId) || layerId < 1)
+                fail("PROTOCOL_MISMATCH", "recolor reported an invalid changed layer ID.", true);
+              if (
+                allowedRecolorPairs !== null &&
+                !allowedRecolorPairs.has(`${compEntry.compId}:${layerId}`)
+              )
+                fail(
+                  "PROTOCOL_MISMATCH",
+                  "recolor changed a layer outside its explicit layers filter.",
+                  true
+                );
+              allowedChanges.add(layerId);
+            }
+          }
+        }
       }
       const fitFontOps = compiled.batch.operations
         .map((op, index) => ({ op, index }))
@@ -737,19 +826,7 @@ export async function applyPlan(
         if (op.op === "ownerAction")
           for (const target of op.targets) if ("id" in target) allowedChanges.add(target.id);
       }
-      if (recolorOps.length > 0) {
-        // Recolor discovers matching layers dynamically across comps; ensure every
-        // non-recolor explicit target is accounted for and IDs are valid positive integers.
-        for (const id of allowedChanges)
-          if (!result.changedLayerIds.includes(id))
-            fail("PROTOCOL_MISMATCH", "Host changes omitted explicit plan targets.", true);
-        if (
-          result.changedLayerIds.some(
-            (id) => typeof id !== "number" || !Number.isSafeInteger(id) || id < 1
-          )
-        )
-          fail("PROTOCOL_MISMATCH", "Host returned invalid changed layer IDs.", true);
-      } else if (
+      if (
         result.changedLayerIds.length !== allowedChanges.size ||
         result.changedLayerIds.some((id) => !allowedChanges.has(id))
       )

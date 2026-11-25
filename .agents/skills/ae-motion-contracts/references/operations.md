@@ -339,8 +339,9 @@ background?}`. Integer 4–30000 px sizes, 1–999 fps (fractional rates allowed
   `ADBE Position` (static, every key, or separated `ADBE Position_0`/`_1`
   static/keyed) by `R(rot) * S(scale / 100) * (newAnchor - oldAnchor)` so the
   layer stays motionless on screen. Refuses `UNSUPPORTED` for 3D layers, keyed
-  or expression-driven Anchor Point, Scale or Rotation, or expression-driven
-  Position (including separated X/Y), and `INVALID_VALUE` for frames outside the
+  or expression-driven Anchor Point, Scale or Rotation, expression-driven
+  Position (including separated X/Y), or layers whose transform expressions
+  changed earlier in the same plan, and `INVALID_VALUE` for frames outside the
   comp duration. Each copied text layer centres on its own content.
   Delete refuses non-owned layers, use-after-delete, and parents with live
   children; detach or delete children explicitly first. It also refuses an
@@ -459,7 +460,9 @@ background?}`. Integer 4–30000 px sizes, 1–999 fps (fractional rates allowed
 - **Off by default.** The operation exists only while the owner enabled it with
   `npm run settings -- expressions on` (writes `~/.config/ae-motion-agent/settings.json`
   `{"expressions": true}`; `AE_MOTION_EXPRESSIONS=1|0` overrides). The WSL
-  launchers read the file and pass `--expressions` to the Windows process. While
+  launchers read the file and pass `--expressions` when on or `--expressions=off`
+  when off (which forces the override false so a Windows-side settings file
+  cannot enable expressions). While
   off, the core refuses `setExpression` and `copyAnimation expressions: true`
   `UNSUPPORTED` with that hint, and `ae_apply_plan`'s description omits the
   `setExpression` signature and the operation name from `ae_capabilities`.
@@ -487,8 +490,10 @@ __proto__ constructor` refuse `UNSUPPORTED`; so do `#`/`@` directives outside
   absolute `.ffx` path under one of three roots: the running AE's
   `Support Files/Presets`, `Documents/Adobe/After Effects <year>/User Presets`
   and the server's generated-preset folder (`%LOCALAPPDATA%/ae-motion-agent/presets`);
-  `..`, aliases/links, other roots and non-FFX content refuse `UNSUPPORTED` or
-  `INVALID_VALUE` in preflight, a missing file `PROPERTY_NOT_FOUND`.
+  `..`, `%` (URI-decoded by ExtendScript `File`), aliases/links, other roots
+  (re-checked on `file.fsName` after `new File(path)`) and non-FFX content
+  refuse `UNSUPPORTED` or `INVALID_VALUE` in preflight, a missing file
+  `PROPERTY_NOT_FOUND`.
 - Preset readback: the host records the layer's effect stack and the layer's
   expression-driven properties before, then compares. Effects the preset added
   whose matchName is outside the effect catalog are removed again together with
@@ -739,8 +744,19 @@ targets}`. Covered since `test:ae:proxrig` passed (AE 27.0x78). The host
   lands at `target.startTime + (key - source.startTime)` (what pasting at the
   same layer time does). With `timing: true` the target also takes the
   source's startTime, inPoint and outPoint (converted to the target comp's
-  frame rate). Across frame rates times convert by seconds; a key or timing
-  value more than 0.01 frame off a whole frame is `INVALID_VALUE`.
+  frame rate); reversed or empty timing (`inPoint >= outPoint`) on either the
+  source or any destination refuses `UNSUPPORTED`. Across frame rates times
+  convert by seconds; a key or timing value more than 0.01 frame off a whole
+  frame is `INVALID_VALUE`.
+- Same-plan sequencing: in host preflight, later operations of the same plan
+  that write to a property copied by `copyAnimation` or edit effects on a layer
+  written by `copyEffects` refuse `VALIDATION_FAILED` ("split into a later
+  plan"); this includes a second `copyEffects` onto, or from, that layer,
+  because copied effects are not in the plan's effect model. `fitFont` and
+  `centerAnchor` refuse only after copies of Anchor Point, Position, Scale or
+  Rotation; a same-plan duplicate keeps its origin's expression state.
+  `copyEffects` also refuses source or destination layers sealed by an
+  earlier `applyPreset` in the same plan (`UNSUPPORTED`).
 - `copyEffects`: `effects` picks source effects by 1-based index or matchName
   (default all); catalog effects only (`UNSUPPORTED` otherwise). Copies are
   appended in order with every parameter and, unless `keys: false`, keys with
@@ -750,7 +766,9 @@ targets}`. Covered since `test:ae:proxrig` passed (AE 27.0x78). The host
   `INVALID_VALUE`.
 - The result's `data.copied[i]` lists per target `{compId, layerId, ...counts}`
   (keyedProperties, staticProperties, keys; effects, removedEffects, params,
-  keys). The `changedLayerIds` are the targets.
+  keys). For explicit `to` arrays, the executor verifies the host-reported
+  `{compId, layerId}` pairs match the plan's resolved targets. The
+  `changedLayerIds` are the targets.
 
 ### Recolor and fitFont
 
@@ -771,19 +789,26 @@ skipComps?: int[], layers?: CopyLayer[]}` runs in a project-target plan (D11)
   layer style colours (all 8 inspected Batch B styles, static and keys), and
   solid `SolidSource` colours only when every use of that solid is inside the
   chosen comps (and explicit `layers` if given; otherwise skipped with
-  `reason: "sharedOutsideScope"`). Properties with expressions are never
+  `reason: "sharedOutsideScope"`) and no layer sharing that solid in any chosen
+  comp is locked (otherwise skipped with `reason: "locked"`, regardless of
+  whether `layers` was given). Properties with expressions are never
   touched (`reason: "expression"`); locked layers encountered during whole-comp
   scans are skipped (`reason: "locked"`), while explicitly listed locked layers
   refuse `LAYER_LOCKED`.
 - Bounded: preflight counts all writes and refuses `LIMIT_EXCEEDED` when more
   than 5000 writes would occur, before mutating. `data.recolored[i]` reports
   `{operationIndex, totalWrites, counts: {shapes, effects, text, layerStyles,
-solids}, byComp: [{compId, writes, counts}], skipped: [{compId, layerId,
-category, property?, reason}], skippedTruncated?}` (skipped capped at 200).
-  Selection is restored in every touched comp.
+solids}, byComp: [{compId, writes, counts, changedLayerIds}], skipped:
+[{compId, layerId, category, property?, reason}], skippedTruncated?}` (skipped
+  capped at 200). The executor verifies every `byComp` entry and its
+  `changedLayerIds` fall inside `recolor`'s chosen comps/layers and keeps the
+  exact unexpected-change check for the rest of the plan. Selection is restored
+  in every touched comp.
 - `fitFont {layers: Layer[] (1–100 unique), font: PostScript, keep?: "width" |
 "size", respace?: boolean, frame?: int}` (comp-target plans only, default
   `keep: "width"`, `respace: false`, `frame: 0`):
+  - Refuses same-plan `{ref}` layer targets with `UNSUPPORTED` ("apply fitFont
+    in a later plan").
   - Sets `font` on every listed text layer (including all Source Text keys;
     refuses `FONT_MISSING` if not installed, `UNSUPPORTED` for non-text, 3D,
     expression-driven Source Text, or text documents with multiple character
@@ -795,7 +820,8 @@ category, property?, reason}], skippedTruncated?}` (skipped capped at 200).
   - Visual centre preservation: shifts `ADBE Position` (static, every key, or
     separated `ADBE Position_0`/`_1` static/keyed) by
     `-(R(rot) * S(scale / 100) * (newLocalCenter - oldLocalCenter))`; refuses
-    keyed or expression-driven Scale or Rotation, or expression-driven Position
+    keyed or expression-driven Scale or Rotation, expression-driven Position, or
+    layers whose transform expressions changed earlier in the same plan
     (`UNSUPPORTED`), like `centerAnchor`. Also conflicts with `offsetKeys`/
     `scaleKeyTiming` on the same layer in one plan.
   - `respace: true` (requires ≥ 2 layers, `INVALID_VALUE` otherwise, ordered

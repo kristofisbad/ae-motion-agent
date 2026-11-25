@@ -16,6 +16,7 @@ import {
 } from "@ae-motion-agent/core";
 import { FakeAe } from "../fake-ae/fake-ae";
 import { hostSource } from "../fixtures/host-source";
+import { nativeStub } from "../fixtures/native-stub";
 
 const IMG = "C:\\Users\\owner\\depth.png";
 
@@ -515,4 +516,167 @@ test("project-targeted createImage with like: {compId, id} places images across 
   assert.equal(ae.comps.get(c1)!.layers[0]!.blendMode, "screen");
   assert.equal(ae.comps.get(c2)!.layers[0]!.id, data.createdRefs.d2);
   assert.equal(ae.comps.get(c2)!.layers[0]!.blendMode, "screen");
+});
+
+test("ES3 createImage like preserves 3D Anchor/Scale elements, 3D spatial tangents, and parent/matte graph refs", () => {
+  const vm = createContext({});
+  runInContext(nativeStub, vm);
+  runInContext(hostSource(), vm);
+  runInContext(
+    `
+    groupDepth = 1;
+    var comp = app.project.item(1);
+    var srcLayer = makeLayer("footage");
+    srcLayer.name = "SrcPhoto";
+    var parentLayer = makeLayer("shape");
+    parentLayer.name = "Parent";
+    parentLayer.comment = "AEMotionAgent:v1 task=t0";
+    var matteLayer = makeLayer("shape");
+    matteLayer.name = "Matte";
+    matteLayer.comment = "AEMotionAgent:v1 task=t0";
+    allLayers.push(srcLayer, parentLayer, matteLayer);
+    srcLayer.parent = parentLayer;
+    srcLayer.hasTrackMatte = true;
+    srcLayer.trackMatteLayer = matteLayer;
+    srcLayer.trackMatteType = TrackMatteType.ALPHA;
+    srcLayer.source = new FootageItem();
+    srcLayer.source.width = 1000;
+    srcLayer.source.height = 800;
+    srcLayer.source.mainSource = {};
+    // 3-element Anchor Point (keyed with 3-element spatial tangents) and 3-element Scale
+    var srcTf = srcLayer.property("ADBE Transform Group");
+    var srcAnchor = srcTf.property("ADBE Anchor Point");
+    srcAnchor.isSpatial = true;
+    srcAnchor.propertyValueType = PropertyValueType.ThreeD_SPATIAL;
+    srcAnchor.setValueAtTime(0, [500, 400, 12]);
+    srcAnchor.setValueAtTime(1, [600, 480, 24]);
+    srcAnchor.setSpatialTangentsAtKey(1, [0, 0, 0], [20, -10, 4]);
+    srcAnchor.setSpatialTangentsAtKey(2, [-20, 10, -4], [0, 0, 0]);
+    var srcScale = srcTf.property("ADBE Scale");
+    srcScale.setValue([50, 50, 100]);
+    groupDepth = 0;
+    events = [];
+
+    // Stub File, importFile & comp.layers.add for createImage
+    stubFiles["C:\\\\Users\\\\owner\\\\depth.png"] = { length: 1024, importable: true };
+    File = function (p) {
+      var isImg = p === "C:\\\\Users\\\\owner\\\\depth.png" || p === "C:/Users/owner/depth.png";
+      this.fsName = p;
+      this.exists = isImg;
+      this.length = isImg ? 1024 : -1;
+      this.alias = false;
+      this.encoding = "";
+      this.open = function () { return isImg; };
+      this.read = function () { return "\\x89PNG\\r\\n\\x1a\\n"; };
+      this.close = function () {};
+    };
+    app.project.importFile = function () {
+      var f = new FootageItem();
+      f.id = 9100;
+      f.name = "depth.png";
+      f.width = 500;
+      f.height = 400;
+      f.mainSource = {};
+      nativeItems.push(f);
+      app.project.numItems = nativeItems.length;
+      return f;
+    };
+    comp.layers.add = function (src) {
+      write("create:image");
+      var l = makeLayer("footage");
+      l.source = src;
+      l.transforms["ADBE Anchor Point"].isSpatial = true;
+      l.transforms["ADBE Anchor Point"].propertyValueType = PropertyValueType.ThreeD_SPATIAL;
+      allLayers.forEach(function (other) { other.selected = false; });
+      allLayers.unshift(l);
+      return l;
+    };
+    var parentId = parentLayer.id;
+    var matteId = matteLayer.id;
+    var srcId = srcLayer.id;
+    `,
+    vm
+  );
+  const rev = JSON.parse(
+    runInContext(
+      '$.global.AEMotionAgent.execute(JSON.stringify({schemaVersion:1,requestId:"i",method:"inspectComp",params:{compId:12}}))',
+      vm
+    ) as string
+  ).revision as string;
+  const ids = runInContext("({ srcId: srcId, parentId: parentId, matteId: matteId })", vm) as {
+    srcId: number;
+    parentId: number;
+    matteId: number;
+  };
+  const apply = (operations: unknown[]) =>
+    JSON.parse(
+      runInContext(
+        "$.global.AEMotionAgent.execute(" +
+          JSON.stringify(
+            JSON.stringify({
+              schemaVersion: 1,
+              requestId: "img",
+              method: "applyBatch",
+              params: {
+                batch: {
+                  schemaVersion: 1,
+                  taskId: "t_img",
+                  summary: "like",
+                  compId: 12,
+                  expectRevision: rev,
+                  operations
+                }
+              }
+            })
+          ) +
+          ")",
+        vm
+      ) as string
+    ) as { status: string; error?: { code: string; operationIndex?: number } };
+
+  const createImgOp = {
+    op: "createImage",
+    ref: "img",
+    name: "Depth",
+    file: "C:\\Users\\owner\\depth.png",
+    position: null,
+    fit: [0, 0],
+    like: { id: ids.srcId }
+  };
+
+  // Item 8(b): deleting like's parent or matte in the same plan must refuse.
+  const delParent = apply([createImgOp, { op: "delete", layer: { id: ids.parentId } }]);
+  assert.equal(delParent.error?.code, "INVALID_VALUE");
+  assert.equal(delParent.error?.operationIndex, 1);
+
+  const delMatte = apply([createImgOp, { op: "delete", layer: { id: ids.matteId } }]);
+  assert.equal(delMatte.error?.code, "INVALID_VALUE");
+  assert.equal(delMatte.error?.operationIndex, 1);
+
+  // Item 2: applying createImage like preserves 3D anchor values, 3D spatial tangents, and 3D scale z.
+  const ok = apply([createImgOp]) as {
+    status: string;
+    data?: { createdRefs: { img: number } };
+  };
+  assert.equal(ok.status, "ok", JSON.stringify(ok));
+  const check = runInContext(
+    `
+    var imgLayer = app.project.layerByID(${ok.data!.createdRefs.img});
+    var tf = imgLayer.property("ADBE Transform Group");
+    var ap = tf.property("ADBE Anchor Point");
+    var sc = tf.property("ADBE Scale");
+    ({
+      k1Val: ap.keyValue(1),
+      k2Val: ap.keyValue(2),
+      k1OutTan: ap.keyOutSpatialTangent(1),
+      scaleVal: sc.value
+    })
+    `,
+    vm
+  ) as { k1Val: number[]; k2Val: number[]; k1OutTan: number[]; scaleVal: number[] };
+  // coverFactor = 1000/500 = 2, invFactor = 0.5
+  assert.deepEqual([...check.k1Val], [250, 200, 12]);
+  assert.deepEqual([...check.k2Val], [300, 240, 24]);
+  assert.deepEqual([...check.k1OutTan], [10, -5, 2]);
+  assert.deepEqual([...check.scaleVal], [100, 100, 100]);
 });

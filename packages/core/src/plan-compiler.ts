@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import {
+  batchProblem,
   OWNER_ACTIONS,
   outputCycleHash,
   planOperations,
@@ -69,6 +70,8 @@ export function compilePlan(
         : op
     )
   };
+  const batchIssue = batchProblem(batch, ownerActions);
+  if (batchIssue) throw new MotionAgentError(batchIssue);
   const presets = new Map<string, OutputCycleStop[]>();
   for (const op of typed.operations)
     if (op.op === "addEffect" && op.outputCycle !== undefined)
