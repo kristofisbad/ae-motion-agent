@@ -34,7 +34,15 @@ for (const file of [
     assert.equal(planProblem(editPlan(context, [image(file) as never]))?.code, "INVALID_VALUE");
     const host = native();
     const result = host.apply([
-      { op: "createImage", ref: "logo", name: "logo", file, position: [0, 0], fit: [0, 0] }
+      {
+        op: "createImage",
+        ref: "logo",
+        name: "logo",
+        file,
+        position: [0, 0],
+        fit: [0, 0],
+        like: null
+      }
     ]);
     assert.equal(result.error?.code, "INVALID_VALUE");
   });
@@ -59,7 +67,8 @@ test("createImage compiles name and fit defaults and keeps an explicit fit box",
         name: "logo",
         file: LOGO,
         position: [960, 540],
-        fit: [0, 0]
+        fit: [0, 0],
+        like: null
       },
       {
         op: "createImage",
@@ -67,7 +76,8 @@ test("createImage compiles name and fit defaults and keeps an explicit fit box",
         name: "logo2",
         file: LOGO,
         position: [960, 540],
-        fit: [300, 0]
+        fit: [300, 0],
+        like: null
       }
     ]
   };
@@ -149,7 +159,8 @@ const op = (fit: [number, number] = [0, 0]) => ({
   name: "Logo",
   file: LOGO,
   position: [960, 540],
-  fit
+  fit,
+  like: null
 });
 
 for (const [name, setup, code] of [

@@ -16,7 +16,7 @@ import {
   type Envelope,
   type HostRequest
 } from "@ae-motion-agent/contracts";
-import { MISMATCH_HINT } from "./errors";
+import { AE_NOT_CONNECTED_HINT, MISMATCH_HINT } from "./errors";
 
 export interface BridgeOptions {
   host?: "127.0.0.1";
@@ -81,7 +81,9 @@ function failure(code: AgentError["code"], message: string, request?: HostReques
     partialChanges: mayMutate,
     hint: mayMutate
       ? "The outcome may be unknown. Inspect AE; do not replay the mutation."
-      : "Check the AE Motion Agent panel and issue a new read-only request."
+      : code === "AE_NOT_CONNECTED"
+        ? AE_NOT_CONNECTED_HINT
+        : "Check the AE Motion Agent panel and issue a new read-only request."
   });
 }
 

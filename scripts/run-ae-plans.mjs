@@ -32,7 +32,8 @@ const harnesses = [
   "CompiledCopyAnimationEffects-SelfTest.jsx",
   "CompiledRenderPreview-SelfTest.jsx",
   "CompiledExpressionsPresets-SelfTest.jsx",
-  "CompiledRecolorFitFont-SelfTest.jsx"
+  "CompiledRecolorFitFont-SelfTest.jsx",
+  "CompiledCreateImageLike-SelfTest.jsx"
 ];
 if (!existsSync(runner) || !existsSync(resolve(root, "dist/ae-panel/jsx/host.jsx")))
   throw new Error("Build first and link the required ae-extendscript-wsl skill.");

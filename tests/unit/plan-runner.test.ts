@@ -106,6 +106,10 @@ test("fixture preparation uses the real compiler and writes only ignored trusted
       "tests/host/RecolorFitFont-SelfTest.jsx",
       resolve(directory, "tests/host/RecolorFitFont-SelfTest.jsx")
     );
+    await cp(
+      "tests/host/CreateImageLike-SelfTest.jsx",
+      resolve(directory, "tests/host/CreateImageLike-SelfTest.jsx")
+    );
     await mkdir(resolve(directory, "dist/ae-panel/jsx"), { recursive: true });
     await writeFile(resolve(directory, "dist/ae-panel/jsx/host.jsx"), hostSource());
     await build({
@@ -293,6 +297,13 @@ test("fixture preparation uses the real compiler and writes only ignored trusted
     assert.match(expressions, /"op":"setExpression"/);
     assert.match(expressions, /"op":"applyPreset"/);
     assert.match(expressions, /"file":"generated:[0-9a-f]{26}"/);
+    const imgLike = await readFile(
+      resolve(directory, ".local/stage-2/CompiledCreateImageLike-SelfTest.jsx"),
+      "utf8"
+    );
+    assert.ok(!imgLike.includes("/* @CREATE_IMAGE_LIKE_PLANS@ */ []"));
+    assert.match(imgLike, /"op":"createImage"/);
+    assert.match(imgLike, /"like":\{"compId":12/);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

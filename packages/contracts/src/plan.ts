@@ -142,7 +142,16 @@ export type PlanOperation =
   | { op: "createNull"; ref: string; name?: string; position: Pair }
   | { op: "createSolid"; ref: string; name?: string; size: Pair; fill: string; position: Pair }
   // A PNG/JPEG the user named by absolute local path; size fits it into a box.
-  | { op: "createImage"; ref: string; name?: string; file: string; position: Pair; size?: Pair }
+  // like matches another layer's transform, parent, timing, blend mode and track matte; position is optional with like.
+  | {
+      op: "createImage";
+      ref: string;
+      name?: string;
+      file: string;
+      position?: Pair;
+      size?: Pair;
+      like?: CopyLayerTarget;
+    }
   // Comp-size adjustment layer, centered and spanning the comp (Stage 9b-4).
   | { op: "createAdjustment"; ref: string; name?: string }
   | { op: "setProperty"; layer: LayerTarget; property: PropertyAlias; value: PropertyValue }
@@ -567,8 +576,9 @@ export function planOperations(
         ref: op.ref,
         name: op.name ?? op.ref,
         file: op.file,
-        position: op.position,
-        fit: op.size ?? [0, 0]
+        position: op.position ?? null,
+        fit: op.size ?? [0, 0],
+        like: op.like ?? null
       };
     if (op.op === "createComp")
       return {
@@ -775,7 +785,7 @@ export function planProblem(
       createShape: ["ref", "shape", "fill", "position"],
       createNull: ["ref", "position"],
       createSolid: ["ref", "size", "fill", "position"],
-      createImage: ["ref", "file", "position"],
+      createImage: own(op, "like") ? ["ref", "file", "like"] : ["ref", "file", "position"],
       createAdjustment: ["ref"],
       setProperty: ["layer", "property", "value"],
       setKeyframes: ["layer", "property", "keys"],
@@ -844,7 +854,9 @@ export function planProblem(
       op.op === "createComp"
         ? ["name", "pixelAspect", "background"]
         : op.op === "createImage"
-          ? ["name", "size"]
+          ? own(op, "like")
+            ? ["name", "position", "size"]
+            : ["name", "size"]
           : op.op === "createShape" && op.shape === "rect"
             ? ["name", "roundness"]
             : op.op === "addEffect"
@@ -1600,9 +1612,18 @@ const operationSchemas = [
         pattern: BATCH_CONTRACT.imageFile.pattern
       },
       position: vectorSchema(2, -100000, 100000),
-      size: vectorSchema(2, 1, 32000)
+      size: vectorSchema(2, 1, 32000),
+      like: {
+        oneOf: [
+          ...targetSchema.oneOf,
+          objectSchema({
+            compId: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+            id: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER }
+          })
+        ]
+      }
     },
-    ["name", "size"]
+    ["name", "position", "size", "like"]
   ),
   objectSchema({ op: { const: "createAdjustment" }, ref: refSchema, name: nameSchema }, ["name"]),
   objectSchema({

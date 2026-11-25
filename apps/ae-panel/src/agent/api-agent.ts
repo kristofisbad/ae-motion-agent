@@ -58,7 +58,7 @@ async function main(): Promise<void> {
     authToken: null,
     baseURL: "https://api.anthropic.com"
   });
-  const bridge = new AeBridgeClient({ token: readFileSync(tokenFile, "utf8").trim() });
+  const bridge = new AeBridgeClient({ token: () => readFileSync(tokenFile, "utf8").trim() });
   const resume = flag(args, "--resume");
   if (resume !== null && !SESSION_ID.test(resume)) throw new Error("Invalid session id.");
   const auditId = resume ?? randomUUID();

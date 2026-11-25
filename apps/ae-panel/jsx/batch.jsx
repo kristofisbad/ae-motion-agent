@@ -418,6 +418,8 @@ function batchField(value, type) {
     );
   if (type === "index") return integer(value, 1);
   if (type === "pair") return vectorMatches(value, 2, -100000, 100000);
+  if (type === "optionalPair") return value === null || vectorMatches(value, 2, -100000, 100000);
+  if (type === "optionalCopyLayer") return value === null || batchField(value, "copyLayer");
   if (type === "size") return vectorMatches(value, 2, 1, 32000);
   if (type === "solidSize")
     return vectorMatches(value, 2, 4, 30000) && integer(value[0], 4) && integer(value[1], 4);
@@ -1570,7 +1572,7 @@ function validateBatch(batch) {
     if (batch.compId === null && !listed(contract.batch.projectOperations, op.op))
       batchFail(
         "VALIDATION_FAILED",
-        "Project-scoped batches contain only createComp, copyAnimation, copyEffects or recolor.",
+        "Project-scoped batches contain only createComp, copyAnimation, copyEffects, recolor or createImage (with like).",
         i
       );
     names = ["op"];
@@ -1637,6 +1639,27 @@ function validateBatch(batch) {
     ) {
       if (op.op === "duplicate" && own(op.layer, "ref") && !own(refs, "$" + op.layer.ref))
         batchFail("VALIDATION_FAILED", "Layer reference must be created before use.", i);
+      if (op.op === "createImage") {
+        if (op.position === null && op.like === null)
+          batchFail("VALIDATION_FAILED", "createImage requires position unless like is given.", i);
+        if (batch.compId === null) {
+          if (op.like === null || !own(op.like, "compId"))
+            batchFail(
+              "VALIDATION_FAILED",
+              "Project-targeted createImage requires like as {compId, id}.",
+              i
+            );
+        } else if (op.like !== null) {
+          if (own(op.like, "compId") && op.like.compId !== batch.compId)
+            batchFail(
+              "VALIDATION_FAILED",
+              "Cross-comp createImage requires a project-targeted plan ({project: true, expectRevision}).",
+              i
+            );
+          if (own(op.like, "ref") && !own(refs, "$" + op.like.ref))
+            batchFail("VALIDATION_FAILED", "Layer reference must be created before use.", i);
+        }
+      }
       if (own(refs, "$" + op.ref))
         batchFail("VALIDATION_FAILED", "Duplicate created-layer reference.", i);
       refs["$" + op.ref] = true;
@@ -3937,7 +3960,11 @@ function preflightBatch(batch) {
             (op.shape === "path" && typeof Shape !== "function"))
         )
           fail("UNSUPPORTED", "Native shape creation is unavailable.");
-        if (op.op === "createImage") preflightImage(op);
+        if (op.op === "createImage") {
+          preflightImage(op);
+          if (op.like !== null)
+            preflightImageLike(op, comp, targets, origins, deleted, compSelections);
+        }
         if (
           op.op === "createNull" ||
           op.op === "createSolid" ||
@@ -4457,7 +4484,12 @@ function preflightProject(batch) {
     copyKeyBudgets = {},
     effectOpsState = { count: 0 },
     installed = null,
+    originalItems = null,
+    compLayerCounts = {},
+    likeInfo,
+    compKey,
     i,
+    j,
     op;
   if (projectRevision() !== batch.expectRevision)
     fail("STALE_STATE", "The project changed since inspection. Inspect again.");
@@ -4467,6 +4499,27 @@ function preflightProject(batch) {
       if (op.op === "createComp") {
         if (typeof project().items.addComp !== "function")
           fail("UNSUPPORTED", "Native comp creation is unavailable.");
+      } else if (op.op === "createImage") {
+        preflightImage(op);
+        likeInfo = preflightImageLike(op, null, targets, null, {}, compSelections);
+        if (
+          !boundedNumber(likeInfo.comp.pixelAspect, 0.01, 100) ||
+          !boundedNumber(likeInfo.comp.duration, 0.000001, 10800)
+        )
+          fail("INVALID_VALUE", "Invalid native comp timing or pixel aspect.");
+        compKey = "$" + likeInfo.comp.id;
+        if (!own(compLayerCounts, compKey)) compLayerCounts[compKey] = likeInfo.comp.numLayers;
+        compLayerCounts[compKey] += 1;
+        if (compLayerCounts[compKey] > contract.limits.inspectLayers)
+          fail("LIMIT_EXCEEDED", "Created layers would exceed the comp state-fencing limit.");
+        if (!originalItems) {
+          if (project().numItems > contract.batch.limits.sourceInventory)
+            fail("LIMIT_EXCEEDED", "Project exceeds the safe source-creation inventory limit.");
+          originalItems = {};
+          originalItems["$" + project().rootFolder.id] = true;
+          for (j = 1; j <= project().numItems; j += 1)
+            originalItems["$" + project().item(j).id] = true;
+        }
       } else if (op.op === "copyAnimation") {
         runCopyAnimation(op, null, targets, null, {}, compSelections, null, copyKeyBudgets, false);
       } else if (op.op === "copyEffects") {
@@ -4501,7 +4554,8 @@ function preflightProject(batch) {
     fonts: {},
     selections: [],
     compSelections: compSelections,
-    installed: installed
+    installed: installed,
+    originalItems: originalItems
   };
 }
 function createBatchComp(op, batch, compRefs, itemIds) {
@@ -4736,6 +4790,207 @@ function configureBatchLayer(layer, op, font) {
   // addSolid centers the comp-size adjustment solid; it has no plan position.
   if (op.op === "createAdjustment") layer.adjustmentLayer = true;
   else layer.property("ADBE Transform Group").property("ADBE Position").setValue(op.position);
+}
+function preflightImageLike(op, defaultComp, targetsMap, originsMap, deletedMap, compSelections) {
+  var info = resolveCopySource(
+      op.like,
+      defaultComp,
+      targetsMap,
+      originsMap,
+      deletedMap,
+      compSelections
+    ),
+    src = info.layer,
+    tf,
+    pos,
+    names,
+    i,
+    prop;
+  if (!src) return info;
+  if (src.inPoint >= src.outPoint)
+    fail("UNSUPPORTED", "createImage like refuses reversed or empty layer timing intervals.");
+  if (typeof src.stretch === "number" && src.stretch < 0)
+    fail("UNSUPPORTED", "createImage like refuses negative layer stretch.");
+  tf = src.property("ADBE Transform Group");
+  if (!tf) fail("PROPERTY_NOT_FOUND", "The like layer has no Transform Group.");
+  names = ["ADBE Anchor Point", "ADBE Scale", "ADBE Rotate Z", "ADBE Opacity"];
+  if (op.position === null) {
+    pos = tf.property("ADBE Position");
+    if (pos && pos.dimensionsSeparated) {
+      names[names.length] = "ADBE Position_0";
+      names[names.length] = "ADBE Position_1";
+    } else {
+      names[names.length] = "ADBE Position";
+    }
+  }
+  for (i = 0; i < names.length; i += 1) {
+    if (names[i] === "ADBE Scale" && op.fit[0] > 0) continue;
+    prop = tf.property(names[i]);
+    if (prop && prop.numKeys > 0) {
+      if (typeof KeyframeEase !== "function")
+        fail("UNSUPPORTED", "Native temporal easing is unavailable.");
+      snapshotKeyedProp(prop);
+    }
+  }
+  return info;
+}
+function scaleEaseData(eases, factor) {
+  var out = [],
+    i;
+  if (!eases) return null;
+  for (i = 0; i < eases.length; i += 1)
+    out[out.length] = { speed: eases[i].speed * factor, influence: eases[i].influence };
+  return out;
+}
+function copyLikeTransformProp(srcProp, dstProp, scaleMul, anchorInfo) {
+  var val, snaps, times, k, v, tIn, tOut;
+  if (!srcProp || !dstProp) return;
+  if (srcProp.numKeys === 0) {
+    val = readStaticPropValue(srcProp);
+    if (scaleMul !== null && val instanceof Array) {
+      val = [val[0] * scaleMul, val[1] * scaleMul];
+    } else if (anchorInfo !== null && val instanceof Array) {
+      val = [
+        anchorInfo.newCx + (val[0] - anchorInfo.likeCx) * anchorInfo.invFactor,
+        anchorInfo.newCy + (val[1] - anchorInfo.likeCy) * anchorInfo.invFactor
+      ];
+    }
+    dstProp.setValue(val);
+    return;
+  }
+  snaps = snapshotKeyedProp(srcProp);
+  times = [];
+  for (k = 0; k < snaps.length; k += 1) {
+    times[times.length] = snaps[k].srcTime;
+    if (scaleMul !== null && snaps[k].value instanceof Array) {
+      v = snaps[k].value;
+      snaps[k].value = [v[0] * scaleMul, v[1] * scaleMul];
+      snaps[k].inEase = scaleEaseData(snaps[k].inEase, scaleMul);
+      snaps[k].outEase = scaleEaseData(snaps[k].outEase, scaleMul);
+    } else if (anchorInfo !== null && snaps[k].value instanceof Array) {
+      v = snaps[k].value;
+      snaps[k].value = [
+        anchorInfo.newCx + (v[0] - anchorInfo.likeCx) * anchorInfo.invFactor,
+        anchorInfo.newCy + (v[1] - anchorInfo.likeCy) * anchorInfo.invFactor
+      ];
+      if (snaps[k].inTangent) {
+        tIn = snaps[k].inTangent;
+        snaps[k].inTangent = [tIn[0] * anchorInfo.invFactor, tIn[1] * anchorInfo.invFactor];
+      }
+      if (snaps[k].outTangent) {
+        tOut = snaps[k].outTangent;
+        snaps[k].outTangent = [tOut[0] * anchorInfo.invFactor, tOut[1] * anchorInfo.invFactor];
+      }
+      snaps[k].inEase = scaleEaseData(snaps[k].inEase, anchorInfo.invFactor);
+      snaps[k].outEase = scaleEaseData(snaps[k].outEase, anchorInfo.invFactor);
+    }
+  }
+  writeCopiedKeys(dstProp, snaps, times);
+}
+function configureBatchImageLike(layer, likeLayer, op, opIndex) {
+  var srcTf = likeLayer.property("ADBE Transform Group"),
+    dstTf = layer.property("ADBE Transform Group"),
+    srcPos = srcTf.property("ADBE Position"),
+    dstPos = dstTf.property("ADBE Position"),
+    likeIsFootage =
+      likeLayer.source &&
+      likeLayer.source instanceof FootageItem &&
+      !(likeLayer.source.mainSource instanceof SolidSource) &&
+      likeLayer.source.width > 0 &&
+      likeLayer.source.height > 0 &&
+      layer.source &&
+      layer.source.width > 0 &&
+      layer.source.height > 0,
+    coverFactor = null,
+    fitScale,
+    anchorInfo = null,
+    scaleProp,
+    reportedScale;
+  layer.name = op.name;
+  layer.moveBefore(likeLayer);
+  layer.startTime = likeLayer.startTime;
+  if (layer.outPoint <= likeLayer.inPoint) layer.outPoint = likeLayer.outPoint;
+  layer.inPoint = likeLayer.inPoint;
+  layer.outPoint = likeLayer.outPoint;
+  if (likeLayer.parent) layer.parent = likeLayer.parent;
+  layer.blendingMode = likeLayer.blendingMode;
+  if (
+    likeLayer.hasTrackMatte &&
+    likeLayer.trackMatteLayer &&
+    likeLayer.trackMatteType !== TrackMatteType.NO_TRACK_MATTE &&
+    typeof layer.setTrackMatte === "function"
+  ) {
+    layer.setTrackMatte(likeLayer.trackMatteLayer, likeLayer.trackMatteType);
+  }
+  if (op.fit[0] === 0 && likeIsFootage) {
+    coverFactor = Math.max(
+      likeLayer.source.width / layer.source.width,
+      likeLayer.source.height / layer.source.height
+    );
+    anchorInfo = {
+      newCx: layer.source.width / 2,
+      newCy: layer.source.height / 2,
+      likeCx: likeLayer.source.width / 2,
+      likeCy: likeLayer.source.height / 2,
+      invFactor: 1 / coverFactor
+    };
+  }
+  copyLikeTransformProp(
+    srcTf.property("ADBE Anchor Point"),
+    dstTf.property("ADBE Anchor Point"),
+    null,
+    anchorInfo
+  );
+  if (op.position !== null) {
+    dstPos.setValue(op.position);
+  } else if (srcPos && srcPos.dimensionsSeparated) {
+    dstPos.dimensionsSeparated = true;
+    copyLikeTransformProp(
+      srcTf.property("ADBE Position_0"),
+      dstTf.property("ADBE Position_0"),
+      null,
+      null
+    );
+    copyLikeTransformProp(
+      srcTf.property("ADBE Position_1"),
+      dstTf.property("ADBE Position_1"),
+      null,
+      null
+    );
+  } else {
+    copyLikeTransformProp(srcPos, dstPos, null, null);
+  }
+  if (op.fit[0] > 0) {
+    fitScale = Math.min(op.fit[0] / layer.source.width, op.fit[1] / layer.source.height) * 100;
+    dstTf.property("ADBE Scale").setValue([fitScale, fitScale]);
+  } else if (coverFactor !== null) {
+    copyLikeTransformProp(
+      srcTf.property("ADBE Scale"),
+      dstTf.property("ADBE Scale"),
+      coverFactor,
+      null
+    );
+  } else {
+    copyLikeTransformProp(srcTf.property("ADBE Scale"), dstTf.property("ADBE Scale"), null, null);
+  }
+  copyLikeTransformProp(
+    srcTf.property("ADBE Rotate Z"),
+    dstTf.property("ADBE Rotate Z"),
+    null,
+    null
+  );
+  copyLikeTransformProp(srcTf.property("ADBE Opacity"), dstTf.property("ADBE Opacity"), null, null);
+  scaleProp = dstTf.property("ADBE Scale");
+  reportedScale = scaleProp.numKeys > 0 ? scaleProp.keyValue(1) : scaleProp.value;
+  return {
+    operationIndex: opIndex,
+    ref: op.ref,
+    compId: layer.containingComp.id,
+    layerId: layer.id,
+    likeLayerId: likeLayer.id,
+    scale: [reportedScale[0], reportedScale[1]],
+    coverFactor: coverFactor
+  };
 }
 function editBatchText(layer, op, font) {
   var source = targetText(layer),
@@ -6689,6 +6944,9 @@ function applyBatch(batch, result) {
     presets = [],
     recolored = [],
     fitFonts = [],
+    createdImages = [],
+    likeTargetComp,
+    likeSourceLayer,
     copyTargetsReport,
     applyDeleted = {},
     compSelKey,
@@ -6860,9 +7118,20 @@ function applyBatch(batch, result) {
         if (op.op === "createText") layer = comp.layers.addText(op.text);
         else if (op.op === "createShape") layer = comp.layers.addShape();
         else if (op.op === "createNull") layer = comp.layers.addNull(comp.duration);
-        else if (op.op === "createImage")
-          layer = importBatchImage(comp, op, batch.taskId, context, sourceRefs, itemIds, folderIds);
-        else if (op.op === "createAdjustment")
+        else if (op.op === "createImage") {
+          likeTargetComp = comp;
+          if (!likeTargetComp && op.like !== null && own(op.like, "compId"))
+            likeTargetComp = getComp(op.like.compId);
+          layer = importBatchImage(
+            likeTargetComp,
+            op,
+            batch.taskId,
+            context,
+            sourceRefs,
+            itemIds,
+            folderIds
+          );
+        } else if (op.op === "createAdjustment")
           layer = comp.layers.addSolid(
             [1, 1, 1],
             op.name,
@@ -6883,11 +7152,22 @@ function applyBatch(batch, result) {
         uniqueId(result.createdLayerIds, layer.id);
         uniqueId(result.changedLayerIds, layer.id);
         refs[op.ref] = layer.id;
-        context.targets["$ref:" + op.ref] = layer;
+        if (comp) context.targets["$ref:" + op.ref] = layer;
         if (op.op === "createNull" || op.op === "createSolid" || op.op === "createAdjustment")
           recordBatchSource(layer, op, batch.taskId, context, sourceRefs, itemIds, folderIds);
         markCreated(layer, batch.taskId);
-        configureBatchLayer(layer, op, context.fonts["$" + op.ref]);
+        if (op.op === "createImage" && op.like !== null) {
+          // Preflight resolves {id}/{compId, id} sources without caching them in targets.
+          if (own(op.like, "ref")) likeSourceLayer = context.targets[targetIdentity(op.like)];
+          else likeSourceLayer = project().layerByID(op.like.id);
+          if (!likeSourceLayer) fail("LAYER_NOT_FOUND", "The like layer is missing.");
+          createdImages[createdImages.length] = configureBatchImageLike(
+            layer,
+            likeSourceLayer,
+            op,
+            i
+          );
+        } else configureBatchLayer(layer, op, context.fonts["$" + op.ref]);
       } else {
         layer = context.targets["$ref:" + op.layer.ref];
         if (own(op.layer, "id")) layer = context.targets["$id:" + op.layer.id];
@@ -7060,6 +7340,7 @@ function applyBatch(batch, result) {
   if (presets.length > 0) result.data.presets = presets;
   if (recolored.length > 0) result.data.recolored = recolored;
   if (fitFonts.length > 0) result.data.fitFonts = fitFonts;
+  if (createdImages.length > 0) result.data.createdImages = createdImages;
   try {
     if (comp) result.revision = stateRevision(comp);
     else result.revision = projectRevision();

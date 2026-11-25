@@ -231,7 +231,15 @@ export const BATCH_CONTRACT = {
     createNull: { ref: "ref", name: "name", position: "pair" },
     createSolid: { ref: "ref", name: "name", size: "solidSize", fill: "rgb", position: "pair" },
     // fit [0, 0] keeps the natural size; otherwise scale uniformly into the box.
-    createImage: { ref: "ref", name: "name", file: "imageFile", position: "pair", fit: "fitSize" },
+    // like copies transform, parent, timing, blend mode and track matte; position is optional with like.
+    createImage: {
+      ref: "ref",
+      name: "name",
+      file: "imageFile",
+      position: "optionalPair",
+      fit: "fitSize",
+      like: "optionalCopyLayer"
+    },
     // A comp-size white solid with Adjustment Layer on, centered and spanning the comp.
     createAdjustment: { ref: "ref", name: "name" },
     setProperty: { layer: "layer", path: "path", value: "value" },
@@ -356,7 +364,7 @@ export const BATCH_CONTRACT = {
       frame: "frame"
     }
   },
-  projectOperations: ["createComp", "copyAnimation", "copyEffects", "recolor"],
+  projectOperations: ["createComp", "copyAnimation", "copyEffects", "recolor", "createImage"],
   recolorLimits: {
     maxPairs: 32,
     maxWrites: 5000,
@@ -651,7 +659,15 @@ export type BatchOperation =
     }
   | ({ op: "createShape"; ref: string; name: string; fill: Rgb; position: Pair } & ShapeGeometry)
   | { op: "createNull"; ref: string; name: string; position: Pair }
-  | { op: "createImage"; ref: string; name: string; file: string; position: Pair; fit: Pair }
+  | {
+      op: "createImage";
+      ref: string;
+      name: string;
+      file: string;
+      position: Pair | null;
+      fit: Pair;
+      like: CopyLayerTarget | null;
+    }
   | { op: "createSolid"; ref: string; name: string; size: Pair; fill: Rgb; position: Pair }
   | { op: "createAdjustment"; ref: string; name: string }
   | { op: "setProperty"; layer: LayerTarget; path: PropertyPath; value: PropertyValue }
@@ -903,6 +919,10 @@ function field(value: unknown, kind: string): boolean {
       return integer(value, 1);
     case "pair":
       return vector(value, 2, -100000, 100000);
+    case "optionalPair":
+      return value === null || vector(value, 2, -100000, 100000);
+    case "optionalCopyLayer":
+      return value === null || copyLayerField(value);
     case "size":
       return vector(value, 2, 1, 32000);
     case "solidSize":
@@ -1567,7 +1587,7 @@ export function batchProblem(
     )
       return problem(
         "VALIDATION_FAILED",
-        "Project-scoped batches contain only createComp, copyAnimation, copyEffects or recolor.",
+        "Project-scoped batches contain only createComp, copyAnimation, copyEffects, recolor or createImage (with like).",
         index
       );
     const optionalFields = op.op === "createShape" && op.shape === "rect" ? ["roundness"] : [];
@@ -1684,6 +1704,36 @@ export function batchProblem(
         const source = op.layer as LayerTarget;
         if ("ref" in source && !refs.has(source.ref))
           return problem("VALIDATION_FAILED", "Layer reference must be created before use.", index);
+      }
+      if (op.op === "createImage") {
+        const like = op.like as CopyLayerTarget | null;
+        if (op.position === null && like === null)
+          return problem(
+            "VALIDATION_FAILED",
+            "createImage requires position unless like is given.",
+            index
+          );
+        if (batch.compId === null) {
+          if (like === null || !("compId" in like))
+            return problem(
+              "VALIDATION_FAILED",
+              "Project-targeted createImage requires like as {compId, id}.",
+              index
+            );
+        } else if (like !== null) {
+          if ("compId" in like && like.compId !== batch.compId)
+            return problem(
+              "VALIDATION_FAILED",
+              "Cross-comp createImage requires a project-targeted plan ({project: true, expectRevision}).",
+              index
+            );
+          if ("ref" in like && !refs.has(like.ref))
+            return problem(
+              "VALIDATION_FAILED",
+              "Layer reference must be created before use.",
+              index
+            );
+        }
       }
       if (refs.has(op.ref as string))
         return problem("VALIDATION_FAILED", "Duplicate created-layer reference.", index);

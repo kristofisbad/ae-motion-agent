@@ -19,11 +19,11 @@ import {
   type HostReply,
   type HostRequest
 } from "@ae-motion-agent/contracts";
-import { MISMATCH_HINT, MotionAgentError } from "./errors";
+import { AE_NOT_CONNECTED_HINT, MISMATCH_HINT, MotionAgentError } from "./errors";
 
 export interface ClientOptions {
-  token: string;
-  port?: number;
+  token: string | (() => string);
+  port?: number | (() => number);
   timeoutMs?: number;
   handshakeTimeoutMs?: number;
 }
@@ -56,15 +56,48 @@ export class AeBridgeClient {
   panelBuild: string | undefined;
 
   constructor(options: ClientOptions) {
-    if (!isToken(options.token)) throw new Error("Invalid pairing token.");
-    const port = options.port ?? BRIDGE_PORT;
-    if (!Number.isInteger(port) || port < 1 || port > 65535 || port === 38421)
-      throw new Error("Invalid or reserved bridge port.");
+    if (typeof options.token === "string" && !isToken(options.token))
+      throw new Error("Invalid pairing token.");
+    if (typeof options.port !== "function") {
+      const port = options.port ?? BRIDGE_PORT;
+      if (!Number.isInteger(port) || port < 1 || port > 65535 || port === 38421)
+        throw new Error("Invalid or reserved bridge port.");
+    }
     for (const value of [options.timeoutMs, options.handshakeTimeoutMs]) {
       if (value !== undefined && (!Number.isFinite(value) || value < 1))
         throw new Error("Client timeouts must be positive.");
     }
-    this.options = { ...options, port };
+    this.options = { ...options };
+  }
+  private resolvePairing(): { token: string; port: number } {
+    let token: string;
+    let port: number;
+    try {
+      token = typeof this.options.token === "function" ? this.options.token() : this.options.token;
+      port =
+        typeof this.options.port === "function"
+          ? this.options.port()
+          : (this.options.port ?? BRIDGE_PORT);
+    } catch {
+      throw new MotionAgentError(
+        agentError("AUTH_FAILED", "Pairing file could not be read.", {
+          hint: "Run npm run panel:install in the ae-motion-agent repository and reopen the AE panel."
+        })
+      );
+    }
+    if (!isToken(token))
+      throw new MotionAgentError(
+        agentError("AUTH_FAILED", "Invalid pairing token.", {
+          hint: "Run npm run panel:install in the ae-motion-agent repository and reopen the AE panel."
+        })
+      );
+    if (!Number.isInteger(port) || port < 1 || port > 65535 || port === 38421)
+      throw new MotionAgentError(
+        agentError("AUTH_FAILED", "Invalid or reserved bridge port.", {
+          hint: "Run npm run panel:install in the ae-motion-agent repository and reopen the AE panel."
+        })
+      );
+    return { token, port };
   }
   private connectingMutations = 0;
   private cancelledBeforeDispatch = false;
@@ -78,7 +111,8 @@ export class AeBridgeClient {
   async connect(): Promise<void> {
     if (this.connecting !== undefined) return this.connecting;
     if (this.socket?.readyState === WebSocket.OPEN) return;
-    const socket = new WebSocket("ws://127.0.0.1:" + this.options.port, {
+    const { token, port } = this.resolvePairing();
+    const socket = new WebSocket("ws://127.0.0.1:" + port, {
       handshakeTimeout: this.options.handshakeTimeoutMs ?? LIMITS.handshakeTimeoutMs,
       maxPayload: LIMITS.jsonBytes
     });
@@ -87,7 +121,9 @@ export class AeBridgeClient {
       if (this.socket === socket)
         this.failPending(
           new MotionAgentError(
-            agentError("AE_NOT_CONNECTED", "The loopback bridge is unavailable.")
+            agentError("AE_NOT_CONNECTED", "The loopback bridge is unavailable.", {
+              hint: AE_NOT_CONNECTED_HINT
+            })
           )
         );
     });
@@ -98,7 +134,9 @@ export class AeBridgeClient {
       this.panelBuild = undefined;
       this.failPending(
         new MotionAgentError(
-          agentError("AE_NOT_CONNECTED", "The bridge disconnected; no request was replayed.")
+          agentError("AE_NOT_CONNECTED", "The bridge disconnected; no request was replayed.", {
+            hint: AE_NOT_CONNECTED_HINT
+          })
         )
       );
     });
@@ -130,7 +168,9 @@ export class AeBridgeClient {
         const failed = (): void =>
           reject(
             new MotionAgentError(
-              agentError("AE_NOT_CONNECTED", "Open the paired AE Motion Agent panel first.")
+              agentError("AE_NOT_CONNECTED", "Open the paired AE Motion Agent panel first.", {
+                hint: AE_NOT_CONNECTED_HINT
+              })
             )
           );
         socket.once("error", failed);
@@ -144,7 +184,7 @@ export class AeBridgeClient {
       const registration = frame("register", id(), {
         role: "client",
         instanceId: this.instanceId,
-        token: this.options.token,
+        token,
         build: BUILD_ID
       });
       const reply = await this.exchange(
@@ -162,6 +202,11 @@ export class AeBridgeClient {
     try {
       await attempt;
     } catch (error) {
+      if (this.socket === socket) {
+        this.socket = undefined;
+        this.bridgeId = undefined;
+        this.panelBuild = undefined;
+      }
       socket.terminate();
       throw error;
     } finally {
@@ -172,7 +217,11 @@ export class AeBridgeClient {
     const socket = this.socket;
     if (socket?.readyState !== WebSocket.OPEN)
       return Promise.reject(
-        new MotionAgentError(agentError("AE_NOT_CONNECTED", "Bridge is disconnected."))
+        new MotionAgentError(
+          agentError("AE_NOT_CONNECTED", "Bridge is disconnected.", {
+            hint: AE_NOT_CONNECTED_HINT
+          })
+        )
       );
     const text = JSON.stringify(message);
     if (Buffer.byteLength(text) > LIMITS.jsonBytes)
@@ -209,7 +258,11 @@ export class AeBridgeClient {
           clearTimeout(timer);
           reject(
             uncertain(
-              new MotionAgentError(agentError("AE_NOT_CONNECTED", "Request could not be sent.")),
+              new MotionAgentError(
+                agentError("AE_NOT_CONNECTED", "Request could not be sent.", {
+                  hint: AE_NOT_CONNECTED_HINT
+                })
+              ),
               mutates
             )
           );
@@ -290,7 +343,9 @@ export class AeBridgeClient {
     this.bridgeId = undefined;
     this.failPending(
       new MotionAgentError(
-        agentError("AE_NOT_CONNECTED", "Client closed; requests were not replayed.")
+        agentError("AE_NOT_CONNECTED", "Client closed; requests were not replayed.", {
+          hint: AE_NOT_CONNECTED_HINT
+        })
       )
     );
     if (socket !== undefined && socket.readyState !== WebSocket.CLOSED) {

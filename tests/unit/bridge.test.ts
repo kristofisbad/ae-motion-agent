@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { test, type TestContext } from "node:test";
 import { WebSocket } from "ws";
 import {
+  AE_NOT_CONNECTED_HINT,
   AeBridgeClient,
   MotionAgentError,
   startBridge,
@@ -589,4 +590,90 @@ test("a per-call client timeout ends the wait but keeps the bridge busy until AE
   host.send(JSON.stringify(frame("ping", "barrier2", {})));
   await pong;
   assert.equal((await core.call("status", {})).result.status, "ok");
+});
+
+test("bridge client reconnects and re-reads pairing after bridge restart with new port/token/session", async (t) => {
+  const token1 = "a".repeat(64);
+  const token2 = "b".repeat(64);
+  let activeToken = token1;
+  const bridge1 = await startBridge({ token: token1, port: 0, heartbeatMs: 60000 });
+  let activePort = bridge1.port;
+  const host1 = await new Promise<WebSocket>((resolve, reject) => {
+    const s = new WebSocket("ws://127.0.0.1:" + bridge1.port);
+    s.once("error", reject);
+    s.once("open", () => {
+      s.send(
+        JSON.stringify(
+          frame("register", "reg-h1", {
+            role: "panel",
+            instanceId: "panel-old",
+            token: token1,
+            build: BUILD_ID
+          })
+        )
+      );
+    });
+    s.once("message", () => resolve(s));
+  });
+  responds(host1, "panel-old");
+  const core = new AeBridgeClient({
+    token: () => activeToken,
+    port: () => activePort,
+    timeoutMs: 1000,
+    handshakeTimeoutMs: 500
+  });
+  t.after(async () => {
+    await core.close();
+    host1.terminate();
+    if (bridge1.isListening()) await bridge1.close();
+  });
+
+  const first = await core.call("status", {});
+  assert.equal(first.hostSessionId, "panel-old");
+  const oldBridgeId = core.bridgeId;
+
+  // Simulate AE restart: bridge1 and host1 go away.
+  host1.terminate();
+  await bridge1.close();
+  await assert.rejects(core.call("status", {}), (error) => {
+    assert.ok(error instanceof MotionAgentError);
+    assert.equal(error.detail.code, "AE_NOT_CONNECTED");
+    assert.equal(error.detail.hint, AE_NOT_CONNECTED_HINT);
+    return true;
+  });
+
+  // Panel reopens with a new bridge (new port, new pairing token, new hostSessionId).
+  const bridge2 = await startBridge({ token: token2, port: 0, heartbeatMs: 60000 });
+  t.after(() => bridge2.close());
+  const host2 = await new Promise<WebSocket>((resolve, reject) => {
+    const s = new WebSocket("ws://127.0.0.1:" + bridge2.port);
+    s.once("error", reject);
+    s.once("open", () => {
+      s.send(
+        JSON.stringify(
+          frame("register", "reg-h2", {
+            role: "panel",
+            instanceId: "panel-new",
+            token: token2,
+            build: BUILD_ID
+          })
+        )
+      );
+    });
+    s.once("message", () => resolve(s));
+  });
+  t.after(() => host2.terminate());
+  responds(host2, "panel-new");
+  activeToken = token2;
+  activePort = bridge2.port;
+
+  // Next call reconnects, re-reads token & port, and talks to the new session.
+  const second = await core.call("status", {});
+  assert.equal(second.hostSessionId, "panel-new");
+  assert.notEqual(core.bridgeId, oldBridgeId);
+  // Stale pin from the old session is refused.
+  await assert.rejects(
+    core.call("applyBatch", { batch: mutation }, "panel-old"),
+    code("STALE_STATE")
+  );
 });

@@ -895,6 +895,62 @@ writeFileSync(
   rfSource.replace(rfMarker, () => JSON.stringify(recolorFitFixtures)),
   "utf8"
 );
+const imgLikeCompCtx = planContext();
+const imgLikeSolidId = imgLikeCompCtx.layers[0]!.id;
+const imgLikeProjCtx = projectContext();
+const createImageLikeFixtures = [
+  {
+    name: "compLike",
+    batch: compilePlan(
+      {
+        schemaVersion: 1,
+        target: { compId: 12, expectRevision: imgLikeCompCtx.revision },
+        intent: "Import image matching layer",
+        assumptions: [],
+        operations: [
+          {
+            op: "createImage",
+            ref: "depthA",
+            name: "DepthA",
+            file: "C:\\temp\\placeholder.png",
+            like: { id: imgLikeSolidId }
+          }
+        ]
+      },
+      imgLikeCompCtx
+    ).batch
+  },
+  {
+    name: "projectLike",
+    batch: compilePlan(
+      {
+        schemaVersion: 1,
+        target: { project: true, expectRevision: imgLikeProjCtx.revision },
+        intent: "Import image matching layer across comps",
+        assumptions: [],
+        operations: [
+          {
+            op: "createImage",
+            ref: "depthB",
+            name: "DepthB",
+            file: "C:\\temp\\placeholder.png",
+            like: { compId: 12, id: imgLikeSolidId }
+          }
+        ]
+      },
+      imgLikeProjCtx
+    ).batch
+  }
+];
+const imgLikeSource = readFileSync("tests/host/CreateImageLike-SelfTest.jsx", "utf8"),
+  imgLikeMarker = "/* @CREATE_IMAGE_LIKE_PLANS@ */ []";
+if (imgLikeSource.split(imgLikeMarker).length !== 2)
+  throw new Error("Expected one CreateImageLike fixture marker.");
+writeFileSync(
+  ".local/stage-2/CompiledCreateImageLike-SelfTest.jsx",
+  imgLikeSource.replace(imgLikeMarker, () => JSON.stringify(createImageLikeFixtures)),
+  "utf8"
+);
 process.stdout.write(
   "Prepared seven baseline, three resource, three geometry, three timing, three duplication, three vector style, two effect and six composition compiler fixtures. No AE requests sent.\n"
 );

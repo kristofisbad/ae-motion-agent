@@ -1521,13 +1521,30 @@ export class FakeAe implements PlanHost {
           // Fake files exist unless named missing.png (native checks File.exists).
           if (op.op === "createImage" && /missing\.png$/i.test(op.file))
             reject("INVALID_VALUE", "The image file does not exist.");
+          if (op.op === "createImage" && op.like !== null) {
+            const likeKey = "ref" in op.like ? "ref:" + op.like.ref : "id:" + op.like.id;
+            const likeModel = models.get(likeKey);
+            if (!likeModel?.alive) reject("LAYER_NOT_FOUND", "Like layer missing or deleted.");
+            if (
+              likeModel.layer.threeD ||
+              likeModel.layer.type === "camera" ||
+              likeModel.layer.type === "light"
+            )
+              reject("UNSUPPORTED", "createImage like refuses 3D layers, cameras and lights.");
+            if (likeModel.layer.timing.inPoint >= likeModel.layer.timing.outPoint)
+              reject("UNSUPPORTED", "createImage like refuses reversed or empty timing.");
+          }
           if (op.op === "createText" && !this.fonts.includes(op.style.font))
             reject("FONT_MISSING", "Exact font missing.");
           const center: Pair = [comp.width / 2, comp.height / 2];
           const layer = newLayer(
             0,
             BATCH_CONTRACT.layerTypes[op.op],
-            op.op === "createAdjustment" ? center : op.position,
+            op.op === "createAdjustment"
+              ? center
+              : op.op === "createImage" && op.position === null
+                ? center
+                : op.position!,
             comp.durationSeconds
           );
           if (op.op === "createAdjustment")
@@ -2911,10 +2928,27 @@ export class FakeAe implements PlanHost {
           this.runFakeCopy(op, null, null, null, preflightKeyBudgets, preflightEffectOps, false);
         } else if (op.op === "recolor") {
           this.runFakeRecolor(op, null, null, null, false);
+        } else if (op.op === "createImage") {
+          if (/missing\.png$/i.test(op.file))
+            reject("INVALID_VALUE", "The image file does not exist.");
+          if (op.like === null || !("compId" in op.like))
+            reject(
+              "VALIDATION_FAILED",
+              "Project-targeted createImage requires like as {compId, id}."
+            );
+          const likeTarget = op.like;
+          const targetComp = this.comps.get(likeTarget.compId);
+          if (!targetComp) reject("COMP_NOT_FOUND", "Like comp not found.");
+          const likeLayer = targetComp.layers.find((entry) => entry.id === likeTarget.id);
+          if (!likeLayer) reject("LAYER_NOT_FOUND", "Like layer missing from comp.");
+          if (likeLayer.threeD || likeLayer.type === "camera" || likeLayer.type === "light")
+            reject("UNSUPPORTED", "createImage like refuses 3D layers, cameras and lights.");
+          if (likeLayer.timing.inPoint >= likeLayer.timing.outPoint)
+            reject("UNSUPPORTED", "createImage like refuses reversed or empty timing.");
         } else if (op.op !== "createComp") {
           reject(
             "VALIDATION_FAILED",
-            "Project batches contain only createComp, copyAnimation, copyEffects or recolor."
+            "Project batches contain only createComp, copyAnimation, copyEffects, recolor or createImage (with like)."
           );
         }
       } catch (error) {
@@ -2924,14 +2958,19 @@ export class FakeAe implements PlanHost {
       }
     }
     const compRefs: Record<string, number> = {},
+      refs: Record<string, number> = {},
+      sourceRefs: Record<string, number> = {},
+      folderIds: number[] = [],
       itemIds: number[] = [],
+      created: number[] = [],
       changed: number[] = [],
       copied: {
         operationIndex: number;
         op: string;
         targets: { compId: number; layerId: number; [k: string]: JsonValue }[];
       }[] = [],
-      recolored: Record<string, JsonValue>[] = [];
+      recolored: Record<string, JsonValue>[] = [],
+      createdImages: Record<string, JsonValue>[] = [];
     let completed = 0,
       error: AgentError | undefined;
     this.undoGroups++;
@@ -2964,6 +3003,24 @@ export class FakeAe implements PlanHost {
         } else if (op.op === "recolor") {
           const report = this.runFakeRecolor(op, null, null, changed, true);
           recolored.push({ operationIndex: index, ...report });
+        } else if (op.op === "createImage" && op.like !== null && "compId" in op.like) {
+          const likeTarget = op.like;
+          const targetComp = this.comps.get(likeTarget.compId)!;
+          const likeLayer = targetComp.layers.find((entry) => entry.id === likeTarget.id)!;
+          const report = this.applyFakeCreateImage(
+            targetComp,
+            op,
+            likeLayer,
+            batch.taskId,
+            index,
+            refs,
+            sourceRefs,
+            itemIds,
+            folderIds,
+            created,
+            changed
+          );
+          if (report) createdImages.push(report);
         } else {
           reject("VALIDATION_FAILED", "Invalid project batch operation.");
         }
@@ -2991,22 +3048,170 @@ export class FakeAe implements PlanHost {
         data: {
           compId: null,
           completedOperations: completed,
-          createdRefs: {},
-          createdSourceRefs: {},
+          createdRefs: refs,
+          createdSourceRefs: sourceRefs,
           createdItemIds: itemIds,
-          createdFolderIds: [],
+          createdFolderIds: folderIds,
           createdCompRefs: compRefs,
           movedLayerIds: {},
           ...(copied.length > 0 ? { copied } : {}),
-          ...(recolored.length > 0 ? { recolored } : {})
+          ...(recolored.length > 0 ? { recolored } : {}),
+          ...(createdImages.length > 0 ? { createdImages } : {})
         },
-        createdLayerIds: [],
+        createdLayerIds: created,
         changedLayerIds: changed,
         warnings: [],
         durationMs: 0,
         revision: this.revision("p"),
         ...(error ? { error } : {})
       }
+    };
+  }
+  private applyFakeCreateImage(
+    comp: FakeComp,
+    op: Extract<BatchOperation, { op: "createImage" }>,
+    likeLayer: FakeLayer | null,
+    taskId: string,
+    opIndex: number,
+    refs: Record<string, number>,
+    sourceRefs: Record<string, number>,
+    itemIds: number[],
+    folderIds: number[],
+    created: number[],
+    changed: number[]
+  ): Record<string, JsonValue> | null {
+    if (this.assetsFolderId === undefined) {
+      const folderId = this.nextItemId++;
+      this.items.set(folderId, {
+        kind: "folder",
+        id: folderId,
+        name: "AE Motion Agent Assets",
+        parentId: 1,
+        comment: "AEMotionAgent:v1 task=" + taskId
+      });
+      this.assetsFolderId = folderId;
+      itemIds.push(folderId);
+      folderIds.push(folderId);
+    }
+    const newW = 400,
+      newH = 300;
+    const sourceId = this.nextItemId++;
+    this.items.set(sourceId, {
+      kind: "footage",
+      id: sourceId,
+      name: op.file.split("\\").at(-1)!,
+      parentId: this.assetsFolderId,
+      comment: "AEMotionAgent:v1 task=" + taskId,
+      size: [newW, newH],
+      fill: null,
+      pixelAspect: 1,
+      durationSeconds: 0
+    });
+    sourceRefs[op.ref] = sourceId;
+    itemIds.push(sourceId);
+    const createdLayer = newLayer(
+      this.nextId++,
+      "footage",
+      op.position ? structuredClone(op.position) : [comp.width / 2, comp.height / 2],
+      comp.durationSeconds
+    );
+    createdLayer.name = op.name;
+    createdLayer.comment = "AEMotionAgent:v1 task=" + taskId;
+    createdLayer.sourceId = sourceId;
+    createdLayer.properties.find((property) => property.path[1] === "ADBE Anchor Point")!.value = [
+      newW / 2,
+      newH / 2
+    ];
+    created.push(createdLayer.id);
+    changed.push(createdLayer.id);
+    refs[op.ref] = createdLayer.id;
+    if (likeLayer === null) {
+      if (op.fit[0] > 0) {
+        const scale = Math.min(op.fit[0] / newW, op.fit[1] / newH) * 100;
+        createdLayer.properties.find((property) => property.path[1] === "ADBE Scale")!.value = [
+          scale,
+          scale
+        ];
+      }
+      comp.layers.unshift(createdLayer);
+      return null;
+    }
+    const likeIdx = comp.layers.indexOf(likeLayer);
+    comp.layers.splice(likeIdx >= 0 ? likeIdx : 0, 0, createdLayer);
+    createdLayer.timing = structuredClone(likeLayer.timing);
+    createdLayer.parentId = likeLayer.parentId;
+    createdLayer.blendMode = likeLayer.blendMode ?? "normal";
+    if (likeLayer.trackMatte) createdLayer.trackMatte = { ...likeLayer.trackMatte };
+    else delete createdLayer.trackMatte;
+    const likeSource =
+      likeLayer.sourceId !== undefined ? this.items.get(likeLayer.sourceId) : undefined;
+    const likeFootageSize =
+      likeLayer.type === "footage" &&
+      likeSource !== undefined &&
+      likeSource.kind === "footage" &&
+      likeSource.fill === null &&
+      likeSource.size !== null &&
+      likeSource.size[0] > 0 &&
+      likeSource.size[1] > 0
+        ? likeSource.size
+        : null;
+    const coverFactor =
+      op.fit[0] === 0 && likeFootageSize !== null
+        ? Math.max(likeFootageSize[0] / newW, likeFootageSize[1] / newH)
+        : null;
+    for (const dstProp of createdLayer.properties) {
+      const name = dstProp.path[1]!;
+      const srcProp = likeLayer.properties.find((p) => p.path[1] === name);
+      if (!srcProp) continue;
+      if (name === "ADBE Position" && op.position !== null) {
+        dstProp.value = structuredClone(op.position);
+        dstProp.keys = [];
+        continue;
+      }
+      if (name === "ADBE Scale" && op.fit[0] > 0) {
+        const fitScale = Math.min(op.fit[0] / newW, op.fit[1] / newH) * 100;
+        dstProp.value = [fitScale, fitScale];
+        dstProp.keys = [];
+        continue;
+      }
+      dstProp.value = structuredClone(srcProp.value);
+      dstProp.keys = structuredClone(srcProp.keys);
+      dstProp.dimensionsSeparated = srcProp.dimensionsSeparated;
+      dstProp.rovingKeys = srcProp.rovingKeys;
+      if (name === "ADBE Scale" && coverFactor !== null) {
+        const sv = dstProp.value as [number, number];
+        dstProp.value = [sv[0] * coverFactor, sv[1] * coverFactor];
+        for (const k of dstProp.keys) {
+          const kv = k.value as [number, number];
+          k.value = [kv[0] * coverFactor, kv[1] * coverFactor];
+          k.key.value = [...(k.value as [number, number])];
+        }
+      } else if (name === "ADBE Anchor Point" && coverFactor !== null && likeFootageSize !== null) {
+        const likeCx = likeFootageSize[0] / 2,
+          likeCy = likeFootageSize[1] / 2;
+        const mapA = (v: [number, number]): [number, number] => [
+          newW / 2 + (v[0] - likeCx) / coverFactor,
+          newH / 2 + (v[1] - likeCy) / coverFactor
+        ];
+        dstProp.value = mapA(dstProp.value as [number, number]);
+        for (const k of dstProp.keys) {
+          k.value = mapA(k.value as [number, number]);
+          k.key.value = [...(k.value as [number, number])];
+        }
+      }
+    }
+    const scaleProp = createdLayer.properties.find((p) => p.path[1] === "ADBE Scale")!;
+    const reportedScale = (
+      scaleProp.keys.length > 0 ? scaleProp.keys[0]!.value : scaleProp.value
+    ) as [number, number];
+    return {
+      operationIndex: opIndex,
+      ref: op.ref,
+      compId: comp.id,
+      layerId: createdLayer.id,
+      likeLayerId: likeLayer.id,
+      scale: [reportedScale[0], reportedScale[1]],
+      coverFactor
     };
   }
   private execute(request: Extract<HostRequest, { method: "applyBatch" }>): HostReply {
@@ -3037,7 +3242,8 @@ export class FakeAe implements PlanHost {
       }[] = [],
       presets: ({ operationIndex: number } & FakePresetReport)[] = [],
       recolored: Record<string, JsonValue>[] = [],
-      fitFonts: Record<string, JsonValue>[] = [];
+      fitFonts: Record<string, JsonValue>[] = [],
+      createdImages: Record<string, JsonValue>[] = [];
     let completed = 0;
     const tokens: EffectTokens = new WeakMap();
     tokenEffects(comp.layers, tokens);
@@ -3208,6 +3414,23 @@ export class FakeAe implements PlanHost {
         } else if (op.op === "fitFont") {
           const report = this.runFakeFitFont(op, comp, layer, changed);
           fitFonts.push({ operationIndex: index, ...report });
+        } else if (op.op === "createImage") {
+          const likeLayer =
+            op.like === null ? null : layer("compId" in op.like ? { id: op.like.id } : op.like);
+          const report = this.applyFakeCreateImage(
+            comp,
+            op,
+            likeLayer,
+            batch.taskId,
+            index,
+            refs,
+            sourceRefs,
+            itemIds,
+            folderIds,
+            created,
+            changed
+          );
+          if (report) createdImages.push(report);
         } else if ("ref" in op) {
           const createdLayer = newLayer(
             this.nextId++,
@@ -3255,43 +3478,6 @@ export class FakeAe implements PlanHost {
               op.fill,
               op.shape === "rect" ? op.roundness : 0
             );
-          } else if (op.op === "createImage") {
-            if (this.assetsFolderId === undefined) {
-              const folderId = this.nextItemId++;
-              this.items.set(folderId, {
-                kind: "folder",
-                id: folderId,
-                name: "AE Motion Agent Assets",
-                parentId: 1,
-                comment: "AEMotionAgent:v1 task=" + batch.taskId
-              });
-              this.assetsFolderId = folderId;
-              itemIds.push(folderId);
-              folderIds.push(folderId);
-            }
-            const sourceId = this.nextItemId++;
-            this.items.set(sourceId, {
-              kind: "footage",
-              id: sourceId,
-              name: op.file.split("\\").at(-1)!,
-              parentId: this.assetsFolderId,
-              comment: "AEMotionAgent:v1 task=" + batch.taskId,
-              size: [400, 300],
-              fill: null,
-              pixelAspect: 1,
-              durationSeconds: 0
-            });
-            sourceRefs[op.ref] = sourceId;
-            itemIds.push(sourceId);
-            createdLayer.sourceId = sourceId;
-            createdLayer.properties.find(
-              (property) => property.path[1] === "ADBE Anchor Point"
-            )!.value = [200, 150];
-            if (op.fit[0] > 0) {
-              const scale = Math.min(op.fit[0] / 400, op.fit[1] / 300) * 100;
-              createdLayer.properties.find((property) => property.path[1] === "ADBE Scale")!.value =
-                [scale, scale];
-            }
           } else {
             if (this.solidsFolderId === undefined) {
               const folderId = this.nextItemId++;
@@ -3598,7 +3784,8 @@ export class FakeAe implements PlanHost {
           ...(copied.length > 0 ? { copied } : {}),
           ...(presets.length > 0 ? { presets: presets as unknown as JsonValue } : {}),
           ...(recolored.length > 0 ? { recolored } : {}),
-          ...(fitFonts.length > 0 ? { fitFonts } : {})
+          ...(fitFonts.length > 0 ? { fitFonts } : {}),
+          ...(createdImages.length > 0 ? { createdImages } : {})
         },
         createdLayerIds: created,
         changedLayerIds: changed,

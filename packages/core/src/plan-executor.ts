@@ -683,6 +683,43 @@ export async function applyPlan(
           }
         }
       }
+      const imageLikeOps = compiled.batch.operations
+        .map((op, index) => ({ op, index }))
+        .filter((entry) => entry.op.op === "createImage" && entry.op.like !== null);
+      if (imageLikeOps.length > 0) {
+        if (!Array.isArray(data.createdImages) || data.createdImages.length !== imageLikeOps.length)
+          fail("PROTOCOL_MISMATCH", "Host omitted createImage like results.", true);
+        for (const [idx, entry] of data.createdImages.entries()) {
+          const expected = imageLikeOps[idx]!;
+          const imgOp = expected.op as Extract<
+            (typeof compiled.batch.operations)[number],
+            { op: "createImage" }
+          >;
+          if (
+            !isRecord(entry) ||
+            entry.operationIndex !== expected.index ||
+            entry.ref !== imgOp.ref ||
+            typeof entry.compId !== "number" ||
+            !Number.isSafeInteger(entry.compId) ||
+            entry.compId < 1 ||
+            entry.layerId !== createdRefs[imgOp.ref] ||
+            typeof entry.likeLayerId !== "number" ||
+            !Number.isSafeInteger(entry.likeLayerId) ||
+            entry.likeLayerId < 1 ||
+            !Array.isArray(entry.scale) ||
+            entry.scale.length !== 2 ||
+            typeof entry.scale[0] !== "number" ||
+            !Number.isFinite(entry.scale[0]) ||
+            typeof entry.scale[1] !== "number" ||
+            !Number.isFinite(entry.scale[1]) ||
+            (entry.coverFactor !== null &&
+              (typeof entry.coverFactor !== "number" ||
+                !Number.isFinite(entry.coverFactor) ||
+                entry.coverFactor <= 0))
+          )
+            fail("PROTOCOL_MISMATCH", "createImage like result did not match the plan.", true);
+        }
+      }
       for (const op of compiled.batch.operations) {
         if ("layer" in op && op.op !== "duplicate" && "id" in op.layer)
           allowedChanges.add(op.layer.id);

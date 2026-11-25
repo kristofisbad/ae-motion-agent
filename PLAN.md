@@ -469,8 +469,12 @@ Other observations:
       26.5: inspect, render, list_comps and inspect_layers between two inspects
       left the revision unchanged; STALE_STATE now names the changed part to
       catch the real cause.
-- [ ] Panel reconnect after an AE restart: tools return `AE_NOT_CONNECTED`
-      until the owner reopens the panel; auto-open or a clearer hint.
+- [x] Panel reconnect after an AE restart: tools return `AE_NOT_CONNECTED`
+      until the owner reopens the panel; auto-open or a clearer hint. (D17:
+      `AeBridgeClient` now re-reads pairing file on reconnect, precise
+      `AE_NOT_CONNECTED` hint directs docking the panel so AE reopens it with
+      the workspace; no invisible CEP auto-start manifest extension; unit-tested,
+      a real AE restart not yet exercised.)
 - [x] Inspect hides layer-style state; inspect of text layers lacks font
       size/width per key (needed before any font change) (verified AE 26.5).
 - [x] Six frames at 512 px in one `ae_render_frame` worked today (see the
@@ -484,9 +488,12 @@ Other observations:
       PNG looked enabled but never renders. Also no `setGuideLayer` op (verified AE 26.5).
 - [x] `ae_render_frame` takes one comp per call; checking several UI precomps
       needed one call each (a `compIds` list would help). (`compIds`, frames × comps ≤ 6; verified AE 26.5.)
-- [ ] No op to import a file and add it as a layer matching another layer
+- [x] No op to import a file and add it as a layer matching another layer
       (same transform, track matte, timing; placed above it). Adding a depth
-      map over the photo in 7 card precomps needed a script.
+      map over the photo in 7 card precomps needed a script. (`createImage`
+      extended with `like?: CopyLayer`, optional `position`, footage cover
+      scaling reported in `data.createdImages`, and D11 project-target support
+      with `like: {compId, id}`; verified AE 26.5.)
 - [x] Inspect has no `width`/`height` for footage layers or `sourceName`;
       matching an image to a layer needed the files read from disk (verified AE 26.5).
 - [x] **Colorama Output Cycle** (D16; verified AE 26.5; `addEffect outputCycle`, not

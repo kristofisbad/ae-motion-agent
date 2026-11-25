@@ -14,7 +14,7 @@ async function main(): Promise<void> {
     throw new Error("Usage: mcp-server <pairing-token-file> [--expressions]");
   // The WSL launcher read the owner's settings file and passes the result (D15).
   if (process.argv.includes("--expressions")) setExpressionsOverride(true);
-  const client = new AeBridgeClient({ token: readFileSync(tokenFile, "utf8").trim() });
+  const client = new AeBridgeClient({ token: () => readFileSync(tokenFile, "utf8").trim() });
   const audit = createAuditLog(join(dirname(tokenFile), "logs", "audit"), randomUUID());
   const server = createAeMcpServer(client, {
     audit: audit.write,

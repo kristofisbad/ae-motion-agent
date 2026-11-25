@@ -75,7 +75,8 @@ The unit the AI submits for create/edit work.
   against stale state (`STALE_STATE`).
 - `target` is either `{compId, expectRevision}` (edit layers in that comp) or
   `{project: true, expectRevision}` from the read-only `inspectProject`. Project
-  plans contain only `createComp`, `copyAnimation`, `copyEffects` and `recolor` (D11);
+  plans contain only `createComp`, `copyAnimation`, `copyEffects`, `recolor` and
+  `createImage` (only together with `like: {compId, id}`) (D11);
   comp plans can never create comps. The AI
   inspects a new comp and fills it with a following comp plan (two undo steps).
 - Operation set v1: `createText`, `createShape` (rect/ellipse/polygon/path),
@@ -137,6 +138,24 @@ The unit the AI submits for create/edit work.
   Deleting an owned layer retains its source; no production asset-pruning
   operation is introduced. Native tests remove only this run's recorded,
   unchanged, unreferenced footage and exact empty new folders after scratch comps.
+- `createImage {ref, name?, file, position?, size?, like?}`: imports an absolute
+  local Windows PNG/JPEG path (no UNC/device paths or `.`/`..`, ≤ 260 chars,
+  ≤ 50 MB) into one owned "AE Motion Agent Assets" folder. `position` is
+  required unless `like` is given. With `like` (`{id}`, `{ref}`, or in a
+  project-targeted plan `{compId, id}`): places the new footage layer directly
+  above `like`; copies its transform (static values and keys with eases, spatial
+  tangents, roving, and separated Position unless `position` overrides it),
+  parent (set before transform so local values/keys match), timing
+  (`startTime`/`inPoint`/`outPoint`; refuses reversed/empty timing or negative
+  stretch), blend mode, and track matte (matte layer and type when `like` has
+  one). Refuses 3D layers, cameras and lights (`UNSUPPORTED`). With `size`
+  absent and `like` being footage (not a solid), scales by
+  `coverFactor = Math.max(likeW / newW, likeH / newH)` (and maps Anchor Point
+  around the source center) so the new image covers the same box as `like`'s
+  source. `data.createdImages` reports `{operationIndex, ref, compId, layerId,
+likeLayerId, scale: [sx, sy], coverFactor}` for each `createImage` with `like`.
+  In project-targeted plans, `createImage` is allowed only together with
+  `like: {compId, id}`.
 - `setText` replaces static Source Text (empty text is allowed). `setTextStyle`
   is a nonempty patch of exact PostScript `font`, `size`, hex `fill`,
   `tracking` (-1000–10000) and/or `justify` (`left`/`center`/`right`), with

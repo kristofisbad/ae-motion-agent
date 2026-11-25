@@ -417,6 +417,62 @@ export function validatePlan(
         if (op.op === "createText" && !context.fonts.includes(op.style.font))
           reject("FONT_MISSING", "The exact PostScript font is not installed.");
         const center: [number, number] = [context.comp.width / 2, context.comp.height / 2];
+        if (op.op === "createImage" && op.like !== undefined) {
+          const likeTarget: LayerTarget = "compId" in op.like ? { id: op.like.id } : op.like;
+          const likeModel = models.get(layerIdentity(likeTarget));
+          if (!likeModel?.alive)
+            reject(
+              "LAYER_NOT_FOUND",
+              "The like layer is missing or was deleted earlier in the plan."
+            );
+          if (
+            likeModel.state.threeD ||
+            likeModel.state.type === "camera" ||
+            likeModel.state.type === "light"
+          )
+            reject("UNSUPPORTED", "createImage like refuses 3D layers, cameras and lights.");
+          const copiedProps = structuredClone(
+            likeModel.state.properties.filter((p) => p.path[0] === "ADBE Transform Group")
+          );
+          if (op.position !== undefined) {
+            const posProp = copiedProps.find((p) => p.path[1] === "ADBE Position");
+            if (posProp) {
+              posProp.value = [...op.position];
+              posProp.keys = [];
+              posProp.dimensionsSeparated = false;
+              posProp.expressionEnabled = false;
+            }
+          }
+          if (op.size !== undefined) {
+            const scaleProp = copiedProps.find((p) => p.path[1] === "ADBE Scale");
+            if (scaleProp) {
+              scaleProp.keys = [];
+              scaleProp.expressionEnabled = false;
+            }
+          }
+          for (const prop of copiedProps) prop.expressionEnabled = false;
+          models.set("ref:" + op.ref, {
+            alive: true,
+            parent: likeModel.parent,
+            matte: likeModel.matte,
+            effects: [],
+            vectors: null,
+            state: {
+              id: 0,
+              parentId: likeModel.state.parentId,
+              trackMatte: likeModel.state.trackMatte ? { ...likeModel.state.trackMatte } : null,
+              type: "footage",
+              locked: false,
+              threeD: false,
+              owned: true,
+              timing: structuredClone(likeModel.state.timing),
+              properties: copiedProps,
+              vectors: null,
+              effects: { complete: true, items: [] }
+            }
+          });
+          continue;
+        }
         models.set("ref:" + op.ref, {
           alive: true,
           parent: null,
@@ -462,7 +518,7 @@ export function validatePlan(
               ...(op.op === "createAdjustment"
                 ? defaultProperties(center, center)
                 : defaultProperties(
-                    op.position,
+                    op.position!,
                     op.op === "createSolid" ? [op.size[0] / 2, op.size[1] / 2] : [0, 0],
                     op.op === "createNull" ? 0 : 100
                   )),
