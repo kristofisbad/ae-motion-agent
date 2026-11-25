@@ -346,7 +346,7 @@ test("capabilities come from the contracts and need no AE call", async () => {
   const { call } = await connect(ae);
   const capabilities = await call("ae_capabilities");
   assert.equal(capabilities.isError, false);
-  assert.equal(capabilities.data.operations.length, 44);
+  assert.equal(capabilities.data.operations.length, 46);
   assert.ok(capabilities.data.operations.includes("applyPreset"));
   assert.ok(!capabilities.data.operations.includes("setExpression"));
   assert.ok(capabilities.data.operations.includes("centerAnchor"));
@@ -355,6 +355,8 @@ test("capabilities come from the contracts and need no AE call", async () => {
   assert.ok(capabilities.data.operations.includes("setTrimPaths"));
   assert.ok(capabilities.data.operations.includes("copyAnimation"));
   assert.ok(capabilities.data.operations.includes("copyEffects"));
+  assert.ok(capabilities.data.operations.includes("recolor"));
+  assert.ok(capabilities.data.operations.includes("fitFont"));
   assert.deepEqual(
     capabilities.data.ownerActions.map((action: { id: string }) => action.id),
     ["autocarousel.create", "cascade.create", "proxrig.create"]

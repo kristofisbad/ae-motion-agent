@@ -1,0 +1,552 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createContext, runInContext } from "node:vm";
+import {
+  BATCH_CONTRACT,
+  batchProblem,
+  planProblem,
+  type EditPlan,
+  type HostBatch,
+  type PlanOperation
+} from "../../packages/contracts/src";
+import {
+  applyPlan,
+  capturePlanContext,
+  captureProjectContext,
+  checkTargets,
+  compilePlan,
+  validatePlan
+} from "../../packages/core/src";
+import { FakeAe, fakeEffect, fakePaint } from "../fake-ae/fake-ae";
+import { hostSource } from "../fixtures/host-source";
+import { nativeStub } from "../fixtures/native-stub";
+
+function compPlan(compId: number, expectRevision: string, operations: PlanOperation[]): EditPlan {
+  return {
+    schemaVersion: 1,
+    target: { compId, expectRevision },
+    intent: "Batch F test",
+    assumptions: [],
+    operations
+  };
+}
+function projectPlan(expectRevision: string, operations: PlanOperation[]): EditPlan {
+  return {
+    schemaVersion: 1,
+    target: { project: true, expectRevision },
+    intent: "Batch F project test",
+    assumptions: [],
+    operations
+  };
+}
+function hostValidate(batch: HostBatch) {
+  const vm = createContext({});
+  runInContext(nativeStub, vm);
+  runInContext(hostSource(), vm);
+  const json = JSON.stringify({
+    schemaVersion: 1,
+    requestId: "parity",
+    method: "applyBatch",
+    params: { batch }
+  });
+  const raw = runInContext(
+    "$.global.AEMotionAgent.execute(" + JSON.stringify(json) + ")",
+    vm
+  ) as string;
+  return JSON.parse(raw) as { status: string; error?: { code: string; operationIndex?: number } };
+}
+
+test("recolor contract & Node/ES3 batch validation parity", () => {
+  // Valid map with case-insensitive hex
+  const okPlan = projectPlan("r1-p1", [
+    { op: "recolor", map: { "#da3743": "#1e6bff" }, comps: [12, 13], skipComps: [14] }
+  ]);
+  assert.equal(planProblem(okPlan), undefined);
+
+  // Empty map refused
+  assert.equal(
+    planProblem(projectPlan("r1-p1", [{ op: "recolor", map: {} }]))?.code,
+    "INVALID_VALUE"
+  );
+
+  // >32 pairs refused
+  const tooMany: Record<string, string> = {};
+  for (let i = 0; i < 33; i += 1) tooMany["#" + i.toString(16).padStart(6, "0")] = "#FFFFFF";
+  assert.equal(
+    planProblem(projectPlan("r1-p1", [{ op: "recolor", map: tooMany }]))?.code,
+    "INVALID_VALUE"
+  );
+
+  // Case-insensitive duplicate key refused
+  assert.equal(
+    planProblem(
+      projectPlan("r1-p1", [{ op: "recolor", map: { "#ff0000": "#00FF00", "#FF0000": "#0000FF" } }])
+    )?.code,
+    "INVALID_VALUE"
+  );
+
+  // Invalid hex refused
+  assert.equal(
+    planProblem(projectPlan("r1-p1", [{ op: "recolor", map: { "#GGGGGG": "#000000" } }]))?.code,
+    "INVALID_VALUE"
+  );
+
+  // Comp-targeted plan with cross-comp comps refused in both Node and ES3
+  const crossInComp: HostBatch = {
+    schemaVersion: 1,
+    taskId: "t1",
+    summary: "Cross comp in comp batch",
+    compId: 12,
+    expectRevision: "r1-c1",
+    operations: [
+      {
+        op: "recolor",
+        map: [{ from: "#FF0000", to: "#00FF00", rgb: [0, 1, 0] }],
+        comps: [12, 13],
+        skipComps: null,
+        layers: null
+      }
+    ]
+  };
+  assert.equal(batchProblem(crossInComp)?.code, "VALIDATION_FAILED");
+  assert.equal(hostValidate(crossInComp).error?.code, "VALIDATION_FAILED");
+
+  // Comp-targeted plan with skipComps containing target comp refused in both Node and ES3
+  const skipOwn: HostBatch = {
+    schemaVersion: 1,
+    taskId: "t2",
+    summary: "Skip own comp",
+    compId: 12,
+    expectRevision: "r1-c1",
+    operations: [
+      {
+        op: "recolor",
+        map: [{ from: "#FF0000", to: "#00FF00", rgb: [0, 1, 0] }],
+        comps: null,
+        skipComps: [12],
+        layers: null
+      }
+    ]
+  };
+  assert.equal(batchProblem(skipOwn)?.code, "INVALID_VALUE");
+  assert.equal(hostValidate(skipOwn).error?.code, "INVALID_VALUE");
+
+  // Project-targeted recolor with {id} instead of {compId, id} refused in both Node and ES3
+  const badProjLayer: HostBatch = {
+    schemaVersion: 1,
+    taskId: "t3",
+    summary: "Bad project layer target",
+    compId: null,
+    expectRevision: "r1-p1",
+    operations: [
+      {
+        op: "recolor",
+        map: [{ from: "#FF0000", to: "#00FF00", rgb: [0, 1, 0] }],
+        comps: null,
+        skipComps: null,
+        layers: [{ id: 10 }]
+      }
+    ]
+  };
+  assert.equal(batchProblem(badProjLayer)?.code, "VALIDATION_FAILED");
+  assert.equal(hostValidate(badProjLayer).error?.code, "VALIDATION_FAILED");
+});
+
+test("fitFont contract & Node/ES3 batch validation parity", () => {
+  // respace: true with 1 layer refused in both Node and ES3
+  const singleRespace: HostBatch = {
+    schemaVersion: 1,
+    taskId: "f1",
+    summary: "Single layer respace",
+    compId: 12,
+    expectRevision: "r1-c1",
+    operations: [
+      {
+        op: "fitFont",
+        layers: [{ id: 10 }],
+        font: "ArialMT",
+        keep: "width",
+        respace: true,
+        frame: 0
+      }
+    ]
+  };
+  assert.equal(batchProblem(singleRespace)?.code, "INVALID_VALUE");
+  assert.equal(hostValidate(singleRespace).error?.code, "INVALID_VALUE");
+
+  // Duplicate layer refused in both Node and ES3
+  const dupLayer: HostBatch = {
+    schemaVersion: 1,
+    taskId: "f2",
+    summary: "Dup layer",
+    compId: 12,
+    expectRevision: "r1-c1",
+    operations: [
+      {
+        op: "fitFont",
+        layers: [{ id: 10 }, { id: 10 }],
+        font: "ArialMT",
+        keep: "width",
+        respace: false,
+        frame: 0
+      }
+    ]
+  };
+  assert.equal(batchProblem(dupLayer)?.code, "INVALID_VALUE");
+  assert.equal(hostValidate(dupLayer).error?.code, "INVALID_VALUE");
+
+  // Invalid keep refused
+  assert.equal(
+    planProblem(
+      compPlan(12, "r1-c1", [
+        {
+          op: "fitFont",
+          layers: [{ id: 10 }],
+          font: "ArialMT",
+          keep: "height" as "width"
+        }
+      ])
+    )?.code,
+    "INVALID_VALUE"
+  );
+
+  // Conflict with offsetKeys on same layer refused in both Node and ES3
+  const retimeConflict: HostBatch = {
+    schemaVersion: 1,
+    taskId: "f3",
+    summary: "Retime conflict",
+    compId: 12,
+    expectRevision: "r1-c1",
+    operations: [
+      { op: "offsetKeys", layer: { id: 10 }, frames: 5 },
+      {
+        op: "fitFont",
+        layers: [{ id: 10 }],
+        font: "ArialMT",
+        keep: "width",
+        respace: false,
+        frame: 0
+      }
+    ]
+  };
+  assert.equal(batchProblem(retimeConflict)?.code, "VALIDATION_FAILED");
+  assert.equal(hostValidate(retimeConflict).error?.code, "VALIDATION_FAILED");
+});
+
+test("recolor across two comps with skipped comp, all categories, expressions and shared solids", async () => {
+  const ae = new FakeAe();
+  const compB = ae.addComp(20, "Comp B");
+  const compSkip = ae.addComp(30, "Skipped Comp");
+
+  const red: [number, number, number] = [218 / 255, 55 / 255, 67 / 255]; // #DA3743
+  const blue: [number, number, number] = [30 / 255, 107 / 255, 255 / 255]; // #1E6BFF
+
+  // Comp 12: shape with keyed fill + static stroke + gradient fill + expression fill
+  const shape1 = ae.addLayerTo(12, "shape", "Card");
+  const fillNode = fakePaint("fill", red);
+  fillNode.color!.keyed = true;
+  (fillNode.color as { colorKeys?: { value: number[] }[] }).colorKeys = [
+    { value: [...red] },
+    { value: [0, 0, 0] }
+  ];
+  const strokeNode = fakePaint("stroke", red, { width: 4 });
+  const exprFill = fakePaint("fill", red);
+  exprFill.color!.expressionEnabled = true;
+  shape1.vectors = [
+    {
+      matchName: BATCH_CONTRACT.shapes.group,
+      name: "Group 1",
+      enabled: true,
+      children: [
+        fillNode,
+        strokeNode,
+        exprFill,
+        { matchName: BATCH_CONTRACT.shapes.gradientFill, name: "Grad", enabled: true }
+      ]
+    }
+  ];
+
+  // Comp 12: text with keyed Source Text fill + stroke + layer style stroke
+  const txt1 = ae.addLayerTo(12, "text", "Title");
+  txt1.text = {
+    text: "Hello",
+    font: "ArialMT",
+    size: 60,
+    fill: [...red],
+    keys: [
+      { timeSeconds: 0, frame: 0, text: "A", font: "ArialMT", size: 60, fill: [...red] },
+      {
+        timeSeconds: 0.5,
+        frame: 15,
+        text: "B",
+        font: "ArialMT",
+        size: 60,
+        fill: [...red],
+        stroke: { color: [...red], width: 2 }
+      }
+    ]
+  };
+  txt1.styles = {
+    stroke: { enabled: true, size: 3, color: "#DA3743", position: "outside", opacity: 100 }
+  };
+
+  // Comp 20: effect color + solid used only inside chosen comps + solid shared with skipped comp
+  const fxLayer = ae.addLayerTo(compB.id, "shape", "FX");
+  const fillFx = fakeEffect("ADBE Fill");
+  fillFx.params!.find((p) => p.matchName === "ADBE Fill-0002")!.value = "#DA3743";
+  fxLayer.effects = [fillFx];
+
+  const insideSolidId = 5001;
+  ae.items.set(insideSolidId, {
+    kind: "footage",
+    id: insideSolidId,
+    name: "InsideRed",
+    comment: "",
+    parentId: 0,
+    size: [100, 100],
+    fill: [...red],
+    pixelAspect: 1,
+    durationSeconds: 0
+  });
+  const solidInside = ae.addLayerTo(compB.id, "footage", "InsideSolid");
+  solidInside.sourceId = insideSolidId;
+
+  const sharedSolidId = 5002;
+  ae.items.set(sharedSolidId, {
+    kind: "footage",
+    id: sharedSolidId,
+    name: "SharedRed",
+    comment: "",
+    parentId: 0,
+    size: [100, 100],
+    fill: [...red],
+    pixelAspect: 1,
+    durationSeconds: 0
+  });
+  const solidSharedB = ae.addLayerTo(compB.id, "footage", "SharedB");
+  solidSharedB.sourceId = sharedSolidId;
+  const solidSharedSkip = ae.addLayerTo(compSkip.id, "footage", "SharedSkip");
+  solidSharedSkip.sourceId = sharedSolidId;
+
+  // Comp 30 (skipped): shape with red fill must stay untouched
+  const skippedShape = ae.addLayerTo(compSkip.id, "shape", "Untouched");
+  skippedShape.vectors = [fakePaint("fill", red)];
+
+  const projCtx = await captureProjectContext(ae);
+  const res = await applyPlan(
+    ae,
+    projectPlan(projCtx.revision, [
+      {
+        op: "recolor",
+        map: { "#da3743": "#1e6bff" },
+        comps: [12, compB.id, compSkip.id],
+        skipComps: [compSkip.id]
+      }
+    ]),
+    projCtx,
+    { requestId: "req_recolor_1" }
+  );
+
+  assert.equal(res.status, "ok", JSON.stringify(res.error));
+  const report = (res.data as { recolored: Record<string, unknown>[] }).recolored[0]!;
+  // shapes: 1 keyed fill + 1 static stroke = 2
+  // text: 2 keyed fills + 1 keyed stroke = 3
+  // layerStyles: 1 stroke = 1
+  // effects: 1 Fill color = 1
+  // solids: 1 inside solid = 1
+  assert.deepEqual(report.counts, { shapes: 2, effects: 1, text: 3, layerStyles: 1, solids: 1 });
+  assert.equal(report.totalWrites, 8);
+  const skipped = report.skipped as { category: string; reason: string }[];
+  assert.ok(skipped.some((s) => s.category === "shapes" && s.reason === "expression"));
+  assert.ok(skipped.some((s) => s.category === "shapes" && s.reason === "gradient"));
+  assert.ok(skipped.some((s) => s.category === "solids" && s.reason === "sharedOutsideScope"));
+
+  // Verify mutations actually landed and skipped items stayed red
+  assert.deepEqual(strokeNode.color!.value, blue);
+  assert.deepEqual(exprFill.color!.value, red);
+  assert.equal(txt1.styles.stroke!.color, "#1E6BFF");
+  assert.equal(fillFx.params!.find((p) => p.matchName === "ADBE Fill-0002")!.value, "#1E6BFF");
+  assert.deepEqual((ae.items.get(insideSolidId) as { fill: number[] }).fill, blue);
+  assert.deepEqual((ae.items.get(sharedSolidId) as { fill: number[] }).fill, red);
+  assert.deepEqual((skippedShape.vectors as { color: { value: number[] } }[])[0]!.color.value, red);
+});
+
+test("recolor refuses when writes exceed 5000", async () => {
+  const ae = new FakeAe();
+  const red: [number, number, number] = [1, 0, 0];
+  const shape = ae.addLayerTo(12, "shape", "Huge");
+  const fill = fakePaint("fill", red);
+  fill.color!.keyed = true;
+  (fill.color as { colorKeys?: { value: number[] }[] }).colorKeys = Array.from(
+    { length: 5001 },
+    () => ({ value: [...red] })
+  );
+  shape.vectors = [fill];
+
+  const ctx = await capturePlanContext(ae, 12);
+  const res = await applyPlan(
+    ae,
+    compPlan(12, ctx.revision, [{ op: "recolor", map: { "#FF0000": "#00FF00" } }]),
+    ctx,
+    { requestId: "req_recolor_bound" }
+  );
+  assert.equal(res.status, "error");
+  assert.equal(res.error?.code, "LIMIT_EXCEEDED");
+  assert.equal(res.error?.partialChanges, false);
+});
+
+test("fitFont keeps width, visual centre, keyed positions, and respace gaps", async () => {
+  const ae = new FakeAe();
+  ae.fonts = ["ArialMT", "WideFont-Bold"];
+  ae.fontWidthScales.set("ArialMT", 1.0);
+  ae.fontWidthScales.set("WideFont-Bold", 1.4);
+
+  const t1 = ae.addLayerTo(12, "text", "GroupA");
+  t1.text = { text: "OPEN", font: "ArialMT", size: 80, fill: [1, 1, 1], tracking: 50 };
+  const pos1 = t1.properties.find((p) => p.path[1] === "ADBE Position")!;
+  pos1.value = [300, 500];
+  pos1.keys = [
+    { time: 0, value: [300, 500], key: { frame: 0, value: [300, 500], interpolation: "linear" } },
+    { time: 0.5, value: [300, 400], key: { frame: 15, value: [300, 400], interpolation: "linear" } }
+  ];
+
+  const t2 = ae.addLayerTo(12, "text", "GroupB");
+  t2.text = { text: "TABLE", font: "ArialMT", size: 80, fill: [1, 1, 1], tracking: 50 };
+  const pos2 = t2.properties.find((p) => p.path[1] === "ADBE Position")!;
+  pos2.value = [540, 500];
+
+  // Inspect before
+  const beforeInspect = await ae.request({
+    schemaVersion: 1,
+    requestId: "insp_before",
+    method: "inspectLayers",
+    params: { compId: 12, layerIds: [t1.id, t2.id], measureFrame: 0 }
+  });
+  const beforeLayers = (beforeInspect.result.data as { layers: { world: { box: number[] } }[] })
+    .layers;
+  const oldBox1 = beforeLayers[0]!.world.box;
+  const oldBox2 = beforeLayers[1]!.world.box;
+  const oldGap = oldBox2[0]! - (oldBox1[0]! + oldBox1[2]!);
+  const oldCenter1 = [oldBox1[0]! + oldBox1[2]! / 2, oldBox1[1]! + oldBox1[3]! / 2];
+
+  const ctx = await capturePlanContext(ae, 12);
+  const plan = compPlan(12, ctx.revision, [
+    {
+      op: "fitFont",
+      layers: [{ id: t1.id }, { id: t2.id }],
+      font: "WideFont-Bold",
+      keep: "width",
+      respace: true,
+      frame: 0
+    }
+  ]);
+  const compiled = compilePlan(plan, ctx);
+  assert.deepEqual(checkTargets(compiled.batch.operations, {}), [t1.id, t2.id]);
+
+  const res = await applyPlan(ae, plan, ctx, { requestId: "req_fitfont_1" });
+  assert.equal(res.status, "ok", JSON.stringify(res.error));
+  const report = (
+    res.data as {
+      fitFonts: {
+        layers: {
+          layerId: number;
+          oldSize: number;
+          newSize: number;
+          oldWidth: number;
+          newWidth: number;
+        }[];
+      }[];
+    }
+  ).fitFonts[0]!;
+  assert.equal(report.layers.length, 2);
+  assert.ok(report.layers[0]!.newSize < report.layers[0]!.oldSize, "wider font shrinks size");
+  assert.ok(
+    Math.abs(report.layers[0]!.newWidth - report.layers[0]!.oldWidth) / report.layers[0]!.oldWidth <
+      0.01,
+    "width kept within 1%"
+  );
+
+  // Inspect after
+  const afterInspect = await ae.request({
+    schemaVersion: 1,
+    requestId: "insp_after",
+    method: "inspectLayers",
+    params: { compId: 12, layerIds: [t1.id, t2.id], measureFrame: 0 }
+  });
+  const afterLayers = (afterInspect.result.data as { layers: { world: { box: number[] } }[] })
+    .layers;
+  const newBox1 = afterLayers[0]!.world.box;
+  const newBox2 = afterLayers[1]!.world.box;
+  const newGap = newBox2[0]! - (newBox1[0]! + newBox1[2]!);
+  const newCenter1 = [newBox1[0]! + newBox1[2]! / 2, newBox1[1]! + newBox1[3]! / 2];
+
+  assert.ok(Math.abs(newGap - oldGap) < 0.5, "respace gap kept within 0.5 px");
+  assert.ok(Math.abs(newCenter1[0]! - oldCenter1[0]!) < 0.5, "centre X kept within 0.5 px");
+  assert.ok(Math.abs(newCenter1[1]! - oldCenter1[1]!) < 0.5, "centre Y kept within 0.5 px");
+  // Keyed position shifted consistently: key 1 and key 2 retain exact 100 px Y difference
+  const k0 = pos1.keys[0]!.value as [number, number];
+  const k1 = pos1.keys[1]!.value as [number, number];
+  assert.ok(Math.abs(k0[0] - k1[0]) < 1e-6 && Math.abs(k0[1] - k1[1] - 100) < 1e-6);
+});
+
+test("fitFont refuses missing font, non-text, multi-style text, and keyed scale/rotation", async () => {
+  const ae = new FakeAe();
+  ae.fonts = ["ArialMT", "Inter-Bold"];
+  const txt = ae.addLayerTo(12, "text", "T");
+  const shape = ae.addLayerTo(12, "shape", "S");
+  let ctx = await capturePlanContext(ae, 12);
+
+  // Missing font
+  assert.equal(
+    validatePlan(
+      compPlan(12, ctx.revision, [{ op: "fitFont", layers: [{ id: txt.id }], font: "NoSuchFont" }]),
+      ctx
+    )?.code,
+    "FONT_MISSING"
+  );
+
+  // Non-text layer
+  assert.equal(
+    validatePlan(
+      compPlan(12, ctx.revision, [
+        { op: "fitFont", layers: [{ id: shape.id }], font: "Inter-Bold" }
+      ]),
+      ctx
+    )?.code,
+    "UNSUPPORTED"
+  );
+
+  // Keyed scale
+  ae.edit(txt, (l) => {
+    const scale = l.properties.find((p) => p.path[1] === "ADBE Scale")!;
+    scale.keys.push({
+      time: 0,
+      value: [100, 100],
+      key: { frame: 0, value: [100, 100], interpolation: "linear" }
+    });
+  });
+  ctx = await capturePlanContext(ae, 12);
+  assert.equal(
+    validatePlan(
+      compPlan(12, ctx.revision, [{ op: "fitFont", layers: [{ id: txt.id }], font: "Inter-Bold" }]),
+      ctx
+    )?.code,
+    "UNSUPPORTED"
+  );
+
+  // Multi-style text (native preflight refusal)
+  ae.edit(txt, (l) => {
+    l.properties.find((p) => p.path[1] === "ADBE Scale")!.keys = [];
+    l.text!.multiStyle = true;
+  });
+  ctx = await capturePlanContext(ae, 12);
+  const multiRes = await applyPlan(
+    ae,
+    compPlan(12, ctx.revision, [{ op: "fitFont", layers: [{ id: txt.id }], font: "Inter-Bold" }]),
+    ctx,
+    { requestId: "req_multistyle" }
+  );
+  assert.equal(multiRes.status, "error");
+  assert.equal(multiRes.error?.code, "UNSUPPORTED");
+  assert.equal(multiRes.error?.partialChanges, false);
+});

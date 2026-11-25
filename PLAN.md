@@ -438,13 +438,20 @@ hand-written ExtendScript because these were missing. Ordered by value.
       arbitrary string text width is omitted per D12 because it would mutate via
       a temporary layer — `fitFont` in a later batch covers font changes;
       verified AE 26.5).
-- [ ] **Recolor**: hex → hex map across chosen comps, covering static values,
-      colour keys, text document fill/stroke (keyed too) and enabled layer
-      styles; report counts; skip listed comps.
-- [ ] **Font swap that keeps layout**: new font sized to the old width,
-      centre kept; letter groups re-spaced by a constant offset on all
-      position keys. A plain swap broke the owner's layouts (fonts 10–40%
-      wider).
+- [x] **Recolor**: hex → hex map across chosen comps (`recolor {map, comps?,
+skipComps?, layers?}` in project or comp plans, 1–32 pairs, bounded to
+      5000 writes), covering static values, colour keys, shape fills/strokes,
+      effect colour params, text document fill/stroke (keyed too), enabled layer
+      styles and solids used only inside chosen comps; reports counts per
+      category/comp and skipped items (expressions, gradients, shared solids,
+      locked layers); verified AE 26.5.
+- [x] **Font swap that keeps layout**: `fitFont {layers, font, keep?, respace?,
+frame?}` sets PostScript font on all Source Text keys (refusing
+      multi-style text), scales size in two iterations to keep ink width
+      (default) or keeps size, compensates static/keyed/separated Position for
+      visual centre (refusing keyed/expression Scale/Rotation), and optionally
+      respaces ≥2 letter-group layers to keep horizontal ink-box gaps; reports
+      old/new size and width per layer; verified AE 26.5.
 - [x] **Layer styles**: add/edit at least Stroke (size, colour, position);
       inspect should list enabled styles (Stroke, Color Overlay, Drop Shadow
       writable; all 8 styles inspected; verified AE 26.5).

@@ -222,6 +222,29 @@ generated folder; presets with effects outside `ae_list_effects` are refused.
 Apply presets last on a layer and inspect it again before editing the effects
 they added (`data.presets[].added` lists their indices).
 
+## Recolor and font swap
+
+- `recolor {map: {"#RRGGBB": "#RRGGBB"}, comps?, skipComps?, layers?}` swaps
+  exact 8-bit hex colours across a comp plan or a project plan (up to 32 pairs,
+  5000 writes). Covers shape fills/strokes (static and keys), effect colour
+  params (static and keys), text fill/stroke (static and all Source Text keys),
+  enabled layer style colours, and solid sources used only inside the chosen
+  comps. Properties with expressions, gradient fills/strokes, locked layers and
+  solids shared outside scope are skipped and reported in `data.recolored[]`.
+- `fitFont {layers, font, keep?: "width"|"size", respace?: bool, frame?: int}`
+  swaps the PostScript font on one or more text layers (including all Source
+  Text keys), scales size to match the old ink width at `frame` (default 0)
+  when `keep: "width"` (default), and compensates Position (static or every
+  key) to keep the visual centre. Set `respace: true` (≥2 layers, left to
+  right) to preserve horizontal ink-box gaps across separate letter-group
+  layers. Refuses multi-style text documents and keyed/expression Scale or
+  Rotation.
+
+```json
+{"op": "recolor", "map": {"#DA3743": "#1E6BFF"}, "comps": [12, 14], "skipComps": [19]}
+{"op": "fitFont", "layers": [{"id": 10}, {"id": 11}], "font": "Inter-Bold", "keep": "width", "respace": true}
+```
+
 ## Results and failures
 
 - `status: "ok"` — applied as one undo step. `data.createdRefs` maps each

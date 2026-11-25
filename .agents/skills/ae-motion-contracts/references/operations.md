@@ -75,7 +75,7 @@ The unit the AI submits for create/edit work.
   against stale state (`STALE_STATE`).
 - `target` is either `{compId, expectRevision}` (edit layers in that comp) or
   `{project: true, expectRevision}` from the read-only `inspectProject`. Project
-  plans contain only `createComp`, `copyAnimation` and `copyEffects` (D11);
+  plans contain only `createComp`, `copyAnimation`, `copyEffects` and `recolor` (D11);
   comp plans can never create comps. The AI
   inspects a new comp and fills it with a following comp plan (two undo steps).
 - Operation set v1: `createText`, `createShape` (rect/ellipse/polygon/path),
@@ -732,6 +732,61 @@ targets}`. Covered since `test:ae:proxrig` passed (AE 27.0x78). The host
 - The result's `data.copied[i]` lists per target `{compId, layerId, ...counts}`
   (keyedProperties, staticProperties, keys; effects, removedEffects, params,
   keys). The `changedLayerIds` are the targets.
+
+### Recolor and fitFont
+
+- `recolor {map: {"#RRGGBB": "#RRGGBB"} (1–32 pairs), comps?: int[],
+skipComps?: int[], layers?: CopyLayer[]}` runs in a project-target plan (D11)
+  or a comp-target plan (that comp only). In a comp plan `comps` may only name
+  that comp, `skipComps` may not exclude it, and `layers` are `{id}`/`{ref}`.
+  In a project plan `comps` omitted scans all project comps minus `skipComps`
+  (or the comps of `layers` when `layers` is given), and `layers` are
+  `{compId, id}`. Case-insensitive duplicate keys in `map` refuse
+  `INVALID_VALUE`; identity pairs (`#A -> #A`) are no-ops; swaps are
+  simultaneous.
+- Exact 8-bit hex matching (`Math.round(c * 255)` for in-gamut `[0, 1]`
+  channels) covers: shape solid fills and strokes (static and keys; gradient
+  fills/strokes are reported as skipped with `reason: "gradient"`), effect
+  colour parameters (`PropertyValueType.COLOR`, static and keys), text fill and
+  stroke (static and every Source Text key, preserving layer names), enabled
+  layer style colours (all 8 inspected Batch B styles, static and keys), and
+  solid `SolidSource` colours only when every use of that solid is inside the
+  chosen comps (and explicit `layers` if given; otherwise skipped with
+  `reason: "sharedOutsideScope"`). Properties with expressions are never
+  touched (`reason: "expression"`); locked layers encountered during whole-comp
+  scans are skipped (`reason: "locked"`), while explicitly listed locked layers
+  refuse `LAYER_LOCKED`.
+- Bounded: preflight counts all writes and refuses `LIMIT_EXCEEDED` when more
+  than 5000 writes would occur, before mutating. `data.recolored[i]` reports
+  `{operationIndex, totalWrites, counts: {shapes, effects, text, layerStyles,
+solids}, byComp: [{compId, writes, counts}], skipped: [{compId, layerId,
+category, property?, reason}], skippedTruncated?}` (skipped capped at 200).
+  Selection is restored in every touched comp.
+- `fitFont {layers: Layer[] (1–100 unique), font: PostScript, keep?: "width" |
+"size", respace?: boolean, frame?: int}` (comp-target plans only, default
+  `keep: "width"`, `respace: false`, `frame: 0`):
+  - Sets `font` on every listed text layer (including all Source Text keys;
+    refuses `FONT_MISSING` if not installed, `UNSUPPORTED` for non-text, 3D,
+    expression-driven Source Text, or text documents with multiple character
+    styles).
+  - `keep: "width"` scales `fontSize` (clamped to `1..1296`, scaling all Source
+    Text keys proportionally) in two measurement iterations so `sourceRectAtTime`
+    ink width at `frame` matches the pre-swap width; `keep: "size"` swaps font
+    only.
+  - Visual centre preservation: shifts `ADBE Position` (static, every key, or
+    separated `ADBE Position_0`/`_1` static/keyed) by
+    `-(R(rot) * S(scale / 100) * (newLocalCenter - oldLocalCenter))`; refuses
+    keyed or expression-driven Scale or Rotation, or expression-driven Position
+    (`UNSUPPORTED`), like `centerAnchor`. Also conflicts with `offsetKeys`/
+    `scaleKeyTiming` on the same layer in one plan.
+  - `respace: true` (requires ≥ 2 layers, `INVALID_VALUE` otherwise, ordered
+    left to right): after the swap and centre compensation, shifts each layer's
+    position (static or every key, mapped through the inverse parent matrix if
+    parented) by a constant offset so consecutive horizontal ink-box gaps at
+    `frame` equal the pre-swap gaps while keeping the group's horizontal
+    midpoint centred.
+  - `data.fitFonts[i]` reports `{operationIndex, font, keep, respace, frame,
+layers: [{layerId, oldSize, newSize, oldWidth, newWidth}]}`.
 
 ### Macro operations
 

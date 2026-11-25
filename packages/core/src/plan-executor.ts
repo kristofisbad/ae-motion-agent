@@ -630,10 +630,63 @@ export async function applyPlan(
           )
             fail("PROTOCOL_MISMATCH", "applyPreset result did not match the plan.", true);
       }
+      const recolorOps = compiled.batch.operations
+        .map((op, index) => ({ op, index }))
+        .filter((entry) => entry.op.op === "recolor");
+      if (recolorOps.length > 0) {
+        if (!Array.isArray(data.recolored) || data.recolored.length !== recolorOps.length)
+          fail("PROTOCOL_MISMATCH", "Host omitted recolor results.", true);
+        for (const [idx, entry] of data.recolored.entries())
+          if (
+            !isRecord(entry) ||
+            entry.operationIndex !== recolorOps[idx]!.index ||
+            typeof entry.totalWrites !== "number" ||
+            !Number.isSafeInteger(entry.totalWrites) ||
+            entry.totalWrites < 0 ||
+            !isRecord(entry.counts) ||
+            !Array.isArray(entry.byComp) ||
+            !Array.isArray(entry.skipped)
+          )
+            fail("PROTOCOL_MISMATCH", "recolor result did not match the plan.", true);
+      }
+      const fitFontOps = compiled.batch.operations
+        .map((op, index) => ({ op, index }))
+        .filter((entry) => entry.op.op === "fitFont");
+      if (fitFontOps.length > 0) {
+        if (!Array.isArray(data.fitFonts) || data.fitFonts.length !== fitFontOps.length)
+          fail("PROTOCOL_MISMATCH", "Host omitted fitFont results.", true);
+        for (const [idx, entry] of data.fitFonts.entries()) {
+          const expected = fitFontOps[idx]!;
+          const fitOp = expected.op as Extract<
+            (typeof compiled.batch.operations)[number],
+            { op: "fitFont" }
+          >;
+          if (
+            !isRecord(entry) ||
+            entry.operationIndex !== expected.index ||
+            !Array.isArray(entry.layers) ||
+            entry.layers.length !== fitOp.layers.length
+          )
+            fail("PROTOCOL_MISMATCH", "fitFont result did not match the plan.", true);
+          for (const item of entry.layers) {
+            if (
+              !isRecord(item) ||
+              typeof item.layerId !== "number" ||
+              !Number.isSafeInteger(item.layerId) ||
+              item.layerId < 1 ||
+              typeof item.oldSize !== "number" ||
+              typeof item.newSize !== "number" ||
+              typeof item.oldWidth !== "number" ||
+              typeof item.newWidth !== "number"
+            )
+              fail("PROTOCOL_MISMATCH", "fitFont layer result was invalid.", true);
+          }
+        }
+      }
       for (const op of compiled.batch.operations) {
         if ("layer" in op && op.op !== "duplicate" && "id" in op.layer)
           allowedChanges.add(op.layer.id);
-        if (op.op === "precompose")
+        if (op.op === "precompose" || op.op === "fitFont")
           for (const target of op.layers) if ("id" in target) allowedChanges.add(target.id);
         if (
           (op.op === "addMarkers" || op.op === "removeOwnedMarkers") &&
@@ -647,7 +700,19 @@ export async function applyPlan(
         if (op.op === "ownerAction")
           for (const target of op.targets) if ("id" in target) allowedChanges.add(target.id);
       }
-      if (
+      if (recolorOps.length > 0) {
+        // Recolor discovers matching layers dynamically across comps; ensure every
+        // non-recolor explicit target is accounted for and IDs are valid positive integers.
+        for (const id of allowedChanges)
+          if (!result.changedLayerIds.includes(id))
+            fail("PROTOCOL_MISMATCH", "Host changes omitted explicit plan targets.", true);
+        if (
+          result.changedLayerIds.some(
+            (id) => typeof id !== "number" || !Number.isSafeInteger(id) || id < 1
+          )
+        )
+          fail("PROTOCOL_MISMATCH", "Host returned invalid changed layer IDs.", true);
+      } else if (
         result.changedLayerIds.length !== allowedChanges.size ||
         result.changedLayerIds.some((id) => !allowedChanges.has(id))
       )

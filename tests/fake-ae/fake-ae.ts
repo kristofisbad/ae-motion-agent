@@ -533,6 +533,7 @@ export interface FakeLayer {
     tracking?: number;
     justify?: string;
     keys?: Record<string, JsonValue>[];
+    multiStyle?: boolean;
   };
   geometry?: ShapeGeometry & { fill: number[] };
   // Shape contents; "incomplete" models a layer beyond the inspected bound.
@@ -937,6 +938,8 @@ export class FakeAe implements PlanHost {
   readonly requests: HostRequest[] = [];
   readonly usedIds = new Set<string>();
   fonts = ["ArialMT"];
+  // Optional width multipliers per PostScript font name for fitFont tests.
+  readonly fontWidthScales = new Map<string, number>();
   // app.effects matchNames: the whole catalog plus one third-party plugin.
   effects = new Set([
     ...EFFECT_CATALOG.effects.map((effect) => effect.matchName),
@@ -1107,13 +1110,22 @@ export class FakeAe implements PlanHost {
       const r = layer.geometry.radius;
       return { left: -r, top: -r, width: r * 2, height: r * 2 };
     }
-    if (layer.text)
+    if (layer.text) {
+      const fontMult = this.fontWidthScales.get(layer.text.font) ?? 1;
+      const trackingExtra =
+        (layer.text.tracking ?? 0) !== 0
+          ? Math.max(0, layer.text.text.length - 1) *
+            (layer.text.tracking! / 1000) *
+            layer.text.size
+          : 0;
       return {
         left: 0,
         top: -layer.text.size,
-        width: Math.max(1, layer.text.text.length) * layer.text.size * 0.6,
+        width:
+          Math.max(1, layer.text.text.length) * layer.text.size * 0.6 * fontMult + trackingExtra,
         height: layer.text.size
       };
+    }
     if (layer.sourceId !== undefined) {
       const item = this.items.get(layer.sourceId);
       if (item?.kind === "footage")
@@ -1406,6 +1418,45 @@ export class FakeAe implements PlanHost {
       try {
         if (op.op === "copyAnimation" || op.op === "copyEffects") {
           this.runFakeCopy(op, comp, models, tokens, keyBudgets, effectOpsState, false);
+          continue;
+        }
+        if (op.op === "recolor") {
+          this.runFakeRecolor(op, comp, models, null, false);
+          continue;
+        }
+        if (op.op === "fitFont") {
+          if (op.frame * comp.frameDuration >= comp.durationSeconds - 0.0000001)
+            reject("INVALID_VALUE", "fitFont frame outside comp duration.");
+          if (!this.fonts.includes(op.font)) reject("FONT_MISSING", "Font is not installed.");
+          if (op.respace && op.layers.length < 2)
+            reject("INVALID_VALUE", "fitFont with respace: true requires at least 2 layers.");
+          const time = op.frame * comp.frameDuration;
+          for (const item of op.layers) {
+            const m = target(item);
+            if (m.layer.type !== "text" || !m.layer.text)
+              reject("UNSUPPORTED", "fitFont requires text layers.");
+            const srcText = m.layer.properties.find(
+              (entry) => entry.path.join("/") === TEXT_DOCUMENT_PATH.join("/")
+            );
+            if (!srcText) reject("PROPERTY_NOT_FOUND", "Source Text is unavailable.");
+            if (srcText!.expressionEnabled)
+              reject("UNSUPPORTED", "Expression-driven Source Text is not writable.");
+            if (m.layer.text.multiStyle)
+              reject("UNSUPPORTED", "fitFont refuses text documents with multiple styles.");
+            const scale = m.layer.properties.find((entry) => entry.path[1] === "ADBE Scale");
+            const rot = m.layer.properties.find((entry) => entry.path[1] === "ADBE Rotate Z");
+            const pos = m.layer.properties.find((entry) => entry.path[1] === "ADBE Position");
+            if (!scale || !rot || !pos)
+              reject("PROPERTY_NOT_FOUND", "Missing 2D transform property.");
+            if (scale!.keys.length > 0 || scale!.expressionEnabled)
+              reject("UNSUPPORTED", "fitFont refuses keyed or expression-driven Scale.");
+            if (rot!.keys.length > 0 || rot!.expressionEnabled)
+              reject("UNSUPPORTED", "fitFont refuses keyed or expression-driven Rotation.");
+            if (pos!.expressionEnabled)
+              reject("UNSUPPORTED", "fitFont refuses expression-driven Position.");
+            if (this.measureWorld(m.layer, comp, time) === null)
+              reject("UNSUPPORTED", "fitFont requires 2D parent hierarchy.");
+          }
           continue;
         }
         if (op.op === "addMarkers" || op.op === "removeOwnedMarkers") {
@@ -2334,7 +2385,519 @@ export class FakeAe implements PlanHost {
     }
     return reports;
   }
-  // Project-scoped batches run createComp, copyAnimation and copyEffects.
+  private runFakeRecolor(
+    op: Extract<BatchOperation, { op: "recolor" }>,
+    defaultComp: FakeComp | null,
+    models: Map<string, Shadow> | null,
+    changed: number[] | null,
+    doWrite: boolean
+  ): Record<string, JsonValue> {
+    const colorMap = new Map(op.map.map((e) => [e.from, e]));
+    const rgbToHex = (val: unknown): string | null => {
+      if (typeof val === "string" && /^#[0-9a-fA-F]{6}$/.test(val)) return val.toUpperCase();
+      if (!Array.isArray(val) || val.length < 3) return null;
+      const [r, g, b] = val as number[];
+      if (
+        typeof r !== "number" ||
+        typeof g !== "number" ||
+        typeof b !== "number" ||
+        !Number.isFinite(r) ||
+        !Number.isFinite(g) ||
+        !Number.isFinite(b) ||
+        r < -0.002 ||
+        r > 1.002 ||
+        g < -0.002 ||
+        g > 1.002 ||
+        b < -0.002 ||
+        b > 1.002
+      )
+        return null;
+      const toHex = (n: number) =>
+        Math.max(0, Math.min(255, Math.round(n * 255)))
+          .toString(16)
+          .toUpperCase()
+          .padStart(2, "0");
+      return "#" + toHex(r) + toHex(g) + toHex(b);
+    };
+    const skipSet = new Set<number>();
+    if (op.skipComps !== null) {
+      for (const id of op.skipComps) {
+        this.comp(id);
+        skipSet.add(id);
+      }
+    }
+    const chosenComps: FakeComp[] = [];
+    const chosenCompSet = new Set<number>();
+    if (defaultComp !== null) {
+      chosenComps.push(defaultComp);
+      chosenCompSet.add(defaultComp.id);
+    } else if (op.comps !== null) {
+      for (const id of op.comps) {
+        const c = this.comp(id);
+        if (!skipSet.has(c.id)) {
+          chosenComps.push(c);
+          chosenCompSet.add(c.id);
+        }
+      }
+    } else if (op.layers !== null) {
+      for (const t of op.layers) {
+        const cid = (t as { compId: number }).compId;
+        if (!chosenCompSet.has(cid)) {
+          const c = this.comp(cid);
+          chosenComps.push(c);
+          chosenCompSet.add(c.id);
+        }
+      }
+    } else {
+      for (const c of this.comps.values()) {
+        if (!skipSet.has(c.id)) {
+          chosenComps.push(c);
+          chosenCompSet.add(c.id);
+        }
+      }
+    }
+    if (chosenComps.length === 0) reject("INVALID_VALUE", "No comps left to recolor.");
+    let explicitByComp: Map<number, FakeLayer[]> | null = null;
+    let explicitLayerSet: Set<string> | null = null;
+    if (op.layers !== null) {
+      explicitByComp = new Map();
+      explicitLayerSet = new Set();
+      for (const target of op.layers) {
+        if ("ref" in target) {
+          const m = models?.get("ref:" + target.ref);
+          if (models && !m?.alive) reject("LAYER_NOT_FOUND", "Target layer deleted.");
+          if (m) {
+            if (m.layer.locked) reject("LAYER_LOCKED", "Target layer is locked.");
+            const cid = defaultComp!.id;
+            const list = explicitByComp.get(cid) ?? [];
+            list.push(m.layer);
+            explicitByComp.set(cid, list);
+            explicitLayerSet.add(cid + ":" + m.layer.id);
+          }
+        } else {
+          const cid = "compId" in target ? target.compId : defaultComp!.id;
+          const c = this.comp(cid);
+          const l = c.layers.find((entry) => entry.id === target.id);
+          if (!l) reject("LAYER_NOT_FOUND", "Target layer is missing from comp " + cid + ".");
+          if (models && cid === defaultComp?.id && !models.get("id:" + l.id)?.alive)
+            reject("LAYER_NOT_FOUND", "Target layer deleted.");
+          if (l.locked) reject("LAYER_LOCKED", "Target layer is locked.");
+          const list = explicitByComp.get(cid) ?? [];
+          list.push(l);
+          explicitByComp.set(cid, list);
+          explicitLayerSet.add(cid + ":" + l.id);
+        }
+      }
+    }
+    const maxWrites = BATCH_CONTRACT.recolorLimits.maxWrites;
+    const maxSkipped = BATCH_CONTRACT.recolorLimits.maxSkipped;
+    let totalWrites = 0;
+    const counts = { shapes: 0, effects: 0, text: 0, layerStyles: 0, solids: 0 };
+    const byComp: JsonValue[] = [];
+    const skipped: JsonValue[] = [];
+    let skippedTruncated = false;
+    const handledSolids = new Set<number>();
+    const recordSkip = (
+      compId: number,
+      layerId: number,
+      category: string,
+      property: string | null,
+      reason: string
+    ) => {
+      if (skipped.length >= maxSkipped) {
+        skippedTruncated = true;
+        return;
+      }
+      skipped.push({
+        compId,
+        layerId,
+        category,
+        ...(property ? { property } : {}),
+        reason
+      });
+    };
+    for (const c of chosenComps) {
+      const compCounts = { shapes: 0, effects: 0, text: 0, layerStyles: 0, solids: 0 };
+      let compWrites = 0;
+      const countWrite = (cat: keyof typeof counts, layerObj: FakeLayer) => {
+        totalWrites += 1;
+        if (totalWrites > maxWrites)
+          reject("LIMIT_EXCEEDED", "recolor exceeds the " + maxWrites + "-write limit.");
+        counts[cat] += 1;
+        compCounts[cat] += 1;
+        compWrites += 1;
+        if (doWrite && changed && !changed.includes(layerObj.id)) changed.push(layerObj.id);
+      };
+      const layersList = explicitByComp !== null ? (explicitByComp.get(c.id) ?? []) : c.layers;
+      for (const layerObj of layersList) {
+        if (layerObj.locked) {
+          recordSkip(c.id, layerObj.id, "layer", null, "locked");
+          continue;
+        }
+        // 1. Shapes
+        const walkVectors = (nodes: FakeVectorNode[]) => {
+          for (const node of nodes) {
+            if (node.children) walkVectors(node.children);
+            if (
+              node.matchName === VECTORS.gradientFill ||
+              node.matchName === VECTORS.gradientStroke
+            ) {
+              recordSkip(c.id, layerObj.id, "shapes", node.matchName, "gradient");
+              continue;
+            }
+            if (
+              (node.matchName === VECTORS.fill || node.matchName === VECTORS.stroke) &&
+              node.color
+            ) {
+              const propName =
+                node.matchName === VECTORS.fill ? VECTORS.fillColor : VECTORS.strokeColor;
+              if (node.color.expressionEnabled) {
+                recordSkip(c.id, layerObj.id, "shapes", propName, "expression");
+                continue;
+              }
+              const colorKeys = (node.color as FakePaint & { colorKeys?: { value: number[] }[] })
+                .colorKeys;
+              if (node.color.keyed && Array.isArray(colorKeys)) {
+                for (const key of colorKeys) {
+                  const hex = rgbToHex(key.value);
+                  if (hex && colorMap.has(hex) && colorMap.get(hex)!.to !== hex) {
+                    const entry = colorMap.get(hex)!;
+                    countWrite("shapes", layerObj);
+                    if (doWrite) key.value = [...entry.rgb];
+                  }
+                }
+              } else {
+                const hex = rgbToHex(node.color.value);
+                if (hex && colorMap.has(hex) && colorMap.get(hex)!.to !== hex) {
+                  const entry = colorMap.get(hex)!;
+                  countWrite("shapes", layerObj);
+                  if (doWrite) node.color.value = [...entry.rgb];
+                }
+              }
+            }
+          }
+        };
+        if (layerObj.type === "shape" && Array.isArray(layerObj.vectors))
+          walkVectors(layerObj.vectors);
+        // 2. Text
+        if (layerObj.type === "text" && layerObj.text) {
+          const srcProp = layerObj.properties.find(
+            (p) => p.path.join("/") === TEXT_DOCUMENT_PATH.join("/")
+          );
+          if (srcProp?.expressionEnabled) {
+            recordSkip(c.id, layerObj.id, "text", TEXT_DOCUMENT_PATH[1], "expression");
+          } else if (Array.isArray(layerObj.text.keys) && layerObj.text.keys.length > 0) {
+            for (const keyDoc of layerObj.text.keys) {
+              const fillHex = rgbToHex(keyDoc.fill);
+              if (fillHex && colorMap.has(fillHex) && colorMap.get(fillHex)!.to !== fillHex) {
+                const entry = colorMap.get(fillHex)!;
+                countWrite("text", layerObj);
+                if (doWrite) keyDoc.fill = [...entry.rgb];
+              }
+              if (
+                keyDoc.stroke &&
+                typeof keyDoc.stroke === "object" &&
+                !Array.isArray(keyDoc.stroke)
+              ) {
+                const strokeHex = rgbToHex((keyDoc.stroke as { color?: unknown }).color);
+                if (
+                  strokeHex &&
+                  colorMap.has(strokeHex) &&
+                  colorMap.get(strokeHex)!.to !== strokeHex
+                ) {
+                  const entry = colorMap.get(strokeHex)!;
+                  countWrite("text", layerObj);
+                  if (doWrite) (keyDoc.stroke as { color: number[] }).color = [...entry.rgb];
+                }
+              }
+            }
+          } else {
+            const fillHex = rgbToHex(layerObj.text.fill);
+            if (fillHex && colorMap.has(fillHex) && colorMap.get(fillHex)!.to !== fillHex) {
+              const entry = colorMap.get(fillHex)!;
+              countWrite("text", layerObj);
+              if (doWrite) layerObj.text.fill = [...entry.rgb];
+            }
+            if (layerObj.text.stroke) {
+              const strokeHex = rgbToHex(layerObj.text.stroke.color);
+              if (
+                strokeHex &&
+                colorMap.has(strokeHex) &&
+                colorMap.get(strokeHex)!.to !== strokeHex
+              ) {
+                const entry = colorMap.get(strokeHex)!;
+                countWrite("text", layerObj);
+                if (doWrite) layerObj.text.stroke.color = [...entry.rgb];
+              }
+            }
+          }
+        }
+        // 3. Effects
+        if (layerObj.effects) {
+          for (const fx of layerObj.effects) {
+            if (!fx.params) continue;
+            for (const param of fx.params) {
+              const isColor =
+                (typeof param.value === "string" && /^#[0-9a-fA-F]{6}$/.test(param.value)) ||
+                (param.keys.length > 0 &&
+                  typeof param.keys[0]!.value === "string" &&
+                  /^#[0-9a-fA-F]{6}$/.test(param.keys[0]!.value));
+              if (!isColor) continue;
+              if (param.expressionEnabled) {
+                recordSkip(
+                  c.id,
+                  layerObj.id,
+                  "effects",
+                  fx.matchName + "/" + param.matchName,
+                  "expression"
+                );
+                continue;
+              }
+              if (param.keys.length > 0) {
+                for (const k of param.keys) {
+                  const hex = rgbToHex(k.value);
+                  if (hex && colorMap.has(hex) && colorMap.get(hex)!.to !== hex) {
+                    const entry = colorMap.get(hex)!;
+                    countWrite("effects", layerObj);
+                    if (doWrite) k.value = entry.to;
+                  }
+                }
+              } else {
+                const hex = rgbToHex(param.value);
+                if (hex && colorMap.has(hex) && colorMap.get(hex)!.to !== hex) {
+                  const entry = colorMap.get(hex)!;
+                  countWrite("effects", layerObj);
+                  if (doWrite) param.value = entry.to;
+                }
+              }
+            }
+          }
+        }
+        // 4. Layer styles
+        if (layerObj.styles) {
+          for (const [styleKey, styleVal] of Object.entries(layerObj.styles)) {
+            if (!styleVal || styleVal.enabled !== true) continue;
+            if (typeof styleVal.color === "string") {
+              const hex = rgbToHex(styleVal.color);
+              if (hex && colorMap.has(hex) && colorMap.get(hex)!.to !== hex) {
+                const entry = colorMap.get(hex)!;
+                countWrite("layerStyles", layerObj);
+                if (doWrite) styleVal.color = entry.to;
+              }
+            } else {
+              void styleKey;
+            }
+          }
+        }
+        // 5. Solids
+        if (layerObj.type === "footage" && layerObj.sourceId !== undefined) {
+          const item = this.items.get(layerObj.sourceId);
+          if (item?.kind === "footage" && item.fill !== null) {
+            const hex = rgbToHex(item.fill);
+            if (
+              hex &&
+              colorMap.has(hex) &&
+              colorMap.get(hex)!.to !== hex &&
+              !handledSolids.has(item.id)
+            ) {
+              handledSolids.add(item.id);
+              let allInside = true;
+              for (const otherComp of this.comps.values()) {
+                for (const otherLayer of otherComp.layers) {
+                  if (otherLayer.sourceId === item.id) {
+                    if (!chosenCompSet.has(otherComp.id)) allInside = false;
+                    if (
+                      explicitLayerSet !== null &&
+                      !explicitLayerSet.has(otherComp.id + ":" + otherLayer.id)
+                    )
+                      allInside = false;
+                  }
+                }
+              }
+              if (!allInside) {
+                recordSkip(c.id, layerObj.id, "solids", item.name, "sharedOutsideScope");
+              } else {
+                const entry = colorMap.get(hex)!;
+                countWrite("solids", layerObj);
+                if (doWrite) {
+                  item.fill = [...entry.rgb];
+                  if (changed) {
+                    for (const otherComp of this.comps.values()) {
+                      for (const otherLayer of otherComp.layers) {
+                        if (otherLayer.sourceId === item.id && !changed.includes(otherLayer.id))
+                          changed.push(otherLayer.id);
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      byComp.push({ compId: c.id, writes: compWrites, counts: compCounts });
+    }
+    return {
+      totalWrites,
+      counts,
+      byComp,
+      skipped,
+      ...(skippedTruncated ? { skippedTruncated: true } : {})
+    };
+  }
+  private runFakeFitFont(
+    op: Extract<BatchOperation, { op: "fitFont" }>,
+    comp: FakeComp,
+    resolveLayer: (t: LayerTarget) => FakeLayer,
+    changed: number[]
+  ): Record<string, JsonValue> {
+    const time = op.frame * comp.frameDuration;
+    const minSize = BATCH_CONTRACT.fitFontLimits.minSize;
+    const maxSize = BATCH_CONTRACT.fitFontLimits.maxSize;
+    const clampSize = (v: number) => Math.max(minSize, Math.min(maxSize, v));
+    const shiftPos = (layer: FakeLayer, dx: number, dy: number) => {
+      const posProp = layer.properties.find((p) => p.path[1] === "ADBE Position")!;
+      if (posProp.keys.length > 0) {
+        for (const key of posProp.keys) {
+          const v = key.value as [number, number];
+          key.value = [v[0] + dx, v[1] + dy];
+          key.key.value = [v[0] + dx, v[1] + dy];
+        }
+        const v0 = posProp.value as [number, number];
+        posProp.value = [v0[0] + dx, v0[1] + dy];
+      } else {
+        const v = posProp.value as [number, number];
+        posProp.value = [v[0] + dx, v[1] + dy];
+      }
+    };
+    const states = op.layers.map((target) => {
+      const layer = resolveLayer(target);
+      const oldRect = this.layerInkRect(layer)!;
+      const oldWorld = this.measureWorld(layer, comp, time)!;
+      const oldSize = layer.text!.size;
+      const origKeySizes = (layer.text!.keys ?? []).map((k) => Number(k.size ?? oldSize));
+      return {
+        layer,
+        oldRect,
+        oldWorld,
+        oldSize,
+        origKeySizes,
+        newRect: oldRect,
+        newSize: oldSize
+      };
+    });
+    const oldGaps: number[] = [];
+    if (op.respace) {
+      for (let i = 1; i < states.length; i += 1) {
+        oldGaps[i] =
+          states[i]!.oldWorld.box[0] -
+          (states[i - 1]!.oldWorld.box[0] + states[i - 1]!.oldWorld.box[2]);
+      }
+    }
+    const writeScaled = (state: (typeof states)[number], ratio: number | null) => {
+      state.layer.text!.font = op.font;
+      if (ratio !== null) state.layer.text!.size = clampSize(state.oldSize * ratio);
+      if (Array.isArray(state.layer.text!.keys)) {
+        for (let k = 0; k < state.layer.text!.keys.length; k += 1) {
+          state.layer.text!.keys[k]!.font = op.font;
+          if (ratio !== null)
+            state.layer.text!.keys[k]!.size = clampSize(state.origKeySizes[k]! * ratio);
+        }
+      }
+    };
+    for (const state of states) {
+      if (!changed.includes(state.layer.id)) changed.push(state.layer.id);
+      if (op.keep === "size") {
+        writeScaled(state, null);
+      } else {
+        writeScaled(state, 1);
+        const rect1 = this.layerInkRect(state.layer)!;
+        if (state.oldRect.width > 0.001 && rect1.width > 0.001) {
+          const ratio1 = state.oldRect.width / rect1.width;
+          writeScaled(state, ratio1);
+          const rect2 = this.layerInkRect(state.layer)!;
+          if (rect2.width > 0.001) {
+            const ratio2 = ratio1 * (state.oldRect.width / rect2.width);
+            writeScaled(state, ratio2);
+          }
+        }
+      }
+      const newRect = this.layerInkRect(state.layer)!;
+      const dLocalX =
+        newRect.left + newRect.width / 2 - (state.oldRect.left + state.oldRect.width / 2);
+      const dLocalY =
+        newRect.top + newRect.height / 2 - (state.oldRect.top + state.oldRect.height / 2);
+      const scale = state.layer.properties.find((p) => p.path[1] === "ADBE Scale")!.value as [
+        number,
+        number
+      ];
+      const rot = state.layer.properties.find((p) => p.path[1] === "ADBE Rotate Z")!
+        .value as number;
+      const sdx = dLocalX * (scale[0] / 100);
+      const sdy = dLocalY * (scale[1] / 100);
+      const rad = (rot * Math.PI) / 180;
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
+      const dx = -(cos * sdx - sin * sdy);
+      const dy = -(sin * sdx + cos * sdy);
+      if (Math.abs(dx) > 1e-6 || Math.abs(dy) > 1e-6) shiftPos(state.layer, dx, dy);
+      state.newRect = newRect;
+      state.newSize = state.layer.text!.size;
+    }
+    if (op.respace) {
+      const curWorlds = states.map((s) => this.measureWorld(s.layer, comp, time)!);
+      const shifts: number[] = [0];
+      for (let i = 1; i < states.length; i += 1) {
+        shifts[i] =
+          curWorlds[i - 1]!.box[0] +
+          curWorlds[i - 1]!.box[2] +
+          shifts[i - 1]! +
+          oldGaps[i]! -
+          curWorlds[i]!.box[0];
+      }
+      const oldGroupCenter =
+        (states[0]!.oldWorld.box[0] +
+          (states[states.length - 1]!.oldWorld.box[0] +
+            states[states.length - 1]!.oldWorld.box[2])) /
+        2;
+      const newGroupCenter =
+        (curWorlds[0]!.box[0] +
+          shifts[0]! +
+          (curWorlds[states.length - 1]!.box[0] +
+            curWorlds[states.length - 1]!.box[2] +
+            shifts[states.length - 1]!)) /
+        2;
+      const groupOffset = newGroupCenter - oldGroupCenter;
+      for (let i = 0; i < states.length; i += 1) {
+        const dx = shifts[i]! - groupOffset;
+        if (Math.abs(dx) <= 1e-6) continue;
+        const l = states[i]!.layer;
+        if (l.parentId === null) {
+          shiftPos(l, dx, 0);
+        } else {
+          const parent = comp.layers.find((entry) => entry.id === l.parentId)!;
+          const parentMat = this.layerMatrix(parent, comp, time)!;
+          const det = parentMat[0] * parentMat[3] - parentMat[1] * parentMat[2];
+          if (Math.abs(det) < 1e-9) reject("UNSUPPORTED", "Parent transform is singular.");
+          shiftPos(l, (parentMat[3] * dx) / det, (-parentMat[1] * dx) / det);
+        }
+      }
+    }
+    return {
+      font: op.font,
+      keep: op.keep,
+      respace: op.respace,
+      frame: op.frame,
+      layers: states.map((s) => ({
+        layerId: s.layer.id,
+        oldSize: s.oldSize,
+        newSize: s.newSize,
+        oldWidth: s.oldRect.width,
+        newWidth: s.newRect.width
+      }))
+    };
+  }
+  // Project-scoped batches run createComp, copyAnimation, copyEffects and recolor.
   private executeProject(request: Extract<HostRequest, { method: "applyBatch" }>): HostReply {
     const batch = request.params.batch;
     if (!this.projectOpen) reject("NO_PROJECT", "Open a project.");
@@ -2346,10 +2909,12 @@ export class FakeAe implements PlanHost {
       try {
         if (op.op === "copyAnimation" || op.op === "copyEffects") {
           this.runFakeCopy(op, null, null, null, preflightKeyBudgets, preflightEffectOps, false);
+        } else if (op.op === "recolor") {
+          this.runFakeRecolor(op, null, null, null, false);
         } else if (op.op !== "createComp") {
           reject(
             "VALIDATION_FAILED",
-            "Project batches contain only createComp, copyAnimation or copyEffects."
+            "Project batches contain only createComp, copyAnimation, copyEffects or recolor."
           );
         }
       } catch (error) {
@@ -2365,7 +2930,8 @@ export class FakeAe implements PlanHost {
         operationIndex: number;
         op: string;
         targets: { compId: number; layerId: number; [k: string]: JsonValue }[];
-      }[] = [];
+      }[] = [],
+      recolored: Record<string, JsonValue>[] = [];
     let completed = 0,
       error: AgentError | undefined;
     this.undoGroups++;
@@ -2395,6 +2961,9 @@ export class FakeAe implements PlanHost {
           const targets = this.runFakeCopy(op, null, null, null, new Map(), { count: 0 }, true);
           for (const t of targets) if (!changed.includes(t.layerId)) changed.push(t.layerId);
           copied.push({ operationIndex: index, op: op.op, targets });
+        } else if (op.op === "recolor") {
+          const report = this.runFakeRecolor(op, null, null, changed, true);
+          recolored.push({ operationIndex: index, ...report });
         } else {
           reject("VALIDATION_FAILED", "Invalid project batch operation.");
         }
@@ -2428,7 +2997,8 @@ export class FakeAe implements PlanHost {
           createdFolderIds: [],
           createdCompRefs: compRefs,
           movedLayerIds: {},
-          ...(copied.length > 0 ? { copied } : {})
+          ...(copied.length > 0 ? { copied } : {}),
+          ...(recolored.length > 0 ? { recolored } : {})
         },
         createdLayerIds: [],
         changedLayerIds: changed,
@@ -2465,7 +3035,9 @@ export class FakeAe implements PlanHost {
         op: string;
         targets: { compId: number; layerId: number; [k: string]: JsonValue }[];
       }[] = [],
-      presets: ({ operationIndex: number } & FakePresetReport)[] = [];
+      presets: ({ operationIndex: number } & FakePresetReport)[] = [],
+      recolored: Record<string, JsonValue>[] = [],
+      fitFonts: Record<string, JsonValue>[] = [];
     let completed = 0;
     const tokens: EffectTokens = new WeakMap();
     tokenEffects(comp.layers, tokens);
@@ -2624,6 +3196,18 @@ export class FakeAe implements PlanHost {
           );
           for (const t of targets) if (!changed.includes(t.layerId)) changed.push(t.layerId);
           copied.push({ operationIndex: index, op: op.op, targets });
+        } else if (op.op === "recolor") {
+          const resolveRefTarget = (t: CopyLayerTarget): CopyLayerTarget =>
+            "ref" in t ? { id: refs[t.ref]! } : t;
+          const resolvedOp = {
+            ...op,
+            layers: op.layers ? op.layers.map(resolveRefTarget) : null
+          };
+          const report = this.runFakeRecolor(resolvedOp, comp, null, changed, true);
+          recolored.push({ operationIndex: index, ...report });
+        } else if (op.op === "fitFont") {
+          const report = this.runFakeFitFont(op, comp, layer, changed);
+          fitFonts.push({ operationIndex: index, ...report });
         } else if ("ref" in op) {
           const createdLayer = newLayer(
             this.nextId++,
@@ -3012,7 +3596,9 @@ export class FakeAe implements PlanHost {
           movedLayerIds: moved,
           ownerActions,
           ...(copied.length > 0 ? { copied } : {}),
-          ...(presets.length > 0 ? { presets: presets as unknown as JsonValue } : {})
+          ...(presets.length > 0 ? { presets: presets as unknown as JsonValue } : {}),
+          ...(recolored.length > 0 ? { recolored } : {}),
+          ...(fitFonts.length > 0 ? { fitFonts } : {})
         },
         createdLayerIds: created,
         changedLayerIds: changed,

@@ -32,7 +32,8 @@ const VISUAL = new Set<string>([
   "ownerAction",
   "copyAnimation",
   "copyEffects",
-  "setExpression"
+  "setExpression",
+  "fitFont"
 ]);
 // Evenly samples sorted distinct frames down to the render/check frame limit.
 export function sampleFrames(frames: Iterable<number>): number[] {
@@ -79,6 +80,13 @@ export function checkTargets(
       }
       continue;
     }
+    if (op.op === "fitFont") {
+      for (const target of op.layers) {
+        const resolved = resolve(target);
+        if (resolved !== undefined) ids.push(resolved);
+      }
+      continue;
+    }
     const id = "ref" in op && op.op !== "createComp" ? createdRefs[op.ref] : undefined;
     if (id !== undefined) ids.push(id);
     else if ("layer" in op) {
@@ -107,6 +115,7 @@ export function checkFrames(
     if (op.op === "setTiming")
       for (const frame of [op.timing.startFrame, op.timing.inFrame])
         if (frame !== undefined) frames.push(frame);
+    if (op.op === "fitFont") frames.push(op.frame);
   }
   const inside = frames.filter((frame) => frame >= 0 && frame < durationFrames);
   return inside.length > 0

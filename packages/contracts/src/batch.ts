@@ -341,9 +341,34 @@ export const BATCH_CONTRACT = {
       effects: "copyEffectSelectors",
       keys: "boolean",
       replace: "boolean"
+    },
+    recolor: {
+      map: "recolorMap",
+      comps: "optionalCompIds",
+      skipComps: "optionalCompIds",
+      layers: "optionalRecolorLayers"
+    },
+    fitFont: {
+      layers: "fitFontLayers",
+      font: "name",
+      keep: "fitFontKeep",
+      respace: "boolean",
+      frame: "frame"
     }
   },
-  projectOperations: ["createComp", "copyAnimation", "copyEffects"],
+  projectOperations: ["createComp", "copyAnimation", "copyEffects", "recolor"],
+  recolorLimits: {
+    maxPairs: 32,
+    maxWrites: 5000,
+    maxComps: 500,
+    maxLayers: 1000,
+    maxSkipped: 200
+  },
+  fitFontLimits: {
+    maxLayers: 100,
+    minSize: 1,
+    maxSize: 1296
+  },
   copyLimits: {
     maxTargets: 50,
     maxComps: 20,
@@ -383,7 +408,8 @@ export const BATCH_CONTRACT = {
     "setTrimPaths",
     "addTrimPaths",
     "copyAnimation",
-    "copyEffects"
+    "copyEffects",
+    "fitFont"
   ],
   timeFactor: { min: 0.01, max: 100 },
   // Marker operations: markers per operation, comment length, AE label colours
@@ -507,6 +533,12 @@ export interface CopyPatternTargets {
   match: string;
 }
 export type CopyDestinations = CopyLayerTarget[] | CopyPatternTargets;
+export interface RecolorEntry {
+  from: string;
+  to: string;
+  rgb: Rgb;
+}
+export type FitFontKeepMode = "width" | "size";
 export type ParentKeepMode = "world" | "values";
 export type MarkerTarget = { comp: true } | { layer: LayerTarget };
 // frame: comp frame; duration: frames; label: AE label colour 0-16.
@@ -744,6 +776,21 @@ export type BatchOperation =
       effects: (number | string)[] | null;
       keys: boolean;
       replace: boolean;
+    }
+  | {
+      op: "recolor";
+      map: RecolorEntry[];
+      comps: number[] | null;
+      skipComps: number[] | null;
+      layers: CopyLayerTarget[] | null;
+    }
+  | {
+      op: "fitFont";
+      layers: LayerTarget[];
+      font: string;
+      keep: FitFontKeepMode;
+      respace: boolean;
+      frame: number;
     };
 export type BlendMode = keyof typeof BATCH_CONTRACT.blendModes;
 export type MatteType = keyof typeof BATCH_CONTRACT.matteTypes;
@@ -1181,6 +1228,26 @@ function field(value: unknown, kind: string): boolean {
       );
     case "copyEffectSelectors":
       return copyEffectSelectorsField(value);
+    case "recolorMap":
+      return recolorMapField(value);
+    case "optionalCompIds":
+      return optionalCompIdsField(value);
+    case "optionalRecolorLayers":
+      return optionalRecolorLayersField(value);
+    case "fitFontLayers":
+      return (
+        Array.isArray(value) &&
+        value.length >= 1 &&
+        value.length <= BATCH_CONTRACT.fitFontLimits.maxLayers &&
+        Array.from(value).every((target) => field(target, "layer")) &&
+        new Set(
+          Array.from(value).map((target) =>
+            "id" in target ? "id:" + target.id : "ref:" + target.ref
+          )
+        ).size === value.length
+      );
+    case "fitFontKeep":
+      return value === "width" || value === "size";
     default:
       return false;
   }
@@ -1280,6 +1347,57 @@ function copyEffectSelectorsField(value: unknown): value is (number | string)[] 
       if (seen.has(key)) return false;
       seen.add(key);
     } else return false;
+  }
+  return true;
+}
+function recolorMapField(value: unknown): value is RecolorEntry[] {
+  if (
+    !Array.isArray(value) ||
+    value.length < 1 ||
+    value.length > BATCH_CONTRACT.recolorLimits.maxPairs
+  )
+    return false;
+  const seen = new Set<string>();
+  for (const entry of value) {
+    if (
+      !record(entry) ||
+      !exact(entry, ["from", "to", "rgb"]) ||
+      typeof entry.from !== "string" ||
+      !/^#[0-9A-F]{6}$/.test(entry.from) ||
+      typeof entry.to !== "string" ||
+      !/^#[0-9A-F]{6}$/.test(entry.to) ||
+      !vector(entry.rgb, 3, 0, 1) ||
+      seen.has(entry.from)
+    )
+      return false;
+    seen.add(entry.from);
+  }
+  return true;
+}
+function optionalCompIdsField(value: unknown): value is number[] | null {
+  if (value === null) return true;
+  if (
+    !Array.isArray(value) ||
+    value.length < 1 ||
+    value.length > BATCH_CONTRACT.recolorLimits.maxComps
+  )
+    return false;
+  return Array.from(value).every((c) => integer(c, 1)) && new Set(value).size === value.length;
+}
+function optionalRecolorLayersField(value: unknown): value is CopyLayerTarget[] | null {
+  if (value === null) return true;
+  if (
+    !Array.isArray(value) ||
+    value.length < 1 ||
+    value.length > BATCH_CONTRACT.recolorLimits.maxLayers
+  )
+    return false;
+  const seen = new Set<string>();
+  for (const item of value) {
+    if (!copyLayerField(item)) return false;
+    const key = copyLayerKey(item);
+    if (seen.has(key)) return false;
+    seen.add(key);
   }
   return true;
 }
@@ -1449,7 +1567,7 @@ export function batchProblem(
     )
       return problem(
         "VALIDATION_FAILED",
-        "Project-scoped batches contain only createComp, copyAnimation or copyEffects.",
+        "Project-scoped batches contain only createComp, copyAnimation, copyEffects or recolor.",
         index
       );
     const optionalFields = op.op === "createShape" && op.shape === "rect" ? ["roundness"] : [];
@@ -1585,6 +1703,33 @@ export function batchProblem(
       if (op.op === "copyAnimation" || op.op === "copyEffects") {
         const copyIssue = copyOperationProblem(op, batch.compId as number | null, refs, index);
         if (copyIssue) return copyIssue;
+        continue;
+      }
+      if (op.op === "recolor") {
+        const recolorIssue = recolorOperationProblem(
+          op,
+          batch.compId as number | null,
+          refs,
+          index
+        );
+        if (recolorIssue) return recolorIssue;
+        continue;
+      }
+      if (op.op === "fitFont") {
+        const layers = op.layers as LayerTarget[];
+        for (const target of layers)
+          if ("ref" in target && !refs.has(target.ref))
+            return problem(
+              "VALIDATION_FAILED",
+              "Layer reference must be created before use.",
+              index
+            );
+        if (op.respace === true && layers.length < 2)
+          return problem(
+            "INVALID_VALUE",
+            "fitFont with respace: true requires at least 2 layers.",
+            index
+          );
         continue;
       }
       const layer = op.layer as LayerTarget;
@@ -1849,6 +1994,70 @@ function copyOperationProblem(
   }
   return undefined;
 }
+function recolorOperationProblem(
+  op: Record<string, unknown>,
+  compId: number | null,
+  refs: Set<string>,
+  index: number
+): AgentError | undefined {
+  const comps = op.comps as number[] | null;
+  const skipComps = op.skipComps as number[] | null;
+  const layers = op.layers as CopyLayerTarget[] | null;
+  if (compId !== null) {
+    if (comps !== null && comps.some((c) => c !== compId))
+      return problem(
+        "VALIDATION_FAILED",
+        "Cross-comp recolor requires a project-targeted plan ({project: true, expectRevision}).",
+        index
+      );
+    if (skipComps !== null && skipComps.includes(compId))
+      return problem("INVALID_VALUE", "skipComps cannot exclude the plan's target comp.", index);
+  }
+  if (comps !== null && skipComps !== null) {
+    const skipSet = new Set(skipComps);
+    if (comps.every((c) => skipSet.has(c)))
+      return problem("INVALID_VALUE", "No comps left to recolor after skipComps.", index);
+  }
+  if (layers !== null) {
+    const seen = new Set<string>();
+    const skipSet = new Set(skipComps ?? []);
+    const compSet = comps !== null ? new Set(comps) : null;
+    for (const target of layers) {
+      if (compId === null) {
+        if (!("compId" in target))
+          return problem(
+            "VALIDATION_FAILED",
+            "Project-targeted recolor layers must be addressed as {compId, id}.",
+            index
+          );
+      } else {
+        if ("compId" in target && target.compId !== compId)
+          return problem(
+            "VALIDATION_FAILED",
+            "Cross-comp recolor requires a project-targeted plan ({project: true, expectRevision}).",
+            index
+          );
+        if ("ref" in target && !refs.has(target.ref))
+          return problem("VALIDATION_FAILED", "Layer reference must be created before use.", index);
+      }
+      const targetComp = "compId" in target ? target.compId : compId;
+      if (targetComp !== null) {
+        if (skipSet.has(targetComp))
+          return problem(
+            "INVALID_VALUE",
+            "recolor layer belongs to a comp listed in skipComps.",
+            index
+          );
+        if (compSet !== null && !compSet.has(targetComp))
+          return problem("INVALID_VALUE", "recolor layer belongs to a comp outside comps.", index);
+      }
+      const key = "ref" in target ? "ref:" + target.ref : "comp:" + targetComp + ":id:" + target.id;
+      if (seen.has(key)) return problem("INVALID_VALUE", "Duplicate layer in recolor.", index);
+      seen.add(key);
+    }
+  }
+  return undefined;
+}
 function keyRetimeConflict(operations: BatchOperation[]): AgentError | undefined {
   const retimed = new Set<number>();
   for (const op of operations)
@@ -1875,7 +2084,7 @@ function keyRetimeConflict(operations: BatchOperation[]): AgentError | undefined
         index
       );
     const targets: (LayerTarget | CopyLayerTarget)[] =
-      op.op === "precompose"
+      op.op === "precompose" || op.op === "fitFont"
         ? op.layers
         : op.op === "copyAnimation" || op.op === "copyEffects"
           ? (op.to as CopyLayerTarget[])

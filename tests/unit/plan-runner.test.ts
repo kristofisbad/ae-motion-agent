@@ -102,6 +102,10 @@ test("fixture preparation uses the real compiler and writes only ignored trusted
       "tests/host/RenderPreview-SelfTest.jsx",
       resolve(directory, "tests/host/RenderPreview-SelfTest.jsx")
     );
+    await cp(
+      "tests/host/RecolorFitFont-SelfTest.jsx",
+      resolve(directory, "tests/host/RecolorFitFont-SelfTest.jsx")
+    );
     await mkdir(resolve(directory, "dist/ae-panel/jsx"), { recursive: true });
     await writeFile(resolve(directory, "dist/ae-panel/jsx/host.jsx"), hostSource());
     await build({

@@ -212,7 +212,7 @@ export function validatePlan(
       "Project plans need a project inspection; comp plans need a comp inspection."
     );
   if ("project" in inspection) {
-    // Project plans contain createComp, copyAnimation or copyEffects.
+    // Project plans contain createComp, copyAnimation, copyEffects or recolor.
     const problem = projectContextProblem(inspection);
     if (problem) return problem;
     if (typed.target.expectRevision === inspection.revision) return undefined;
@@ -658,6 +658,57 @@ export function validatePlan(
               for (const matchName of selectedFx) dstSlots.push(addedEffect(matchName, "copied"));
             }
           }
+        }
+        continue;
+      }
+      if (op.op === "recolor") {
+        if (op.layers !== undefined) {
+          for (const target of op.layers) {
+            const refTarget: LayerTarget = "compId" in target ? { id: target.id } : target;
+            const model = models.get(layerIdentity(refTarget));
+            if (!model?.alive)
+              reject(
+                "LAYER_NOT_FOUND",
+                "The inspected layer is missing or was deleted earlier in the plan."
+              );
+            if (model.state.locked) reject("LAYER_LOCKED", "The inspected target is locked.");
+          }
+        }
+        continue;
+      }
+      if (op.op === "fitFont") {
+        time(op.frame ?? 0);
+        if (!context.fonts.includes(op.font))
+          reject("FONT_MISSING", "Requested PostScript font is not installed.");
+        if (op.respace === true && op.layers.length < 2)
+          reject("INVALID_VALUE", "fitFont with respace: true requires at least 2 layers.");
+        for (const target of op.layers) {
+          const targetModel = resolve(target);
+          if (targetModel.state.type !== "text")
+            reject("UNSUPPORTED", "fitFont requires text layers.");
+          const sourceText = targetModel.state.properties.find(
+            (entry) => entry.path.join("/") === TEXT_DOCUMENT_PATH.join("/")
+          );
+          if (!sourceText) reject("PROPERTY_NOT_FOUND", "Source Text is unavailable.");
+          if (sourceText.expressionEnabled)
+            reject("UNSUPPORTED", "Expression-driven Source Text is not writable.");
+          const prop = (alias: keyof typeof PROPERTY_ALIASES) => {
+            const targetPath = PROPERTY_ALIASES[alias].join("/");
+            const found = targetModel.state.properties.find(
+              (entry) => entry.path.join("/") === targetPath
+            );
+            if (!found) reject("PROPERTY_NOT_FOUND", "The inspected property is unavailable.");
+            return found!;
+          };
+          const scale = prop("scale");
+          if (scale.keys.length > 0 || scale.expressionEnabled)
+            reject("UNSUPPORTED", "fitFont refuses keyed or expression-driven Scale.");
+          const rotation = prop("rotation");
+          if (rotation.keys.length > 0 || rotation.expressionEnabled)
+            reject("UNSUPPORTED", "fitFont refuses keyed or expression-driven Rotation.");
+          const position = prop("position");
+          if (!position.dimensionsSeparated && position.expressionEnabled)
+            reject("UNSUPPORTED", "fitFont refuses expression-driven Position.");
         }
         continue;
       }

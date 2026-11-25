@@ -29,7 +29,8 @@ import {
   type LayerStyleParams,
   type ParentKeepMode,
   type CopyLayerTarget,
-  type CopyDestinations
+  type CopyDestinations,
+  type FitFontKeepMode
 } from "./batch";
 import { LIMITS, type AgentError } from "./index";
 import {
@@ -300,6 +301,23 @@ export type PlanOperation =
       effects?: (number | string)[];
       keys?: boolean;
       replace?: boolean;
+    }
+  // Cross-comp or single-comp palette swap (exact 8-bit hex matches, bounded to 5000 writes).
+  | {
+      op: "recolor";
+      map: Record<string, string>;
+      comps?: number[];
+      skipComps?: number[];
+      layers?: CopyLayerTarget[];
+    }
+  // Font swap that keeps ink width (default) or size, visual centre, and optional letter-group spacing.
+  | {
+      op: "fitFont";
+      layers: LayerTarget[];
+      font: string;
+      keep?: FitFontKeepMode;
+      respace?: boolean;
+      frame?: number;
     };
 // frame: integer comp frame; comment "", duration 0 frames and label 0 by default.
 export interface PlanMarker {
@@ -643,6 +661,27 @@ export function planOperations(
         keys: op.keys ?? true,
         replace: op.replace ?? false
       };
+    if (op.op === "recolor")
+      return {
+        op: "recolor",
+        map: Object.entries(op.map).map(([from, to]) => ({
+          from: from.toUpperCase(),
+          to: to.toUpperCase(),
+          rgb: colorRgb(to)
+        })),
+        comps: op.comps ?? null,
+        skipComps: op.skipComps ?? null,
+        layers: op.layers ?? null
+      };
+    if (op.op === "fitFont")
+      return {
+        op: "fitFont",
+        layers: op.layers,
+        font: op.font,
+        keep: op.keep ?? "width",
+        respace: op.respace ?? false,
+        frame: op.frame ?? 0
+      };
     if (
       op.op === "delete" ||
       op.op === "setText" ||
@@ -780,7 +819,9 @@ export function planProblem(
       removeOwnedMarkers: ["target"],
       ownerAction: ["action", "targets"],
       copyAnimation: ["from", "to"],
-      copyEffects: ["from", "to"]
+      copyEffects: ["from", "to"],
+      recolor: ["map"],
+      fitFont: ["layers", "font"]
     };
     if (op.op === "createShape") {
       if (typeof op.shape !== "string" || !own(BATCH_CONTRACT.shapeFields, op.shape))
@@ -824,7 +865,11 @@ export function planProblem(
                             ? ["properties", "timing", "expressions"]
                             : op.op === "copyEffects"
                               ? ["effects", "keys", "replace"]
-                              : ["name"];
+                              : op.op === "recolor"
+                                ? ["comps", "skipComps", "layers"]
+                                : op.op === "fitFont"
+                                  ? ["keep", "respace", "frame"]
+                                  : ["name"];
     if (
       !own(fields, op.op) ||
       !exact(
@@ -839,7 +884,9 @@ export function planProblem(
           op.op === "setParent" ||
           op.op === "centerAnchor" ||
           op.op === "copyAnimation" ||
-          op.op === "copyEffects"
+          op.op === "copyEffects" ||
+          op.op === "recolor" ||
+          op.op === "fitFont"
           ? optional
           : []
       )
@@ -1041,6 +1088,59 @@ export function planProblem(
           "copyEffects effects must be a nonempty list of 1-based indices or matchNames.",
           index
         );
+    }
+    if (op.op === "recolor") {
+      if (!record(op.map))
+        return issue(
+          "INVALID_VALUE",
+          "recolor map must be an object of #RRGGBB -> #RRGGBB.",
+          index
+        );
+      const entries = Object.entries(op.map);
+      if (entries.length < 1 || entries.length > BATCH_CONTRACT.recolorLimits.maxPairs)
+        return issue(
+          "INVALID_VALUE",
+          "recolor map must contain 1.." + BATCH_CONTRACT.recolorLimits.maxPairs + " colour pairs.",
+          index
+        );
+      const seenFrom = new Set<string>();
+      for (const [from, to] of entries) {
+        if (
+          !/^#[0-9a-fA-F]{6}$/.test(from) ||
+          typeof to !== "string" ||
+          !/^#[0-9a-fA-F]{6}$/.test(to)
+        )
+          return issue("INVALID_VALUE", "recolor map keys and values must be #RRGGBB.", index);
+        const upper = from.toUpperCase();
+        if (seenFrom.has(upper))
+          return issue(
+            "INVALID_VALUE",
+            "Duplicate colour key in recolor map (case-insensitive).",
+            index
+          );
+        seenFrom.add(upper);
+      }
+      if (own(op, "comps") && !Array.isArray(op.comps))
+        return issue("INVALID_VALUE", "recolor comps must be a nonempty list of comp IDs.", index);
+      if (own(op, "skipComps") && !Array.isArray(op.skipComps))
+        return issue(
+          "INVALID_VALUE",
+          "recolor skipComps must be a nonempty list of comp IDs.",
+          index
+        );
+      if (own(op, "layers") && !Array.isArray(op.layers))
+        return issue("INVALID_VALUE", "recolor layers must be a nonempty list of targets.", index);
+    }
+    if (op.op === "fitFont") {
+      if (own(op, "keep") && op.keep !== "width" && op.keep !== "size")
+        return issue("INVALID_VALUE", 'fitFont keep must be "width" or "size".', index);
+      if (own(op, "respace") && typeof op.respace !== "boolean")
+        return issue("INVALID_VALUE", "fitFont respace must be a boolean.", index);
+      if (
+        own(op, "frame") &&
+        !(typeof op.frame === "number" && Number.isSafeInteger(op.frame) && op.frame >= 0)
+      )
+        return issue("INVALID_VALUE", "fitFont frame must be a non-negative integer.", index);
     }
     if (op.op === "setLayerStyle") {
       const styleFields = BATCH_CONTRACT.layerStyles.writable[op.style as LayerStyleName].fields;
@@ -1943,6 +2043,60 @@ const operationSchemas = [
       replace: { type: "boolean" }
     },
     ["effects", "keys", "replace"]
+  ),
+  objectSchema(
+    {
+      op: { const: "recolor" },
+      map: {
+        type: "object",
+        minProperties: 1,
+        maxProperties: BATCH_CONTRACT.recolorLimits.maxPairs,
+        additionalProperties: colorSchema
+      },
+      comps: {
+        type: "array",
+        minItems: 1,
+        maxItems: BATCH_CONTRACT.recolorLimits.maxComps,
+        items: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER }
+      },
+      skipComps: {
+        type: "array",
+        minItems: 1,
+        maxItems: BATCH_CONTRACT.recolorLimits.maxComps,
+        items: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER }
+      },
+      layers: {
+        type: "array",
+        minItems: 1,
+        maxItems: BATCH_CONTRACT.recolorLimits.maxLayers,
+        items: {
+          oneOf: [
+            ...targetSchema.oneOf,
+            objectSchema({
+              compId: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+              id: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER }
+            })
+          ]
+        }
+      }
+    },
+    ["comps", "skipComps", "layers"]
+  ),
+  objectSchema(
+    {
+      op: { const: "fitFont" },
+      layers: {
+        type: "array",
+        minItems: 1,
+        maxItems: BATCH_CONTRACT.fitFontLimits.maxLayers,
+        items: targetSchema
+      },
+      font: nameSchema,
+      keep: { enum: ["width", "size"] },
+      respace: { type: "boolean" },
+      frame: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER }
+    },
+    ["keep", "respace", "frame"]
   ),
   objectSchema({
     op: { const: "stagger" },

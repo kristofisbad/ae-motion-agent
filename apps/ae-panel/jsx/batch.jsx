@@ -553,7 +553,163 @@ function batchField(value, type) {
   if (type === "copyTargets") return validCopyTargets(value);
   if (type === "copyProperties") return validCopyProperties(value);
   if (type === "copyEffectSelectors") return validCopyEffectSelectors(value);
+  if (type === "recolorMap") return validRecolorMap(value);
+  if (type === "optionalCompIds") return validOptionalCompIds(value);
+  if (type === "optionalRecolorLayers") return validOptionalRecolorLayers(value);
+  if (type === "fitFontLayers") return validFitFontLayers(value);
+  if (type === "fitFontKeep") return value === "width" || value === "size";
   return false;
+}
+function validRecolorMap(value) {
+  var seen = {},
+    i,
+    entry,
+    re = /^#[0-9A-F]{6}$/;
+  if (
+    !(value instanceof Array) ||
+    value.length < 1 ||
+    value.length > contract.batch.recolorLimits.maxPairs
+  )
+    return false;
+  for (i = 0; i < value.length; i += 1) {
+    entry = value[i];
+    if (
+      !exactFields(entry, ["from", "to", "rgb"]) ||
+      typeof entry.from !== "string" ||
+      !re.test(entry.from) ||
+      typeof entry.to !== "string" ||
+      !re.test(entry.to) ||
+      !vectorMatches(entry.rgb, 3, 0, 1) ||
+      own(seen, "$" + entry.from)
+    )
+      return false;
+    seen["$" + entry.from] = true;
+  }
+  return true;
+}
+function validOptionalCompIds(value) {
+  var seen = {},
+    i;
+  if (value === null) return true;
+  if (
+    !(value instanceof Array) ||
+    value.length < 1 ||
+    value.length > contract.batch.recolorLimits.maxComps
+  )
+    return false;
+  for (i = 0; i < value.length; i += 1) {
+    if (!integer(value[i], 1) || own(seen, "$" + value[i])) return false;
+    seen["$" + value[i]] = true;
+  }
+  return true;
+}
+function validOptionalRecolorLayers(value) {
+  var seen = {},
+    i,
+    key;
+  if (value === null) return true;
+  if (
+    !(value instanceof Array) ||
+    value.length < 1 ||
+    value.length > contract.batch.recolorLimits.maxLayers
+  )
+    return false;
+  for (i = 0; i < value.length; i += 1) {
+    if (!validCopyLayer(value[i])) return false;
+    key = copyLayerKey(value[i]);
+    if (own(seen, key)) return false;
+    seen[key] = true;
+  }
+  return true;
+}
+function validFitFontLayers(value) {
+  var seen = {},
+    i,
+    key;
+  if (
+    !(value instanceof Array) ||
+    value.length < 1 ||
+    value.length > contract.batch.fitFontLimits.maxLayers
+  )
+    return false;
+  for (i = 0; i < value.length; i += 1) {
+    if (!batchField(value[i], "layer")) return false;
+    key = "$ref:" + value[i].ref;
+    if (own(value[i], "id")) key = "$id:" + value[i].id;
+    if (own(seen, key)) return false;
+    seen[key] = true;
+  }
+  return true;
+}
+function validateRecolorOperation(op, compId, refs, index) {
+  var i,
+    skipSet = {},
+    compSet = null,
+    seen = {},
+    allSkipped,
+    target,
+    targetComp,
+    key;
+  if (compId !== null) {
+    if (op.comps !== null)
+      for (i = 0; i < op.comps.length; i += 1)
+        if (op.comps[i] !== compId)
+          batchFail(
+            "VALIDATION_FAILED",
+            "Cross-comp recolor requires a project-targeted plan ({project: true, expectRevision}).",
+            index
+          );
+    if (op.skipComps !== null)
+      for (i = 0; i < op.skipComps.length; i += 1)
+        if (op.skipComps[i] === compId)
+          batchFail("INVALID_VALUE", "skipComps cannot exclude the plan's target comp.", index);
+  }
+  if (op.skipComps !== null)
+    for (i = 0; i < op.skipComps.length; i += 1) skipSet["$" + op.skipComps[i]] = true;
+  if (op.comps !== null) {
+    compSet = {};
+    allSkipped = true;
+    for (i = 0; i < op.comps.length; i += 1) {
+      compSet["$" + op.comps[i]] = true;
+      if (!own(skipSet, "$" + op.comps[i])) allSkipped = false;
+    }
+    if (op.skipComps !== null && allSkipped)
+      batchFail("INVALID_VALUE", "No comps left to recolor after skipComps.", index);
+  }
+  if (op.layers !== null) {
+    for (i = 0; i < op.layers.length; i += 1) {
+      target = op.layers[i];
+      if (compId === null) {
+        if (!own(target, "compId"))
+          batchFail(
+            "VALIDATION_FAILED",
+            "Project-targeted recolor layers must be addressed as {compId, id}.",
+            index
+          );
+      } else {
+        if (own(target, "compId") && target.compId !== compId)
+          batchFail(
+            "VALIDATION_FAILED",
+            "Cross-comp recolor requires a project-targeted plan ({project: true, expectRevision}).",
+            index
+          );
+        if (own(target, "ref") && !own(refs, "$" + target.ref))
+          batchFail("VALIDATION_FAILED", "Layer reference must be created before use.", index);
+      }
+      targetComp = compId;
+      if (own(target, "compId")) targetComp = target.compId;
+      if (targetComp !== null) {
+        if (own(skipSet, "$" + targetComp))
+          batchFail("INVALID_VALUE", "recolor layer belongs to a comp listed in skipComps.", index);
+        if (compSet !== null && !own(compSet, "$" + targetComp))
+          batchFail("INVALID_VALUE", "recolor layer belongs to a comp outside comps.", index);
+      }
+      key = "$ref:" + target.ref;
+      if (own(target, "id")) key = "$comp:" + targetComp + ":id:" + target.id;
+      if (own(seen, key)) batchFail("INVALID_VALUE", "Duplicate layer in recolor.", index);
+      seen[key] = true;
+    }
+  }
 }
 function wildcardMatches(pattern, name) {
   var p = 0,
@@ -1414,7 +1570,7 @@ function validateBatch(batch) {
     if (batch.compId === null && !listed(contract.batch.projectOperations, op.op))
       batchFail(
         "VALIDATION_FAILED",
-        "Project-scoped batches contain only createComp, copyAnimation or copyEffects.",
+        "Project-scoped batches contain only createComp, copyAnimation, copyEffects or recolor.",
         i
       );
     names = ["op"];
@@ -1507,6 +1663,18 @@ function validateBatch(batch) {
       }
       if (op.op === "copyAnimation" || op.op === "copyEffects") {
         validateCopyOperation(op, batch.compId, refs, i);
+        continue;
+      }
+      if (op.op === "recolor") {
+        validateRecolorOperation(op, batch.compId, refs, i);
+        continue;
+      }
+      if (op.op === "fitFont") {
+        for (j = 0; j < op.layers.length; j += 1)
+          if (own(op.layers[j], "ref") && !own(refs, "$" + op.layers[j].ref))
+            batchFail("VALIDATION_FAILED", "Layer reference must be created before use.", i);
+        if (op.respace === true && op.layers.length < 2)
+          batchFail("INVALID_VALUE", "fitFont with respace: true requires at least 2 layers.", i);
         continue;
       }
       if (own(op.layer, "ref") && !own(refs, "$" + op.layer.ref))
@@ -1637,7 +1805,7 @@ function validateKeyRetimeConflicts(operations) {
         i
       );
     targets = [op.layer];
-    if (op.op === "precompose") targets = op.layers;
+    if (op.op === "precompose" || op.op === "fitFont") targets = op.layers;
     if (op.op === "copyAnimation" || op.op === "copyEffects") targets = op.to;
     for (j = 0; j < targets.length; j += 1) {
       if (!own(targets[j], "id")) continue;
@@ -3946,6 +4114,17 @@ function preflightBatch(batch) {
         );
         continue;
       }
+      if (op.op === "recolor") {
+        runRecolor(op, comp, targets, deleted, compSelections, null, false);
+        continue;
+      }
+      if (op.op === "fitFont") {
+        if (op.frame * comp.frameDuration >= comp.duration - 0.0000001)
+          fail("INVALID_VALUE", "fitFont frame must be inside the comp duration.");
+        fonts["$op:" + i] = installedFont(op.font);
+        preflightFitFont(op, comp, targets, createdTypes, deleted, models);
+        continue;
+      }
       identity = targetIdentity(op.layer);
       layer = resolve(op.layer);
       if (op.op === "offsetKeys" || op.op === "scaleKeyTiming") {
@@ -4307,6 +4486,8 @@ function preflightProject(batch) {
           installed,
           false
         );
+      } else if (op.op === "recolor") {
+        runRecolor(op, null, targets, {}, compSelections, null, false);
       }
     } catch (error) {
       error.operationIndex = i;
@@ -5620,45 +5801,13 @@ function applySetParent(layer, op, context, result) {
     layer.parent = parent;
   }
 }
-function applyCenterAnchor(layer, op, comp) {
-  var time = op.frame * comp.frameDuration,
-    group = layer.property("ADBE Transform Group"),
-    anchorProp = group.property("ADBE Anchor Point"),
+function shiftLayerPosition(layer, dx, dy) {
+  var group = layer.property("ADBE Transform Group"),
     posProp = group.property("ADBE Position"),
-    scaleProp = group.property("ADBE Scale"),
-    rotProp = group.property("ADBE Rotate Z"),
-    rect,
-    oldAnchor,
-    newAnchor,
-    scale,
-    rot,
-    rad,
-    cos,
-    sin,
-    sdx,
-    sdy,
-    dx,
-    dy,
     k,
     val,
     px,
     py;
-  if (typeof layer.sourceRectAtTime === "function") rect = layer.sourceRectAtTime(time, false);
-  else if (layer.source)
-    rect = { left: 0, top: 0, width: layer.source.width, height: layer.source.height };
-  else fail("UNSUPPORTED", "Layer has no measurable source rectangle.");
-  oldAnchor = anchorProp.value;
-  newAnchor = [rect.left + rect.width / 2, rect.top + rect.height / 2];
-  scale = scaleProp.value;
-  rot = rotProp.value;
-  sdx = (newAnchor[0] - oldAnchor[0]) * (scale[0] / 100);
-  sdy = (newAnchor[1] - oldAnchor[1]) * (scale[1] / 100);
-  rad = (rot * Math.PI) / 180;
-  cos = Math.cos(rad);
-  sin = Math.sin(rad);
-  dx = cos * sdx - sin * sdy;
-  dy = sin * sdx + cos * sdy;
-  anchorProp.setValue(newAnchor);
   if (posProp.dimensionsSeparated) {
     px = group.property("ADBE Position_0");
     py = group.property("ADBE Position_1");
@@ -5680,6 +5829,852 @@ function applyCenterAnchor(layer, op, comp) {
     else posProp.setValue([val[0] + dx, val[1] + dy]);
   }
 }
+function applyCenterAnchor(layer, op, comp) {
+  var time = op.frame * comp.frameDuration,
+    group = layer.property("ADBE Transform Group"),
+    anchorProp = group.property("ADBE Anchor Point"),
+    scaleProp = group.property("ADBE Scale"),
+    rotProp = group.property("ADBE Rotate Z"),
+    rect,
+    oldAnchor,
+    newAnchor,
+    scale,
+    rot,
+    rad,
+    cos,
+    sin,
+    sdx,
+    sdy,
+    dx,
+    dy;
+  if (typeof layer.sourceRectAtTime === "function") rect = layer.sourceRectAtTime(time, false);
+  else if (layer.source)
+    rect = { left: 0, top: 0, width: layer.source.width, height: layer.source.height };
+  else fail("UNSUPPORTED", "Layer has no measurable source rectangle.");
+  oldAnchor = anchorProp.value;
+  newAnchor = [rect.left + rect.width / 2, rect.top + rect.height / 2];
+  scale = scaleProp.value;
+  rot = rotProp.value;
+  sdx = (newAnchor[0] - oldAnchor[0]) * (scale[0] / 100);
+  sdy = (newAnchor[1] - oldAnchor[1]) * (scale[1] / 100);
+  rad = (rot * Math.PI) / 180;
+  cos = Math.cos(rad);
+  sin = Math.sin(rad);
+  dx = cos * sdx - sin * sdy;
+  dy = sin * sdx + cos * sdy;
+  anchorProp.setValue(newAnchor);
+  shiftLayerPosition(layer, dx, dy);
+}
+function hexByte8(n) {
+  var digits = "0123456789ABCDEF";
+  return digits.charAt((n >> 4) & 15) + digits.charAt(n & 15);
+}
+function rgbToHex8(rgb) {
+  var r, g, b;
+  if (!rgb || rgb.length < 3) return null;
+  if (typeof rgb[0] !== "number" || typeof rgb[1] !== "number" || typeof rgb[2] !== "number")
+    return null;
+  if (!isFinite(rgb[0]) || !isFinite(rgb[1]) || !isFinite(rgb[2])) return null;
+  if (
+    rgb[0] < -0.002 ||
+    rgb[0] > 1.002 ||
+    rgb[1] < -0.002 ||
+    rgb[1] > 1.002 ||
+    rgb[2] < -0.002 ||
+    rgb[2] > 1.002
+  )
+    return null;
+  r = Math.max(0, Math.min(255, Math.round(rgb[0] * 255)));
+  g = Math.max(0, Math.min(255, Math.round(rgb[1] * 255)));
+  b = Math.max(0, Math.min(255, Math.round(rgb[2] * 255)));
+  return "#" + hexByte8(r) + hexByte8(g) + hexByte8(b);
+}
+function colorWithAlpha(oldVal, newRgb) {
+  if (oldVal && oldVal.length >= 4 && typeof oldVal[3] === "number" && isFinite(oldVal[3]))
+    return [newRgb[0], newRgb[1], newRgb[2], oldVal[3]];
+  return [newRgb[0], newRgb[1], newRgb[2]];
+}
+function emptyRecolorCounts() {
+  return { shapes: 0, effects: 0, text: 0, layerStyles: 0, solids: 0 };
+}
+function runRecolor(
+  op,
+  defaultComp,
+  targetsMap,
+  deletedMap,
+  compSelections,
+  changedLayerIds,
+  doWrite
+) {
+  var colorMap = {},
+    skipSet = {},
+    chosenComps = [],
+    chosenCompSet = {},
+    compById = {},
+    explicitByComp = null,
+    explicitLayerSet = null,
+    totalWrites = 0,
+    counts = emptyRecolorCounts(),
+    byComp = [],
+    skipped = [],
+    skippedTruncated = false,
+    handledSolids = {},
+    maxWrites = contract.batch.recolorLimits.maxWrites,
+    maxSkipped = contract.batch.recolorLimits.maxSkipped,
+    p = project(),
+    i,
+    j,
+    item,
+    comp,
+    compCounts,
+    compWrites,
+    layersList,
+    layer,
+    target,
+    ident,
+    layerCompId,
+    k;
+  function recordSkip(cId, lId, category, propName, reason) {
+    var entry;
+    if (skipped.length >= maxSkipped) {
+      skippedTruncated = true;
+      return;
+    }
+    entry = { compId: cId, layerId: lId, category: category, reason: reason };
+    if (propName) entry.property = propName;
+    skipped[skipped.length] = entry;
+  }
+  function countWrite(category, layerObj) {
+    totalWrites += 1;
+    if (totalWrites > maxWrites)
+      fail("LIMIT_EXCEEDED", "recolor exceeds the " + maxWrites + "-write limit.");
+    counts[category] += 1;
+    compCounts[category] += 1;
+    compWrites += 1;
+    if (doWrite && changedLayerIds && layerObj) uniqueId(changedLayerIds, layerObj.id);
+  }
+  function recolorColorProp(prop, cId, lId, category, propLabel, layerObj) {
+    var hex, entry, oldVal, kIdx, val;
+    if (!prop) return;
+    if (prop.expressionEnabled) {
+      recordSkip(cId, lId, category, propLabel, "expression");
+      return;
+    }
+    if (prop.numKeys > 0) {
+      for (kIdx = 1; kIdx <= prop.numKeys; kIdx += 1) {
+        try {
+          oldVal = prop.keyValue(kIdx);
+        } catch (readKeyErr) {
+          continue;
+        }
+        hex = rgbToHex8(oldVal);
+        if (hex && own(colorMap, "$" + hex)) {
+          entry = colorMap["$" + hex];
+          if (entry.to === hex) continue;
+          countWrite(category, layerObj);
+          if (doWrite) {
+            val = colorWithAlpha(oldVal, entry.rgb);
+            prop.setValueAtKey(kIdx, val);
+          }
+        }
+      }
+    } else {
+      try {
+        oldVal = prop.value;
+      } catch (readValErr) {
+        return;
+      }
+      hex = rgbToHex8(oldVal);
+      if (hex && own(colorMap, "$" + hex)) {
+        entry = colorMap["$" + hex];
+        if (entry.to === hex) return;
+        countWrite(category, layerObj);
+        if (doWrite) {
+          val = colorWithAlpha(oldVal, entry.rgb);
+          prop.setValue(val);
+        }
+      }
+    }
+  }
+  function walkShapeGroup(group, depth, cId, lId, layerObj) {
+    var idx,
+      child,
+      sub,
+      colorProp,
+      shapes = contract.batch.shapes;
+    if (!group || depth > contract.batch.limits.vectorDepth) return;
+    for (idx = 1; idx <= group.numProperties; idx += 1) {
+      child = group.property(idx);
+      if (!child) continue;
+      if (child.matchName === shapes.group) {
+        sub = child.property(shapes.contents);
+        if (sub) walkShapeGroup(sub, depth + 1, cId, lId, layerObj);
+      } else if (child.matchName === shapes.fill) {
+        colorProp = child.property(shapes.fillColor);
+        recolorColorProp(colorProp, cId, lId, "shapes", shapes.fillColor, layerObj);
+      } else if (child.matchName === shapes.stroke) {
+        colorProp = child.property(shapes.strokeColor);
+        recolorColorProp(colorProp, cId, lId, "shapes", shapes.strokeColor, layerObj);
+      } else if (
+        child.matchName === shapes.gradientFill ||
+        child.matchName === shapes.gradientStroke
+      ) {
+        recordSkip(cId, lId, "shapes", child.matchName, "gradient");
+      }
+    }
+  }
+  function walkEffectGroup(group, effectMatch, depth, cId, lId, layerObj) {
+    var idx, child;
+    if (!group || depth > 8) return;
+    for (idx = 1; idx <= group.numProperties; idx += 1) {
+      child = group.property(idx);
+      if (!child) continue;
+      if (listed(contract.batch.effects.skippedGroups, child.matchName)) continue;
+      if (child.propertyType === PropertyType.PROPERTY) {
+        if (child.propertyValueType === PropertyValueType.COLOR)
+          recolorColorProp(
+            child,
+            cId,
+            lId,
+            "effects",
+            effectMatch + "/" + child.matchName,
+            layerObj
+          );
+      } else if (child.numProperties > 0) {
+        walkEffectGroup(child, effectMatch, depth + 1, cId, lId, layerObj);
+      }
+    }
+  }
+  function recolorTextLayer(layerObj, cId) {
+    var path = contract.batch.textDocumentPath,
+      source = layerObj.property(path[0]),
+      doc,
+      kIdx,
+      hex,
+      entry,
+      changedDoc,
+      origName;
+    if (source) source = source.property(path[1]);
+    if (!source) return;
+    if (source.expressionEnabled) {
+      recordSkip(cId, layerObj.id, "text", path[1], "expression");
+      return;
+    }
+    origName = layerObj.name;
+    if (source.numKeys > 0) {
+      for (kIdx = 1; kIdx <= source.numKeys; kIdx += 1) {
+        doc = source.keyValue(kIdx);
+        changedDoc = false;
+        if (doc.applyFill) {
+          hex = rgbToHex8(doc.fillColor);
+          if (hex && own(colorMap, "$" + hex) && colorMap["$" + hex].to !== hex) {
+            entry = colorMap["$" + hex];
+            countWrite("text", layerObj);
+            if (doWrite) {
+              doc.fillColor = [entry.rgb[0], entry.rgb[1], entry.rgb[2]];
+              changedDoc = true;
+            }
+          }
+        }
+        if (doc.applyStroke) {
+          hex = rgbToHex8(doc.strokeColor);
+          if (hex && own(colorMap, "$" + hex) && colorMap["$" + hex].to !== hex) {
+            entry = colorMap["$" + hex];
+            countWrite("text", layerObj);
+            if (doWrite) {
+              doc.strokeColor = [entry.rgb[0], entry.rgb[1], entry.rgb[2]];
+              changedDoc = true;
+            }
+          }
+        }
+        if (doWrite && changedDoc) {
+          source.setValueAtKey(kIdx, doc);
+          if (layerObj.name !== origName) layerObj.name = origName;
+        }
+      }
+    } else {
+      doc = source.value;
+      changedDoc = false;
+      if (doc.applyFill) {
+        hex = rgbToHex8(doc.fillColor);
+        if (hex && own(colorMap, "$" + hex) && colorMap["$" + hex].to !== hex) {
+          entry = colorMap["$" + hex];
+          countWrite("text", layerObj);
+          if (doWrite) {
+            doc.fillColor = [entry.rgb[0], entry.rgb[1], entry.rgb[2]];
+            changedDoc = true;
+          }
+        }
+      }
+      if (doc.applyStroke) {
+        hex = rgbToHex8(doc.strokeColor);
+        if (hex && own(colorMap, "$" + hex) && colorMap["$" + hex].to !== hex) {
+          entry = colorMap["$" + hex];
+          countWrite("text", layerObj);
+          if (doWrite) {
+            doc.strokeColor = [entry.rgb[0], entry.rgb[1], entry.rgb[2]];
+            changedDoc = true;
+          }
+        }
+      }
+      if (doWrite && changedDoc) {
+        source.setValue(doc);
+        if (layerObj.name !== origName) layerObj.name = origName;
+      }
+    }
+  }
+  function recolorLayerStyles(layerObj, cId) {
+    var ls = contract.batch.layerStyles,
+      group,
+      styleKey,
+      spec,
+      styleGroup,
+      propKey,
+      propSpec,
+      prop;
+    if (layerObj instanceof CameraLayer || layerObj instanceof LightLayer) return;
+    try {
+      group = layerObj.property(ls.group);
+    } catch (lsErr) {
+      return;
+    }
+    if (!group) return;
+    for (styleKey in ls.inspect) {
+      if (!own(ls.inspect, styleKey)) continue;
+      spec = ls.inspect[styleKey];
+      try {
+        styleGroup = group.property(spec.matchName);
+      } catch (stErr) {
+        styleGroup = null;
+      }
+      if (!styleGroup || !styleGroup.canSetEnabled || !styleGroup.enabled) continue;
+      for (propKey in spec.props) {
+        if (!own(spec.props, propKey)) continue;
+        propSpec = spec.props[propKey];
+        if (propSpec.type !== "color") continue;
+        try {
+          prop = styleGroup.property(propSpec.matchName);
+        } catch (pErr) {
+          prop = null;
+        }
+        if (prop)
+          recolorColorProp(prop, cId, layerObj.id, "layerStyles", propSpec.matchName, layerObj);
+      }
+    }
+  }
+  function recolorSolidSource(layerObj, cId) {
+    var src,
+      mainSrc,
+      hex,
+      entry,
+      used,
+      uIdx,
+      uComp,
+      lIdx,
+      otherLayer,
+      allInside = true;
+    if (
+      layerObj instanceof TextLayer ||
+      layerObj instanceof ShapeLayer ||
+      layerObj instanceof CameraLayer ||
+      layerObj instanceof LightLayer ||
+      layerObj.nullLayer
+    )
+      return;
+    src = layerObj.source;
+    if (!src || !(src instanceof FootageItem)) return;
+    mainSrc = src.mainSource;
+    if (!mainSrc || !(mainSrc instanceof SolidSource)) return;
+    hex = rgbToHex8(mainSrc.color);
+    if (!hex || !own(colorMap, "$" + hex) || colorMap["$" + hex].to === hex) return;
+    if (own(handledSolids, "$" + src.id)) return;
+    handledSolids["$" + src.id] = true;
+    used = src.usedIn;
+    if (used && used.length > 0) {
+      for (uIdx = 0; uIdx < used.length; uIdx += 1) {
+        uComp = used[uIdx];
+        if (!own(chosenCompSet, "$" + uComp.id)) {
+          allInside = false;
+          break;
+        }
+        if (explicitLayerSet !== null) {
+          for (lIdx = 1; lIdx <= uComp.numLayers; lIdx += 1) {
+            otherLayer = uComp.layer(lIdx);
+            if (otherLayer.source && otherLayer.source.id === src.id) {
+              if (!own(explicitLayerSet, "$" + uComp.id + ":" + otherLayer.id)) {
+                allInside = false;
+                break;
+              }
+            }
+          }
+          if (!allInside) break;
+        }
+      }
+    }
+    if (!allInside) {
+      recordSkip(cId, layerObj.id, "solids", src.name, "sharedOutsideScope");
+      return;
+    }
+    entry = colorMap["$" + hex];
+    countWrite("solids", layerObj);
+    if (doWrite) {
+      mainSrc.color = [entry.rgb[0], entry.rgb[1], entry.rgb[2]];
+      // Also record every other matching layer in the chosen comps that uses this solid
+      if (changedLayerIds && used) {
+        for (uIdx = 0; uIdx < used.length; uIdx += 1) {
+          uComp = used[uIdx];
+          for (lIdx = 1; lIdx <= uComp.numLayers; lIdx += 1) {
+            otherLayer = uComp.layer(lIdx);
+            if (otherLayer.source && otherLayer.source.id === src.id)
+              uniqueId(changedLayerIds, otherLayer.id);
+          }
+        }
+      }
+    }
+  }
+  for (i = 0; i < op["map"].length; i += 1) colorMap["$" + op["map"][i].from] = op["map"][i];
+  if (op.skipComps !== null) {
+    for (i = 0; i < op.skipComps.length; i += 1) {
+      getComp(op.skipComps[i]);
+      skipSet["$" + op.skipComps[i]] = true;
+    }
+  }
+  if (defaultComp !== null) {
+    chosenComps[0] = defaultComp;
+    chosenCompSet["$" + defaultComp.id] = true;
+    compById["$" + defaultComp.id] = defaultComp;
+  } else if (op.comps !== null) {
+    for (i = 0; i < op.comps.length; i += 1) {
+      comp = getComp(op.comps[i]);
+      if (!own(skipSet, "$" + comp.id)) {
+        chosenComps[chosenComps.length] = comp;
+        chosenCompSet["$" + comp.id] = true;
+        compById["$" + comp.id] = comp;
+      }
+    }
+  } else if (op.layers !== null) {
+    for (i = 0; i < op.layers.length; i += 1) {
+      layerCompId = op.layers[i].compId;
+      if (!own(chosenCompSet, "$" + layerCompId)) {
+        comp = getComp(layerCompId);
+        chosenComps[chosenComps.length] = comp;
+        chosenCompSet["$" + comp.id] = true;
+        compById["$" + comp.id] = comp;
+      }
+    }
+  } else {
+    for (i = 1; i <= p.numItems; i += 1) {
+      item = p.item(i);
+      if (item instanceof CompItem && !own(skipSet, "$" + item.id)) {
+        chosenComps[chosenComps.length] = item;
+        chosenCompSet["$" + item.id] = true;
+        compById["$" + item.id] = item;
+      }
+    }
+  }
+  if (chosenComps.length === 0) fail("INVALID_VALUE", "No comps left to recolor.");
+  if (op.layers !== null) {
+    explicitByComp = {};
+    explicitLayerSet = {};
+    for (i = 0; i < op.layers.length; i += 1) {
+      target = op.layers[i];
+      if (own(target, "ref")) {
+        ident = "$ref:" + target.ref;
+        if (deletedMap && own(deletedMap, ident))
+          fail("LAYER_NOT_FOUND", "Target layer was deleted earlier in the batch.");
+        layer = targetsMap ? targetsMap[ident] : null;
+        if (doWrite && !layer) fail("LAYER_NOT_FOUND", "Target layer reference is missing.");
+        if (layer) {
+          if (layer.locked) fail("LAYER_LOCKED", "Target layer is locked.");
+          layerCompId = defaultComp.id;
+          if (!own(explicitByComp, "$" + layerCompId)) explicitByComp["$" + layerCompId] = [];
+          explicitByComp["$" + layerCompId][explicitByComp["$" + layerCompId].length] = layer;
+          explicitLayerSet["$" + layerCompId + ":" + layer.id] = true;
+        }
+      } else {
+        layerCompId = own(target, "compId") ? target.compId : defaultComp.id;
+        if (deletedMap && own(deletedMap, "$id:" + target.id))
+          fail("LAYER_NOT_FOUND", "Target layer was deleted earlier in the batch.");
+        layer = p.layerByID(target.id);
+        if (!layer || !layer.containingComp || layer.containingComp.id !== layerCompId)
+          fail("LAYER_NOT_FOUND", "Target layer is missing from comp " + layerCompId + ".");
+        if (layer.locked) fail("LAYER_LOCKED", "Target layer is locked.");
+        if (!own(explicitByComp, "$" + layerCompId)) explicitByComp["$" + layerCompId] = [];
+        explicitByComp["$" + layerCompId][explicitByComp["$" + layerCompId].length] = layer;
+        explicitLayerSet["$" + layerCompId + ":" + layer.id] = true;
+      }
+    }
+  }
+  for (i = 0; i < chosenComps.length; i += 1) {
+    comp = chosenComps[i];
+    captureCompSelection(comp, compSelections);
+    compCounts = emptyRecolorCounts();
+    compWrites = 0;
+    if (explicitByComp !== null) {
+      layersList = own(explicitByComp, "$" + comp.id) ? explicitByComp["$" + comp.id] : [];
+    } else {
+      layersList = [];
+      for (j = 1; j <= comp.numLayers; j += 1) layersList[layersList.length] = comp.layer(j);
+    }
+    for (j = 0; j < layersList.length; j += 1) {
+      layer = layersList[j];
+      if (!layer) continue;
+      if (layer.locked) {
+        recordSkip(comp.id, layer.id, "layer", null, "locked");
+        continue;
+      }
+      if (layer instanceof ShapeLayer) {
+        walkShapeGroup(layer.property(contract.batch.shapes.root), 0, comp.id, layer.id, layer);
+      }
+      if (layer instanceof TextLayer) {
+        recolorTextLayer(layer, comp.id);
+      }
+      if (!(layer instanceof CameraLayer || layer instanceof LightLayer)) {
+        item = layer.property(contract.batch.effects.parade);
+        if (item) {
+          for (k = 1; k <= item.numProperties; k += 1)
+            walkEffectGroup(
+              item.property(k),
+              item.property(k).matchName,
+              0,
+              comp.id,
+              layer.id,
+              layer
+            );
+        }
+        recolorLayerStyles(layer, comp.id);
+        recolorSolidSource(layer, comp.id);
+      }
+    }
+    byComp[byComp.length] = {
+      compId: comp.id,
+      writes: compWrites,
+      counts: compCounts
+    };
+  }
+  item = {
+    totalWrites: totalWrites,
+    counts: counts,
+    byComp: byComp,
+    skipped: skipped
+  };
+  if (skippedTruncated) item.skippedTruncated = true;
+  return item;
+}
+function textDocHasMultipleStyles(doc) {
+  var len, full, i, first, cur, ch;
+  if (!doc || typeof doc.text !== "string") return false;
+  len = doc.text.length;
+  if (len <= 1 || typeof doc.characterRange !== "function") return false;
+  try {
+    full = doc.characterRange(0, len);
+    if (full) {
+      if (typeof full.font === "undefined" || full.font === null) return true;
+      if (typeof full.fontSize === "undefined" || full.fontSize === null) return true;
+    }
+  } catch (rangeErr) {
+    return true;
+  }
+  try {
+    first = null;
+    for (i = 0; i < len && i < 256; i += 1) {
+      ch = doc.text.charAt(i);
+      if (ch === " " || ch === "\r" || ch === "\n" || ch === "\t") continue;
+      cur = doc.characterRange(i, i + 1);
+      if (!cur) continue;
+      if (first === null) {
+        first = { font: cur.font, size: cur.fontSize };
+      } else if (cur.font !== first.font || Math.abs(cur.fontSize - first.size) > 0.01) {
+        return true;
+      }
+    }
+  } catch (charErr) {}
+  return false;
+}
+function preflightFitFont(op, comp, targetsMap, createdTypes, deletedMap, models) {
+  var path = contract.batch.textDocumentPath,
+    time = op.frame * comp.frameDuration,
+    i,
+    target,
+    ident,
+    layer,
+    source,
+    k,
+    group,
+    scaleProp,
+    rotProp,
+    posProp,
+    px,
+    py,
+    checkPaths = ["ADBE Transform Group/ADBE Scale", "ADBE Transform Group/ADBE Rotate Z"],
+    mkey;
+  if (op.respace === true && op.layers.length < 2)
+    fail("INVALID_VALUE", "fitFont with respace: true requires at least 2 layers.");
+  for (i = 0; i < op.layers.length; i += 1) {
+    target = op.layers[i];
+    ident = targetIdentity(target);
+    if (own(deletedMap, ident))
+      fail("LAYER_NOT_FOUND", "Target layer was deleted earlier in the batch.");
+    layer = own(targetsMap, ident) ? targetsMap[ident] : null;
+    if (own(target, "id") && !layer) {
+      layer = targetLayer(comp, target);
+      targetsMap[ident] = layer;
+    }
+    for (k = 0; k < checkPaths.length; k += 1) {
+      mkey = ident + "|" + checkPaths[k];
+      if (own(models, mkey) && models[mkey].length > 0)
+        fail("UNSUPPORTED", "fitFont refuses keyed Scale or Rotation.");
+      mkey = ident + "/" + checkPaths[k];
+      if (own(models, mkey) && models[mkey].length > 0)
+        fail("UNSUPPORTED", "fitFont refuses keyed Scale or Rotation.");
+    }
+    if (!layer) {
+      if (createdTypes[ident] !== "createText")
+        fail("UNSUPPORTED", "fitFont requires text layers.");
+      continue;
+    }
+    if (!(layer instanceof TextLayer)) fail("UNSUPPORTED", "fitFont requires text layers.");
+    if (layer.locked) fail("LAYER_LOCKED", "Target layer is locked.");
+    if (layer.threeDLayer) fail("UNSUPPORTED", "Only 2D layers are writable.");
+    source = layer.property(path[0]);
+    if (source) source = source.property(path[1]);
+    if (!source || typeof source.setValue !== "function")
+      fail("PROPERTY_NOT_FOUND", "Source Text is unavailable.");
+    if (source.expressionEnabled)
+      fail("UNSUPPORTED", "Expression-driven Source Text is not writable.");
+    if (source.numKeys > 0) {
+      for (k = 1; k <= source.numKeys; k += 1)
+        if (textDocHasMultipleStyles(source.keyValue(k)))
+          fail("UNSUPPORTED", "fitFont refuses text documents with multiple styles.");
+    } else if (textDocHasMultipleStyles(source.value)) {
+      fail("UNSUPPORTED", "fitFont refuses text documents with multiple styles.");
+    }
+    group = layer.property("ADBE Transform Group");
+    if (!group) fail("PROPERTY_NOT_FOUND", "Required 2D transform group is unavailable.");
+    scaleProp = group.property("ADBE Scale");
+    rotProp = group.property("ADBE Rotate Z");
+    posProp = group.property("ADBE Position");
+    if (!scaleProp || !rotProp || !posProp)
+      fail("PROPERTY_NOT_FOUND", "Required 2D transform property is unavailable.");
+    if (scaleProp.numKeys > 0 || scaleProp.expressionEnabled)
+      fail("UNSUPPORTED", "fitFont refuses keyed or expression-driven Scale.");
+    if (rotProp.numKeys > 0 || rotProp.expressionEnabled)
+      fail("UNSUPPORTED", "fitFont refuses keyed or expression-driven Rotation.");
+    if (posProp.dimensionsSeparated) {
+      px = group.property("ADBE Position_0");
+      py = group.property("ADBE Position_1");
+      if (!px || !py) fail("PROPERTY_NOT_FOUND", "Separated Position properties are unavailable.");
+      if (px.expressionEnabled || py.expressionEnabled)
+        fail("UNSUPPORTED", "fitFont refuses expression-driven Position.");
+    } else if (posProp.expressionEnabled) {
+      fail("UNSUPPORTED", "fitFont refuses expression-driven Position.");
+    }
+    if (measureLayerWorld(layer, time) === null)
+      fail("UNSUPPORTED", "fitFont requires 2D parent hierarchy.");
+  }
+}
+function applyFitFont(op, comp, targetsMap, fontObj, changedLayerIds) {
+  var path = contract.batch.textDocumentPath,
+    time = op.frame * comp.frameDuration,
+    minSize = contract.batch.fitFontLimits.minSize,
+    maxSize = contract.batch.fitFontLimits.maxSize,
+    layers = [],
+    states = [],
+    oldGaps = [],
+    i,
+    k,
+    layer,
+    source,
+    origName,
+    oldRect,
+    oldWorld,
+    origSizes,
+    oldSize,
+    ratio1,
+    ratio2,
+    rect1,
+    rect2,
+    newRect,
+    group,
+    scale,
+    rot,
+    rad,
+    cos,
+    sin,
+    dLocalX,
+    dLocalY,
+    sdx,
+    sdy,
+    dx,
+    dy,
+    curWorlds,
+    shifts,
+    oldGroupCenter,
+    newGroupCenter,
+    groupOffset,
+    parentMat,
+    det,
+    localDx,
+    localDy,
+    reportLayers = [];
+  function clampSize(val) {
+    if (val < minSize) return minSize;
+    if (val > maxSize) return maxSize;
+    return val;
+  }
+  function writeFontScaled(layerObj, srcProp, baseSizes, ratio, nameBackup) {
+    var doc, kIdx;
+    if (srcProp.numKeys > 0) {
+      for (kIdx = 1; kIdx <= srcProp.numKeys; kIdx += 1) {
+        doc = srcProp.keyValue(kIdx);
+        doc.fontObject = fontObj;
+        if (ratio !== null) doc.fontSize = clampSize(baseSizes[kIdx - 1] * ratio);
+        srcProp.setValueAtKey(kIdx, doc);
+      }
+    } else {
+      doc = srcProp.value;
+      doc.fontObject = fontObj;
+      if (ratio !== null) doc.fontSize = clampSize(baseSizes[0] * ratio);
+      srcProp.setValue(doc);
+    }
+    if (layerObj.name !== nameBackup) layerObj.name = nameBackup;
+  }
+  // 1. Capture pre-swap metrics for all layers
+  for (i = 0; i < op.layers.length; i += 1) {
+    layer = targetsMap[targetIdentity(op.layers[i])];
+    layers[i] = layer;
+    source = layer.property(path[0]).property(path[1]);
+    origName = layer.name;
+    oldRect = layer.sourceRectAtTime(time, false);
+    oldWorld = measureLayerWorld(layer, time);
+    if (!oldWorld) fail("UNSUPPORTED", "fitFont requires 2D parent hierarchy.");
+    origSizes = [];
+    if (source.numKeys > 0) {
+      for (k = 1; k <= source.numKeys; k += 1) origSizes[k - 1] = source.keyValue(k).fontSize;
+      oldSize = source.valueAtTime(time, true).fontSize;
+    } else {
+      origSizes[0] = source.value.fontSize;
+      oldSize = origSizes[0];
+    }
+    states[i] = {
+      layer: layer,
+      source: source,
+      origName: origName,
+      oldRect: oldRect,
+      oldWorld: oldWorld,
+      origSizes: origSizes,
+      oldSize: oldSize
+    };
+  }
+  if (op.respace) {
+    for (i = 1; i < states.length; i += 1) {
+      oldGaps[i] =
+        states[i].oldWorld.box[0] - (states[i - 1].oldWorld.box[0] + states[i - 1].oldWorld.box[2]);
+    }
+  }
+  // 2. Swap font, fit width (2 iterations if keep === "width"), and compensate visual centre
+  for (i = 0; i < states.length; i += 1) {
+    layer = states[i].layer;
+    source = states[i].source;
+    origName = states[i].origName;
+    oldRect = states[i].oldRect;
+    origSizes = states[i].origSizes;
+    uniqueId(changedLayerIds, layer.id);
+    if (op.keep === "size") {
+      writeFontScaled(layer, source, origSizes, null, origName);
+    } else {
+      writeFontScaled(layer, source, origSizes, 1, origName);
+      rect1 = layer.sourceRectAtTime(time, false);
+      if (oldRect.width > 0.001 && rect1.width > 0.001) {
+        ratio1 = oldRect.width / rect1.width;
+        writeFontScaled(layer, source, origSizes, ratio1, origName);
+        rect2 = layer.sourceRectAtTime(time, false);
+        if (rect2.width > 0.001) {
+          ratio2 = ratio1 * (oldRect.width / rect2.width);
+          writeFontScaled(layer, source, origSizes, ratio2, origName);
+        }
+      }
+    }
+    newRect = layer.sourceRectAtTime(time, false);
+    dLocalX = newRect.left + newRect.width / 2 - (oldRect.left + oldRect.width / 2);
+    dLocalY = newRect.top + newRect.height / 2 - (oldRect.top + oldRect.height / 2);
+    group = layer.property("ADBE Transform Group");
+    scale = group.property("ADBE Scale").value;
+    rot = group.property("ADBE Rotate Z").value;
+    sdx = dLocalX * (scale[0] / 100);
+    sdy = dLocalY * (scale[1] / 100);
+    rad = (rot * Math.PI) / 180;
+    cos = Math.cos(rad);
+    sin = Math.sin(rad);
+    dx = -(cos * sdx - sin * sdy);
+    dy = -(sin * sdx + cos * sdy);
+    if (Math.abs(dx) > 0.000001 || Math.abs(dy) > 0.000001) shiftLayerPosition(layer, dx, dy);
+    states[i].newRect = newRect;
+    states[i].newSize =
+      source.numKeys > 0 ? source.valueAtTime(time, true).fontSize : source.value.fontSize;
+  }
+  // 3. Optional respace: preserve horizontal gaps between consecutive world ink boxes
+  if (op.respace) {
+    curWorlds = [];
+    shifts = [];
+    for (i = 0; i < states.length; i += 1) {
+      curWorlds[i] = measureLayerWorld(states[i].layer, time);
+      shifts[i] = 0;
+    }
+    for (i = 1; i < states.length; i += 1) {
+      shifts[i] =
+        curWorlds[i - 1].box[0] +
+        curWorlds[i - 1].box[2] +
+        shifts[i - 1] +
+        oldGaps[i] -
+        curWorlds[i].box[0];
+    }
+    oldGroupCenter =
+      (states[0].oldWorld.box[0] +
+        (states[states.length - 1].oldWorld.box[0] + states[states.length - 1].oldWorld.box[2])) /
+      2;
+    newGroupCenter =
+      (curWorlds[0].box[0] +
+        shifts[0] +
+        (curWorlds[states.length - 1].box[0] +
+          curWorlds[states.length - 1].box[2] +
+          shifts[states.length - 1])) /
+      2;
+    groupOffset = newGroupCenter - oldGroupCenter;
+    for (i = 0; i < states.length; i += 1) {
+      dx = shifts[i] - groupOffset;
+      if (Math.abs(dx) <= 0.000001) continue;
+      layer = states[i].layer;
+      if (!layer.parent) {
+        shiftLayerPosition(layer, dx, 0);
+      } else {
+        parentMat = layerMatrix(layer.parent, time, 0);
+        if (!parentMat) fail("UNSUPPORTED", "fitFont requires 2D parent hierarchy.");
+        det = parentMat[0] * parentMat[3] - parentMat[1] * parentMat[2];
+        if (Math.abs(det) < 0.000000001) fail("UNSUPPORTED", "Parent transform is singular.");
+        localDx = (parentMat[3] * dx) / det;
+        localDy = (-parentMat[1] * dx) / det;
+        shiftLayerPosition(layer, localDx, localDy);
+      }
+    }
+  }
+  for (i = 0; i < states.length; i += 1) {
+    reportLayers[reportLayers.length] = {
+      layerId: states[i].layer.id,
+      oldSize: states[i].oldSize,
+      newSize: states[i].newSize,
+      oldWidth: states[i].oldRect.width,
+      newWidth: states[i].newRect.width
+    };
+  }
+  return {
+    font: op.font,
+    keep: op.keep,
+    respace: op.respace,
+    frame: op.frame,
+    layers: reportLayers
+  };
+}
 function applyBatch(batch, result) {
   var context,
     comp,
@@ -5692,6 +6687,8 @@ function applyBatch(batch, result) {
     ownerActions = [],
     copied = [],
     presets = [],
+    recolored = [],
+    fitFonts = [],
     copyTargetsReport,
     applyDeleted = {},
     compSelKey,
@@ -5773,6 +6770,34 @@ function applyBatch(batch, result) {
           op: op.op,
           targets: copyTargetsReport
         };
+        completed += 1;
+        continue;
+      }
+      if (op.op === "recolor") {
+        copyTargetsReport = runRecolor(
+          op,
+          comp,
+          context.targets,
+          applyDeleted,
+          context.compSelections,
+          result.changedLayerIds,
+          true
+        );
+        copyTargetsReport.operationIndex = i;
+        recolored[recolored.length] = copyTargetsReport;
+        completed += 1;
+        continue;
+      }
+      if (op.op === "fitFont") {
+        copyTargetsReport = applyFitFont(
+          op,
+          comp,
+          context.targets,
+          context.fonts["$op:" + i],
+          result.changedLayerIds
+        );
+        copyTargetsReport.operationIndex = i;
+        fitFonts[fitFonts.length] = copyTargetsReport;
         completed += 1;
         continue;
       }
@@ -6033,6 +7058,8 @@ function applyBatch(batch, result) {
   };
   if (copied.length > 0) result.data.copied = copied;
   if (presets.length > 0) result.data.presets = presets;
+  if (recolored.length > 0) result.data.recolored = recolored;
+  if (fitFonts.length > 0) result.data.fitFonts = fitFonts;
   try {
     if (comp) result.revision = stateRevision(comp);
     else result.revision = projectRevision();

@@ -810,6 +810,91 @@ writeFileSync(
   readFileSync("tests/host/RenderPreview-SelfTest.jsx", "utf8"),
   "utf8"
 );
+const rfCompContext = planContext();
+rfCompContext.fonts = ["ArialMT", "Verdana"];
+const rfText1 = rfCompContext.layers.find((layer) => layer.type === "text")!;
+const rfText2 = structuredClone(rfText1);
+rfText2.id = rfText1.id + 100;
+rfCompContext.layers.push(rfText2);
+rfCompContext.comp.layerCount = rfCompContext.layers.length;
+const rfProjContext = projectContext();
+const recolorFitFixtures = [
+  {
+    name: "addStyle",
+    batch: compilePlan(
+      {
+        schemaVersion: 1,
+        target: { compId: 12, expectRevision: rfCompContext.revision },
+        intent: "Add stroke style for recolor test",
+        assumptions: [],
+        operations: [
+          {
+            op: "setLayerStyle",
+            layer: { id: rfText1.id },
+            style: "stroke",
+            enabled: true,
+            size: 3,
+            color: "#DA3743",
+            position: "outside",
+            opacity: 100
+          }
+        ]
+      },
+      rfCompContext
+    ).batch
+  },
+  {
+    name: "recolorProject",
+    batch: compilePlan(
+      {
+        schemaVersion: 1,
+        target: { project: true, expectRevision: rfProjContext.revision },
+        intent: "Recolor across comps",
+        assumptions: [],
+        operations: [
+          {
+            op: "recolor",
+            map: { "#da3743": "#1e6bff" },
+            comps: [12, 20, 30],
+            skipComps: [30]
+          }
+        ]
+      },
+      rfProjContext
+    ).batch
+  },
+  {
+    name: "fitFontRespace",
+    batch: compilePlan(
+      {
+        schemaVersion: 1,
+        target: { compId: 12, expectRevision: rfCompContext.revision },
+        intent: "Fit font and respace",
+        assumptions: [],
+        operations: [
+          {
+            op: "fitFont",
+            layers: [{ id: rfText1.id }, { id: rfText2.id }],
+            font: "Verdana",
+            keep: "width",
+            respace: true,
+            frame: 0
+          }
+        ]
+      },
+      rfCompContext
+    ).batch
+  }
+];
+const rfSource = readFileSync("tests/host/RecolorFitFont-SelfTest.jsx", "utf8"),
+  rfMarker = "/* @RECOLOR_FIT_FONT_PLANS@ */ []";
+if (rfSource.split(rfMarker).length !== 2)
+  throw new Error("Expected one RecolorFitFont fixture marker.");
+writeFileSync(
+  ".local/stage-2/CompiledRecolorFitFont-SelfTest.jsx",
+  rfSource.replace(rfMarker, () => JSON.stringify(recolorFitFixtures)),
+  "utf8"
+);
 process.stdout.write(
   "Prepared seven baseline, three resource, three geometry, three timing, three duplication, three vector style, two effect and six composition compiler fixtures. No AE requests sent.\n"
 );
