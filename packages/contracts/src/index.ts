@@ -7,6 +7,8 @@ export * from "./owner-actions";
 export * from "./tool-result";
 export * from "./scene";
 export * from "./signature";
+export * from "./expression";
+export * from "./presets";
 
 export const SCHEMA_VERSION = 1;
 // Mutations require the session-pinned protocol; refuse older read-only bridges.

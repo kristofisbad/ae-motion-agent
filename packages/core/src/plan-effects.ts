@@ -16,6 +16,7 @@ const EFFECT_OPS = [
   "removeEffect",
   "setEffectEnabled",
   "setEffectOrder",
+  "setExpression",
   "copyEffects"
 ];
 const LISTED_HINT = "Use ae_list_effects and ae_describe_effect for matchNames, types and ranges.";
@@ -205,7 +206,9 @@ export function resolvePlanEffects(plan: unknown): unknown {
         if ("params" in op) resolved.params = resolveParams(effect, op.params);
         return resolved;
       }
-      if (op.op !== "setEffectParams" && op.op !== "setEffectKeys") return op;
+      if (op.op === "setExpression" && !("effect" in op)) return op;
+      if (op.op !== "setEffectParams" && op.op !== "setEffectKeys" && op.op !== "setExpression")
+        return op;
       const target = record(op.effect) ? op.effect : {};
       let effect: CatalogEffect | undefined;
       if (typeof target.ref === "string") effect = refs.get(target.ref);
@@ -218,6 +221,21 @@ export function resolvePlanEffects(plan: unknown): unknown {
           );
       }
       if (!effect) return op; // Unknown ref: the structural check refuses it.
+      if (op.op === "setExpression") {
+        if (typeof op.property !== "string") return op;
+        const param = catalogParam(effect, op.property);
+        if (param.type === "custom" || param.type === "button" || param.type === "layer")
+          reject(
+            "UNSUPPORTED",
+            param.name +
+              " (" +
+              param.matchName +
+              ") is a " +
+              param.type +
+              " parameter; it takes no expression."
+          );
+        return { ...op, property: param.matchName };
+      }
       return op.op === "setEffectParams"
         ? { ...op, params: resolveParams(effect, op.params) }
         : resolveKeys(effect, op);

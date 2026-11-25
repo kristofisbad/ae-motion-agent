@@ -31,7 +31,8 @@ const VISUAL = new Set<string>([
   "precompose",
   "ownerAction",
   "copyAnimation",
-  "copyEffects"
+  "copyEffects",
+  "setExpression"
 ]);
 // Evenly samples sorted distinct frames down to the render/check frame limit.
 export function sampleFrames(frames: Iterable<number>): number[] {

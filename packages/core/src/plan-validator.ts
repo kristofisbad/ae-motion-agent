@@ -28,6 +28,10 @@ import { MotionAgentError } from "./errors";
 import { expandPlan } from "./plan-expander";
 import { resolvePlanEffects } from "./plan-effects";
 import { describeRevisionMismatch } from "./stale-state";
+import { expressionsEnabled } from "./settings";
+
+export const EXPRESSIONS_OFF_HINT =
+  "Expressions are off. The owner enables them with `npm run settings -- expressions on` in the ae-motion-agent repository (or AE_MOTION_EXPRESSIONS=1), then restarts the MCP server.";
 
 export function layerIdentity(target: LayerTarget): string {
   return "id" in target ? "id:" + target.id : "ref:" + target.ref;
@@ -52,6 +56,28 @@ interface EffectSlot {
   matchName: string;
   params: Map<string, { keyed: boolean; expressionEnabled: boolean }> | null;
 }
+// Expression use is off unless the owner enabled it (D15): refused before any inspection check.
+function expressionsGateProblem(plan: EditPlan): AgentError | undefined {
+  if (expressionsEnabled()) return undefined;
+  for (const [operationIndex, op] of plan.operations.entries()) {
+    if (op.op === "setExpression")
+      return agentError(
+        "UNSUPPORTED",
+        "setExpression is off: AI-written expressions are not enabled.",
+        {
+          operationIndex,
+          hint: EXPRESSIONS_OFF_HINT
+        }
+      );
+    if (op.op === "copyAnimation" && op.expressions === true)
+      return agentError(
+        "UNSUPPORTED",
+        "copyAnimation: expressions are not copied while expressions are off.",
+        { operationIndex, hint: EXPRESSIONS_OFF_HINT }
+      );
+  }
+  return undefined;
+}
 export function effectSlots(state: EffectsState | null): Model["effects"] {
   if (state === null) return null;
   if (!state.complete) return "incomplete";
@@ -69,6 +95,8 @@ export function effectSlots(state: EffectsState | null): Model["effects"] {
           )
   }));
 }
+const SEALED_EFFECTS_MESSAGE =
+  "applyPreset adds effects this plan cannot address; apply it last on the layer and inspect it again before editing its effects.";
 function addedEffect(matchName: string, token: string): EffectSlot {
   const effect = EFFECT_CATALOG.effects.find((entry) => entry.matchName === matchName);
   return {
@@ -176,6 +204,8 @@ export function validatePlan(
   const issue = planProblem(plan, ownerActions);
   if (issue) return issue;
   const typed = plan as EditPlan;
+  const gate = expressionsGateProblem(typed);
+  if (gate) return gate;
   if ("project" in typed.target !== "project" in inspection)
     return agentError(
       "VALIDATION_FAILED",
@@ -243,6 +273,8 @@ export function validatePlan(
   let layerCount = context.comp.layerCount;
   // Inspection supplies times/values, not native control handles. Track custom
   // speeds introduced in this plan; native preflight also checks existing ones.
+  // Layers whose effect stack applyPreset changed by an unknown set of effects.
+  const sealedEffects = new Set<string>();
   const customEasing = new Map<
     PropertyState,
     { timeSeconds: number; key: Extract<PlanKey, { ease: "custom" }> }[]
@@ -892,6 +924,60 @@ export function validatePlan(
           reject("FONT_MISSING", "The exact PostScript font is not installed.");
         continue;
       }
+      if (op.op === "setExpression") {
+        let target: { expressionEnabled: boolean };
+        if (op.effect === undefined) {
+          const path = PROPERTY_ALIASES[op.property as keyof typeof PROPERTY_ALIASES].join("/");
+          const found = model.state.properties.find((entry) => entry.path.join("/") === path);
+          if (!found) reject("PROPERTY_NOT_FOUND", "The inspected property is unavailable.");
+          if (found.dimensionsSeparated)
+            reject("UNSUPPORTED", "Separated Position takes expressions on its X and Y.");
+          target = found;
+        } else {
+          if (sealedEffects.has(identity)) reject("UNSUPPORTED", SEALED_EFFECTS_MESSAGE);
+          if (model.effects === null) reject("UNSUPPORTED", "This layer type cannot hold effects.");
+          if (model.effects === "incomplete")
+            reject("LIMIT_EXCEEDED", "The layer has more effects than the inspected bound.");
+          const slot = model.effects.find((entry) => entry.token === effectToken(op.effect!));
+          if (!slot)
+            reject(
+              "PROPERTY_NOT_FOUND",
+              "The effect does not exist or was removed earlier in the plan."
+            );
+          if ("matchName" in op.effect && slot.matchName !== op.effect.matchName)
+            reject(
+              "PROPERTY_NOT_FOUND",
+              "Inspected effect " +
+                op.effect.index +
+                " is " +
+                slot.matchName +
+                ", not " +
+                op.effect.matchName +
+                "."
+            );
+          if (slot.params === null)
+            reject("UNSUPPORTED", "Parameters of effects outside the catalog are not writable.");
+          const param = slot.params.get(op.property);
+          if (!param)
+            reject(
+              "PROPERTY_NOT_FOUND",
+              "The effect has no expression-capable parameter " + op.property + "."
+            );
+          target = param;
+        }
+        if (op.expression === null && !target.expressionEnabled)
+          reject("INVALID_VALUE", "The property has no expression to remove.");
+        target.expressionEnabled = op.expression !== null;
+        continue;
+      }
+      if (op.op === "applyPreset") {
+        if (model.effects === null) reject("UNSUPPORTED", "This layer type cannot hold effects.");
+        if (model.effects === "incomplete")
+          reject("LIMIT_EXCEEDED", "The layer has more effects than the inspected bound.");
+        if (sealedEffects.has(identity)) reject("UNSUPPORTED", SEALED_EFFECTS_MESSAGE);
+        sealedEffects.add(identity);
+        continue;
+      }
       if (
         op.op === "addEffect" ||
         op.op === "setEffectParams" ||
@@ -900,6 +986,7 @@ export function validatePlan(
         op.op === "setEffectEnabled" ||
         op.op === "setEffectOrder"
       ) {
+        if (sealedEffects.has(identity)) reject("UNSUPPORTED", SEALED_EFFECTS_MESSAGE);
         if (model.effects === null) reject("UNSUPPORTED", "This layer type cannot hold effects.");
         if (model.effects === "incomplete")
           reject("LIMIT_EXCEEDED", "The layer has more effects than the inspected bound.");

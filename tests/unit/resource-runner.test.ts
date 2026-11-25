@@ -28,6 +28,8 @@ const copyAnimationEffectsReport =
   "PASS CompiledCopyAnimationEffects-SelfTest.jsx: 36 passed, 0 failed; AE 27.0\n";
 const renderPreviewReport =
   "PASS CompiledRenderPreview-SelfTest.jsx: 30 passed, 0 failed; AE 27.0\n";
+const expressionsPresetsReport =
+  "PASS CompiledExpressionsPresets-SelfTest.jsx: 30 passed, 0 failed; AE 27.0\n";
 const allReports =
   planReport +
   resourceReport +
@@ -45,7 +47,8 @@ const allReports =
   layerStylesReport +
   measureAnchorParentReport +
   copyAnimationEffectsReport +
-  renderPreviewReport;
+  renderPreviewReport +
+  expressionsPresetsReport;
 for (const [label, output, complete, failed] of [
   ["all complete", allReports, true, false],
   ["only baseline", planReport, false, true],
@@ -83,6 +86,13 @@ for (const [label, output, complete, failed] of [
     true
   ],
   ["missing render preview", allReports.replace(renderPreviewReport, ""), false, true],
+  ["missing expressions presets", allReports.replace(expressionsPresetsReport, ""), false, true],
+  [
+    "trusted expressions presets FAIL",
+    allReports.replace("PASS CompiledExpressionsPresets", "FAIL CompiledExpressionsPresets"),
+    true,
+    true
+  ],
   [
     "trusted render preview FAIL",
     allReports.replace("PASS CompiledRenderPreview", "FAIL CompiledRenderPreview"),
@@ -224,7 +234,7 @@ for (const [label, output, complete, failed] of [
     assert.equal(released, complete);
     assert.equal(launched, true);
     assert.equal(dispatched.length, 1);
-    assert.equal(dispatched[0]!.filter((arg) => arg.endsWith("-SelfTest.jsx")).length, 17);
+    assert.equal(dispatched[0]!.filter((arg) => arg.endsWith("-SelfTest.jsx")).length, 18);
     assert.deepEqual(JSON.parse(writes.get("/fixture/.local/stage-2/selftest-owner.json")!), owner);
     const review = JSON.parse(writes.get("/fixture/.local/stage-2/native-session.json")!) as {
       knownHostCompletion: boolean;

@@ -2,7 +2,7 @@
 // compiler's whitelisted batch DATA is inserted into the maintained ES3 harness.
 import { readFileSync, writeFileSync } from "node:fs";
 import { BATCH_CONTRACT, type EditPlan } from "@ae-motion-agent/contracts";
-import { compilePlan, compileScene } from "@ae-motion-agent/core";
+import { compilePlan, compileScene, setExpressionsOverride } from "@ae-motion-agent/core";
 import {
   editingPlans,
   duplicatePlans,
@@ -624,6 +624,184 @@ if (copySource.split(copyMarker).length !== 2)
 writeFileSync(
   ".local/stage-2/CompiledCopyAnimationEffects-SelfTest.jsx",
   copySource.replace(copyMarker, () => JSON.stringify(copyAnimationEffectsFixtures)),
+  "utf8"
+);
+// Expressions, presets and the Colorama Output Cycle (D15/D16). The expressions
+// setting is a server-side gate, so the harness batches are compiled with it on;
+// the host enforces its own guards regardless of the setting.
+const exprContext = planContext();
+const exprLayer = exprContext.layers[0]!;
+const exprPlan = (operations: EditPlan["operations"], plan = exprContext): EditPlan => ({
+  schemaVersion: 1,
+  target: { compId: plan.comp.id, expectRevision: plan.revision },
+  intent: "Expressions and presets harness",
+  assumptions: [],
+  operations
+});
+const removeContext = planContext();
+for (const property of removeContext.layers[0]!.properties)
+  if (property.path[1] === "ADBE Rotate Z") property.expressionEnabled = true;
+removeContext.layers[0]!.effects = {
+  complete: true,
+  items: [
+    {
+      matchName: "ADBE Slider Control",
+      params: [{ matchName: "ADBE Slider Control-0001", keyed: false, expressionEnabled: true }]
+    }
+  ]
+};
+const harnessCycle = [
+  { pos: 0, color: "#FF0000" },
+  { pos: 0.5, color: "#00FF00" },
+  { pos: 1, color: "#0000FF" }
+];
+setExpressionsOverride(true);
+function withExpressionsOff<T>(run: () => T): T {
+  setExpressionsOverride(false);
+  try {
+    return run();
+  } finally {
+    setExpressionsOverride(true);
+  }
+}
+const expressionsPresetsFixtures = [
+  {
+    name: "expressions",
+    batch: compilePlan(
+      exprPlan([
+        {
+          op: "createShape",
+          ref: "dot",
+          name: "Dot",
+          shape: "rect",
+          size: [100, 100],
+          fill: "#3366CC",
+          position: [960, 540]
+        },
+        {
+          op: "addEffect",
+          layer: { ref: "dot" },
+          effect: "ADBE Slider Control",
+          effectRef: "radius",
+          name: "Radius"
+        },
+        {
+          op: "setExpression",
+          layer: { ref: "dot" },
+          effect: { ref: "radius" },
+          property: "Slider",
+          expression: "Math.sin(time * 2) * 50"
+        },
+        {
+          op: "setExpression",
+          layer: { ref: "dot" },
+          property: "rotation",
+          expression: 'effect("Radius")("Slider") * 2'
+        }
+      ]),
+      exprContext
+    ).batch
+  },
+  {
+    name: "badExpression",
+    batch: compilePlan(
+      exprPlan([
+        {
+          op: "setExpression",
+          layer: { id: exprLayer.id },
+          property: "opacity",
+          expression: "nope("
+        }
+      ]),
+      exprContext
+    ).batch
+  },
+  {
+    name: "removeExpressions",
+    batch: compilePlan(
+      exprPlan(
+        [
+          {
+            op: "setExpression",
+            layer: { id: exprLayer.id },
+            property: "rotation",
+            expression: null
+          },
+          {
+            op: "setExpression",
+            layer: { id: exprLayer.id },
+            effect: { index: 1, matchName: "ADBE Slider Control" },
+            property: "Slider",
+            expression: null
+          }
+        ],
+        removeContext
+      ),
+      removeContext
+    ).batch
+  },
+  {
+    name: "applyPreset",
+    // Compiled with expressions off: the preset's expressions must be removed.
+    batch: withExpressionsOff(() =>
+      compilePlan(
+        exprPlan([
+          {
+            op: "applyPreset",
+            layer: { id: exprLayer.id },
+            file: "C:\\Program Files\\Adobe\\Presets\\Synthetics\\CD Back.ffx"
+          }
+        ]),
+        exprContext
+      )
+    ).batch
+  },
+  {
+    name: "colorama",
+    cycle: harnessCycle,
+    batch: compilePlan(
+      exprPlan([
+        {
+          op: "createSolid",
+          ref: "grad",
+          name: "Gradient",
+          size: [1920, 1080],
+          fill: "#808080",
+          position: [960, 540]
+        },
+        {
+          op: "addEffect",
+          layer: { ref: "grad" },
+          effect: "ADBE Ramp",
+          params: {
+            "Start of Ramp": [0, 540],
+            "End of Ramp": [1920, 540],
+            "Start Color": "#000000",
+            "End Color": "#FFFFFF"
+          }
+        },
+        {
+          op: "addEffect",
+          layer: { ref: "grad" },
+          effect: "Colorama",
+          effectRef: "cycle",
+          name: "Cycle",
+          params: { "Phase Shift": 0, "Cycle Repetitions": 1, "Get Phase From": "Intensity" },
+          outputCycle: harnessCycle
+        }
+      ]),
+      exprContext
+    ).batch
+  }
+];
+setExpressionsOverride(false);
+const exprSource = readFileSync("tests/host/ExpressionsPresets-SelfTest.jsx", "utf8"),
+  exprMarker = "/* @EXPRESSIONS_PRESETS_PLANS@ */ []";
+if (exprSource.split(exprMarker).length !== 2)
+  throw new Error("Expected one ExpressionsPresets fixture marker.");
+writeFileSync(
+  ".local/stage-2/CompiledExpressionsPresets-SelfTest.jsx",
+  exprSource.replace(exprMarker, () => JSON.stringify(expressionsPresetsFixtures)),
   "utf8"
 );
 // RenderPreview drives the host directly (no compiled plan): copy it beside the others.

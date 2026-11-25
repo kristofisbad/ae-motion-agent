@@ -524,6 +524,8 @@ test("ES3 inspection reports bounded pre-order contents, hints and paint flags",
         expression: _e,
         preExpressionValue: _p,
         expressionError: _err,
+        expressionText: _text,
+        expressionLength: _length,
         ...rest
       } = val as Record<string, unknown>;
       return rest;

@@ -202,6 +202,30 @@ Hide the map layer in the follow-up `EditPlan` (or build both in `ae_apply_plan`
 }
 ```
 
+### Colorama with your own colours (`outputCycle`)
+
+`addEffect` for `APC Colorama` takes `outputCycle`: 2-64 stops sorted by `pos`
+(0-1), each `{pos, color, alpha?}`. The cycle cannot be set by a parameter, so
+the server bakes it into a copy of AE's own preset; the effect arrives with
+default-like values plus your `params`. It cannot be read back (inspect shows
+no cycle): render a frame to check, and to change the cycle remove the effect
+and add it again.
+
+```json
+{
+  "op": "addEffect",
+  "layer": { "ref": "grade" },
+  "effect": "APC Colorama",
+  "effectRef": "cycle",
+  "params": { "Get Phase From": "Intensity", "Phase Shift": 0 },
+  "outputCycle": [
+    { "pos": 0, "color": "#FF3B30" },
+    { "pos": 0.5, "color": "#FFFFFF" },
+    { "pos": 1, "color": "#0A84FF" }
+  ]
+}
+```
+
 ## Motion blur look (`ADBE Motion Blur`)
 
 ```json

@@ -2,6 +2,7 @@ import {
   BATCH_CONTRACT,
   TEXT_JUSTIFICATIONS,
   batchProblem,
+  presetFile,
   propertySpec,
   temporalArray,
   type TextJustification,
@@ -31,6 +32,13 @@ import {
   type CopyDestinations
 } from "./batch";
 import { LIMITS, type AgentError } from "./index";
+import {
+  OUTPUT_CYCLE_LIMITS,
+  outputCycleProblem,
+  generatedPresetFile,
+  type OutputCycleStop
+} from "./presets";
+import { EXPRESSION_CONTRACT } from "./expression";
 import {
   OWNER_ACTIONS,
   findOwnerAction,
@@ -203,6 +211,8 @@ export type PlanOperation =
       effectRef?: string;
       name?: string;
       params?: PlanEffectParams;
+      // APC Colorama only (D16): bakes the Output Cycle into a generated preset.
+      outputCycle?: OutputCycleStop[];
     }
   | { op: "setEffectParams"; layer: LayerTarget; effect: EffectTarget; params: PlanEffectParams }
   | {
@@ -215,6 +225,17 @@ export type PlanOperation =
   | { op: "removeEffect"; layer: LayerTarget; effect: EffectTarget }
   | { op: "setEffectEnabled"; layer: LayerTarget; effect: EffectTarget; enabled: boolean }
   | { op: "setEffectOrder"; layer: LayerTarget; effect: EffectTarget; index: number }
+  // D16: apply an .ffx from an allowed root; effects outside the catalog are removed and refused.
+  | { op: "applyPreset"; layer: LayerTarget; file: string }
+  // D15 (off unless enabled): property is a Prop alias, or with effect a parameter name or
+  // matchName of that effect. expression null removes the expression.
+  | {
+      op: "setExpression";
+      layer: LayerTarget;
+      effect?: EffectTarget;
+      property: string;
+      expression: string | null;
+    }
   // Stage 9b-4 layer switches (operations contract). matte null removes the layer's track matte.
   | { op: "setBlendMode"; layer: LayerTarget; mode: BlendMode }
   | { op: "setLayerEnabled"; layer: LayerTarget; enabled: boolean }
@@ -270,7 +291,7 @@ export type PlanOperation =
       to: CopyDestinations;
       properties?: string[];
       timing?: boolean;
-      expressions?: false;
+      expressions?: boolean;
     }
   | {
       op: "copyEffects";
@@ -392,6 +413,30 @@ export function temporalKey(key: PlanKey, path: PropertyPath): BatchKey {
 function effectParams(params: PlanEffectParams) {
   return Object.entries(params).map(([param, value]) => ({ param, value }));
 }
+// Catalog defaults of every writable APC Colorama parameter except the
+// Output Cycle (native-verified AE 26.5, 2026-11-24: with these, a black to
+// white Ramp renders a generated cycle stop for stop).
+const COLORAMA_DEFAULTS: PlanEffectParams = {
+  "APC Colorama-0002": 1,
+  "APC Colorama-0004": null,
+  "APC Colorama-0006": 1,
+  "APC Colorama-0040": 1,
+  "APC Colorama-0008": 0,
+  "APC Colorama-0010": 1,
+  "APC Colorama-0038": 1,
+  "APC Colorama-0014": true,
+  "APC Colorama-0016": 1,
+  "APC Colorama-0018": true,
+  "APC Colorama-0034": false,
+  "APC Colorama-0020": "#FF0000",
+  "APC Colorama-0022": 0.5,
+  "APC Colorama-0024": 0,
+  "APC Colorama-0026": 1,
+  "APC Colorama-0028": null,
+  "APC Colorama-0030": 1,
+  "APC Colorama-0032": true,
+  "APC Colorama-0036": 0
+};
 // Pure normalization shared by structural validation and the deterministic compiler.
 // Call only after planProblem succeeds; no native data or side effects here.
 export function planOperations(
@@ -413,6 +458,21 @@ export function planOperations(
           : { ...(op.params ?? {}) }
       };
     }
+    if (op.op === "addEffect" && op.outputCycle !== undefined)
+      return {
+        op: "applyPreset",
+        layer: op.layer,
+        file: generatedPresetFile(op.outputCycle),
+        keep: [op.effect],
+        expressions: false,
+        effectRef: op.effectRef ?? null,
+        name: op.name ?? null,
+        // The template's other Colorama settings (phase source, Add Phase
+        // layer, palette, matching, masking) are reset to the catalog defaults
+        // first, so the effect behaves like a fresh Colorama with the
+        // requested cycle; requested params are written after them.
+        params: effectParams({ ...COLORAMA_DEFAULTS, ...(op.params ?? {}) })
+      };
     if (op.op === "addEffect")
       return {
         op: op.op,
@@ -421,6 +481,26 @@ export function planOperations(
         effectRef: op.effectRef ?? null,
         name: op.name ?? null,
         params: effectParams(op.params ?? {})
+      };
+    if (op.op === "applyPreset")
+      return {
+        op: op.op,
+        layer: op.layer,
+        file: op.file,
+        keep: null,
+        expressions: false,
+        effectRef: null,
+        name: null,
+        params: []
+      };
+    if (op.op === "setExpression")
+      return {
+        op: op.op,
+        layer: op.layer,
+        effect: op.effect ?? null,
+        property:
+          op.effect === undefined ? PROPERTY_ALIASES[op.property as PropertyAlias] : op.property,
+        expression: op.expression
       };
     if (op.op === "setEffectParams")
       return { op: op.op, layer: op.layer, effect: op.effect, params: effectParams(op.params) };
@@ -551,7 +631,7 @@ export function planOperations(
         to: op.to,
         properties,
         timing: op.timing ?? false,
-        expressions: false
+        expressions: op.expressions ?? false
       };
     }
     if (op.op === "copyEffects")
@@ -689,6 +769,8 @@ export function planProblem(
       removeEffect: ["layer", "effect"],
       setEffectEnabled: ["layer", "effect", "enabled"],
       setEffectOrder: ["layer", "effect", "index"],
+      applyPreset: ["layer", "file"],
+      setExpression: ["layer", "property", "expression"],
       setBlendMode: ["layer", "mode"],
       setLayerEnabled: ["layer", "enabled"],
       setGuideLayer: ["layer", "guide"],
@@ -725,22 +807,24 @@ export function planProblem(
           : op.op === "createShape" && op.shape === "rect"
             ? ["name", "roundness"]
             : op.op === "addEffect"
-              ? ["effectRef", "name", "params"]
+              ? ["effectRef", "name", "params", "outputCycle"]
               : op.op === "addMarkers"
                 ? ["replaceOwned"]
                 : op.op === "ownerAction"
                   ? ["ref", "name", "params"]
                   : op.op === "setLayerStyle"
                     ? [...BATCH_CONTRACT.layerStyles.writable[op.style as LayerStyleName].fields]
-                    : op.op === "setParent"
-                      ? ["keep"]
-                      : op.op === "centerAnchor"
-                        ? ["frame"]
-                        : op.op === "copyAnimation"
-                          ? ["properties", "timing", "expressions"]
-                          : op.op === "copyEffects"
-                            ? ["effects", "keys", "replace"]
-                            : ["name"];
+                    : op.op === "setExpression"
+                      ? ["effect"]
+                      : op.op === "setParent"
+                        ? ["keep"]
+                        : op.op === "centerAnchor"
+                          ? ["frame"]
+                          : op.op === "copyAnimation"
+                            ? ["properties", "timing", "expressions"]
+                            : op.op === "copyEffects"
+                              ? ["effects", "keys", "replace"]
+                              : ["name"];
     if (
       !own(fields, op.op) ||
       !exact(
@@ -748,6 +832,7 @@ export function planProblem(
         ["op", ...fields[op.op]!],
         creation ||
           op.op === "addEffect" ||
+          op.op === "setExpression" ||
           op.op === "addMarkers" ||
           op.op === "ownerAction" ||
           op.op === "setLayerStyle" ||
@@ -776,6 +861,39 @@ export function planProblem(
       return issue("INVALID_VALUE", "Effect params must be an object of parameter values.", index);
     if (op.op === "addEffect" && typeof op.effect !== "string")
       return issue("INVALID_VALUE", "addEffect names one effect by matchName.", index);
+    if (op.op === "addEffect" && own(op, "outputCycle")) {
+      if (op.effect !== BATCH_CONTRACT.presets.coloramaEffect)
+        return issue("INVALID_VALUE", "outputCycle applies to APC Colorama only.", index);
+      const cycle = outputCycleProblem(op.outputCycle);
+      if (cycle) return issue("INVALID_VALUE", cycle, index);
+    }
+    if (op.op === "setExpression") {
+      if (
+        own(op, "effect")
+          ? typeof op.property !== "string" || op.property.length === 0 || op.property.length > 256
+          : typeof op.property !== "string" || !own(PROPERTY_ALIASES, op.property)
+      )
+        return issue(
+          own(op, "effect") ? "INVALID_VALUE" : "PROPERTY_NOT_FOUND",
+          "setExpression property is a transform alias, or with effect a parameter name.",
+          index
+        );
+      if (
+        op.expression !== null &&
+        (typeof op.expression !== "string" ||
+          op.expression.length === 0 ||
+          op.expression.length > EXPRESSION_CONTRACT.maxLength)
+      )
+        return issue(
+          "INVALID_VALUE",
+          "setExpression expression is text of 1-" +
+            EXPRESSION_CONTRACT.maxLength +
+            " characters, or null to remove it.",
+          index
+        );
+    }
+    if (op.op === "applyPreset" && !presetFile(op.file))
+      return issue("INVALID_VALUE", "applyPreset file is an absolute .ffx path.", index);
     if (creation && own(op, "name") && !text(op.name, 256))
       return issue("INVALID_VALUE", "Invalid layer name.", index);
     if (
@@ -887,12 +1005,8 @@ export function planProblem(
     )
       return issue("INVALID_VALUE", "centerAnchor frame must be a non-negative integer.", index);
     if (op.op === "copyAnimation") {
-      if (own(op, "expressions")) {
-        if (op.expressions === true)
-          return issue("UNSUPPORTED", "copyAnimation: expressions are not copied.", index);
-        if (op.expressions !== false)
-          return issue("INVALID_VALUE", "copyAnimation expressions must be false.", index);
-      }
+      if (own(op, "expressions") && typeof op.expressions !== "boolean")
+        return issue("INVALID_VALUE", "copyAnimation expressions must be a boolean.", index);
       if (own(op, "timing") && typeof op.timing !== "boolean")
         return issue("INVALID_VALUE", "copyAnimation timing must be a boolean.", index);
       if (
@@ -1583,9 +1697,22 @@ const operationSchemas = [
       effect: stringSchema(256),
       effectRef: refSchema,
       name: nameSchema,
-      params: effectParamsSchema
+      params: effectParamsSchema,
+      outputCycle: {
+        type: "array",
+        minItems: OUTPUT_CYCLE_LIMITS.min,
+        maxItems: OUTPUT_CYCLE_LIMITS.max,
+        items: objectSchema(
+          {
+            pos: { type: "number", minimum: 0, maximum: 1 },
+            color: colorSchema,
+            alpha: { type: "number", minimum: 0, maximum: 1 }
+          },
+          ["alpha"]
+        )
+      }
     },
-    ["effectRef", "name", "params"]
+    ["effectRef", "name", "params", "outputCycle"]
   ),
   objectSchema({
     op: { const: "setEffectParams" },
@@ -1622,6 +1749,19 @@ const operationSchemas = [
     effect: effectTargetSchema,
     index: { type: "integer", minimum: 1, maximum: BATCH_CONTRACT.limits.inspectEffects }
   }),
+  objectSchema({ op: { const: "applyPreset" }, layer: targetSchema, file: stringSchema(260) }),
+  objectSchema(
+    {
+      op: { const: "setExpression" },
+      layer: targetSchema,
+      effect: effectTargetSchema,
+      property: stringSchema(256),
+      expression: {
+        oneOf: [stringSchema(EXPRESSION_CONTRACT.maxLength), { type: "null" }]
+      }
+    },
+    ["effect"]
+  ),
   objectSchema({
     op: { const: "setBlendMode" },
     layer: targetSchema,
@@ -1745,7 +1885,7 @@ const operationSchemas = [
         items: stringSchema(512)
       },
       timing: { type: "boolean" },
-      expressions: { const: false }
+      expressions: { type: "boolean" }
     },
     ["properties", "timing", "expressions"]
   ),

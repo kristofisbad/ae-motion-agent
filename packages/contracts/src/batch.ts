@@ -1,5 +1,6 @@
 import type { AgentError } from "./index";
 import effectNames from "./effect-names.json";
+import { EXPRESSION_CONTRACT, expressionTextProblem } from "./expression";
 import {
   OWNER_ACTIONS,
   findOwnerAction,
@@ -104,6 +105,26 @@ export const BATCH_CONTRACT = {
       '^[A-Za-z]:\\\\(?:[^<>:"/\\\\|?*\\u0000-\\u001f]+\\\\)*[^<>:"/\\\\|?*\\u0000-\\u001f]+\\.(?:png|jpe?g)$',
     maxLength: 260,
     maxBytes: 50 * 1024 * 1024
+  },
+  // AI-written expressions (D15): off unless the owner enables them in the
+  // server settings; the host enforces the text guards and engine regardless.
+  expressions: EXPRESSION_CONTRACT,
+  // applyPreset (D16): .ffx files from allowed roots only. "generated:<hash>"
+  // names a preset the server wrote into LOCALAPPDATA/ae-motion-agent/presets.
+  presets: {
+    maxPath: 260,
+    maxKeep: 8,
+    extension: ".ffx",
+    generated: "generated:",
+    generatedPattern: "^generated:[0-9a-f]{26}$",
+    generatedFolder: "ae-motion-agent/presets",
+    // Support Files/<this> of the running AE, and Documents/Adobe/After Effects <year>/<this>.
+    installFolder: "Presets",
+    userFolder: "User Presets",
+    // Output Cycle template (Colorama) inside the install's Presets folder.
+    coloramaTemplate: "Synthetics/CD Back.ffx",
+    coloramaEffect: "APC Colorama",
+    coloramaStops: { min: 2, max: 64 }
   },
   properties: [
     {
@@ -269,6 +290,25 @@ export const BATCH_CONTRACT = {
     removeEffect: { layer: "layer", effect: "effectTarget" },
     setEffectEnabled: { layer: "layer", effect: "effectTarget", enabled: "boolean" },
     setEffectOrder: { layer: "layer", effect: "effectTarget", index: "index" },
+    // D16: layer.applyPreset(file). keep non-null removes every other effect the
+    // preset added; expressions true keeps the ones the preset brought.
+    applyPreset: {
+      layer: "layer",
+      file: "presetFile",
+      keep: "presetKeep",
+      expressions: "boolean",
+      effectRef: "effectRef",
+      name: "effectName",
+      params: "effectParams"
+    },
+    // D15: effect null addresses a transform property by path; otherwise the
+    // property is a parameter matchName/name of that effect. expression null removes.
+    setExpression: {
+      layer: "layer",
+      effect: "expressionEffect",
+      property: "expressionProperty",
+      expression: "expressionText"
+    },
     // Stage 9b-4 layer switches. matte null removes the link (type null with it).
     setBlendMode: { layer: "layer", mode: "blendMode" },
     setLayerEnabled: { layer: "layer", enabled: "boolean" },
@@ -293,7 +333,7 @@ export const BATCH_CONTRACT = {
       to: "copyTargets",
       properties: "copyProperties",
       timing: "boolean",
-      expressions: "copyExpressions"
+      expressions: "boolean"
     },
     copyEffects: {
       from: "copyLayer",
@@ -319,7 +359,8 @@ export const BATCH_CONTRACT = {
     "setEffectKeys",
     "removeEffect",
     "setEffectEnabled",
-    "setEffectOrder"
+    "setEffectOrder",
+    "applyPreset"
   ],
   // A retimed layer is exclusive to its key operation within one batch (trim-only
   // setTiming excepted), so neither preflight models key/timing interactions.
@@ -653,6 +694,23 @@ export type BatchOperation =
   | { op: "setEffectEnabled"; layer: LayerTarget; effect: EffectTarget; enabled: boolean }
   // Final one-based index among the layer's effects at that operation.
   | { op: "setEffectOrder"; layer: LayerTarget; effect: EffectTarget; index: number }
+  | {
+      op: "applyPreset";
+      layer: LayerTarget;
+      file: string;
+      keep: string[] | null;
+      expressions: boolean;
+      effectRef: string | null;
+      name: string | null;
+      params: EffectParamValue[];
+    }
+  | {
+      op: "setExpression";
+      layer: LayerTarget;
+      effect: EffectTarget | null;
+      property: PropertyPath | string;
+      expression: string | null;
+    }
   | { op: "setBlendMode"; layer: LayerTarget; mode: BlendMode }
   // The video switch; hidden layers still serve as mattes and effect layer inputs.
   | { op: "setLayerEnabled"; layer: LayerTarget; enabled: boolean }
@@ -677,7 +735,7 @@ export type BatchOperation =
       to: CopyDestinations;
       properties: string[];
       timing: boolean;
-      expressions: false;
+      expressions: boolean;
     }
   | {
       op: "copyEffects";
@@ -758,6 +816,19 @@ function valueMatches(value: unknown, spec: (typeof BATCH_CONTRACT.properties)[n
   return spec.dimensions === 1
     ? number(value, spec.min, spec.max)
     : vector(value, spec.dimensions, spec.min, spec.max);
+}
+export function presetFile(value: unknown): value is string {
+  if (typeof value !== "string" || value.length === 0 || value.includes("\0")) return false;
+  const { presets } = BATCH_CONTRACT;
+  if (value.startsWith(presets.generated)) return new RegExp(presets.generatedPattern).test(value);
+  return (
+    value.length <= presets.maxPath &&
+    /^[A-Za-z]:[\\/]/.test(value) &&
+    value.toLowerCase().endsWith(presets.extension) &&
+    !/[<>"|?*]/.test(value.slice(2)) &&
+    !value.slice(2).includes(":") &&
+    !value.split(/[\\/]/).some((part) => part === ".." || part === ".")
+  );
 }
 export function imageFile(value: unknown): value is string {
   return (
@@ -1083,8 +1154,31 @@ function field(value: unknown, kind: string): boolean {
       return copyTargetsField(value);
     case "copyProperties":
       return copyPropertiesField(value);
-    case "copyExpressions":
-      return value === false;
+    case "presetFile":
+      return presetFile(value);
+    case "presetKeep":
+      return (
+        value === null ||
+        (Array.isArray(value) &&
+          value.length >= 1 &&
+          value.length <= BATCH_CONTRACT.presets.maxKeep &&
+          new Set(value).size === value.length &&
+          value.every(
+            (entry) =>
+              typeof entry === "string" && BATCH_CONTRACT.effects.matchNames.includes(entry)
+          ))
+      );
+    case "expressionEffect":
+      return value === null || field(value, "effectTarget");
+    case "expressionProperty":
+      return text(value, 256) || propertySpec(value) !== undefined;
+    case "expressionText":
+      return (
+        value === null ||
+        (typeof value === "string" &&
+          value.length >= 1 &&
+          value.length <= BATCH_CONTRACT.expressions.maxLength)
+      );
     case "copyEffectSelectors":
       return copyEffectSelectorsField(value);
     default:
@@ -1361,8 +1455,6 @@ export function batchProblem(
     const optionalFields = op.op === "createShape" && op.shape === "rect" ? ["roundness"] : [];
     if (!exact(op, ["op", ...Object.keys(fields)], optionalFields))
       return problem("VALIDATION_FAILED", "Missing or unexpected operation field.", index);
-    if (op.op === "copyAnimation" && op.expressions === true)
-      return problem("UNSUPPORTED", "copyAnimation: expressions are not copied.", index);
     for (const [key, kind] of Object.entries(fields)) {
       if (!field(op[key], kind))
         return problem(
@@ -1374,6 +1466,30 @@ export function batchProblem(
           "Invalid " + key + " for " + op.op + ".",
           index
         );
+    }
+    if (op.op === "setExpression") {
+      if ((op.effect === null) !== Array.isArray(op.property))
+        return problem(
+          "INVALID_VALUE",
+          "setExpression takes a transform property path, or an effect with a parameter name.",
+          index
+        );
+      const textProblem =
+        typeof op.expression === "string" ? expressionTextProblem(op.expression) : undefined;
+      if (textProblem) return problem("UNSUPPORTED", "setExpression: " + textProblem, index);
+    }
+    if (op.op === "applyPreset") {
+      if (
+        (op.effectRef !== null || op.name !== null || (op.params as unknown[]).length > 0) &&
+        (op.keep as string[] | null)?.length !== 1
+      )
+        return problem(
+          "INVALID_VALUE",
+          "applyPreset names, refs or sets params of one kept effect: keep must list exactly one matchName.",
+          index
+        );
+      if (op.keep === null && op.effectRef !== null)
+        return problem("INVALID_VALUE", "applyPreset effectRef needs keep.", index);
     }
     if (
       op.op === "setLayerStyle" &&
@@ -1496,6 +1612,12 @@ export function batchProblem(
           return problem("VALIDATION_FAILED", "Matte reference must be created before use.", index);
         continue;
       }
+      if (op.op === "setExpression") {
+        const issue =
+          op.effect === null ? undefined : effectProblem(op, layer, refs, effectRefs, index);
+        if (issue) return issue;
+        continue;
+      }
       if ((BATCH_CONTRACT.effectOperations as readonly string[]).includes(op.op)) {
         const issue = effectProblem(op, layer, refs, effectRefs, index);
         if (issue) return issue;
@@ -1585,13 +1707,13 @@ function effectProblem(
   const values =
     op.op === "setEffectKeys"
       ? (op.keys as EffectKey[]).map((key) => key.value)
-      : op.op === "addEffect" || op.op === "setEffectParams"
+      : op.op === "addEffect" || op.op === "setEffectParams" || op.op === "applyPreset"
         ? (op.params as EffectParamValue[]).map((entry) => entry.value)
         : [];
   for (const value of values)
     if (record(value) && "ref" in value && !refs.has(value.ref as string))
       return problem("VALIDATION_FAILED", "Layer reference must be created before use.", index);
-  if (op.op === "addEffect") {
+  if (op.op === "addEffect" || op.op === "applyPreset") {
     if (op.effectRef === null) return undefined;
     if (effectRefs.has(op.effectRef as string))
       return problem("VALIDATION_FAILED", "Duplicate effect reference.", index);

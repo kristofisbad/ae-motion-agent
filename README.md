@@ -84,6 +84,15 @@ the connection fails. Chat needs Claude Code in WSL; without it the panel says
 "Chat is off" and the connection still works. The installer leaves other tools
 alone and does not change Adobe preferences or folder permissions.
 
+### AI-written expressions (off by default)
+
+```sh
+npm run settings -- expressions on    # or off; no argument prints the state
+```
+
+Writes `~/.config/ae-motion-agent/settings.json`; restart the MCP client or the
+panel chat afterwards. While off, `setExpression` is refused and unlisted.
+
 ### Using an Anthropic API key instead of the subscription
 
 ```sh

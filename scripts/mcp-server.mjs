@@ -3,6 +3,7 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
+import { expressionsOn } from "./settings-path.mjs";
 import { native, root, windowsNode } from "./windows-node.mjs";
 
 const bundle = resolve(root, "dist/mcp-server.cjs");
@@ -14,9 +15,11 @@ if (!existsSync(bundle) || !existsSync(token))
 // EAGAIN ("write failed 11: Resource temporarily unavailable"), which hung or
 // corrupted large replies such as 512 px render images (2026-11-24). Node's
 // stream pipe handles back-pressure.
-const child = spawn(windowsNode(), [native(bundle), native(token)], {
-  stdio: ["pipe", "pipe", "inherit"]
-});
+const child = spawn(
+  windowsNode(),
+  [native(bundle), native(token), ...(expressionsOn() ? ["--expressions"] : [])],
+  { stdio: ["pipe", "pipe", "inherit"] }
+);
 child.stdout.pipe(process.stdout);
 // stdin is piped, not inherited: when this launcher ends for any reason, even
 // a hard kill, the Windows server sees its stdin close and exits.

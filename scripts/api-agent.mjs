@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { API_KEY_FILE, API_SESSIONS_DIR } from "./api-key-path.mjs";
+import { expressionsOn } from "./settings-path.mjs";
 import { native, root, windowsNode } from "./windows-node.mjs";
 
 const bundle = resolve(root, "dist/api-agent.cjs");
@@ -26,6 +27,7 @@ const child = spawn(
     native(token),
     "--sessions",
     native(API_SESSIONS_DIR),
+    ...(expressionsOn() ? ["--expressions"] : []),
     ...passed
   ],
   { stdio: ["pipe", "pipe", "inherit"] }

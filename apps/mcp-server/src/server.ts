@@ -52,6 +52,7 @@ import { compareFrames, decodePng, encodePng } from "@ae-motion-agent/visual";
 import {
   MISMATCH_HINT,
   MotionAgentError,
+  expressionsEnabled,
   applyPlan,
   cancellable,
   capturePlanContext,
@@ -129,14 +130,17 @@ const PLAN_NAMES = {
 };
 const PLAN_OPERATIONS = (EDIT_PLAN_SCHEMA.properties.operations as { items: { oneOf: unknown[] } })
   .items.oneOf;
-export const OPERATION_NAMES = [
-  ...new Set(
-    PLAN_OPERATIONS.map(
-      (item) => (item as { properties: { op: { const: string } } }).properties.op.const
-    )
-  )
-];
-const PLAN_DESCRIPTION =
+const opName = (item: unknown) =>
+  (item as { properties: { op: { const: string } } }).properties.op.const;
+// setExpression is listed only while the owner has expressions enabled (D15).
+const EXPRESSION_OPERATIONS = ["setExpression"];
+export function operationNames(expressions: boolean): string[] {
+  return [...new Set(PLAN_OPERATIONS.map(opName))].filter(
+    (name) => expressions || !EXPRESSION_OPERATIONS.includes(name)
+  );
+}
+export const OPERATION_NAMES = operationNames(false);
+const planDescription = (expressions: boolean) =>
   "Validate, compile and apply one EditPlan in AE as one undo step. Refuses stale/unsafe plans before mutating; errors name failing operationIndex and hint. dryRun compiles only.\n" +
   "Revisions: applied plan returns `revision` (comp's new expectRevision) and invalidates all other comps' revisions.\n" +
   "plan = {schemaVersion: 1, target: {compId, expectRevision} | {project: true, expectRevision}, intent: string (≤200 chars), assumptions: string[], operations: Op[] (≤300)}. Project targets take createComp, copyAnimation, copyEffects (layers as {compId, id}).\n" +
@@ -144,7 +148,10 @@ const PLAN_DESCRIPTION =
   "Units: position/anchorPoint [x,y] px; scale [x,y] %; rotation deg; opacity/trim 0-100; frames integers at comp fps; colors #RRGGBB; fonts exact PostScript. Custom ease: incoming/outgoing hold 1 {speed, influence}/side (3 for scale); first incoming/last outgoing speed 0. Remove keys before static writes. Effect params: matchName/exact name -> value (check ae_describe_effect). setFill/setStroke/setTrimPaths with vector patch an inspected path; group+index add one.\n" +
   "Markers: target {comp: true} or {layer}; comp frames, label 0-16. Replaces/removes only owned markers; frame collision refuses.\n" +
   "Op is one of:\n" +
-  PLAN_OPERATIONS.map((item) => abbreviate(schemaSignature(item), PLAN_NAMES)).join("\n");
+  PLAN_OPERATIONS.filter((item) => expressions || !EXPRESSION_OPERATIONS.includes(opName(item)))
+    .map((item) => abbreviate(schemaSignature(item), PLAN_NAMES))
+    .join("\n");
+const PLAN_DESCRIPTION = planDescription(false);
 const SCENE_DESCRIPTION =
   "Build a whole new comp from a SceneSpec: text, shapes, solids, nulls, groups, images and rigs with palette roles (style presets midnight, daylight, bold, pastel, mono), safe-area alignment, element effects and keyframe tracks. Creates the comp, the layers and animation, then measures text and fits it. Read the scene-building guide first. dryRun compiles without changing AE.\n" +
   "Color = #RRGGBB or a palette role. keys are plan keys ({frame, value, ease: Ease} or custom eases, see ae_apply_plan); with curve (one name, or one per segment) keys are {frame, value} only. Element effects use addEffect matchNames/params (layer params take an element id) and {frame, value, ease} keys. Shape geometry is the createShape path geometry. At most 100 elements; layout takes exactly one of position or align (offset only with align); key frames must lie inside the comp (0 to durationFrames-1). Curve = " +
@@ -365,7 +372,7 @@ export const TOOLS = [
 function capabilities(): JsonValue {
   return {
     schemaVersion: 1,
-    operations: OPERATION_NAMES,
+    operations: operationNames(expressionsEnabled()),
     properties: Object.keys(PROPERTY_ALIASES),
     easeClasses: [...EASE_CLASSES],
     shapes: ["rect", "ellipse", "polygon", "path"],
@@ -1237,7 +1244,38 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
     if (result.error) result.error = withHint(result.error);
     return text(result, result.status !== "ok");
   }
-  server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: [...TOOLS] }));
+  server.setRequestHandler(ListToolsRequestSchema, () => ({
+    tools: expressionsEnabled()
+      ? TOOLS.map((tool) =>
+          tool.name === "ae_apply_plan"
+            ? {
+                ...tool,
+                description: planDescription(true),
+                inputSchema: {
+                  ...tool.inputSchema,
+                  properties: {
+                    ...tool.inputSchema.properties,
+                    plan: {
+                      ...tool.inputSchema.properties.plan,
+                      properties: {
+                        ...tool.inputSchema.properties.plan.properties,
+                        operations: {
+                          type: "array",
+                          items: {
+                            type: "object",
+                            properties: { op: { enum: operationNames(true) } },
+                            required: ["op"]
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            : tool
+        )
+      : [...TOOLS]
+  }));
   const guides = [
     {
       uri: GUIDE_URI,
