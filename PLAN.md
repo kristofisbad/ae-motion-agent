@@ -412,7 +412,7 @@ Found while Claude built the OpenTable rigs and brand pass
 (`video-scripts/practice/opentable`). About half the work fell back to
 hand-written ExtendScript because these were missing. Ordered by value.
 
-- [x] **`setExpression` (validated)** (D15; real-AE pending): off unless
+- [x] **`setExpression` (validated)** (D15; verified AE 26.5): off unless
       `npm run settings -- expressions on`; guards, engine check and
       `expressionError` readback with removal; `copyAnimation expressions: true`
       follows the same switch.
@@ -482,7 +482,7 @@ Other observations:
       map over the photo in 7 card precomps needed a script.
 - [x] Inspect has no `width`/`height` for footage layers or `sourceName`;
       matching an image to a layer needed the files read from disk (verified AE 26.5).
-- [x] **Colorama Output Cycle** (D16; real-AE pending; `addEffect outputCycle`, not
+- [x] **Colorama Output Cycle** (D16; verified AE 26.5; `addEffect outputCycle`, not
       `setEffectParams`; the cycle cannot be read back): brand
       colours needed a patched `.ffx`. Format found: the `aRbp` chunk (520
       bytes) under the `APC Colorama-0012` `tdbs` = 64 entries of 8 bytes
@@ -491,7 +491,7 @@ Other observations:
       template ffx (e.g. a copy of `Presets/Synthetics/CD Back.ffx`) and
       `applyPreset`, then removing the other effects and the Phase Shift
       expression it brings.
-- [x] **applyPreset op** for `.ffx` files (D16; real-AE pending): allowed roots,
+- [x] **applyPreset op** for `.ffx` files (D16; verified AE 26.5): allowed roots,
       catalog and expression readback.
 - [x] **Same setup across comps** (verified AE 26.5): one effect stack on 7 card precomps
       needs 7 plans with 7 revisions; a `copyEffects` op (layer → layers in

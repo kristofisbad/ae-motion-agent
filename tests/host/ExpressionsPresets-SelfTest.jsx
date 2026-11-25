@@ -41,7 +41,10 @@
     grad,
     cycleFile,
     probe,
-    revBefore;
+    revBefore,
+    originalSet = {},
+    ownedSources = [],
+    ownedFolders = [];
   function require(ok, label) {
     if (!ok) throw new Error(label);
   }
@@ -284,17 +287,45 @@
     require(out.length === data.length, "Generated preset has the wrong size.");
     return out;
   }
+  // One Slider per channel; a non-finite sample (transparent pixel) reads as -1.
   function sample(layer, x) {
-    var prop = probe.property("ADBE Effect Parade").property(1).property("ADBE Color Control-0001");
-    prop.expression =
-      'thisComp.layer("' + layer.name + '").sampleImage([' + x + ", 540], [0.5, 0.5], true, 0)";
-    return prop.valueAtTime(0, false);
+    var out = [],
+      c,
+      prop;
+    for (c = 0; c < 4; c += 1) {
+      prop = probe.property("ADBE Effect Parade").property(1).property("ADBE Slider Control-0001");
+      prop.expression =
+        "var s = thisComp.layer(" +
+        layer.index +
+        ").sampleImage([" +
+        x +
+        ", 540], [0.5, 0.5], true, 0); isFinite(s[" +
+        c +
+        "]) ? s[" +
+        c +
+        "] : -1";
+      out[c] = prop.valueAtTime(0, false);
+      if (prop.expressionError) out[c] = "error: " + prop.expressionError;
+    }
+    prop.expression = "";
+    return out;
+  }
+  // Plain numeric tests: ExtendScript threw "invalid numeric result" on `array && a[0] > x`.
+  function rgbIs(rgba, channel) {
+    var c;
+    for (c = 0; c < 3; c += 1) {
+      if (typeof rgba[c] !== "number") return false;
+      if (c === channel && !(rgba[c] > 0.6)) return false;
+      if (c !== channel && !(rgba[c] < 0.35)) return false;
+    }
+    return true;
   }
   try {
     require(app.project, "An open AE project is required.");
     require(parseInt(app.version, 10) >= 26 &&
       parseInt(app.version, 10) <= 27, "AE 2026 or 2027 is required.");
     originalIds = ids();
+    for (i = 1; i <= app.project.numItems; i += 1) originalSet["$" + app.project.item(i).id] = true;
     originalQueue = app.project.renderQueue.numItems;
     app.beginSuppressDialogs();
     $.evalFile(root + "/dist/ae-panel/jsx/host.jsx");
@@ -519,6 +550,15 @@
     gradId = refId(raw, "grad");
     for (i = 1; i <= comp.numLayers; i += 1) if (comp.layer(i).id === gradId) grad = comp.layer(i);
     require(grad, "The Gradient layer is missing.");
+    // createSolid made a solid source (and maybe the Solids folder): remove them in cleanup.
+    if (grad.source && !originalSet["$" + grad.source.id]) {
+      ownedSources[ownedSources.length] = grad.source;
+      if (
+        grad.source.parentFolder !== app.project.rootFolder &&
+        !originalSet["$" + grad.source.parentFolder.id]
+      )
+        ownedFolders[ownedFolders.length] = grad.source.parentFolder;
+    }
     check(
       effectsOf(grad).join(",") === "ADBE Ramp,APC Colorama",
       "Gradient holds exactly Ramp and Colorama (" + effectsOf(grad).join(",") + ")"
@@ -537,22 +577,22 @@
     check(selectionRestored(), "Selection can be restored after the Colorama plan");
     probe = comp.layers.addShape();
     probe.name = "Probe";
-    probe.property("ADBE Effect Parade").addProperty("ADBE Color Control");
+    probe.property("ADBE Effect Parade").addProperty("ADBE Slider Control");
     resetSelection();
     revBefore = sample(grad, 8);
     check(
-      revBefore && revBefore[0] > 0.6 && revBefore[1] < 0.35 && revBefore[2] < 0.35,
-      "Left edge of the ramp renders the cycle's first stop (red): " + revBefore
+      rgbIs(revBefore, 0),
+      "Left edge of the ramp renders the cycle's first stop (red): " + revBefore.join(",")
     );
     revBefore = sample(grad, 960);
     check(
-      revBefore && revBefore[1] > 0.6 && revBefore[0] < 0.35 && revBefore[2] < 0.35,
-      "Middle of the ramp renders the cycle's middle stop (green): " + revBefore
+      rgbIs(revBefore, 1),
+      "Middle of the ramp renders the cycle's middle stop (green): " + revBefore.join(",")
     );
     revBefore = sample(grad, 1912);
     check(
-      revBefore && revBefore[2] > 0.6 && revBefore[0] < 0.35 && revBefore[1] < 0.35,
-      "Right edge of the ramp renders the cycle's last stop (blue): " + revBefore
+      rgbIs(revBefore, 2),
+      "Right edge of the ramp renders the cycle's last stop (blue): " + revBefore.join(",")
     );
   } catch (err) {
     failed += 1;
@@ -576,6 +616,26 @@
       } catch (cleanErr) {
         failed += 1;
         lines[lines.length] = "Cleanup failed: " + String(cleanErr);
+      }
+    }
+    for (i = 0; i < ownedSources.length; i += 1) {
+      try {
+        if (ownedSources[i].usedIn.length === 0) ownedSources[i].remove();
+        else {
+          failed += 1;
+          lines[lines.length] = "Generated solid is still used; retained";
+        }
+      } catch (sourceErr) {
+        failed += 1;
+        lines[lines.length] = "Solid cleanup failed: " + String(sourceErr);
+      }
+    }
+    for (i = 0; i < ownedFolders.length; i += 1) {
+      try {
+        if (ownedFolders[i].numItems === 0) ownedFolders[i].remove();
+      } catch (folderErr) {
+        failed += 1;
+        lines[lines.length] = "Folder cleanup failed: " + String(folderErr);
       }
     }
     try {
