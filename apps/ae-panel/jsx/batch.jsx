@@ -162,6 +162,9 @@ function effectValue(value) {
 // text is data for AE's expression engine; this scanner is belt-and-braces. It
 // refuses what it cannot classify with certainty (regex and template literals,
 // backslash escapes outside strings, \u and \x anywhere) instead of guessing.
+function exprLineTerminator(code) {
+  return code === 10 || code === 13 || code === 0x2028 || code === 0x2029;
+}
 function expressionTextProblem(source) {
   var limits = contract.batch.expressions,
     n = source.length,
@@ -190,9 +193,9 @@ function expressionTextProblem(source) {
     if (c === "/") {
       next = source.charAt(i + 1);
       if (next === "/") {
-        end = source.indexOf("\n", i);
-        if (end < 0) i = n;
-        else i = end + 1;
+        // A line comment ends at any JS line terminator (LF, CR, U+2028, U+2029).
+        i += 2;
+        while (i < n && !exprLineTerminator(source.charCodeAt(i))) i += 1;
         continue;
       }
       if (next === "*") {
@@ -231,6 +234,8 @@ function expressionTextProblem(source) {
       closedCondition = false;
       continue;
     }
+    if (source.charCodeAt(i) > 126)
+      return "Use plain ASCII outside strings and comments (no other spaces or line separators).";
     if (c === "`") return "Template literals are not supported.";
     if (c === "\\") return "Backslash escapes outside strings are not supported.";
     if (c === "#" || c === "@")
@@ -249,8 +254,13 @@ function expressionTextProblem(source) {
       continue;
     }
     if (/[0-9]/.test(c)) {
-      j = i + 1;
-      while (j < n && /[0-9A-Za-z_.]/.test(source.charAt(j))) j += 1;
+      // Scan the literal only, so a name chained on it (1..constructor) is checked.
+      j =
+        i +
+        /^(?:0[xX][0-9A-Fa-f]+|[0-9]+(?:\.[0-9]*)?(?:[eE][+-]?[0-9]+)?)/.exec(source.substr(i))[0]
+          .length;
+      if (j < n && /[A-Za-z0-9_$]/.test(source.charAt(j)))
+        return "Numbers must be followed by an operator or space.";
       prev = "value";
       closedCondition = false;
       i = j;

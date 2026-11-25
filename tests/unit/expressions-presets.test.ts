@@ -83,7 +83,11 @@ const ACCEPTED = [
   '/* eval */ "system.callSystem(1)"',
   "n = 3; // $\nvalue * n",
   "'it\\'s' + \"app\"",
-  "thisProperty.name == 'File' ? 1 : 2"
+  "thisProperty.name == 'File' ? 1 : 2",
+  "1.5 + 2e3 + 0x1F + .5 + 1.e2",
+  "(1).toFixed(2) + 1.5.toFixed(1)",
+  "'h\u00e9llo' == 'x' ? 1 : 2",
+  "// comm\u00e9nt\nvalue"
 ];
 const REFUSED: [string, RegExp][] = [
   ["system.callSystem('calc')", /system/],
@@ -115,6 +119,15 @@ const REFUSED: [string, RegExp][] = [
   ['return /"/', /Regular expression/],
   ["'unterminated", /Unterminated string/],
   ["/* open", /Unterminated comment/],
+  // Names chained onto numbers and comments ended by other line terminators are scanned too.
+  ["1..constructor.constructor('return this')()", /constructor/],
+  ["0..__proto__", /__proto__/],
+  ["1.5.prototype", /prototype/],
+  ["1abc", /Numbers/],
+  ["1 // x\r eval('1')", /eval/],
+  ["1 // x\u2028 eval('1')", /ASCII/],
+  ["1 // x\u2029 eval('1')", /ASCII/],
+  ["value\u00a0+ 1", /ASCII/],
   ["", /1-4000/],
   ["x".repeat(4001), /1-4000/]
 ];

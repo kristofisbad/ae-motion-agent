@@ -53,6 +53,10 @@ export const EXPRESSION_CONTRACT = {
   conditionKeywords: ["if", "while", "for", "with"]
 } as const;
 
+const NUMBER = /^(?:0[xX][0-9A-Fa-f]+|[0-9]+(?:\.[0-9]*)?(?:[eE][+-]?[0-9]+)?)/;
+function lineTerminator(code: number): boolean {
+  return code === 10 || code === 13 || code === 0x2028 || code === 0x2029;
+}
 function identStart(c: string): boolean {
   return /[A-Za-z_$]/.test(c);
 }
@@ -89,8 +93,9 @@ export function expressionTextProblem(source: string): string | undefined {
     if (c === "/") {
       const next = source[i + 1];
       if (next === "/") {
-        const end = source.indexOf("\n", i);
-        i = end < 0 ? n : end + 1;
+        // A line comment ends at any JS line terminator (LF, CR, U+2028, U+2029).
+        i += 2;
+        while (i < n && !lineTerminator(source.charCodeAt(i))) i += 1;
         continue;
       }
       if (next === "*") {
@@ -129,6 +134,8 @@ export function expressionTextProblem(source: string): string | undefined {
       closedCondition = false;
       continue;
     }
+    if (source.charCodeAt(i) > 126)
+      return "Use plain ASCII outside strings and comments (no other spaces or line separators).";
     if (c === "`") return "Template literals are not supported.";
     if (c === "\\") return "Backslash escapes outside strings are not supported.";
     if (c === "#" || c === "@")
@@ -145,8 +152,10 @@ export function expressionTextProblem(source: string): string | undefined {
       continue;
     }
     if (/[0-9]/.test(c)) {
-      let j = i + 1;
-      while (j < n && /[0-9A-Za-z_.]/.test(source[j]!)) j += 1;
+      // Scan the literal only, so a name chained on it (1..constructor) is checked.
+      const j = i + NUMBER.exec(source.slice(i))![0].length;
+      if (j < n && identPart(source[j]!))
+        return "Numbers must be followed by an operator or space.";
       prev = "value";
       closedCondition = false;
       i = j;
