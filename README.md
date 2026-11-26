@@ -201,7 +201,8 @@ it never runs Undo). The server also offers the guides
 [guides/using-ae-motion-agent.md](guides/using-ae-motion-agent.md) and
 [guides/self-check.md](guides/self-check.md),
 [guides/scene-building.md](guides/scene-building.md),
-[guides/recreation-workflow.md](guides/recreation-workflow.md),
+[guides/recreation-workflow.md](guides/recreation-workflow.md) (images, and
+videos measured frame by frame),
 [guides/owner-tools.md](guides/owner-tools.md) and
 [guides/effects.md](guides/effects.md) as MCP resources and prompts.
 Each session writes a JSONL audit log of tool calls and plan results to the

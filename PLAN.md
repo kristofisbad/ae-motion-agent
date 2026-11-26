@@ -2,7 +2,8 @@
 
 Current stage: **Stage 13 — Template library v1** (Checkpoint 14 passed
 2026-11-20, tag `stage-14`). Stage 14 ran before Stage 13 (owner,
-2026-11-20); the numbers are kept.
+2026-11-20); the numbers are kept. Next work before Stage 13: the Codex
+explainer fix list (§9).
 Target: Windows 11 + **Adobe After Effects 2027**, also tested on **2026**, developed from WSL.
 Quality target: editable, good-looking, approximately correct motion graphics,
 not pixel-perfect reconstruction.
@@ -407,6 +408,51 @@ paths. The order is now 12, 14, 13, 15.
 
 Rules for all of these are in `ae-motion-contracts`. Stage 6 was never used.
 
+### Fix list from the Codex explainer test (next)
+
+The owner's explainer recreation test (2026-11-25/26): a 28 s "Codex" ad
+(843 frames) rebuilt in AE 2026 from collected assets, then matched to the
+reference by measuring every frame. Material: `Desktop\Explainer Test`
+(`GAPS.md`, `03_Checks\side-by-side.mp4`, `scorecard.txt`); prototype scripts
+in the ignored `.local/explainer/` (`measure.py`, `compare.py`,
+`scorecard.py`, `render-frames.mjs`, `upscale-check.mjs`). The guide rule
+"video references: every frame" shipped (3a59252). Fix like the OpenTable
+list: Gemini builds from a brief, another model reviews, Claude verifies in
+real AE (pin VLC first), commits.
+
+- [ ] **Reference measurement tool** (most valuable): extract every frame of a
+      reference video, measure element boxes, colours, opacity and cut frames
+      per frame, render and measure the comp the same way, report
+      per-element deltas, cut alignment and motion curves. It is what made the
+      matching and easing work; one frame's `similarity` stays ~93–96 on plain
+      backgrounds while sizes, positions and timing are clearly off. Busy UI
+      frames need element pairing beyond blob matching.
+- [ ] **Upscale warning:** a `Check:` when an image layer is drawn larger than
+      its source pixels at any frame (world box vs source size). Missed PNG
+      zooms of ×4.8–4.95 in the test.
+- [ ] **SVG import** (icons and logos stay sharp at any zoom); today
+      `createImage` takes PNG/JPEG only.
+- [ ] **UI-layer stack import:** place a `site.mjs elements` export
+      (`manifest.json` + layer PNGs) as a positioned layer stack in one step.
+- [ ] **Text animators:** per-character/word opacity, blur, colour and offset
+      ranges (typing, word-by-word reveals, fading line ends, per-letter blur);
+      today faked with duplicate text layers and Linear Wipe.
+- [ ] **`setKeyframes` replace option:** it merges, so stale keys at other
+      frames stay until an explicit `removeKeyframes`.
+- [ ] **Custom eases on `setEffectKeys`** (as `setKeyframes` has).
+- [ ] **Motion blur switch** for layers and the comp.
+- [ ] **`effectRef` scope:** refs must be unique across a whole plan; allow
+      per-layer reuse or say so in the error hint.
+- [ ] **`centerAnchor`** refuses keyed Scale even after `removeKeyframes` on
+      Scale earlier in the same plan.
+- [ ] **`Check:` noise:** "invisible (opacity 0)" on intentional exit fades
+      at a layer's out point.
+- Outside this repo (`video-scripts` asset tools): pad element exports by
+  their CSS shadow so glows are not cut off (hard edges); HTML mocks carry
+  the mock's sizes, so measure UI parts against the reference before
+  building; Gemini's image tool generates at most 1376 px wide, so photo
+  backgrounds soften when zoomed.
+
 ### Stage 13 — Template library v1 (M–L)
 
 Goal: good-looking motion from the owner's taste.
@@ -444,6 +490,13 @@ similarity 95.7–99.4, every landmark equal or better in the rerun. Timing is
 the easy part (ffmpeg scene detection finds only hard cuts); the gap is native
 features — true trim-path draw-on, keyed colours, roundness, cursors — which
 Stage 14 adds.
+
+Codex explainer test (2026-11-26): a full 28 s ad rebuilt and matched with
+every-frame measurement. Cut frames now land exactly; median element error
+fell from 19–138 px to 1–17 px in the text scenes. What made it work was
+measuring every reference frame (positions, sizes, cuts, typing states) and
+the comp the same way, not the builder model; it needs the measurement tool
+from the fix list above to be usable without hand-written scripts.
 
 ✅ **Checkpoint 15:** after Stage 14, rerun the clips and write the owner's
 decision here: continue (with a new stage plan), park, or drop.
@@ -549,7 +602,9 @@ decision here: continue (with a new stage plan), park, or drop.
 
 ## 12. Next action
 
-Stage 13 templates, starting with the template format and expansion engine.
+The Codex explainer fix list (§9), starting with the reference measurement
+tool and the upscale warning; then Stage 13 templates, starting with the
+template format and expansion engine.
 Checkpoint 14 passed 2026-11-20 (run by Claude; the owner delegated the
 ratings and asked for strong builder models): rebuilt in AE 27.0x78, landmark
 similarity vs the earlier pre-Stage-14 builds:
