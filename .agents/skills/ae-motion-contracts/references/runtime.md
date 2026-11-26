@@ -369,6 +369,11 @@ SceneSpec
   `placeholder`, recorded per SceneSpec element as `fallback` with
   `confidence` `high`/`medium`/`low`; validated and echoed in the build
   result's `recreation` list, never compiled.
+- Video references (guide section 7, 2026-11-26): the client AI extracts and
+  measures every frame (boxes, colours, cut frames) and takes timing and
+  eases from those curves; it checks the comp per element at every frame, never
+  by one frame's `similarity`. No built-in measurement tool yet (Codex test
+  GAPS item 11).
 
 ## Effect catalog
 

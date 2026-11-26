@@ -1,7 +1,7 @@
 # Recreation workflow
 
-Use this when the user gives a style frame (a still image) and asks for it as
-an editable After Effects scene. The goal is a usable starting point made of
+Use this when the user gives a style frame (a still image) or a video (see
+section 7) and asks for it as an editable After Effects scene. The goal is a usable starting point made of
 native layers the user can animate, not a pixel-perfect copy. Nothing here
 generates images.
 
@@ -83,3 +83,32 @@ font differences and photos keep it below 100 even when the result is good.
 Tell the user what was built natively, what was approximated or left as a
 placeholder (with the low-confidence elements), the font substitutions, the
 final similarity, and how many Ctrl+Z revert the scene and the corrections.
+
+## 7. Video references: work from every frame
+
+When the reference is a video, stills miss the motion: timing, easing, cuts
+and blur live between them. Use every frame, as numbers.
+
+- **Extract every frame**, not a sample: with a shell,
+  `ffmpeg -i ref.mp4 -vsync 0 -frame_pts 1 -vf scale=960:-1 f%04d.jpg` (match
+  the comp to the video's frame rate so reference frame N is comp frame N).
+  Without a shell, ask the user for the extracted frames.
+- **Measure every frame** into a small table: per element its box (position
+  and size in comp pixels), colour and opacity, plus the frames where the
+  picture cuts (large frame-to-frame change). You cannot look at hundreds of
+  images; read the numbers for every frame and look at pictures only at the key
+  frames of each move (start, middle, end, cuts).
+- **Take timing and easing from the per-frame curves**, not from guesses:
+  keyframe where a curve starts, stops or changes speed; set cut frames
+  exactly; choose `custom` ease speed/influence so the AE curve follows the
+  measured one (fast start then hold = ease out; slow start then fast = ease
+  in). Text that types or appears word by word: record which characters are
+  visible at each frame.
+- **Check every frame too**: measure the comp the same way (render it, or
+  `ae_inspect_layers` world boxes at `measureFrame`) and compare per element:
+  centre within about 12 px, size within 8 %, cuts within 1 frame. A single
+  frame's `similarity` stays high on plain backgrounds even when sizes,
+  positions and timing are clearly wrong, so it never decides a match.
+- **Assets:** check each asset's proportions and edges against the reference
+  first. UI parts with shadows or glows whose PNG export cut the shadow off
+  (hard edges) are rebuilt as native shapes with a blurred shadow layer.
