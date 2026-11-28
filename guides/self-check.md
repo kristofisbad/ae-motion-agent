@@ -43,6 +43,22 @@ renders a temporary copy and returns the comp's revision afterwards.
 Warnings cover only geometry and opacity; overlap, contrast and timing need
 your eyes on the render.
 
+When the request built or restyled a whole scene (not a single tweak), also
+look at it as a viewer, from frames across the whole animation:
+
+- **Message:** does the motion show what the scene is about (the feature, the
+  result), or only decorate it?
+- **Attention:** one clear focal point at a time; nothing competes with the
+  key change.
+- **Rhythm:** not everything enters at once and then waits; holds are long
+  enough to read.
+- **Motion:** no unintended linear moves, floaty drift or cheap bounces.
+- **Sameness:** if every shot is the same layout with new text, change the
+  layout or the main move, not the easing or effect presets.
+
+Slow, quiet, minimal or hard cuts are not problems by themselves. Report what
+you saw; fix only what clearly breaks the request.
+
 ## 3. Fix, at most twice
 
 - Write one corrective plan per pass that fixes every problem you found. Fix

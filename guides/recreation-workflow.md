@@ -93,6 +93,9 @@ and blur live between them. Use every frame, as numbers.
   `ffmpeg -i ref.mp4 -vsync 0 -frame_pts 1 -vf scale=960:-1 f%04d.jpg` (match
   the comp to the video's frame rate so reference frame N is comp frame N).
   Without a shell, ask the user for the extracted frames.
+  A one-frame-per-second overview is only for finding your way: it drops
+  1–3 frame moves, entry directions, blur and flashes at cuts, so never judge
+  motion from it.
 - **Measure every frame** into a small table: per element its box (position
   and size in comp pixels), colour and opacity, plus the frames where the
   picture cuts (large frame-to-frame change). You cannot look at hundreds of
