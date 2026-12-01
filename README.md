@@ -38,7 +38,10 @@ New comps are created empty in the Project panel's root folder without being
 opened; settings must be given explicitly (size, frame rate, length up to 120
 seconds). Precomposing moves the chosen layers into a new comp and gives them new
 internal IDs; a layer can be precomposed only together with its parent and
-children, and layers using track mattes are refused.
+children, and layers using track mattes are refused. Placing an existing comp
+as a layer in another comp (`placeComp`) never modifies the source comp, and
+plans can add or remove beat markers on comps and layers (`addMarkers`,
+`removeOwnedMarkers`).
 Owner actions (Stage 12) build the owner's own rigs in one plan step:
 `autocarousel.create` (a 2D/3D AutoCarousel from four or more cards),
 `cascade.create` (followers copy a leader's keyed animation with a delay) and
@@ -208,8 +211,8 @@ videos measured frame by frame),
 Each session writes a JSONL audit log of tool calls and plan results to the
 ignored `logs/audit/` folder; it never contains the pairing token. A session
 file rolls over at 10 MB, and startup keeps the newest 100 files from the last
-30 days. `npm run logs:clean` deletes all audit logs plus leftover render and
-cancel files in the Windows temp folder.
+30 days. `npm run logs:clean` deletes all audit logs plus render and cancel
+files in the Windows temp folder that are older than ten minutes.
 
 ### Cancelling a plan
 
@@ -257,7 +260,9 @@ matching entry in your client's config.
 
 ## Planned features
 
-- A curated template library for good-looking motion
+- The Codex explainer fix list — reference measurement tool, SVG import, text
+  animators and more (the next work; [PLAN.md §9](PLAN.md))
+- A curated template library for good-looking motion (Stage 13)
 
 No AI image or video generation is planned.
 Development verification commands are in [AGENTS.md](AGENTS.md).

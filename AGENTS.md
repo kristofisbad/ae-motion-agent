@@ -7,7 +7,7 @@ After Effects through validated, undoable plans. The AI plans; this project's
 typed code validates and executes. No AI image/video generation. Never
 automate AE exit.
 
-Current stage, roadmap and checkpoints are in `PLAN.md` (~38 KB): read its
+Current stage, roadmap and checkpoints are in `PLAN.md` (~42 KB): read its
 header, §1.1 confirmed decisions and the current stage in §9, plus §6 safety
 and §8 testing when relevant. Shipped behaviour is not in the plan: read the
 `ae-motion-contracts` skill before changing an operation, the host, the core,
@@ -57,7 +57,7 @@ MCP tools or the panel.
 | `packages/visual`    | PNG decode/encode, frame preparation and comparison                               |
 | `templates/`         | Template JSON + owner-approved previews (planned, Stage 13)                       |
 | `guides/`            | Runtime guides bundled as text and served as MCP resources/prompts                |
-| `tests/`             | unit, contract, fake-ae, host (real AE), fixtures; prompts (planned)              |
+| `tests/`             | unit, contract, fake-ae, host (real AE), fixtures                                 |
 | `scripts/`           | build, install panel, real-AE test runner, clean                                  |
 
 ## Commands
@@ -116,8 +116,9 @@ automatic checks on Ubuntu and Windows with Node 22 for every push.
 
 Project-local `ae-motion-contracts` (shipped behaviour contracts; update in the
 same commit as the feature) and `ae-bridge-verification` (live bridge and
-real-AE suites; never kill AE); shared `ae-extendscript-wsl`. `guides/` are
-product content for the MCP client AI, not agent skills.
+real-AE suites; never kill AE); shared `ae-extendscript-wsl` and
+`windows-window-focus` (pin the window the owner is watching before AE runs).
+`guides/` are product content for the MCP client AI, not agent skills.
 
 ## Delegating to external agents
 

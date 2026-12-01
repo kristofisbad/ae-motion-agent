@@ -405,6 +405,7 @@ paths. The order is now 12, 14, 13, 15.
 | 12     | `stage-12` | Owner actions: `autocarousel.create`, `cascade.create`, `proxrig.create`, owner-tools guide; leaner panel prompt |
 | 14     | `stage-14` | Trim paths, roundness, colour keys, text tracking/justify, SceneSpec effects, effects guide                      |
 | —      | —          | OpenTable fix list (2026-11-24/25): cross-comp copies, measure, recolor, fitFont, expressions, presets (D11–D17) |
+| —      | —          | `placeComp`: place an existing comp as a layer in another comp (owner request 2026-11-25)                        |
 
 Rules for all of these are in `ae-motion-contracts`. Stage 6 was never used.
 
@@ -479,7 +480,8 @@ Tests: 🤖 deterministic expansion and parameter bounds; 🎬 each template on
 short text, long text, a shape, and at 24/30/60 fps; 👀 the owner reviews every
 template's motion — **the most important review in the project**.
 
-✅ **Checkpoint 13:** all 8 templates approved by the owner. Tag `stage-13`.
+**Checkpoint 13 (open):** all 8 templates approved by the owner; then tag
+`stage-13`.
 
 ### Stage 15 — Video recreation decision (research)
 
@@ -498,8 +500,8 @@ measuring every reference frame (positions, sizes, cuts, typing states) and
 the comp the same way, not the builder model; it needs the measurement tool
 from the fix list above to be usable without hand-written scripts.
 
-✅ **Checkpoint 15:** after Stage 14, rerun the clips and write the owner's
-decision here: continue (with a new stage plan), park, or drop.
+**Checkpoint 15 (open):** after Stage 14, rerun the clips and write the
+owner's decision here: continue (with a new stage plan), park, or drop.
 
 ### Backlog (fix when a stage touches the area)
 
@@ -598,7 +600,9 @@ decision here: continue (with a new stage plan), park, or drop.
 6. Re-verify on AE 2027: CEP runtime versions (Node/Chromium; the engine is
    CEP 12), the installed panel and its bridge, effect catalog capture. The
    real-AE suites pass on AE 27.0x78 and AE 26.5.3x9 (2026-11-18): read-only
-   8/8, batch 46/46, all ten plan harnesses.
+   8/8, batch 46/46, all ten plan harnesses (21 today).
+7. Wording of a stopped plan chip in the panel ("outcome unknown" or keep
+   "Stopped."): owner decision pending.
 
 ## 12. Next action
 
@@ -620,4 +624,5 @@ Landmark frames were re-picked, so rows compare by position. Comps `S14b …`
 are in the open unsaved project (`S14 …` are the weaker Gemini Hydrogen
 builds). The run found and fixed plans being refused in comps with trim
 paths (e1cc22c). Left from Stage 11 (not blocking): a live API-key request if
-the owner ever supplies a key, and self-check cases 1–2 through the panel.
+the owner ever supplies a key, verifying that Stop through `wsl.exe` really
+ends the Windows process, and self-check cases 1–2 through the panel.
