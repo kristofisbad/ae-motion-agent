@@ -4,7 +4,9 @@ Current stage: **Stage 13 — Template library v1** (Checkpoint 14 passed
 2026-11-20, tag `stage-14`). Stage 14 ran before Stage 13 (owner,
 2026-11-20); the numbers are kept. Next work before Stage 13: the Codex
 explainer fix list (§9).
-Target: Windows 11 + **Adobe After Effects 2027**, also tested on **2026**, developed from WSL.
+Target: Windows 11 + **Adobe After Effects 2026** (the working version, owner
+decision 2026-12-01; 2027 stays supported by the code but is not the target),
+developed from WSL.
 Quality target: editable, good-looking, approximately correct motion graphics,
 not pixel-perfect reconstruction.
 
@@ -46,20 +48,20 @@ You: "Make HELLO slide up over 15 frames, then stagger the three icons in."
 
 These are not reopened without a concrete reason recorded in this file.
 
-| Decision             | Choice                                                                                                                                                                                                                                    |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Product shape        | Local tool for the owner first; a product/service may come later                                                                                                                                                                          |
-| Scope of AI          | The AI **controls After Effects only**. No AI image or video generation                                                                                                                                                                   |
-| Agent                | Any MCP client is the agent. The AE chat panel also runs the agent locally (owner's Claude subscription via Claude Code, or an API key) over the same MCP tools                                                                           |
-| Code reuse           | Own `figma-to-ae` code may be reused (done for the bridge, CEP scaffold and PNG code). Third-party GitHub projects are **reference only**: read for ideas, never copy code                                                                |
-| Execution safety     | The AI never sends raw ExtendScript. It sends validated plans compiled by our code; expression text (opt-in, D15) is data AE's expression engine evaluates                                                                                |
-| Undo                 | Each applied plan is one AE undo group, so one Ctrl+Z reverts it                                                                                                                                                                          |
-| Quality source       | A template library tuned by the owner's motion-design taste                                                                                                                                                                               |
-| Video recreation     | Research experiment, not a promised feature                                                                                                                                                                                               |
-| Platform             | Windows; AE 2027 is primary and AE 2026 is supported and tested too (2026-11-18, owner decision: they still use 2026 sometimes; this reverses the 2027-only move of 2026-11-12). The panel loads in AE 2024 or newer, untested below 2026 |
-| Desktop test consent | One owner “ready” authorizes the current AE session. No repeated prompt or empty/clean/unsaved-project gate; tests isolate marked scratch comps and preserve existing artwork.                                                            |
-| Owner scripts        | The owner's own AE scripts become **owner actions** (§4.3, Stage 12): reviewed code bundled at build, called with typed parameters only                                                                                                   |
-| Effects              | Every built-in AE effect, through a catalog captured from real AE; third-party plugins stay out                                                                                                                                           |
+| Decision             | Choice                                                                                                                                                                                                                                |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Product shape        | Local tool for the owner first; a product/service may come later                                                                                                                                                                      |
+| Scope of AI          | The AI **controls After Effects only**. No AI image or video generation                                                                                                                                                               |
+| Agent                | Any MCP client is the agent. The AE chat panel also runs the agent locally (owner's Claude subscription via Claude Code, or an API key) over the same MCP tools                                                                       |
+| Code reuse           | Own `figma-to-ae` code may be reused (done for the bridge, CEP scaffold and PNG code). Third-party GitHub projects are **reference only**: read for ideas, never copy code                                                            |
+| Execution safety     | The AI never sends raw ExtendScript. It sends validated plans compiled by our code; expression text (opt-in, D15) is data AE's expression engine evaluates                                                                            |
+| Undo                 | Each applied plan is one AE undo group, so one Ctrl+Z reverts it                                                                                                                                                                      |
+| Quality source       | A template library tuned by the owner's motion-design taste                                                                                                                                                                           |
+| Video recreation     | Research experiment, not a promised feature                                                                                                                                                                                           |
+| Platform             | Windows; AE 2026 is primary and tested (owner decision 2026-12-01; 2027 stays supported by the code but is not the target — this reverses the 2027-only move of 2026-11-12). The panel loads in AE 2024 or newer, untested below 2026 |
+| Desktop test consent | One owner “ready” authorizes the current AE session. No repeated prompt or empty/clean/unsaved-project gate; tests isolate marked scratch comps and preserve existing artwork.                                                        |
+| Owner scripts        | The owner's own AE scripts become **owner actions** (§4.3, Stage 12): reviewed code bundled at build, called with typed parameters only                                                                                               |
+| Effects              | Every built-in AE effect, through a catalog captured from real AE; third-party plugins stay out                                                                                                                                       |
 
 ### 1.2 How we differ from existing tools
 
@@ -144,7 +146,7 @@ Behaviour rules for all modes:
  └───────────────────────────────┬─────────────────────────────────────┘
                                  │ WebSocket, 127.0.0.1:38422, paired token
  ┌───────────────────────────────▼─────────────────────────────────────┐
- │ apps/ae-panel (CEP in AE 2027): bundled bridge, status + chat UI    │
+ │ apps/ae-panel (CEP in AE 2026): bundled bridge, status + chat UI    │
  └───────────────────────────────┬─────────────────────────────────────┘
                                  │ CSInterface.evalScript (fixed entry)
  ┌───────────────────────────────▼─────────────────────────────────────┐
@@ -152,7 +154,7 @@ Behaviour rules for all modes:
  │ group per plan, structured results and errors                       │
  └───────────────────────────────┬─────────────────────────────────────┘
                                  ▼
-                          After Effects 2027
+                          After Effects 2026
 ```
 
 | Layer        | Does                                                                            | Never does                                            |
@@ -344,11 +346,11 @@ Layout and commands: see `AGENTS.md`.
 Every stage uses three kinds of checks. A stage is **not done** until all
 three pass for its checkpoint.
 
-| Kind            | What                                                                    | Runs                                       |
-| --------------- | ----------------------------------------------------------------------- | ------------------------------------------ |
-| 🤖 Automatic    | Unit, contract, validator, compiler, fake-AE tests                      | Every change, no AE needed, `npm test`     |
-| 🎬 Real AE      | JSX harnesses and scripted MCP sessions against real AE 2027 (and 2026) | Each checkpoint and when host code changes |
-| 👀 Owner review | The owner looks at results in AE and approves                           | Checkpoints marked 👀                      |
+| Kind            | What                                                                              | Runs                                       |
+| --------------- | --------------------------------------------------------------------------------- | ------------------------------------------ |
+| 🤖 Automatic    | Unit, contract, validator, compiler, fake-AE tests                                | Every change, no AE needed, `npm test`     |
+| 🎬 Real AE      | JSX harnesses and scripted MCP sessions against real AE 2026 (2027 also accepted) | Each checkpoint and when host code changes |
+| 👀 Owner review | The owner looks at results in AE and approves                                     | Checkpoints marked 👀                      |
 
 Rules:
 
@@ -510,9 +512,9 @@ owner's decision here: continue (with a new stage plan), park, or drop.
   once a frame's PNG reaches about 100 KB (photo-heavy UI at 512 px, or six
   frames in one call); 384 px and one frame per call worked. Fixed
   2026-11-24 (stdout relay in the WSL launchers, D13). Rect size and roundness can't be keyed. No 3D layers or camera.
-- OpenTable fix list leftovers: its suites ran on AE 26.5 only (rerun
-  `test:ae:plans` when AE 2027 is open); bridge reconnect after a real AE
-  restart and render cancel between frames are unit-tested only.
+- OpenTable fix list leftovers: its suites ran on AE 26.5 only; bridge
+  reconnect after a real AE restart and render cancel between frames are
+  unit-tested only.
 - Shapes: `setStroke` has no line cap or join (the Coeh logo uses round caps).
 - Effects guide: add a soft ambient-light recipe (blurred soft shape, not Glow
   on an opaque fill); Gemini builds made the effect still's glow a hard
@@ -597,12 +599,11 @@ owner's decision here: continue (with a new stage plan), park, or drop.
    proposes Path+, Bounds+)?
 4. Which 10–20 SaaS moves should be captured as the first templates? (Stage 13)
 5. Should the project become public and free to install? (Later)
-6. Re-verify on AE 2027: CEP runtime versions (Node/Chromium; the engine is
-   CEP 12), the installed panel and its bridge, effect catalog capture. The
-   real-AE suites pass on AE 27.0x78 and AE 26.5.3x9 (2026-11-18): read-only
-   8/8, batch 46/46, all ten plan harnesses (21 today).
-7. Wording of a stopped plan chip in the panel ("outcome unknown" or keep
+6. Wording of a stopped plan chip in the panel ("outcome unknown" or keep
    "Stopped."): owner decision pending.
+7. The effect catalog was captured in AE 2027 (`scripts/capture-effects.mjs`
+   requires 2027; the catalog is per-version data). Decide whether to
+   recapture it in AE 2026, the working version.
 
 ## 12. Next action
 

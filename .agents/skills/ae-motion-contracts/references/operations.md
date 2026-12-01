@@ -942,7 +942,7 @@ above.
   requires a new session. Read request IDs keep a rolling window of 8192.
 - `ae:query` stays read-only. A single owner “ready” authorizes the current AE
   test session, with no repeated prompt or empty/clean/unsaved-project gate.
-  Exactly one running AE 2027 and the shared desktop lease remain required.
+  Exactly one running AE 2026 or 2027 and the shared desktop lease remain required.
   Tests create/clean only newly marked scratch comps and verify preservation
   of original item IDs and render-queue count. Fault injection is an ignored,
   fixed test-source copy, not a production operation or runtime switch.

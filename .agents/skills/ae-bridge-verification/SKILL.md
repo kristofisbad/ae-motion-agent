@@ -20,7 +20,7 @@ Before a native suite run, read
    owner. A reservation spanning an owner action uses `acquireAeLease` with a
    generated request UUID; record that
    exact owner, phase, baseline and callback completion before asking the owner.
-3. Require exactly one already-running AE 2027 or 2026 (`requireRunningAe()`). One owner-ready authorization
+3. Require exactly one already-running AE 2026 or 2027 (`requireRunningAe()`; AE 2026 is the working version). One owner-ready authorization
    covers the current session; no empty/clean/unsaved-project gate.
 4. Read the pairing **file** privately. Bundle a disposable client importing
    `AeBridgeClient`/`MotionAgentError` with esbuild for Windows Node 22, then

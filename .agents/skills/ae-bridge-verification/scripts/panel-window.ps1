@@ -58,7 +58,7 @@ $uuid=$Matches[1]
 if($engine.CommandLine -notmatch '--params_serverid=(\d+)'){throw 'Missing host PID.'}
 $hostPid=[uint32]$Matches[1]
 $ae=@(Get-CimInstance Win32_Process | Where-Object {$_.Name -eq 'AfterFX.exe'})
-if($ae.Count -ne 1 -or $ae[0].ProcessId -ne $hostPid -or $ae[0].ExecutablePath -notlike '*\Adobe After Effects 2027\Support Files\AfterFX.exe'){throw 'Expected exactly one AE 2027 host.'}
+if($ae.Count -ne 1 -or $ae[0].ProcessId -ne $hostPid -or $ae[0].ExecutablePath -notmatch '\\Adobe After Effects (2026|2027)\\Support Files\\AfterFX\.exe$'){throw 'Expected exactly one AE 2026 or 2027 host.'}
 $parent=[MotionPanelWindow]::GetParent($h)
 $root=[MotionPanelWindow]::GetAncestor($h,2)
 $main=[MotionPanelWindow]::GetParent($root)

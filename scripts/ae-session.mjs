@@ -6,12 +6,12 @@ import { spawnSync } from "node:child_process";
 import { mkdir, open, rm, lstat, writeFile } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 
-// Supported and tested: AE 2027 (primary) and AE 2026 (the owner still uses
-// it). The shared runner otherwise sends scripts to the newest installed AE,
-// so requireRunningAe() pins it to the one AE that is actually running.
+// Supported and tested: AE 2026 (primary, the owner's working version) and AE
+// 2027 (installed next to it, unused). The shared runner also defaults to 2026,
+// and requireRunningAe() pins it to the one AE that is actually running.
 export const SUPPORTED_AE = ["2026", "2027"];
 process.env.AE_AFTERFX ??=
-  "/mnt/c/Program Files/Adobe/Adobe After Effects 2027/Support Files/AfterFX.com";
+  "/mnt/c/Program Files/Adobe/Adobe After Effects 2026/Support Files/AfterFX.com";
 
 // Exactly one running AfterFX.exe from a supported install; returns its year
 // and process ID and points the runner at that install's AfterFX.com. Never
