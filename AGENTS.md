@@ -79,6 +79,10 @@ iterating, `npm run lint` when host JSX changed, `npm run check` before
 committing changes to contracts, core, build or host code. CI runs the
 automatic checks on Ubuntu and Windows with Node 22 for every push.
 
+No `ae-install.json` auto-sync in this repo: `npm run panel:install` needs a
+fresh `dist/` build, the pairing token and a PowerShell run, so the panel
+install stays a manual step.
+
 ## Invariants
 
 - The AI never sends executable code. The host runs only whitelisted
