@@ -524,7 +524,7 @@ owner's decision here: continue (with a new stage plan), park, or drop.
   next real AE restart with the panel open. The host changes (clean error
   when nothing changed, carousel card reasons) still need
   `test:ae:autocarousel` and `test:ae:batch` in real AE: the 2026-12-07 run got
-  no result within 180 s (AE minimized, cause not inspected, lease kept).
+  no result within 180 s; AE was later closed and the lease released).
 - Shapes: `setStroke` has no line cap or join (the Coeh logo uses round caps).
 - Effects guide: add a soft ambient-light recipe (blurred soft shape, not Glow
   on an opaque fill); Gemini builds made the effect still's glow a hard
