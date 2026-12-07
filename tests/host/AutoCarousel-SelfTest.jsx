@@ -256,15 +256,17 @@
     check(selectedLayerIds(comp) === selIds, "selection restored after forced failure");
     check(failRaw.indexOf('"status":"error"') >= 0, "refusal before any write is a clean error");
 
-    // A null card is refused by name and reason, before any write (video-scripts fix list).
-    nullCard = comp.layers.addNull();
-    nullCard.name = "Null Card";
+    // An unusable card is refused by name and reason, before any write (video-scripts
+    // fix list). An adjustment layer takes the same path as a null; addNull() would
+    // leave a solid footage item in the project.
+    nullCard = addRectCard(comp, "Adjustment Card");
+    nullCard.adjustmentLayer = true;
     before = revision(comp);
     failRaw = call("applyBatch", {
       batch: {
         schemaVersion: 1,
         taskId: "ac_create_null",
-        summary: "AutoCarousel null card",
+        summary: "AutoCarousel adjustment card",
         compId: comp.id,
         expectRevision: before,
         operations: [
@@ -295,9 +297,14 @@
         ]
       }
     });
-    check(failRaw.indexOf("nulls are not accepted") >= 0, "null card refusal names the reason");
-    check(failRaw.indexOf('"partialChanges":false') >= 0, "null card refusal reports no changes");
-    check(revision(comp) === before, "null card refusal keeps the revision");
+    check(
+      failRaw.indexOf("Card 1 (") >= 0 &&
+        failRaw.indexOf("Adjustment Card") >= 0 &&
+        failRaw.indexOf("is an adjustment layer") >= 0,
+      "card refusal names the card and reason"
+    );
+    check(failRaw.indexOf('"partialChanges":false') >= 0, "card refusal reports no changes");
+    check(revision(comp) === before, "card refusal keeps the revision");
   } catch (fatal) {
     failed += 1;
     lines[lines.length] =
