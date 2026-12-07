@@ -2,8 +2,9 @@
 
 Current stage: **Stage 13 — Template library v1** (Checkpoint 14 passed
 2026-11-20, tag `stage-14`). Stage 14 ran before Stage 13 (owner,
-2026-11-20); the numbers are kept. Next work before Stage 13: the Codex
-explainer fix list (§9).
+2026-11-20); the numbers are kept. Next work before Stage 13: Stage 16,
+user-installed actions (§9). The Codex explainer fix list was dropped by the
+owner on 2026-12-07 (in git history).
 Target: Windows 11 + **Adobe After Effects 2026** (the working version, owner
 decision 2026-12-01; 2027 stays supported by the code but is not the target),
 developed from WSL.
@@ -263,6 +264,12 @@ writes are the script's reviewed text, never AI-written. Each action needs fake
 and real-AE coverage before it is listed in `ae_capabilities`. The standalone
 scripts keep working on their own and recognise rigs the agent made.
 
+Stage 16 adds a second kind (owner decision 2026-12-07, so other people can
+add their own scripts without a build): user-installed packs, loaded with
+`$.evalFile` only after a person approved their exact files in the panel. The
+AI still never sends, installs or approves code; built-in actions keep the
+rules above.
+
 ---
 
 ## 5. MCP tools
@@ -412,50 +419,46 @@ paths. The order is now 12, 14, 13, 15.
 
 Rules for all of these are in `ae-motion-contracts`. Stage 6 was never used.
 
-### Fix list from the Codex explainer test (next)
+### Stage 16 — User-installed actions (M, next)
 
-The owner's explainer recreation test (2026-11-25/26): a 28 s "Codex" ad
-(843 frames) rebuilt in AE 2026 from collected assets, then matched to the
-reference by measuring every frame. Material: `Desktop\Explainer Test`
-(`GAPS.md`, `03_Checks\side-by-side.mp4`, `scorecard.txt`); prototype scripts
-in the ignored `.local/explainer/` (`measure.py`, `compare.py`,
-`scorecard.py`, `render-frames.mjs`, `upscale-check.mjs`). The guide rule
-"video references: every frame" shipped (3a59252). Fix like the OpenTable
-list: Gemini builds from a brief, another model reviews, Claude verifies in
-real AE (pin VLC first), commits.
+Goal: anyone with the installed tool adds their own After Effects script as an
+action the AI can call, without the source code or a build. Owner request
+2026-12-07 (wants to add tools like Motion Dock custom tools).
 
-- [ ] **Reference measurement tool** (most valuable): extract every frame of a
-      reference video, measure element boxes, colours, opacity and cut frames
-      per frame, render and measure the comp the same way, report
-      per-element deltas, cut alignment and motion curves. It is what made the
-      matching and easing work; one frame's `similarity` stays ~93–96 on plain
-      backgrounds while sizes, positions and timing are clearly off. Busy UI
-      frames need element pairing beyond blob matching.
-- [ ] **Upscale warning:** a `Check:` when an image layer is drawn larger than
-      its source pixels at any frame (world box vs source size). Missed PNG
-      zooms of ×4.8–4.95 in the test.
-- [ ] **SVG import** (icons and logos stay sharp at any zoom); today
-      `createImage` takes PNG/JPEG only.
-- [ ] **UI-layer stack import:** place a `site.mjs elements` export
-      (`manifest.json` + layer PNGs) as a positioned layer stack in one step.
-- [ ] **Text animators:** per-character/word opacity, blur, colour and offset
-      ranges (typing, word-by-word reveals, fading line ends, per-letter blur);
-      today faked with duplicate text layers and Linear Wipe.
-- [ ] **`setKeyframes` replace option:** it merges, so stale keys at other
-      frames stay until an explicit `removeKeyframes`.
-- [ ] **Custom eases on `setEffectKeys`** (as `setKeyframes` has).
-- [ ] **Motion blur switch** for layers and the comp.
-- [ ] **`effectRef` scope:** refs must be unique across a whole plan; allow
-      per-layer reuse or say so in the error hint.
-- [ ] **`centerAnchor`** refuses keyed Scale even after `removeKeyframes` on
-      Scale earlier in the same plan.
-- [ ] **`Check:` noise:** "invisible (opacity 0)" on intentional exit fades
-      at a layer's out point.
-- Outside this repo (`video-scripts` asset tools): pad element exports by
-  their CSS shadow so glows are not cut off (hard edges); HTML mocks carry
-  the mock's sizes, so measure UI parts against the reference before
-  building; Gemini's image tool generates at most 1376 px wide, so photo
-  backgrounds soften when zoomed.
+Rules (keep §1.1 and §4.3 safety): the AI never installs, approves or sends
+code. A person installs a pack and approves it once in the panel; the AI calls
+only approved actions, with parameters checked against the pack's manifest,
+inside the plan's one undo group. A pack has full ExtendScript power, so the
+approval dialog says so plainly.
+
+- [ ] Pack format: a folder under `%APPDATA%\ae-motion-agent\actions\<id>\`
+      with `action.json` (id, name, description for the AI, params with
+      type/range/default, entry function, targets: explicit layers or the
+      selection) and its `.jsx` files. Contracts validate the manifest.
+- [ ] Motion Dock custom-tool folders work unchanged: `tool.json` plus
+      `host/actions.jsx` (`var actions = {name: function (args) {...}}`,
+      returning `{success, error?}`); each action becomes one AI action, the
+      Svelte UI is ignored. Motion Dock's built-in modules are compiled into
+      its panel bundle and are third-party: not supported.
+- [ ] Panel: "Add action…" picks a folder, shows name, actions and a SHA-256
+      fingerprint, and asks the owner to allow it; list, disable and remove.
+      Approvals live in the owner settings file.
+- [ ] Host: loads an approved pack's files with `$.evalFile` only when the
+      fingerprint still matches (changed files are refused until approved
+      again); selection-based actions get the target comp opened and the
+      targets selected, and the selection restored after. Actions run inside
+      the plan's undo group and report created/changed layers by diffing the
+      comp, so ownership markers and clean/partial errors keep working.
+- [ ] MCP: approved actions appear in `ae_capabilities` and the
+      `ownerAction` operation; the owner-tools guide explains pack actions.
+- [ ] Move AutoCarousel, Cascade and ProxRig onto the same plumbing where it
+      removes hand-written code (they stay bundled and pinned).
+- [ ] Tests: manifest validation, fingerprint refusal, a Motion Dock starter
+      tool and a selection-based action in fake AE and in real AE 2026.
+
+Checkpoint 16: in real AE 2026 the owner installs one Motion Dock custom tool
+and one plain `.jsx` pack through the panel, the AI uses both in a plan (one
+Ctrl+Z reverts it), and editing a pack file makes it refused until approved.
 
 ### Stage 13 — Template library v1 (M–L)
 
@@ -500,8 +503,8 @@ Codex explainer test (2026-11-26): a full 28 s ad rebuilt and matched with
 every-frame measurement. Cut frames now land exactly; median element error
 fell from 19–138 px to 1–17 px in the text scenes. What made it work was
 measuring every reference frame (positions, sizes, cuts, typing states) and
-the comp the same way, not the builder model; it needs the measurement tool
-from the fix list above to be usable without hand-written scripts.
+the comp the same way, not the builder model; it needs a measurement tool
+(the dropped Codex fix list had one) to be usable without hand-written scripts.
 
 **Checkpoint 15 (open):** after Stage 14, rerun the clips and write the
 owner's decision here: continue (with a new stage plan), park, or drop.
@@ -614,9 +617,10 @@ owner's decision here: continue (with a new stage plan), park, or drop.
 
 ## 12. Next action
 
-The Codex explainer fix list (§9), starting with the reference measurement
-tool and the upscale warning; then Stage 13 templates, starting with the
-template format and expansion engine.
+Stage 16 user-installed actions (§9), starting with the pack format and the
+Motion Dock custom-tool adapter; then Stage 13 templates, starting with the
+template format and expansion engine. Before that, run `test:ae:autocarousel`
+and `test:ae:batch` for the video-scripts fixes (see Backlog).
 Checkpoint 14 passed 2026-11-20 (run by Claude; the owner delegated the
 ratings and asked for strong builder models): rebuilt in AE 27.0x78, landmark
 similarity vs the earlier pre-Stage-14 builds:
