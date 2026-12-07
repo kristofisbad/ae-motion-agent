@@ -1190,3 +1190,85 @@ test("nodePresetIo.writePreset uses unique temp names and handles concurrent ide
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// ---- video-scripts fix list: messages name the cause ----
+test("setKeyframes on an expression-driven property names the property and the cause", async () => {
+  const ae = new FakeAe();
+  const layer = ae.addLayerTo(12, "shape", "Blob");
+  const scale = layer.properties.find((entry) => entry.path[1] === "ADBE Scale")!;
+  scale.expressionEnabled = true;
+  scale.expression = "[100, 100]";
+  const { plan, context } = await planFor(ae, [
+    {
+      op: "setKeyframes",
+      layer: { id: layer.id },
+      property: "scale",
+      keys: [{ frame: 0, value: [50, 50], ease: "linear" }]
+    }
+  ]);
+  const issue = validatePlan(plan, context);
+  assert.equal(issue?.code, "UNSUPPORTED");
+  assert.match(issue!.message, /scale property is driven by an expression/);
+  assert.doesNotMatch(issue!.message, /roving|separated/);
+});
+test("Colorama dropdown names pass the MCP pre-check; bad values name the param and the plan op", async () => {
+  const ae = new FakeAe();
+  const layer = ae.addLayerTo(12, "shape", "Tint");
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  await createAeMcpServer(ae, {}).connect(serverSide);
+  const client = new Client({ name: "test", version: "0.0.0" });
+  await client.connect(clientSide);
+  const context = await capturePlanContext(ae, 12);
+  const plan = (operations: unknown[]) => ({
+    schemaVersion: 1,
+    target: { compId: 12, expectRevision: context.revision },
+    intent: "Colorama names",
+    assumptions: [],
+    operations
+  });
+  // Seen 2026-12-07: dropdown item names read "Invalid params for addEffect".
+  const named = (await client.callTool({
+    name: "ae_apply_plan",
+    arguments: {
+      dryRun: true,
+      plan: plan([
+        {
+          op: "addEffect",
+          layer: { id: layer.id },
+          effect: COLORAMA,
+          params: { "Get Phase From": "Intensity", "Use Preset Palette": "Sunset" }
+        }
+      ])
+    }
+  })) as { content: { text: string }[]; isError?: boolean };
+  assert.notEqual(named.isError, true, named.content[0]!.text);
+  // A raw (unresolved) value reaching the batch check names the param and addEffect, not applyPreset.
+  const issue = planProblem(
+    plan([
+      {
+        op: "addEffect",
+        layer: { id: layer.id },
+        effect: COLORAMA,
+        params: { "APC Colorama-0010": "Sunset" },
+        outputCycle: CYCLE
+      }
+    ])
+  );
+  assert.equal(issue?.code, "INVALID_VALUE");
+  assert.match(issue!.message, /effect parameter APC Colorama-0010 in addEffect/);
+  assert.doesNotMatch(issue!.message, /applyPreset/);
+  // An unknown item lists the allowed values.
+  const wrong = validatePlan(
+    plan([
+      {
+        op: "addEffect",
+        layer: { id: layer.id },
+        effect: COLORAMA,
+        params: { "Use Preset Palette": "Sunrise" }
+      }
+    ]),
+    context
+  );
+  assert.equal(wrong?.code, "INVALID_VALUE");
+  assert.match(wrong!.message, /Use Preset Palette .* one of: .*Sunset/);
+});

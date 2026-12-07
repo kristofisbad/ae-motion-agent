@@ -26,7 +26,8 @@ import {
   SCENE_GUIDE_URI,
   RECREATION_GUIDE_URI,
   SELF_CHECK_URI,
-  TOOLS
+  TOOLS,
+  INSPECT_LAYERS_CHARS
 } from "../../apps/mcp-server/src/server";
 import {
   DESCRIBE_EFFECT_SCHEMA,
@@ -597,4 +598,40 @@ test("the audit redacts the compare reference path without changing the call", a
   const entry = audit.find((item) => item.tool === "ae_compare_frames")!;
   assert.equal((entry.arguments as unknown as { reference: string }).reference, "<redacted>");
   assert.equal((entry.arguments as unknown as { compId: number }).compId, 12);
+});
+test("inspect_layers keeps only the requested fields and caps the reply size", async () => {
+  const ae = new FakeAe();
+  const layers = Array.from({ length: 6 }, (_, index) => ae.addLayerTo(12, "text", "T" + index));
+  const ids = layers.map((layer) => layer.id);
+  const { call } = await connect(ae);
+  const slim = await call("ae_inspect_layers", { layerIds: ids, fields: ["text"] });
+  assert.equal(slim.isError, false, JSON.stringify(slim.data));
+  assert.deepEqual(slim.data.fields, ["text"]);
+  for (const layer of slim.data.layers) {
+    assert.ok("text" in layer && "name" in layer && "inPoint" in layer);
+    assert.ok(!("properties" in layer) && !("vectors" in layer) && !("effects" in layer));
+  }
+  await assert.rejects(
+    (async () => {
+      const result = await call("ae_inspect_layers", { layerIds: ids, fields: ["bogus"] });
+      if (result.isError) throw new Error(JSON.stringify(result.data));
+    })()
+  );
+  // Seen 2026-12-07: 7 shape layers returned 55 k characters in one reply.
+  const full = await call("ae_inspect_layers", { layerIds: ids });
+  const perLayer = JSON.stringify(full.data.layers[0]).length;
+  assert.ok(perLayer * 6 < INSPECT_LAYERS_CHARS, "fixture layers fit the cap");
+  for (const layer of layers) layer.name = "x".repeat(Math.ceil(INSPECT_LAYERS_CHARS / 4));
+  const capped = await call("ae_inspect_layers", { layerIds: ids });
+  assert.equal(capped.isError, false);
+  assert.ok(JSON.stringify(capped.data.layers).length <= INSPECT_LAYERS_CHARS + 2);
+  assert.ok(capped.data.layers.length >= 1 && capped.data.layers.length < 6);
+  assert.deepEqual(
+    [
+      ...capped.data.layers.map((layer: { id: number }) => layer.id),
+      ...capped.data.omittedLayerIds
+    ],
+    ids
+  );
+  assert.match(capped.data.warnings.join(" "), /call again with layerIds/);
 });

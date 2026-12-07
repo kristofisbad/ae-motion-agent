@@ -1227,8 +1227,23 @@ export function validatePlan(
         (entry) => entry.path.join("/") === path.join("/")
       );
       if (!property) reject("PROPERTY_NOT_FOUND", "The inspected property is unavailable.");
-      if (property.expressionEnabled || property.dimensionsSeparated || property.rovingKeys)
-        reject("UNSUPPORTED", "Expressions, separated Position and roving keys are not writable.");
+      if (property.expressionEnabled)
+        reject(
+          "UNSUPPORTED",
+          "The " +
+            op.property +
+            " property is driven by an expression, which is not writable; disable or remove the expression in After Effects first."
+        );
+      if (property.dimensionsSeparated)
+        reject(
+          "UNSUPPORTED",
+          "The " + op.property + " property has separated dimensions, which are not writable."
+        );
+      if (property.rovingKeys)
+        reject(
+          "UNSUPPORTED",
+          "The " + op.property + " property has roving keys, which are not writable."
+        );
       const spec = BATCH_CONTRACT.properties.find((entry) => entry.path[1] === path[1])!;
       if (
         spec.dimensions === 1

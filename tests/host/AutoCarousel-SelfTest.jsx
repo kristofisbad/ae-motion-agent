@@ -35,7 +35,8 @@
     carousels,
     resolved,
     ctrlLayer,
-    failRaw;
+    failRaw,
+    nullCard;
   function itemIds() {
     var ids = [],
       idx;
@@ -253,6 +254,50 @@
     check(failRaw.indexOf('"operationIndex":0') >= 0, "forced failure reports operationIndex 0");
     check(comp.numLayers === 5, "forced failure leaves no partial controller layer");
     check(selectedLayerIds(comp) === selIds, "selection restored after forced failure");
+    check(failRaw.indexOf('"status":"error"') >= 0, "refusal before any write is a clean error");
+
+    // A null card is refused by name and reason, before any write (video-scripts fix list).
+    nullCard = comp.layers.addNull();
+    nullCard.name = "Null Card";
+    before = revision(comp);
+    failRaw = call("applyBatch", {
+      batch: {
+        schemaVersion: 1,
+        taskId: "ac_create_null",
+        summary: "AutoCarousel null card",
+        compId: comp.id,
+        expectRevision: before,
+        operations: [
+          {
+            op: "ownerAction",
+            action: "autocarousel.create",
+            targets: [{ id: nullCard.id }, { id: c1.id }, { id: c2.id }, { id: c3.id }],
+            ref: null,
+            name: null,
+            params: {
+              mode: "2D",
+              shape: "ellipse",
+              spacing: 470,
+              width: 900,
+              height: 400,
+              depth: 900,
+              arc: 360,
+              radius: 260,
+              frontCard: 0,
+              speed: 0,
+              otherScale: 100,
+              otherOpacity: 100,
+              otherZ: 0,
+              range: 1,
+              autoOrient: 1
+            }
+          }
+        ]
+      }
+    });
+    check(failRaw.indexOf("nulls are not accepted") >= 0, "null card refusal names the reason");
+    check(failRaw.indexOf('"partialChanges":false') >= 0, "null card refusal reports no changes");
+    check(revision(comp) === before, "null card refusal keeps the revision");
   } catch (fatal) {
     failed += 1;
     lines[lines.length] =

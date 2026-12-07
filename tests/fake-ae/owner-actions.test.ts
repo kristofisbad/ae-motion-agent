@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  agentError,
   findOwnerAction,
   validateToolResult,
   type OwnerAction,
   type PlanOperation
 } from "@ae-motion-agent/contracts";
-import { applyPlan, capturePlanContext } from "@ae-motion-agent/core";
+import { MotionAgentError, applyPlan, capturePlanContext } from "@ae-motion-agent/core";
 import { editPlan } from "../fixtures/plans";
 import { FakeAe } from "./fake-ae";
 
@@ -480,4 +481,27 @@ test("ownerAction partial failure reports indexed error inside one closed undo g
   assert.equal(ae.undoGroups, 1);
   assert.equal(ae.undoDepth, 0);
   assert.equal(result.createdLayerIds.length, 1);
+});
+
+test("ownerAction refused before any change reports a clean error, not a partial result", async () => {
+  const ae = setupFakeAe();
+  ae.ownerActionHandlers.set("test.rig", () => {
+    throw new MotionAgentError(
+      agentError("HOST_EXCEPTION", 'Card 1 ("Null 1") is a null; nulls are not accepted as cards.')
+    );
+  });
+  const c1 = ae.addLayer("shape", "Card 1");
+  const c2 = ae.addLayer("shape", "Card 2");
+  const before = (await capturePlanContext(ae, 12)).revision;
+  const result = await apply(ae, [
+    { op: "ownerAction", action: "test.rig", targets: [{ id: c1.id }, { id: c2.id }] }
+  ]);
+  assert.equal(result.status, "error");
+  assert.equal(result.error?.partialChanges, false);
+  assert.equal(result.error?.operationIndex, 0);
+  assert.match(result.error?.message ?? "", /nulls are not accepted/);
+  assert.deepEqual(result.createdLayerIds, []);
+  assert.equal(ae.undoDepth, 0);
+  // Nothing changed, so the inspected revision still applies.
+  assert.equal((await capturePlanContext(ae, 12)).revision, before);
 });

@@ -14,7 +14,9 @@ it as one undo step, and refuses anything stale, unsupported or unsafe.
 3. `ae_inspect_layers` — full detail (values, keyframes, text style, shape
    `vectors` paths, source rect) for given layer ids, or the selected layers
    when `layerIds` is omitted. Use it before editing existing layers' values,
-   keys, text style, fills or strokes.
+   keys, text style, fills or strokes. Pass `fields` (for example
+   `["properties", "effects"]`) to skip large sections such as `vectors`; a long
+   reply lists the layers left out in `omittedLayerIds`.
 4. Write ONE EditPlan for the request and call `ae_apply_plan`. Add
    `"dryRun": true` to check a plan without changing AE.
 5. Tell the user one Ctrl+Z in After Effects reverts the plan.

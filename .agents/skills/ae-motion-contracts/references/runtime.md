@@ -121,7 +121,12 @@ Read the section for the feature you change.
   property counts, expression flags, text string, vector item count) from one
   pinned summary+detail read; `ae_inspect_layers` returns full detail for
   unique `layerIds` or, when omitted, the host's selection, fenced by the same
-  revision. Passing optional integer `measureFrame` (inside comp duration) adds
+  revision. Optional `fields` keeps only the named detail sections
+  (`properties`, `text`, `vectors`, `effects`, `styles`, `sourceRect`, `world`;
+  identity, timing and markers always come). A reply holds whole layers up to
+  `INSPECT_LAYERS_CHARS` (40 000 characters, at least one layer) and lists the
+  rest in `omittedLayerIds` with a warning (a 7-layer shape comp once returned
+  55 k, over the MCP client's tool-result limit). Passing optional integer `measureFrame` (inside comp duration) adds
   `world: {box: [left, top, width, height], anchor: [x, y]}` to each returned 2D
   text/shape/solid/footage/precomp layer via 2D affine parent-chain matrices
   (`T(pos) * R(rot) * S(scale/100) * T(-anchor)`, including separated Position)
@@ -322,6 +327,17 @@ SceneSpec
   `%TEMP%/ae-motion-agent-cancel/<requestId>`; the host checks it before each
   operation and stops with `CANCELLED`, reported as `partial` with
   `operationIndex` and `partialChanges` (false when no operation started).
+- **Clean failures.** A batch whose first operation fails with no reported
+  created/changed layers and AE's `project.revision` unchanged since the undo
+  group opened (an owner action's own checks) reports `status: "error"`,
+  `partialChanges: false`, and keeps the comp revision (no `mutationSerial`
+  bump), so a corrected plan can reuse the inspection.
+- **Stale project wrapper.** The host compares the current `app.project` with
+  the one it last fenced inside a try (`sameRevisionProject`): after AE
+  invalidates that object (AE restart with the engine kept, project reopen) the
+  comparison threw `Object is invalid` on every call until the panel was
+  reopened; now it starts a new revision epoch. Any other `Object is invalid`
+  error carries a retry-then-reopen-the-panel hint.
   Changes so far stay inside the plan's one undo group. Triggers: MCP request
   cancellation of `ae_apply_plan`/`ae_build_scene` and the panel's Cancel
   button. Best-effort: a cancel after the last operation changes nothing.

@@ -13,11 +13,22 @@ function revisionHash(signature) {
   }
   return (hash >>> 0).toString(36);
 }
+// After AE closes the project this engine last saw (an AE restart with the
+// panel's engine kept, or a project reopen), comparing with that dead wrapper
+// throws "Object is invalid": treat it as an unfamiliar project, never as an
+// error that blocks every request until the panel is reopened.
+function sameRevisionProject(p) {
+  try {
+    return p === revisionProject;
+  } catch (invalidProject) {
+    return false;
+  }
+}
 function revisionProjectFor() {
   var p = project();
   // Conservative wrapper comparison: an unfamiliar project always invalidates IDs.
   // Real-AE checkpoint must verify stable repeated app.project access and revision.
-  if (p !== revisionProject) {
+  if (!sameRevisionProject(p)) {
     revisionProject = p;
     revisionEpoch += 1;
   }
@@ -1249,6 +1260,19 @@ function validateEffectOperation(op, refs, effectRefs, index) {
     );
 }
 var ownerActionHandlers = {};
+// Why a target cannot be an AutoCarousel card, or "". The pinned core only
+// says "Select at least four unlocked visual layers" for every cause.
+function carouselCardProblem(layer, mode) {
+  if (layer.locked) return "is locked";
+  if (layer.nullLayer)
+    return "is a null; nulls are not accepted as cards (their opacity does not reach parented layers), so use one visual layer or precomp per card";
+  if (layer.adjustmentLayer) return "is an adjustment layer";
+  if (layer.matchName === "ADBE Camera Layer" || layer.matchName === "ADBE Light Layer")
+    return "is a camera or light";
+  if (mode === "2D" && layer.threeDLayer) return "is a 3D layer; 2D carousels take 2D layers";
+  if (!acIsVisualLayer(layer)) return "already belongs to a carousel";
+  return "";
+}
 ownerActionHandlers["autocarousel.create"] = function (comp, targets, op) {
   var params = op.params || {},
     mode = params.mode === "2D" ? "2D" : "3D",
@@ -1259,6 +1283,7 @@ ownerActionHandlers["autocarousel.create"] = function (comp, targets, op) {
     i,
     key,
     created,
+    problem,
     errMessage;
   if (mode === "2D" && shape === "sphere")
     fail("INVALID_VALUE", "AutoCarousel sphere shape requires 3D mode.");
@@ -1266,6 +1291,11 @@ ownerActionHandlers["autocarousel.create"] = function (comp, targets, op) {
     fail("INVALID_VALUE", "AutoCarousel 2D mode only supports autoOrient 1 (Off) or 2 (Path).");
   if (!AC_FFX_ROOT)
     fail("HOST_EXCEPTION", "AutoCarousel preset folder (AC_FFX_ROOT) is unavailable.");
+  for (i = 0; i < targets.length; i += 1) {
+    problem = carouselCardProblem(targets[i], mode);
+    if (problem !== "")
+      fail("UNSUPPORTED", "Card " + (i + 1) + ' ("' + targets[i].name + '") ' + problem + ".");
+  }
   schema = acSchema(mode, shape);
   for (i = 0; i < schema.length; i += 1) if (schema[i].key) byKey[schema[i].key] = schema[i].type;
   for (key in params) {
@@ -7364,6 +7394,8 @@ function applyBatch(batch, result) {
     untouched,
     originalTimes,
     caught = null,
+    unchangedAtFailure = false,
+    revisionAtStart = -1,
     effectTokens = {},
     completed = 0;
   if (batch.compId === null) context = preflightProject(batch);
@@ -7372,6 +7404,7 @@ function applyBatch(batch, result) {
   try {
     app.beginUndoGroup("AE Motion Agent: " + batch.summary.substr(0, 80));
     opened = true;
+    revisionAtStart = project().revision;
     for (i = 0; i < batch.operations.length; i += 1) {
       op = batch.operations[i];
       if (cancelRequested(result.requestId))
@@ -7708,6 +7741,18 @@ function applyBatch(batch, result) {
     }
   } catch (error) {
     caught = error;
+    // An operation that refused before its first native write (an owner
+    // action's own checks) left the project revision as it was: report a
+    // clean error instead of a partial result with nothing changed.
+    try {
+      unchangedAtFailure =
+        completed === 0 &&
+        result.createdLayerIds.length === 0 &&
+        result.changedLayerIds.length === 0 &&
+        project().revision === revisionAtStart;
+    } catch (revisionReadError) {
+      unchangedAtFailure = false;
+    }
   } finally {
     if (opened) {
       try {
@@ -7736,7 +7781,7 @@ function applyBatch(batch, result) {
       }
     }
   }
-  if (attempted) mutationSerial += 1;
+  if (attempted && !unchangedAtFailure) mutationSerial += 1;
   result.data = {
     compId: comp ? comp.id : null,
     completedOperations: completed,
@@ -7761,7 +7806,7 @@ function applyBatch(batch, result) {
   }
   if (caught) {
     caught.operationIndex = Math.min(i, batch.operations.length - 1);
-    caught.partialChanges = attempted;
+    caught.partialChanges = attempted && !unchangedAtFailure;
     throw caught;
   }
   return result.data;

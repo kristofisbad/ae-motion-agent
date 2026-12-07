@@ -28,7 +28,6 @@ import {
   agentError,
   isRecord,
   listCoveredOwnerActions,
-  planProblem,
   type AgentError,
   type EditPlan,
   type HostMethod,
@@ -54,6 +53,7 @@ import {
   MISMATCH_HINT,
   MotionAgentError,
   expressionsEnabled,
+  resolvedPlanProblem,
   applyPlan,
   cancellable,
   capturePlanContext,
@@ -171,6 +171,18 @@ const SCENE_DESCRIPTION =
   );
 const emptySchema = { type: "object", properties: {}, additionalProperties: false };
 const idSchema = { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER };
+// ae_inspect_layers detail sections an agent may keep with fields; a 7-layer
+// shape comp once returned 55 k characters, over the MCP client's tool-result limit.
+export const LAYER_DETAIL_SECTIONS = [
+  "properties",
+  "text",
+  "vectors",
+  "effects",
+  "styles",
+  "sourceRect",
+  "world"
+] as const;
+export const INSPECT_LAYERS_CHARS = 40000;
 export const TOOLS = [
   {
     name: "ae_status",
@@ -228,13 +240,21 @@ export const TOOLS = [
   {
     name: "ae_inspect_layers",
     description:
-      "Detailed layer state (active comp when compId omitted): transforms/keys, text style/keys/ink, vectors/keys, effects/eases, layer styles, preExpressionValue, sourceRect, world {box, anchor} at measureFrame. Pass layerIds or omit for selection. Read-only.",
+      "Detailed layer state (active comp when compId omitted): transforms/keys, text style/keys/ink, vectors/keys, effects/eases, layer styles, preExpressionValue, sourceRect, world {box, anchor} at measureFrame. Pass layerIds or omit for selection; fields keeps only the named sections (identity, timing and markers always come). Replies stop near " +
+      INSPECT_LAYERS_CHARS +
+      " characters and list the rest in omittedLayerIds. Read-only.",
     inputSchema: {
       type: "object",
       properties: {
         compId: idSchema,
         layerIds: { type: "array", minItems: 1, maxItems: LIMITS.inspectLayers, items: idSchema },
-        measureFrame: { type: "integer", minimum: 0 }
+        measureFrame: { type: "integer", minimum: 0 },
+        fields: {
+          type: "array",
+          minItems: 1,
+          uniqueItems: true,
+          items: { type: "string", enum: [...LAYER_DETAIL_SECTIONS] }
+        }
       },
       additionalProperties: false
     }
@@ -736,7 +756,8 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
   async function inspectLayers(
     compId: unknown,
     layerIds: unknown,
-    measureFrame: unknown
+    measureFrame: unknown,
+    fields?: string[]
   ): Promise<CallToolResult> {
     const { summary, comp, layers } = await inspect(
       compId,
@@ -744,13 +765,48 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
       undefined,
       measureFrame as number | undefined
     );
+    const dropped = LAYER_DETAIL_SECTIONS.filter(
+      (section) => fields !== undefined && !fields.includes(section)
+    );
+    const kept = layers.map((layer) =>
+      dropped.length === 0
+        ? layer
+        : Object.fromEntries(
+            Object.entries(layer).filter(([key]) => !(dropped as readonly string[]).includes(key))
+          )
+    );
+    // Whole layers up to the size cap (at least one); the rest are named for a next call.
+    const shown: Record<string, JsonValue>[] = [];
+    let size = 0;
+    for (const layer of kept) {
+      const length = JSON.stringify(layer).length + 1;
+      if (shown.length > 0 && size + length > INSPECT_LAYERS_CHARS) break;
+      shown.push(layer);
+      size += length;
+    }
+    const omitted = kept.slice(shown.length).map((layer) => layer.id as number);
+    const warnings: string[] = [];
+    if (layers.length === 0) warnings.push("No layers are selected in this comp.");
+    if (omitted.length > 0 || size > INSPECT_LAYERS_CHARS)
+      warnings.push(
+        (omitted.length > 0
+          ? omitted.length +
+            " layers did not fit in one reply: call again with layerIds " +
+            JSON.stringify(omitted)
+          : "This layer alone is over " + INSPECT_LAYERS_CHARS + " characters") +
+          (fields === undefined
+            ? ", and pass fields to keep only the sections you need (vectors and properties are the largest)."
+            : ".")
+      );
     return text({
       compId: (comp as { id: number }).id,
       revision: summary.result.revision,
       hostSessionId: summary.hostSessionId,
       source: layerIds === undefined ? "selection" : "layerIds",
-      layers,
-      ...(layers.length === 0 ? { warnings: ["No layers are selected in this comp."] } : {})
+      ...(fields === undefined ? {} : { fields }),
+      layers: shown,
+      ...(omitted.length > 0 ? { omittedLayerIds: omitted } : {}),
+      ...(warnings.length > 0 ? { warnings } : {})
     });
   }
   function undoLast(): CallToolResult {
@@ -1208,7 +1264,7 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
       category: effect.category,
       params,
       notes: [
-        "Address parameters by matchName. Dropdown values are 1-based item indexes; colors are #RRGGBB; layer parameters take a layer in the same comp.",
+        "Address parameters by matchName. Dropdown values are 1-based item indexes or item names; colors are #RRGGBB; layer parameters take a layer in the same comp.",
         "Parameters of type " +
           UNSETTABLE_PARAM_TYPES.join(" or ") +
           " cannot take plan values. Defaults were captured on a 200×200 solid in AE " +
@@ -1222,7 +1278,7 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
     dryRun: unknown,
     planHost: PlanHost
   ): Promise<CallToolResult> {
-    const issue = planProblem(plan);
+    const issue = resolvedPlanProblem(plan);
     if (issue) return refusal(issue);
     const target = (plan as EditPlan).target;
     const context =
@@ -1446,7 +1502,7 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
           : await explain(input.compId, offset, limit);
       }
       if (name === "ae_inspect_layers") {
-        const input = args(raw, ["compId", "layerIds", "measureFrame"]);
+        const input = args(raw, ["compId", "layerIds", "measureFrame", "fields"]);
         if (
           (input.compId !== undefined && !isPositiveId(input.compId)) ||
           (input.layerIds !== undefined &&
@@ -1456,13 +1512,27 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
               !input.layerIds.every(isPositiveId) ||
               new Set(input.layerIds).size !== input.layerIds.length)) ||
           (input.measureFrame !== undefined &&
-            (!Number.isSafeInteger(input.measureFrame) || (input.measureFrame as number) < 0))
+            (!Number.isSafeInteger(input.measureFrame) || (input.measureFrame as number) < 0)) ||
+          (input.fields !== undefined &&
+            (!Array.isArray(input.fields) ||
+              input.fields.length === 0 ||
+              new Set(input.fields).size !== input.fields.length ||
+              !input.fields.every((field) =>
+                (LAYER_DETAIL_SECTIONS as readonly unknown[]).includes(field)
+              )))
         )
           throw new McpError(
             ErrorCode.InvalidParams,
-            "compId must be a positive integer; layerIds a nonempty list of unique layer ids; measureFrame a non-negative integer."
+            "compId must be a positive integer; layerIds a nonempty list of unique layer ids; measureFrame a non-negative integer; fields a nonempty list of unique sections from " +
+              LAYER_DETAIL_SECTIONS.join(", ") +
+              "."
           );
-        return await inspectLayers(input.compId, input.layerIds, input.measureFrame);
+        return await inspectLayers(
+          input.compId,
+          input.layerIds,
+          input.measureFrame,
+          input.fields as string[] | undefined
+        );
       }
       if (name === "ae_list_comps") {
         const input = args(raw, ["query", "limit"]);

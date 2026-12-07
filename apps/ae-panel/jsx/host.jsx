@@ -1769,6 +1769,9 @@
       if (result.error.partialChanges)
         result.error.hint =
           "The batch may be partially applied. Inspect AE; do not replay. One manual Ctrl+Z can revert its undo group.";
+      else if (/Object is invalid/.test(detail))
+        result.error.hint =
+          "AE invalidated an object this panel still held (AE restart or project reopen). Retry once; if it fails again, close and reopen the AE Motion Agent panel (Window > Extensions).";
       if (error && integer(error.operationIndex, 0))
         result.error.operationIndex = error.operationIndex;
       if (error && typeof error.line === "number")

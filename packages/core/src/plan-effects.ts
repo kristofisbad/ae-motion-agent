@@ -1,7 +1,13 @@
 // Stage 9b: resolve effect and parameter names against the captured catalog
 // and check plan values by parameter type before the structural plan check.
 // Plan-local only; the inspection-dependent checks live in the validator.
-import { agentError, isPlainJson, type AgentError } from "@ae-motion-agent/contracts";
+import {
+  agentError,
+  isPlainJson,
+  planProblem,
+  type AgentError,
+  type OwnerAction
+} from "@ae-motion-agent/contracts";
 import {
   findCatalogEffect,
   type CatalogEffect,
@@ -246,4 +252,22 @@ export function resolvePlanEffects(plan: unknown): unknown {
     }
   });
   return { ...plan, operations };
+}
+/**
+ * The plan's structural problem after effect and parameter names resolve, so
+ * dropdown item names, parameter names and effect names reach the batch check
+ * in their batch form (a raw string there read "Invalid params for addEffect").
+ */
+export function resolvedPlanProblem(
+  plan: unknown,
+  ownerActions?: readonly OwnerAction[]
+): AgentError | undefined {
+  let resolved: unknown;
+  try {
+    resolved = resolvePlanEffects(plan);
+  } catch (error) {
+    if (!(error instanceof MotionAgentError)) throw error;
+    return error.detail;
+  }
+  return ownerActions === undefined ? planProblem(resolved) : planProblem(resolved, ownerActions);
 }

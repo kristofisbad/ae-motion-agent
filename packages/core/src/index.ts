@@ -4,6 +4,7 @@ export { AE_NOT_CONNECTED_HINT, MISMATCH_HINT, MotionAgentError } from "./errors
 export { cancellable } from "./cancel";
 export { callHost, hostScript, type CepHost } from "./host-call";
 export { validatePlan } from "./plan-validator";
+export { resolvedPlanProblem } from "./plan-effects";
 export {
   SETTINGS_ENV,
   applyExpressionsArg,

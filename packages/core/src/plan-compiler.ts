@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   batchProblem,
+  planIssue,
   OWNER_ACTIONS,
   outputCycleHash,
   planOperations,
@@ -71,7 +72,17 @@ export function compilePlan(
     )
   };
   const batchIssue = batchProblem(batch, ownerActions);
-  if (batchIssue) throw new MotionAgentError(batchIssue);
+  if (batchIssue)
+    throw new MotionAgentError(
+      batchIssue.operationIndex === undefined
+        ? batchIssue
+        : planIssue(
+            batchIssue,
+            typed.operations[batchIssue.operationIndex]!,
+            batch.operations[batchIssue.operationIndex]!,
+            batchIssue.operationIndex
+          )
+    );
   const presets = new Map<string, OutputCycleStop[]>();
   for (const op of typed.operations)
     if (op.op === "addEffect" && op.outputCycle !== undefined)

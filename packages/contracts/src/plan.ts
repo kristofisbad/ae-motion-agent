@@ -1315,7 +1315,29 @@ export function planProblem(
   const problem = batchProblem(batch, ownerActions);
   return problem?.operationIndex === undefined
     ? problem
-    : { ...problem, operationIndex: indices[problem.operationIndex]! };
+    : planIssue(
+        problem,
+        plan.operations[indices[problem.operationIndex]!]!,
+        batch.operations[problem.operationIndex]!,
+        indices[problem.operationIndex]!
+      );
+}
+/**
+ * A batch issue reported against its plan operation: the plan index, and the
+ * plan's operation name where the batch step differs (addEffect with an
+ * outputCycle runs as an internal applyPreset the plan never named).
+ */
+export function planIssue(
+  problem: AgentError,
+  planOp: { op: string },
+  batchOp: { op: string },
+  operationIndex: number
+): AgentError {
+  const message =
+    planOp.op === batchOp.op
+      ? problem.message
+      : problem.message.replace(new RegExp("\\b(for|in) " + batchOp.op + "\\b"), "$1 " + planOp.op);
+  return { ...problem, message, operationIndex };
 }
 export function validateEditPlan(value: unknown): value is EditPlan {
   return planProblem(value) === undefined;

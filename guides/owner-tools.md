@@ -40,6 +40,11 @@ fewer than 4 layers or plain timing offsets (use `stagger`).
 - **Current limit:** `path` shape is not offered yet (no path-layer parameter).
   In `2D` mode, `sphere` is refused and `autoOrient` supports only `1` (Off) or
   `2` (Path).
+- **Cards are visual layers:** nulls, adjustment layers, cameras, lights,
+  locked layers, layers already in a carousel (and 3D layers in `2D` mode) are
+  refused by card number and reason. A null's opacity does not reach its
+  children, so for a card made of several layers precompose it or use one
+  visual layer (a 0 %-fill card-sized shape) as the parent.
 - **Key params:** `mode` (`"2D"` | `"3D"`, default `"3D"`), `shape`, `spacing`
   (linear), `width`/`height` (2D ellipse), `width`/`depth` (3D ellipse), `arc`
   (0–360), `radius` (sphere), `frontCard`, `speed` (cards/sec), `otherScale`,

@@ -243,15 +243,17 @@ for (const operationIndex of [0, 1, 2])
       ae.failOperation = operationIndex;
       const result = await applyPlan(ae, plan, context, { requestId: "partial" });
       valid(result);
-      assert.equal(result.status, "partial");
+      // A failure before anything changed is a clean error, not a partial result.
+      const changed = operationIndex > 0;
+      assert.equal(result.status, changed ? "partial" : "error");
       assert.equal(result.error?.operationIndex, operationIndex);
-      assert.equal(result.error?.partialChanges, true);
+      assert.equal(result.error?.partialChanges, changed);
       assert.equal(data(result).completedOperations, operationIndex);
       assert.equal(result.createdLayerIds.length, operationIndex);
       assert.equal(ae.comps.get(12)!.layers.length, operationIndex);
       assert.equal(ae.undoGroups, 1);
       assert.equal(ae.undoDepth, 0);
-      assert.match(result.error!.hint, /do not replay/);
+      if (changed) assert.match(result.error!.hint, /do not replay/);
     }
   );
 test("timeout does not clear the dispatched host fence; only actual completion permits a new inspect", async () => {

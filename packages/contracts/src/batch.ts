@@ -1617,6 +1617,22 @@ export function batchProblem(
     if (!exact(op, ["op", ...Object.keys(fields)], optionalFields))
       return problem("VALIDATION_FAILED", "Missing or unexpected operation field.", index);
     for (const [key, kind] of Object.entries(fields)) {
+      const badParam =
+        (kind === "effectParams" || kind === "effectParamPatch") && Array.isArray(op[key])
+          ? Array.from(op[key] as unknown[]).find(
+              (entry) => record(entry) && text(entry.param, 256) && !effectValue(entry.value)
+            )
+          : undefined;
+      if (record(badParam))
+        return problem(
+          "INVALID_VALUE",
+          "Invalid value for effect parameter " +
+            String(badParam.param) +
+            " in " +
+            op.op +
+            ": use a number, true/false, #RRGGBB, a 2D/3D point, a layer or null (ae_describe_effect lists its type, range and dropdown items).",
+          index
+        );
       if (!field(op[key], kind))
         return problem(
           kind === "path"

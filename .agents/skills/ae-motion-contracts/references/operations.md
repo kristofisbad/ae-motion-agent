@@ -434,7 +434,10 @@ background?}`. Integer 4–30000 px sizes, 1–999 fps (fractional rates allowed
   names, out-of-range values and unknown dropdown items `INVALID_VALUE`;
   unknown parameters `PROPERTY_NOT_FOUND`; mask, custom and button parameters
   `UNSUPPORTED`. Params are written in the given object order (a dropdown can
-  enable later parameters).
+  enable later parameters). Every structural check (the MCP pre-check
+  included) runs on the resolved plan, so names never reach the batch check; a
+  batch-level value refusal names the parameter and the plan's operation
+  (`addEffect`, never its internal `applyPreset` step).
 - Batches carry matchNames and self-describing values (number, boolean,
   `#RRGGBB`, point, layer target or null). The ES3 host adds only matchNames in
   `BATCH_CONTRACT.effects.matchNames` (generated `effect-names.json`, the
@@ -696,7 +699,11 @@ Ellipse.ffx`: beside `$.fileName` (hosts loaded with `$.evalFile`, as the
   forwarding schema-valid params (`mode`, `shape`, `spacing`, `width`, `height`,
   `depth`, `arc`, `radius`, `frontCard`, `speed`, `otherScale`, `otherOpacity`,
   `otherZ`, `range`, `autoOrient`), refusing `2D` + `sphere` or `2D` +
-  `autoOrient > 2` with `INVALID_VALUE`, and returning `{controlLayer,
+  `autoOrient > 2` with `INVALID_VALUE`, refusing each unusable card by number,
+  name and reason with `UNSUPPORTED` before any write (`carouselCardProblem` in
+  `batch.jsx`: locked, null, adjustment, camera/light, 3D in `2D` mode, already
+  in a carousel; the pinned core only says "Select at least four unlocked
+  visual layers"), and returning `{controlLayer,
 changedLayers: cardLayers}`. Shapes are `linear`, `ellipse`, `sphere`;
   `path` is not offered (it needs a path layer). The 2D combination rules are
   checked in contracts before anything runs (the host keeps the same refusal).
@@ -911,7 +918,8 @@ above.
 - Writes use only the five 2D transform matchName paths (anchor, position,
   scale, Z rotation, opacity). Dimensions/ranges come from the shared table.
   Refuse locked, 3D/camera/light, missing, expression-driven, separated-position
-  and roving-key targets rather than guess. Static assignment requires no keys.
+  and roving-key targets rather than guess; each refusal names the property and
+  its one cause. Static assignment requires no keys.
 - Keys specify integer comp-relative frames, values and explicit temporal
   `linear`/`hold` interpolation. Merge/update preserves unspecified keys;
   removal names exact frames and refuses missing keys. Preflight simulates

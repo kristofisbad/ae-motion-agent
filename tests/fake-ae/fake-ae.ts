@@ -3350,6 +3350,9 @@ export class FakeAe implements PlanHost {
       if (!layer) reject("LAYER_NOT_FOUND", "Target disappeared.");
       return layer;
     };
+    // Like AE's project revision: an operation that refuses before its first
+    // write leaves the comp as it was, and the batch reports a clean error.
+    const before = JSON.stringify(comp);
     this.undoGroups++;
     this.undoDepth++;
     let error: AgentError | undefined;
@@ -3889,16 +3892,27 @@ export class FakeAe implements PlanHost {
         partialChanges: true,
         hint: "Inspect AE; do not replay. One manual Ctrl+Z can revert the undo group."
       };
+      if (
+        completed === 0 &&
+        created.length === 0 &&
+        changed.length === 0 &&
+        JSON.stringify(comp) === before
+      )
+        error = {
+          ...error,
+          partialChanges: false,
+          hint: "Inspect AE and correct the target before issuing a new request."
+        };
     } finally {
       this.undoDepth--;
-      this.revisionNumber++;
+      if (error?.partialChanges !== false) this.revisionNumber++;
     }
     return {
       hostSessionId: this.hostSessionId,
       result: {
         schemaVersion: 1,
         requestId: request.requestId,
-        status: error ? "partial" : "ok",
+        status: error ? (error.partialChanges ? "partial" : "error") : "ok",
         data: {
           compId: comp.id,
           completedOperations: completed,
