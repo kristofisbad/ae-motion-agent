@@ -61,7 +61,7 @@ These are not reopened without a concrete reason recorded in this file.
 | Video recreation     | Research experiment, not a promised feature                                                                                                                                                                                           |
 | Platform             | Windows; AE 2026 is primary and tested (owner decision 2026-12-01; 2027 stays supported by the code but is not the target — this reverses the 2027-only move of 2026-11-12). The panel loads in AE 2024 or newer, untested below 2026 |
 | Desktop test consent | One owner “ready” authorizes the current AE session. No repeated prompt or empty/clean/unsaved-project gate; tests isolate marked scratch comps and preserve existing artwork.                                                        |
-| Owner scripts        | The owner's own AE scripts become **owner actions** (§4.3, Stage 12): reviewed code bundled at build, called with typed parameters only                                                                                               |
+| Owner scripts        | The owner's own AE scripts become **owner actions** (§4.3, Stage 12): reviewed code bundled at build, plus user-installed packs a person approved in the panel (Stage 16, 2026-12-07); called with typed parameters only              |
 | Effects              | Every built-in AE effect, through a catalog captured from real AE; third-party plugins stay out                                                                                                                                       |
 
 ### 1.2 How we differ from existing tools
