@@ -456,6 +456,41 @@ real AE (pin VLC first), commits.
   building; Gemini's image tool generates at most 1376 px wide, so photo
   backgrounds soften when zoomed.
 
+### Fix list from video-scripts sessions (2026-11-30 to 2026-12-07)
+
+Found in the owner's real builds (OpenTable blobs, Base44 recreation) and
+not covered above. Error-message items are cheap; fix them first.
+
+- [ ] **No recovery after an AE restart:** with the panel still open from the
+      old session, every call, `ae_status` included, fails with
+      `HOST_EXCEPTION "Object is invalid"` (`aeDetail: Host line 9001`) until
+      the owner closes and reopens the panel. Seen on 2026-12-05 and in the
+      Base44 session. Recover on its own, or at least report
+      `AE_NOT_CONNECTED` with the "reopen the panel" recovery steps.
+- [ ] **Colorama errors name the wrong operation:** `addEffect` "APC
+      Colorama" with `outputCycle` fails with "Invalid params for
+      applyPreset" (the internal step), and no message says which param is
+      wrong. `"Use Preset Palette": "Sunset"` failed with only "Invalid
+      params for addEffect". Name the operation the plan used, the param, and
+      the allowed values.
+- [ ] **`autocarousel.create` refuses nulls:** 10 card nulls (each carrying
+      its card's layers) were refused with "Select at least four unlocked 2D
+      visual layers", which does not say why. The workaround was 0 %-fill
+      card-sized shape stand-ins with the children re-parented. Accept nulls,
+      or say "nulls are not accepted" in the error.
+- [ ] **That refusal reported `status: partial`, `partialChanges: true`**
+      with `completedOperations: 0`, so the agent had to re-inspect to learn
+      nothing changed. Report a clean error when the action threw before
+      changing anything.
+- [ ] **One UNSUPPORTED message for three causes:** `setKeyframes` on Scale
+      failed with "Expressions, separated Position and roving keys are not
+      writable" (`plan-validator.ts`). Say which one applies to that
+      property, and on an expression name the property.
+- [ ] **`ae_inspect_layers` too large:** one call on the 7-layer "Blobs" comp
+      returned 55 k characters, over the client's tool-result limit, so it
+      was spilled to a file. Add a `fields` filter (e.g. no vectors) or a
+      size cap with paging, like `ae_explain_comp` has.
+
 ### Stage 13 — Template library v1 (M–L)
 
 Goal: good-looking motion from the owner's taste.
@@ -512,9 +547,9 @@ owner's decision here: continue (with a new stage plan), park, or drop.
   once a frame's PNG reaches about 100 KB (photo-heavy UI at 512 px, or six
   frames in one call); 384 px and one frame per call worked. Fixed
   2026-11-24 (stdout relay in the WSL launchers, D13). Rect size and roundness can't be keyed. No 3D layers or camera.
-- OpenTable fix list leftovers: its suites ran on AE 26.5 only; bridge
-  reconnect after a real AE restart and render cancel between frames are
-  unit-tested only.
+- OpenTable fix list leftovers: its suites ran on AE 26.5 only; render
+  cancel between frames is unit-tested only (bridge reconnect after a real
+  AE restart failed in use: see the video-scripts fix list).
 - Shapes: `setStroke` has no line cap or join (the Coeh logo uses round caps).
 - Effects guide: add a soft ambient-light recipe (blurred soft shape, not Glow
   on an opaque fill); Gemini builds made the effect still's glow a hard
