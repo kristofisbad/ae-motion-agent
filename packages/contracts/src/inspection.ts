@@ -1,6 +1,6 @@
 import { LIMITS, type AgentError, type JsonValue } from "./index";
 import { PLAN_LIMITS, isPlainJson } from "./plan";
-import { BATCH_CONTRACT, type MatteType } from "./batch";
+import { BATCH_CONTRACT, type MatteType, type StrokeLineCap, type StrokeLineJoin } from "./batch";
 
 export interface PropertyState {
   path: string[];
@@ -11,10 +11,20 @@ export interface PropertyState {
   canVaryOverTime: boolean;
   rovingKeys: boolean;
 }
-export interface VectorPaintState {
-  value: JsonValue;
+export interface VectorValueState<T> {
+  value: T;
   keyed: boolean;
   keys?: number;
+  expressionEnabled: boolean;
+}
+export interface VectorPaintState extends VectorValueState<JsonValue> {}
+// The stroke's dashes group as one replaceable set (null when no dash or gap is
+// active); inactive slots inside the pattern read null, and keyed/expressionEnabled
+// cover every active dash, gap and offset property.
+export interface VectorDashesState {
+  pattern: { dash: number | null; gap: number | null }[];
+  offset: number;
+  keyed: boolean;
   expressionEnabled: boolean;
 }
 // One inspected shape-contents item. Paths are one-based native indices (see
@@ -25,6 +35,10 @@ export interface VectorItemState {
   color?: VectorPaintState;
   opacity?: VectorPaintState;
   width?: VectorPaintState;
+  lineCap?: VectorValueState<StrokeLineCap>;
+  lineJoin?: VectorValueState<StrokeLineJoin>;
+  miterLimit?: VectorValueState<number>;
+  dashes?: VectorDashesState | null;
   roundness?: VectorPaintState;
   start?: VectorPaintState;
   end?: VectorPaintState;
@@ -148,7 +162,7 @@ function markerCounts(value: Record<string, unknown>, total: string): boolean {
     all >= owned
   );
 }
-function paintState(value: unknown, color: boolean): boolean {
+function paintState(value: unknown, checkValue: (item: unknown) => boolean): boolean {
   if (!object(value)) return false;
   const keysCount = Object.keys(value).length;
   if (
@@ -165,11 +179,50 @@ function paintState(value: unknown, color: boolean): boolean {
   return (
     typeof value.keyed === "boolean" &&
     typeof value.expressionEnabled === "boolean" &&
-    (color
-      ? Array.isArray(value.value) &&
-        value.value.length === 3 &&
-        value.value.every((part) => typeof part === "number" && Number.isFinite(part))
-      : typeof value.value === "number" && Number.isFinite(value.value))
+    checkValue(value.value)
+  );
+}
+function colourValue(value: unknown): boolean {
+  return (
+    Array.isArray(value) &&
+    value.length === 3 &&
+    value.every((part) => typeof part === "number" && Number.isFinite(part))
+  );
+}
+function finiteValue(value: unknown): boolean {
+  return typeof value === "number" && Number.isFinite(value);
+}
+function nullableFiniteValue(value: unknown): boolean {
+  return value === null || finiteValue(value);
+}
+// The dashes group reports as one set: 1-3 pairs (each with at least one active
+// dash or gap; inactive members read null) plus the offset (0 when inactive),
+// with the flags of all its active children.
+function dashesState(value: unknown): boolean {
+  if (!object(value)) return false;
+  if (
+    Object.keys(value).length !== 4 ||
+    typeof value.keyed !== "boolean" ||
+    typeof value.expressionEnabled !== "boolean" ||
+    !finiteValue(value.offset) ||
+    !Array.isArray(value.pattern) ||
+    value.pattern.length < 1 ||
+    value.pattern.length > BATCH_CONTRACT.strokeDashes.pairs.length
+  )
+    return false;
+  // The pattern runs to the highest active pair: an earlier pair may be fully
+  // inactive (AE activates slots in any order), the last one never is.
+  const last = value.pattern[value.pattern.length - 1];
+  return (
+    value.pattern.every(
+      (pair) =>
+        object(pair) &&
+        Object.keys(pair).length === 2 &&
+        nullableFiniteValue(pair.dash) &&
+        nullableFiniteValue(pair.gap)
+    ) &&
+    object(last) &&
+    (last.dash !== null || last.gap !== null)
   );
 }
 export function effectsProblem(type: unknown, value: unknown): boolean {
@@ -244,7 +297,7 @@ export function vectorsProblem(type: unknown, value: unknown): boolean {
       item.matchName === shapes.fill
         ? ["color", "opacity"]
         : item.matchName === shapes.stroke
-          ? ["color", "opacity", "width"]
+          ? ["color", "opacity", "width", "lineCap", "lineJoin", "miterLimit", "dashes"]
           : item.matchName === shapes.rect
             ? item.roundness !== undefined
               ? ["roundness"]
@@ -252,11 +305,27 @@ export function vectorsProblem(type: unknown, value: unknown): boolean {
             : item.matchName === shapes.trimPaths
               ? ["start", "end", "offset"]
               : [];
-    if (
-      !Object.keys(item).every((key) => ["path", "matchName", ...fields].includes(key)) ||
-      !fields.every((field) => paintState(item[field], field === "color"))
-    )
+    if (!Object.keys(item).every((key) => ["path", "matchName", ...fields].includes(key)))
       return true;
+    for (const field of fields) {
+      if (field === "dashes") {
+        if (item.dashes !== null && !dashesState(item.dashes)) return true;
+        continue;
+      }
+      const check =
+        field === "color"
+          ? colourValue
+          : field === "lineCap"
+            ? (candidate: unknown) =>
+                typeof candidate === "string" &&
+                Object.prototype.hasOwnProperty.call(BATCH_CONTRACT.strokeLineCaps, candidate)
+            : field === "lineJoin"
+              ? (candidate: unknown) =>
+                  typeof candidate === "string" &&
+                  Object.prototype.hasOwnProperty.call(BATCH_CONTRACT.strokeLineJoins, candidate)
+              : finiteValue;
+      if (!paintState(item[field], check)) return true;
+    }
   }
   return false;
 }

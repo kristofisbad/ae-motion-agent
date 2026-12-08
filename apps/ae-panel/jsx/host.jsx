@@ -533,6 +533,71 @@
     });
     return snap;
   }
+  // Native caps and joins are numbers; plans and inspection name them.
+  function strokeName(map, value) {
+    var key;
+    for (key in map) if (own(map, key) && map[key] === value) return key;
+    return null;
+  }
+  function enumSnapshot(item, name, map, comp) {
+    var snap = paintSnapshot(item, name, 0, comp),
+      label;
+    if (!snap) return null;
+    label = strokeName(map, snap.value);
+    if (!label) return null;
+    snap.value = label;
+    return snap;
+  }
+  // The dashes group always holds seven slots; a slot is active (drawn and
+  // writable) only when canSetExpression is true (AE 26.5). The pattern runs to
+  // the highest active pair, an inactive dash or gap reads null, and an inactive
+  // Offset reads 0. No active dash or gap reports null (no dashes).
+  function dashesSnapshot(item, comp) {
+    var dashes = contract.batch.strokeDashes,
+      group = item.property(dashes.group),
+      pattern = [],
+      flags = { keyed: false, expressionEnabled: false },
+      offset = 0,
+      last = -1,
+      values = [],
+      i,
+      k,
+      child,
+      snap;
+    if (!group) return false;
+    for (k = 0; k < dashes.pairs.length; k += 1) {
+      values[k] = [null, null];
+      for (i = 0; i < 2; i += 1) {
+        child = group.property(dashes.pairs[k][i]);
+        if (!child) return false;
+        if (child.canSetExpression !== true) continue;
+        snap = paintSnapshot(group, dashes.pairs[k][i], 0, comp);
+        if (!snap) return false;
+        if (snap.keyed) flags.keyed = true;
+        if (snap.expressionEnabled) flags.expressionEnabled = true;
+        values[k][i] = snap.value;
+        last = k;
+      }
+    }
+    child = group.property(dashes.offsetProperty);
+    if (!child) return false;
+    if (child.canSetExpression === true) {
+      snap = paintSnapshot(group, dashes.offsetProperty, 0, comp);
+      if (!snap) return false;
+      if (snap.keyed) flags.keyed = true;
+      if (snap.expressionEnabled) flags.expressionEnabled = true;
+      offset = snap.value;
+    }
+    if (last < 0) return null;
+    for (k = 0; k <= last; k += 1)
+      pattern[pattern.length] = { dash: values[k][0], gap: values[k][1] };
+    return {
+      pattern: pattern,
+      offset: offset,
+      keyed: flags.keyed,
+      expressionEnabled: flags.expressionEnabled
+    };
+  }
   function shapePropertyValue(property, raw) {
     if (raw && typeof raw === "object" && raw.vertices instanceof Array)
       return { vertices: raw.vertices.length, closed: !!raw.closed };
@@ -554,7 +619,7 @@
       complete = true,
       out;
     function visit(group, path) {
-      var i, item, itemPath, entry, color, opacity, width, size, pos, contents;
+      var i, item, itemPath, entry, color, opacity, width, dashes, size, pos, contents;
       for (i = 1; i <= group.numProperties && complete; i += 1) {
         if (items.length >= limits.vectorItems) {
           complete = false;
@@ -578,6 +643,25 @@
             opacity = paintSnapshot(item, shapes.strokeOpacity, 0, comp);
             width = paintSnapshot(item, shapes.strokeWidth, 0, comp);
             entry.width = width;
+            entry.lineCap = enumSnapshot(
+              item,
+              shapes.strokeLineCap,
+              contract.batch.strokeLineCaps,
+              comp
+            );
+            entry.lineJoin = enumSnapshot(
+              item,
+              shapes.strokeLineJoin,
+              contract.batch.strokeLineJoins,
+              comp
+            );
+            entry.miterLimit = paintSnapshot(item, shapes.strokeMiterLimit, 0, comp);
+            dashes = dashesSnapshot(item, comp);
+            entry.dashes = dashes;
+            if (!entry.lineCap || !entry.lineJoin || !entry.miterLimit || dashes === false) {
+              complete = false;
+              return;
+            }
           }
           if (!color || !opacity || !width) {
             complete = false;

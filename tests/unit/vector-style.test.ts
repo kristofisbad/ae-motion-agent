@@ -15,9 +15,12 @@ import {
   type LayerState,
   type PlanContext,
   type PlanOperation,
+  type PlanStrokePatch,
+  type VectorDashesState,
   type VectorItemState
 } from "@ae-motion-agent/contracts";
 import { compilePlan, validatePlan } from "@ae-motion-agent/core";
+import { vectorTree } from "../../packages/core/src/plan-validator";
 import { card, editPlan, planContext, vectorStylePlans } from "../fixtures/plans";
 import { hostSource } from "../fixtures/host-source";
 import { nativeStub } from "../fixtures/native-stub";
@@ -28,6 +31,21 @@ const paint = (value: number | number[], keyed = false, expressionEnabled = fals
   keyed,
   expressionEnabled
 });
+// Single-component values (opacity, width, miter limit) need the numeric shape.
+const numeric = (value: number, keyed = false, expressionEnabled = false) => ({
+  value,
+  keyed,
+  expressionEnabled
+});
+// Native stroke detail defaults: butt cap, miter join, limit 4, no dashes.
+function strokeDetails(): Pick<VectorItemState, "lineCap" | "lineJoin" | "miterLimit" | "dashes"> {
+  return {
+    lineCap: { value: "butt", keyed: false, expressionEnabled: false },
+    lineJoin: { value: "miter", keyed: false, expressionEnabled: false },
+    miterLimit: numeric(4),
+    dashes: null
+  };
+}
 // Inspected user artwork: [1] group{rect, stroke, fill, group{fill}}, [2] gradient,
 // [3] fill with keyed color, [4] stroke with an expression-driven width.
 function userVectors(): VectorItemState[] {
@@ -39,7 +57,8 @@ function userVectors(): VectorItemState[] {
       matchName: S.stroke,
       color: paint([1, 1, 1]),
       opacity: paint(100),
-      width: paint(2)
+      width: paint(2),
+      ...strokeDetails()
     },
     { path: [1, 3], matchName: S.fill, color: paint([0, 0, 1]), opacity: paint(100) },
     { path: [1, 4], matchName: S.group },
@@ -51,7 +70,8 @@ function userVectors(): VectorItemState[] {
       matchName: S.stroke,
       color: paint([0, 0, 0]),
       opacity: paint(100),
-      width: paint(4, false, true)
+      width: paint(4, false, true),
+      ...strokeDetails()
     }
   ];
 }
@@ -191,6 +211,136 @@ for (const [label, operation, code] of [
     "future ref",
     { op: "setFill", layer: { ref: "later" }, vector: [1, 2], fill: { color: "#000000" } },
     "VALIDATION_FAILED"
+  ],
+  [
+    "empty stroke patch",
+    { op: "setStroke", layer: user, vector: [1, 2], stroke: {} },
+    "INVALID_VALUE"
+  ],
+  [
+    "unknown line cap",
+    { op: "setStroke", layer: user, vector: [1, 2], stroke: { lineCap: "square" } },
+    "INVALID_VALUE"
+  ],
+  [
+    "unknown line join",
+    { op: "setStroke", layer: user, vector: [1, 2], stroke: { lineJoin: "pointy" } },
+    "INVALID_VALUE"
+  ],
+  [
+    "miter limit below one",
+    { op: "setStroke", layer: user, vector: [1, 2], stroke: { miterLimit: 0 } },
+    "INVALID_VALUE"
+  ],
+  [
+    "miter limit above one hundred",
+    { op: "setStroke", layer: user, vector: [1, 2], stroke: { miterLimit: 100.5 } },
+    "INVALID_VALUE"
+  ],
+  [
+    "miter limit paired with bevel join",
+    { op: "setStroke", layer: user, vector: [1, 2], stroke: { lineJoin: "bevel", miterLimit: 8 } },
+    "INVALID_VALUE"
+  ],
+  [
+    "miter limit paired with round join on added stroke",
+    {
+      op: "setStroke",
+      layer: user,
+      group: [1],
+      index: 1,
+      stroke: { color: "#FFFFFF", width: 2, lineJoin: "round", miterLimit: 8 }
+    },
+    "INVALID_VALUE"
+  ],
+  [
+    "four dash pairs",
+    {
+      op: "setStroke",
+      layer: user,
+      vector: [1, 2],
+      stroke: {
+        dashes: {
+          pattern: [
+            { dash: 4, gap: 2 },
+            { dash: 4, gap: 2 },
+            { dash: 4, gap: 2 },
+            { dash: 4, gap: 2 }
+          ]
+        }
+      }
+    },
+    "INVALID_VALUE"
+  ],
+  [
+    "empty dash pattern",
+    { op: "setStroke", layer: user, vector: [1, 2], stroke: { dashes: { pattern: [] } } },
+    "INVALID_VALUE"
+  ],
+  [
+    "dash above the stroke width bound",
+    {
+      op: "setStroke",
+      layer: user,
+      vector: [1, 2],
+      stroke: { dashes: { pattern: [{ dash: 16000.5, gap: 1 }] } }
+    },
+    "INVALID_VALUE"
+  ],
+  [
+    "negative gap",
+    {
+      op: "setStroke",
+      layer: user,
+      vector: [1, 2],
+      stroke: { dashes: { pattern: [{ dash: 1, gap: -1 }] } }
+    },
+    "INVALID_VALUE"
+  ],
+  [
+    "dash offset beyond the bound",
+    {
+      op: "setStroke",
+      layer: user,
+      vector: [1, 2],
+      stroke: { dashes: { pattern: [{ dash: 1, gap: 1 }], offset: 16001 } }
+    },
+    "INVALID_VALUE"
+  ],
+  [
+    "unknown dash field",
+    {
+      op: "setStroke",
+      layer: user,
+      vector: [1, 2],
+      stroke: { dashes: { pattern: [{ dash: 1, gap: 1 }], join: "round" } }
+    },
+    "INVALID_VALUE"
+  ],
+  [
+    "unknown dash pair field",
+    {
+      op: "setStroke",
+      layer: user,
+      vector: [1, 2],
+      stroke: { dashes: { pattern: [{ dash: 1, gap: 1, offset: 0 }] } }
+    },
+    "INVALID_VALUE"
+  ],
+  [
+    "line cap on a fill",
+    { op: "setFill", layer: user, vector: [1, 3], fill: { lineCap: "round" } },
+    "INVALID_VALUE"
+  ],
+  [
+    "dashes on a fill",
+    {
+      op: "setFill",
+      layer: user,
+      vector: [1, 3],
+      fill: { dashes: { pattern: [{ dash: 1, gap: 1 }] } }
+    },
+    "INVALID_VALUE"
   ]
 ] as const)
   test("structural paint validation refuses " + label + " before dispatch", () => {
@@ -301,6 +451,71 @@ for (const [label, mutate] of [
       (layer.vectors as { items: { opacity: { keyed: unknown } }[] }).items[3]!.opacity.keyed =
         "no";
     }
+  ],
+  [
+    "stroke without a line cap",
+    (layer: Record<string, unknown>) => {
+      delete (layer.vectors as { items: VectorItemState[] }).items[2]!.lineCap;
+    }
+  ],
+  [
+    "unknown line cap name",
+    (layer: Record<string, unknown>) => {
+      (layer.vectors as { items: VectorItemState[] }).items[2]!.lineCap!.value =
+        "square" as unknown as VectorItemState["lineCap"] extends { value: infer T } ? T : never;
+    }
+  ],
+  [
+    "dash set without a pattern",
+    (layer: Record<string, unknown>) => {
+      (layer.vectors as { items: VectorItemState[] }).items[2]!.dashes = {
+        offset: 0,
+        keyed: false,
+        expressionEnabled: false
+      } as unknown as VectorDashesState;
+    }
+  ],
+  [
+    "dash set without flags",
+    (layer: Record<string, unknown>) => {
+      (layer.vectors as { items: VectorItemState[] }).items[2]!.dashes = {
+        pattern: [{ dash: 1, gap: 1 }],
+        offset: 0
+      } as unknown as VectorDashesState;
+    }
+  ],
+  [
+    "dash pair with both dash and gap null",
+    (layer: Record<string, unknown>) => {
+      (layer.vectors as { items: VectorItemState[] }).items[2]!.dashes = {
+        pattern: [{ dash: null, gap: null }],
+        offset: 0,
+        keyed: false,
+        expressionEnabled: false
+      };
+    }
+  ],
+  [
+    "dash pattern containing an all-null pair",
+    (layer: Record<string, unknown>) => {
+      (layer.vectors as { items: VectorItemState[] }).items[2]!.dashes = {
+        pattern: [
+          { dash: 10, gap: 4 },
+          { dash: null, gap: null }
+        ],
+        offset: 0,
+        keyed: false,
+        expressionEnabled: false
+      };
+    }
+  ],
+  [
+    "string miter limit",
+    (layer: Record<string, unknown>) => {
+      (
+        layer.vectors as { items: { miterLimit: { value: unknown } }[] }
+      ).items[2]!.miterLimit.value = "8";
+    }
   ]
 ] as const)
   test("context validation fails closed for " + label, () => {
@@ -308,9 +523,31 @@ for (const [label, mutate] of [
     mutate(context.layers[1] as unknown as Record<string, unknown>);
     assert.equal(contextProblem(context)?.code, "PROTOCOL_MISMATCH");
   });
-test("context accepts complete shape contents, bounded incomplete shapes and null elsewhere", () => {
+test("context accepts complete shape contents, bounded incomplete shapes, partial dash pairs and null elsewhere", () => {
   assert.equal(contextProblem(shapeContext()), undefined);
   assert.equal(contextProblem(shapeContext({ complete: false, items: [] })), undefined);
+  for (const pattern of [
+    [{ dash: 12, gap: null }],
+    [{ dash: null, gap: 6 }],
+    [
+      { dash: 10, gap: 4 },
+      { dash: 2, gap: null }
+    ],
+    // AE activates slots in any order: Dash 2 alone leaves pair 1 inactive.
+    [
+      { dash: null, gap: null },
+      { dash: 6, gap: null }
+    ]
+  ]) {
+    const context = shapeContext();
+    (context.layers[1]!.vectors as { items: VectorItemState[] }).items[2]!.dashes = {
+      pattern,
+      offset: 5,
+      keyed: false,
+      expressionEnabled: false
+    };
+    assert.equal(contextProblem(context), undefined, JSON.stringify(pattern));
+  }
   assert.equal(vectorsProblem("text", null), false);
   assert.equal(vectorsProblem("shape", null), true);
 });
@@ -465,6 +702,332 @@ test("semantic paint simulation follows additions, copies and unkeyed fields in 
   );
   for (const plan of Object.values(vectorStylePlans(planContext())))
     assert.equal(validatePlan(plan, planContext()), undefined);
+});
+
+test("stroke details compile to explicit batch fields and dashes copy field by field", () => {
+  const context = shapeContext(),
+    plan = editPlan(context, [
+      {
+        op: "setStroke",
+        layer: user,
+        vector: [1, 2],
+        stroke: {
+          lineCap: "round",
+          lineJoin: "miter",
+          miterLimit: 8,
+          dashes: {
+            pattern: [
+              { dash: 10, gap: 4 },
+              { dash: 2, gap: 6 }
+            ],
+            offset: 5
+          }
+        }
+      },
+      { op: "setStroke", layer: user, vector: [1, 2], stroke: { dashes: null } },
+      {
+        op: "setStroke",
+        layer: user,
+        group: [1],
+        index: 5,
+        stroke: { color: "#FFFFFF", width: 3, lineCap: "projecting", lineJoin: "bevel" }
+      }
+    ]);
+  assert.deepEqual(compilePlan(plan, context).batch.operations, [
+    {
+      op: "setStroke",
+      layer: user,
+      vector: [1, 2],
+      stroke: {
+        lineCap: "round",
+        lineJoin: "miter",
+        miterLimit: 8,
+        dashes: {
+          pattern: [
+            { dash: 10, gap: 4 },
+            { dash: 2, gap: 6 }
+          ],
+          offset: 5
+        }
+      }
+    },
+    { op: "setStroke", layer: user, vector: [1, 2], stroke: { dashes: null } },
+    {
+      op: "addStroke",
+      layer: user,
+      group: [1],
+      index: 5,
+      stroke: {
+        color: [1, 1, 1],
+        opacity: 100,
+        width: 3,
+        lineCap: "projecting",
+        lineJoin: "bevel"
+      }
+    }
+  ]);
+  assert.equal(validatePlan(plan, context), undefined);
+  assert.equal(batchProblem(compilePlan(plan, context).batch), undefined);
+});
+test("published stroke schema keeps its detail fields optional in both forms", () => {
+  const operations = EDIT_PLAN_SCHEMA.properties.operations as {
+    items: {
+      oneOf: {
+        properties: Record<string, { const?: string; properties?: Record<string, unknown> }>;
+      }[];
+    };
+  };
+  const forms = operations.items.oneOf.filter(
+    (entry) => entry.properties.op!.const === "setStroke"
+  );
+  assert.equal(forms.length, 2);
+  for (const form of forms)
+    assert.deepEqual(Object.keys(form.properties.stroke!.properties!), [
+      ...(form === forms[0]! ? ["color", "colorKeys"] : ["color"]),
+      "opacity",
+      "width",
+      "lineCap",
+      "lineJoin",
+      "miterLimit",
+      "dashes"
+    ]);
+});
+test("semantic paint preflight refuses keyed or expression-driven stroke details", () => {
+  const cases: {
+    label: string;
+    mutate: (stroke: VectorItemState) => void;
+    stroke: PlanStrokePatch;
+    code: string;
+  }[] = [
+    {
+      label: "keyed cap",
+      mutate: (stroke) =>
+        (stroke.lineCap = { value: "round", keyed: true, expressionEnabled: false }),
+      stroke: { lineCap: "butt" },
+      code: "INVALID_VALUE"
+    },
+    {
+      label: "expression join",
+      mutate: (stroke) =>
+        (stroke.lineJoin = { value: "miter", keyed: false, expressionEnabled: true }),
+      stroke: { lineJoin: "round" },
+      code: "UNSUPPORTED"
+    },
+    {
+      label: "expression miter limit",
+      mutate: (stroke) => (stroke.miterLimit = numeric(4, false, true)),
+      stroke: { miterLimit: 8 },
+      code: "UNSUPPORTED"
+    },
+    {
+      label: "keyed dashes",
+      mutate: (stroke) => {
+        stroke.dashes = {
+          pattern: [{ dash: 4, gap: 2 }],
+          offset: 0,
+          keyed: true,
+          expressionEnabled: false
+        };
+      },
+      stroke: { dashes: null },
+      code: "INVALID_VALUE"
+    },
+    {
+      label: "expression dashes",
+      mutate: (stroke) => {
+        stroke.dashes = {
+          pattern: [{ dash: 4, gap: 2 }],
+          offset: 0,
+          keyed: false,
+          expressionEnabled: true
+        };
+      },
+      stroke: { dashes: { pattern: [{ dash: 1, gap: 1 }] } },
+      code: "UNSUPPORTED"
+    }
+  ];
+  for (const entry of cases) {
+    const context = shapeContext(),
+      before = structuredClone(context);
+    entry.mutate((context.layers[1]!.vectors as { items: VectorItemState[] }).items[2]!);
+    const inspected = structuredClone(context),
+      issue = semantic(
+        [{ op: "setStroke", layer: user, vector: [1, 2], stroke: entry.stroke }],
+        context
+      );
+    assert.equal(issue?.code, entry.code, entry.label + ": " + JSON.stringify(issue));
+    assert.equal(issue?.operationIndex, 0);
+    assert.equal(contextProblem(context), undefined, entry.label + " inspection stays valid");
+    assert.deepEqual(context, inspected, entry.label + " leaves the inspection untouched");
+    assert.notDeepEqual(before, context, entry.label + " actually changed the fixture");
+  }
+});
+test("semantic paint preflight accepts stroke details on an unkeyed stroke", () => {
+  assert.equal(
+    semantic([
+      {
+        op: "setStroke",
+        layer: user,
+        vector: [1, 2],
+        stroke: {
+          lineCap: "projecting",
+          lineJoin: "miter",
+          miterLimit: 100,
+          dashes: { pattern: [{ dash: 0, gap: 16000 }] }
+        }
+      }
+    ]),
+    undefined
+  );
+});
+test("miterLimit requires a resulting miter join in static, semantic and batch validation", () => {
+  const strokeItem = (context: PlanContext) =>
+    (context.layers[1]!.vectors as { items: VectorItemState[] }).items[2]!;
+  // Static refusal: non-miter lineJoin paired with miterLimit in one op.
+  const paired = semantic([
+    { op: "setStroke", layer: user, vector: [1, 2], stroke: { lineJoin: "bevel", miterLimit: 8 } }
+  ]);
+  assert.equal(paired?.code, "INVALID_VALUE");
+  assert.equal(paired?.operationIndex, 0);
+  assert.match(paired?.message ?? "", /miterLimit needs lineJoin miter/i);
+
+  // Inspected join is round: patching miterLimit alone is refused.
+  const roundContext = shapeContext();
+  strokeItem(roundContext).lineJoin = { value: "round", keyed: false, expressionEnabled: false };
+  const onRound = semantic(
+    [{ op: "setStroke", layer: user, vector: [1, 2], stroke: { miterLimit: 8 } }],
+    roundContext
+  );
+  assert.equal(onRound?.code, "INVALID_VALUE");
+  assert.equal(onRound?.operationIndex, 0);
+  assert.match(onRound?.message ?? "", /miterLimit needs lineJoin miter/i);
+
+  // Inspected join is bevel: patching lineJoin:"miter" together with miterLimit is accepted.
+  const bevelContext = shapeContext();
+  strokeItem(bevelContext).lineJoin = { value: "bevel", keyed: false, expressionEnabled: false };
+  assert.equal(
+    semantic(
+      [
+        {
+          op: "setStroke",
+          layer: user,
+          vector: [1, 2],
+          stroke: { lineJoin: "miter", miterLimit: 8 }
+        }
+      ],
+      bevelContext
+    ),
+    undefined
+  );
+  // Multi-op: switching a bevel stroke to miter in op 0 allows miterLimit in op 1.
+  assert.equal(
+    semantic(
+      [
+        { op: "setStroke", layer: user, vector: [1, 2], stroke: { lineJoin: "miter" } },
+        { op: "setStroke", layer: user, vector: [1, 2], stroke: { miterLimit: 8 } }
+      ],
+      bevelContext
+    ),
+    undefined
+  );
+  // Multi-op: switching a miter stroke to round in op 0 refuses miterLimit in op 1.
+  const switched = semantic([
+    { op: "setStroke", layer: user, vector: [1, 2], stroke: { lineJoin: "round" } },
+    { op: "setStroke", layer: user, vector: [1, 2], stroke: { miterLimit: 8 } }
+  ]);
+  assert.equal(switched?.code, "INVALID_VALUE");
+  assert.equal(switched?.operationIndex, 1);
+
+  // addStroke with miterLimit and no lineJoin defaults to miter and is accepted.
+  assert.equal(
+    semantic([
+      {
+        op: "setStroke",
+        layer: user,
+        group: [1],
+        index: 2,
+        stroke: { color: "#000000", width: 3, miterLimit: 6 }
+      }
+    ]),
+    undefined
+  );
+  // addStroke with non-miter join in op 0 refuses a follow-up miterLimit patch in op 1.
+  const addedBevel = semantic([
+    {
+      op: "setStroke",
+      layer: user,
+      group: [1],
+      index: 2,
+      stroke: { color: "#000000", width: 3, lineJoin: "bevel" }
+    },
+    { op: "setStroke", layer: user, vector: [1, 2], stroke: { miterLimit: 6 } }
+  ]);
+  assert.equal(addedBevel?.code, "INVALID_VALUE");
+  assert.equal(addedBevel?.operationIndex, 1);
+
+  // Missing inspected lineJoin is never guessed as miter.
+  const missingJoinContext = shapeContext();
+  delete strokeItem(missingJoinContext).lineJoin;
+  const tree = vectorTree(missingJoinContext.layers[1]!.vectors);
+  assert.ok(Array.isArray(tree));
+  assert.equal(tree[0]!.children![1]!.lineJoin, undefined);
+  assert.ok(
+    semantic(
+      [{ op: "setStroke", layer: user, vector: [1, 2], stroke: { miterLimit: 8 } }],
+      missingJoinContext
+    )
+  );
+
+  // Batch-level static validation: non-miter lineJoin + miterLimit is invalid for patch and add.
+  const batchFor = (operations: unknown[]) => ({
+    schemaVersion: 1,
+    taskId: "miter_static",
+    summary: "Miter static check",
+    compId: 12,
+    expectRevision: "r1-miter",
+    operations
+  });
+  assert.equal(
+    batchProblem(
+      batchFor([
+        {
+          op: "setStroke",
+          layer: user,
+          vector: [1, 2],
+          stroke: { lineJoin: "bevel", miterLimit: 8 }
+        }
+      ])
+    )?.code,
+    "INVALID_VALUE"
+  );
+  assert.equal(
+    batchProblem(
+      batchFor([
+        {
+          op: "addStroke",
+          layer: user,
+          group: [1],
+          index: 1,
+          stroke: { color: [0, 0, 0], opacity: 100, width: 2, lineJoin: "round", miterLimit: 8 }
+        }
+      ])
+    )?.code,
+    "INVALID_VALUE"
+  );
+  assert.equal(
+    batchProblem(
+      batchFor([
+        {
+          op: "addStroke",
+          layer: user,
+          group: [1],
+          index: 1,
+          stroke: { color: [0, 0, 0], opacity: 100, width: 2, miterLimit: 6 }
+        }
+      ])
+    ),
+    undefined
+  );
 });
 
 function native() {
@@ -729,7 +1292,32 @@ for (const operation of [
     index: 1,
     fill: { color: [0, 0, 0], opacity: 1 }
   },
-  { op: "setFill", layer: user, vector: [1, 3], fill: { opacity: 1, script: "x" } }
+  { op: "setFill", layer: user, vector: [1, 3], fill: { opacity: 1, script: "x" } },
+  { op: "setStroke", layer: user, vector: [1, 2], stroke: { lineCap: "square" } },
+  { op: "setStroke", layer: user, vector: [1, 2], stroke: { lineJoin: "pointy" } },
+  { op: "setStroke", layer: user, vector: [1, 2], stroke: { miterLimit: 0.5 } },
+  { op: "setStroke", layer: user, vector: [1, 2], stroke: { lineJoin: "bevel", miterLimit: 8 } },
+  {
+    op: "addStroke",
+    layer: user,
+    group: [1],
+    index: 1,
+    stroke: { color: [0, 0, 0], opacity: 100, width: 2, lineJoin: "round", miterLimit: 4 }
+  },
+  {
+    op: "setStroke",
+    layer: user,
+    vector: [1, 2],
+    stroke: { dashes: { pattern: [{ dash: 1, gap: 1 }], offset: 16000.5 } }
+  },
+  { op: "setStroke", layer: user, vector: [1, 2], stroke: { dashes: { pattern: [] } } },
+  {
+    op: "setStroke",
+    layer: user,
+    vector: [1, 2],
+    stroke: { dashes: { pattern: [{ dash: 1, gap: 1, extra: 0 }] } }
+  },
+  { op: "setFill", layer: user, vector: [1, 3], fill: { lineCap: "round" } }
 ])
   test(
     "Node and ES3 paint structural validation agree: " + JSON.stringify(operation).slice(0, 90),
@@ -749,6 +1337,433 @@ for (const operation of [
       assert.equal(result.error?.operationIndex, 0);
     }
   );
+test("ES3 stroke details write caps, joins, miter limit and replace or clear dashes", () => {
+  const f = native();
+  const prop = (path: string, name: string) =>
+    f.evaluate<string>("JSON.stringify(shape.root." + path + '.properties["' + name + '"].value)');
+  const dashes = (item = "children[1]") =>
+    f.evaluate<string>(
+      "JSON.stringify(shape.root.groups[0]." +
+        item +
+        ".dashes.filter(function (p) { return p.active; }).map(function (p) { return [p.matchName, p.value]; }))"
+    );
+  const inspection = () =>
+    f.call("inspectLayers", { layerIds: [500] }).data as {
+      layers: { vectors: { items: Record<string, unknown>[] } | null }[];
+    };
+  const strokeAt = (path: number[]) =>
+    inspection().layers[0]!.vectors!.items.find(
+      (item) => JSON.stringify(item.path) === JSON.stringify(path)
+    )!;
+  let result = f.apply([
+    {
+      op: "setStroke",
+      layer: user,
+      vector: [1, 2],
+      stroke: { lineCap: "round", lineJoin: "miter", miterLimit: 8 }
+    }
+  ]);
+  assert.equal(result.status, "ok", JSON.stringify(result.error));
+  assert.equal(prop("groups[0].children[1]", "ADBE Vector Stroke Line Cap"), "2");
+  assert.equal(prop("groups[0].children[1]", "ADBE Vector Stroke Line Join"), "1");
+  assert.equal(prop("groups[0].children[1]", "ADBE Vector Stroke Miter Limit"), "8");
+  // Unrequested paint stays untouched.
+  assert.equal(prop("groups[0].children[1]", "ADBE Vector Stroke Color"), "[1,1,1,1]");
+  assert.equal(prop("groups[0].children[1]", "ADBE Vector Stroke Width"), "2");
+  assert.equal(dashes(), "[]");
+  result = f.apply([
+    {
+      op: "setStroke",
+      layer: user,
+      vector: [1, 2],
+      stroke: {
+        dashes: {
+          pattern: [
+            { dash: 10, gap: 4 },
+            { dash: 2, gap: 6 }
+          ],
+          offset: 5
+        }
+      }
+    }
+  ]);
+  assert.equal(result.status, "ok", JSON.stringify(result.error));
+  assert.equal(
+    dashes(),
+    JSON.stringify([
+      ["ADBE Vector Stroke Dash 1", 10],
+      ["ADBE Vector Stroke Gap 1", 4],
+      ["ADBE Vector Stroke Dash 2", 2],
+      ["ADBE Vector Stroke Gap 2", 6],
+      ["ADBE Vector Stroke Offset", 5]
+    ])
+  );
+  const read = strokeAt([1, 2]);
+  assert.deepEqual(read.lineCap, { value: "round", keyed: false, expressionEnabled: false });
+  assert.deepEqual(read.lineJoin, { value: "miter", keyed: false, expressionEnabled: false });
+  assert.deepEqual(read.miterLimit, { value: 8, keyed: false, expressionEnabled: false });
+  assert.deepEqual(read.dashes, {
+    pattern: [
+      { dash: 10, gap: 4 },
+      { dash: 2, gap: 6 }
+    ],
+    offset: 5,
+    keyed: false,
+    expressionEnabled: false
+  });
+  // A new set replaces the old one, including dropping the offset.
+  result = f.apply([
+    {
+      op: "setStroke",
+      layer: user,
+      vector: [1, 2],
+      stroke: { dashes: { pattern: [{ dash: 3, gap: 3 }] } }
+    }
+  ]);
+  assert.equal(result.status, "ok", JSON.stringify(result.error));
+  assert.equal(
+    dashes(),
+    JSON.stringify([
+      ["ADBE Vector Stroke Dash 1", 3],
+      ["ADBE Vector Stroke Gap 1", 3]
+    ])
+  );
+  // dashes null removes every dash property and reports null again.
+  result = f.apply([{ op: "setStroke", layer: user, vector: [1, 2], stroke: { dashes: null } }]);
+  assert.equal(result.status, "ok", JSON.stringify(result.error));
+  assert.equal(dashes(), "[]");
+  assert.equal(strokeAt([1, 2]).dashes, null);
+  // Additions with miterLimit and no lineJoin default to miter and write the limit.
+  result = f.apply([
+    {
+      op: "addStroke",
+      layer: user,
+      group: [1],
+      index: 2,
+      stroke: {
+        color: [0, 0, 0],
+        opacity: 100,
+        width: 3,
+        lineCap: "projecting",
+        miterLimit: 2,
+        dashes: { pattern: [{ dash: 1, gap: 2 }] }
+      }
+    }
+  ]);
+  assert.equal(result.status, "ok", JSON.stringify(result.error));
+  assert.equal(f.order(), "Shape - Rect,Graphic - Stroke,Graphic - Stroke,Graphic - Fill,Group");
+  assert.equal(prop("groups[0].children[1]", "ADBE Vector Stroke Line Cap"), "3");
+  assert.equal(prop("groups[0].children[1]", "ADBE Vector Stroke Line Join"), "1");
+  assert.equal(prop("groups[0].children[1]", "ADBE Vector Stroke Miter Limit"), "2");
+  assert.equal(prop("groups[0].children[1]", "ADBE Vector Stroke Width"), "3");
+  assert.equal(
+    dashes(),
+    JSON.stringify([
+      ["ADBE Vector Stroke Dash 1", 1],
+      ["ADBE Vector Stroke Gap 1", 2]
+    ])
+  );
+  assert.equal((strokeAt([1, 2]).lineCap as { value: string }).value, "projecting");
+  // Non-miter join without miterLimit succeeds and resets miterLimit to 4.
+  result = f.apply([
+    { op: "setStroke", layer: user, vector: [1, 2], stroke: { lineJoin: "bevel" } }
+  ]);
+  assert.equal(result.status, "ok", JSON.stringify(result.error));
+  assert.equal(prop("groups[0].children[1]", "ADBE Vector Stroke Line Join"), "3");
+  assert.equal(prop("groups[0].children[1]", "ADBE Vector Stroke Miter Limit"), "4");
+  assert.equal(f.evaluate<number>("groupDepth"), 0);
+});
+test("ES3 native miter limit models AE 26.5 visibility/reset and refuses stale non-miter batches", () => {
+  const f = native();
+  const prop = (name: string) =>
+    f.evaluate<unknown>('shape.root.groups[0].children[1].properties["' + name + '"].value');
+  const canExpr = () =>
+    f.evaluate<boolean>(
+      'shape.root.groups[0].children[1].properties["ADBE Vector Stroke Miter Limit"].canSetExpression'
+    );
+  // Under Miter join: writable and canSetExpression is true.
+  assert.equal(canExpr(), true);
+  assert.equal(
+    f.apply([{ op: "setStroke", layer: user, vector: [1, 2], stroke: { miterLimit: 8 } }]).status,
+    "ok"
+  );
+  assert.equal(prop("ADBE Vector Stroke Miter Limit"), 8);
+  // Switching to Round hides miter limit, resets its value to 4, and blocks direct setValue.
+  assert.equal(
+    f.apply([{ op: "setStroke", layer: user, vector: [1, 2], stroke: { lineJoin: "round" } }])
+      .status,
+    "ok"
+  );
+  assert.equal(canExpr(), false);
+  assert.equal(prop("ADBE Vector Stroke Miter Limit"), 4);
+  assert.equal(
+    f.evaluate<string>(
+      '(function () { groupDepth = 1; try { shape.root.groups[0].children[1].properties["ADBE Vector Stroke Miter Limit"].setValue(6); return "ok"; } catch (e) { return e.description; } finally { groupDepth = 0; } })()'
+    ),
+    "property is hidden"
+  );
+  // Switching back to Miter reads the reset value 4, not the earlier 8.
+  assert.equal(
+    f.apply([{ op: "setStroke", layer: user, vector: [1, 2], stroke: { lineJoin: "miter" } }])
+      .status,
+    "ok"
+  );
+  assert.equal(canExpr(), true);
+  assert.equal(prop("ADBE Vector Stroke Miter Limit"), 4);
+
+  // Switch to Bevel, then verify switching back to Miter + writing miterLimit in one op succeeds.
+  assert.equal(
+    f.apply([{ op: "setStroke", layer: user, vector: [1, 2], stroke: { lineJoin: "bevel" } }])
+      .status,
+    "ok"
+  );
+  assert.equal(
+    f.apply([
+      {
+        op: "setStroke",
+        layer: user,
+        vector: [1, 2],
+        stroke: { lineJoin: "miter", miterLimit: 9 }
+      }
+    ]).status,
+    "ok"
+  );
+  assert.equal(prop("ADBE Vector Stroke Line Join"), 1);
+  assert.equal(prop("ADBE Vector Stroke Miter Limit"), 9);
+
+  // Stale plan reaching the host when join is Round: host refuses INVALID_VALUE with operationIndex.
+  assert.equal(
+    f.apply([{ op: "setStroke", layer: user, vector: [1, 2], stroke: { lineJoin: "round" } }])
+      .status,
+    "ok"
+  );
+  const staleAtZero = f.apply([
+    { op: "setStroke", layer: user, vector: [1, 2], stroke: { miterLimit: 8 } }
+  ]);
+  assert.equal(staleAtZero.error?.code, "INVALID_VALUE");
+  assert.equal(staleAtZero.error?.operationIndex, 0);
+  assert.equal(prop("ADBE Vector Stroke Miter Limit"), 4);
+  assert.equal(f.evaluate<number>("groupDepth"), 0);
+
+  const staleAtOne = f.apply([
+    { op: "setStroke", layer: user, vector: [1, 2], stroke: { lineCap: "round" } },
+    { op: "setStroke", layer: user, vector: [1, 2], stroke: { miterLimit: 8 } }
+  ]);
+  assert.equal(staleAtOne.status, "partial");
+  assert.equal(staleAtOne.error?.code, "INVALID_VALUE");
+  assert.equal(staleAtOne.error?.operationIndex, 1);
+  assert.equal(prop("ADBE Vector Stroke Miter Limit"), 4);
+  assert.equal(f.evaluate<number>("groupDepth"), 0);
+});
+test("ES3 7-slot dashes inspect partial or offset-only states, deactivate excess slots and enforce key/expression refusals", () => {
+  const inspectStroke = (f: ReturnType<typeof native>, layerId = 500, path = [1, 2]) => {
+    const data = f.call("inspectLayers", { layerIds: [layerId] }).data as {
+      layers: { vectors: { complete: boolean; items: Record<string, unknown>[] } }[];
+    };
+    const vectors = data.layers[0]!.vectors;
+    return {
+      vectors,
+      stroke: vectors.items.find((item) => JSON.stringify(item.path) === JSON.stringify(path))!
+    };
+  };
+
+  // (a) Dash 1 + Offset active, Gap 1 inactive -> pattern [{dash, gap: null}], offset v.
+  {
+    const f = native();
+    f.evaluate(
+      "var d = shape.root.groups[0].children[1].dashes; d[0].active = true; d[0].value = 12; d[6].active = true; d[6].value = 5;"
+    );
+    assert.equal(
+      f.evaluate<number>(
+        'shape.property("ADBE Root Vectors Group").property(1).property("ADBE Vectors Group").property(2).property("ADBE Vector Stroke Dashes").numProperties'
+      ),
+      7
+    );
+    const { vectors, stroke } = inspectStroke(f);
+    assert.deepEqual(stroke.dashes, {
+      pattern: [{ dash: 12, gap: null }],
+      offset: 5,
+      keyed: false,
+      expressionEnabled: false
+    });
+    const normalized = {
+      complete: vectors.complete,
+      items: vectors.items.map(
+        ({ name: _name, enabled: _enabled, size: _size, position: _position, ...item }) =>
+          Object.fromEntries(
+            Object.entries(item).map(([k, v]) => {
+              if (v && typeof v === "object" && !Array.isArray(v)) {
+                const {
+                  expression: _e,
+                  preExpressionValue: _p,
+                  expressionError: _err,
+                  expressionText: _text,
+                  expressionLength: _length,
+                  ...rest
+                } = v as Record<string, unknown>;
+                return [k, rest];
+              }
+              return [k, v];
+            })
+          )
+      )
+    };
+    assert.equal(vectorsProblem("shape", normalized), false);
+  }
+
+  // (b) Only Offset active -> dashes reports null; writing a dash set deactivates Offset.
+  {
+    const f = native();
+    f.evaluate(
+      "var d = shape.root.groups[0].children[1].dashes; d[6].active = true; d[6].value = 7;"
+    );
+    assert.equal(inspectStroke(f).stroke.dashes, null);
+    const result = f.apply([
+      {
+        op: "setStroke",
+        layer: user,
+        vector: [1, 2],
+        stroke: { dashes: { pattern: [{ dash: 8, gap: 4 }] } }
+      }
+    ]);
+    assert.equal(result.status, "ok", JSON.stringify(result.error));
+    assert.equal(f.evaluate<boolean>("shape.root.groups[0].children[1].dashes[6].active"), false);
+    assert.deepEqual(inspectStroke(f).stroke.dashes, {
+      pattern: [{ dash: 8, gap: 4 }],
+      offset: 0,
+      keyed: false,
+      expressionEnabled: false
+    });
+  }
+
+  // (c) Replacing a 2-pair set with 1 pair deactivates Dash 2, Gap 2 and Offset; slots stay 7;
+  // inactive slots refuse setValue and duplicate preserves 7-slot state independently.
+  {
+    const f = native();
+    let result = f.apply([
+      {
+        op: "setStroke",
+        layer: user,
+        vector: [1, 2],
+        stroke: {
+          dashes: {
+            pattern: [
+              { dash: 10, gap: 4 },
+              { dash: 2, gap: 6 }
+            ],
+            offset: 5
+          }
+        }
+      }
+    ]);
+    assert.equal(result.status, "ok", JSON.stringify(result.error));
+    assert.equal(
+      f.evaluate<string>(
+        "JSON.stringify(shape.root.groups[0].children[1].dashes.map(function (p) { return p.active; }))"
+      ),
+      "[true,true,true,true,false,false,true]"
+    );
+    result = f.apply([
+      {
+        op: "setStroke",
+        layer: user,
+        vector: [1, 2],
+        stroke: { dashes: { pattern: [{ dash: 3, gap: 3 }] } }
+      }
+    ]);
+    assert.equal(result.status, "ok", JSON.stringify(result.error));
+    assert.equal(
+      f.evaluate<string>(
+        "JSON.stringify(shape.root.groups[0].children[1].dashes.map(function (p) { return [p.active, p.canSetExpression]; }))"
+      ),
+      "[[true,true],[true,true],[false,false],[false,false],[false,false],[false,false],[false,false]]"
+    );
+    assert.equal(
+      f.evaluate<string>(
+        '(function(){ try { shape.root.groups[0].children[1].dashes[2].setValue(9); return "ok"; } catch (e) { return e.description; } })()'
+      ),
+      "property is hidden"
+    );
+    // Duplicating the shape clones the 7-slot dash group independently.
+    result = f.apply([
+      { op: "duplicate", layer: user, ref: "copy", name: "Copy" },
+      { op: "setStroke", layer: { ref: "copy" }, vector: [1, 2], stroke: { dashes: null } }
+    ]);
+    assert.equal(result.status, "ok", JSON.stringify(result.error));
+    const copyId = (result.data as { createdRefs: Record<string, number> }).createdRefs.copy!;
+    assert.equal(inspectStroke(f, copyId).stroke.dashes, null);
+    assert.deepEqual(inspectStroke(f, 500).stroke.dashes, {
+      pattern: [{ dash: 3, gap: 3 }],
+      offset: 0,
+      keyed: false,
+      expressionEnabled: false
+    });
+  }
+
+  // (e) Keyed active Gap refuses setStroke dashes before any write while unkeyed stroke fields succeed;
+  // expression-driven active Offset refuses with UNSUPPORTED.
+  {
+    const f = native();
+    f.evaluate(
+      "var d = shape.root.groups[0].children[1].dashes; d[0].active = true; d[0].value = 10; d[1].active = true; d[1].value = 4; d[1].keys.push({ time: 0, value: 4 });"
+    );
+    assert.deepEqual(inspectStroke(f).stroke.dashes, {
+      pattern: [{ dash: 10, gap: 4 }],
+      offset: 0,
+      keyed: true,
+      expressionEnabled: false
+    });
+    const writesBefore = f.evaluate<number>("events.length");
+    const revBefore = f.call("inspectComp").revision;
+    const refused = f.apply([
+      {
+        op: "setStroke",
+        layer: user,
+        vector: [1, 2],
+        stroke: { dashes: { pattern: [{ dash: 5, gap: 5 }] } }
+      }
+    ]);
+    assert.equal(refused.status, "error");
+    assert.equal(refused.error?.code, "INVALID_VALUE");
+    assert.equal(refused.error?.partialChanges, false);
+    assert.equal(f.evaluate<number>("events.length"), writesBefore);
+    assert.equal(f.call("inspectComp").revision, revBefore);
+    const refusedClear = f.apply([
+      { op: "setStroke", layer: user, vector: [1, 2], stroke: { dashes: null } }
+    ]);
+    assert.equal(refusedClear.status, "error");
+    assert.equal(refusedClear.error?.code, "INVALID_VALUE");
+    // Unrelated stroke fields remain writable.
+    const widthOk = f.apply([
+      { op: "setStroke", layer: user, vector: [1, 2], stroke: { width: 6 } }
+    ]);
+    assert.equal(widthOk.status, "ok", JSON.stringify(widthOk.error));
+    assert.equal(
+      f.evaluate<number>(
+        'shape.root.groups[0].children[1].properties["ADBE Vector Stroke Width"].value'
+      ),
+      6
+    );
+  }
+  {
+    const f = native();
+    f.evaluate(
+      "var d = shape.root.groups[0].children[1].dashes; d[0].active = true; d[0].value = 10; d[6].active = true; d[6].value = 2; d[6].expressionEnabled = true;"
+    );
+    assert.deepEqual(inspectStroke(f).stroke.dashes, {
+      pattern: [{ dash: 10, gap: null }],
+      offset: 2,
+      keyed: false,
+      expressionEnabled: true
+    });
+    const refused = f.apply([
+      { op: "setStroke", layer: user, vector: [1, 2], stroke: { dashes: null } }
+    ]);
+    assert.equal(refused.status, "error");
+    assert.equal(refused.error?.code, "UNSUPPORTED");
+    assert.equal(refused.error?.partialChanges, false);
+  }
+});
 test("ES3 paint write failure reports an indexed partial change in one closed group", () => {
   const f = native();
   f.evaluate('failAt = "stroke:width:value"');

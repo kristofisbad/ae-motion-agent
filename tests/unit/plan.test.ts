@@ -37,6 +37,13 @@ const key: PlanOperation = {
 function object(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
+// A valid inspected-stroke patch; plan-level refusals mutate one field of it.
+const strokePatch: PlanOperation = {
+  op: "setStroke",
+  layer: { id: 431 },
+  vector: [1],
+  stroke: { lineCap: "round" }
+};
 const invalid: {
   label: string;
   code: AgentError["code"];
@@ -459,6 +466,142 @@ const invalid: {
       { length: 101 },
       (_, i) => ({ ...title, ref: "layer" + i }) as PlanOperation
     )
+  },
+  {
+    label: "stroke without requested fields",
+    code: "INVALID_VALUE",
+    index: 0,
+    operations: [strokePatch],
+    plan: (p) => {
+      p.operations[0]!.stroke = {};
+    }
+  },
+  {
+    label: "unknown line cap",
+    code: "INVALID_VALUE",
+    index: 0,
+    operations: [strokePatch],
+    plan: (p) => {
+      p.operations[0]!.stroke = { lineCap: "square" };
+    }
+  },
+  {
+    label: "unknown line join",
+    code: "INVALID_VALUE",
+    index: 0,
+    operations: [strokePatch],
+    plan: (p) => {
+      p.operations[0]!.stroke = { lineJoin: "pointy" };
+    }
+  },
+  {
+    label: "miter limit below one",
+    code: "INVALID_VALUE",
+    index: 0,
+    operations: [strokePatch],
+    plan: (p) => {
+      p.operations[0]!.stroke = { miterLimit: 0 };
+    }
+  },
+  {
+    label: "miter limit above one hundred",
+    code: "INVALID_VALUE",
+    index: 0,
+    operations: [strokePatch],
+    plan: (p) => {
+      p.operations[0]!.stroke = { miterLimit: 100.01 };
+    }
+  },
+  {
+    label: "miter limit paired with bevel join",
+    code: "INVALID_VALUE",
+    index: 0,
+    operations: [strokePatch],
+    plan: (p) => {
+      p.operations[0]!.stroke = { lineJoin: "bevel", miterLimit: 8 };
+    }
+  },
+  {
+    label: "miter limit paired with round join on added stroke",
+    code: "INVALID_VALUE",
+    index: 0,
+    operations: [
+      {
+        op: "setStroke",
+        layer: { id: 431 },
+        group: [1],
+        index: 1,
+        stroke: { color: "#FFFFFF", width: 2, lineJoin: "round", miterLimit: 8 }
+      }
+    ]
+  },
+  {
+    label: "four dash pairs",
+    code: "INVALID_VALUE",
+    index: 0,
+    operations: [strokePatch],
+    plan: (p) => {
+      p.operations[0]!.stroke = {
+        dashes: {
+          pattern: [
+            { dash: 4, gap: 2 },
+            { dash: 4, gap: 2 },
+            { dash: 4, gap: 2 },
+            { dash: 4, gap: 2 }
+          ]
+        }
+      };
+    }
+  },
+  {
+    label: "empty dash pattern",
+    code: "INVALID_VALUE",
+    index: 0,
+    operations: [strokePatch],
+    plan: (p) => {
+      p.operations[0]!.stroke = { dashes: { pattern: [] } };
+    }
+  },
+  {
+    label: "dash set without a pattern",
+    code: "INVALID_VALUE",
+    index: 0,
+    operations: [strokePatch],
+    plan: (p) => {
+      p.operations[0]!.stroke = { dashes: { offset: 2 } };
+    }
+  },
+  {
+    label: "dash set unknown field",
+    code: "INVALID_VALUE",
+    index: 0,
+    operations: [strokePatch],
+    plan: (p) => {
+      p.operations[0]!.stroke = { dashes: { pattern: [{ dash: 1, gap: 1 }], cap: "butt" } };
+    }
+  },
+  {
+    label: "dash offset beyond bound",
+    code: "INVALID_VALUE",
+    index: 0,
+    operations: [strokePatch],
+    plan: (p) => {
+      p.operations[0]!.stroke = {
+        dashes: {
+          pattern: [{ dash: 1, gap: 1 }],
+          offset: -BATCH_CONTRACT.strokeDashes.offsetBound - 1
+        }
+      };
+    }
+  },
+  {
+    label: "line cap in a fill patch",
+    code: "INVALID_VALUE",
+    index: 0,
+    operations: [{ op: "setFill", layer: { id: 431 }, vector: [1], fill: { color: "#FFFFFF" } }],
+    plan: (p) => {
+      p.operations[0]!.fill = { lineCap: "round" };
+    }
   },
   {
     label: "incomplete inspection",

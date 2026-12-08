@@ -212,6 +212,249 @@ test("incomplete fake contents refuse paint but keep other edits available", asy
   );
   assert.equal(renamed.status, "ok");
 });
+test("fake stroke details patch, add, replace and clear dashes with inspection readback", async () => {
+  const ae = new FakeAe(),
+    user = userShape(ae),
+    target = { id: user.id };
+  let context = await capturePlanContext(ae, 12);
+  let result = await applyPlan(
+    ae,
+    editPlan(context, [
+      {
+        op: "setStroke",
+        layer: target,
+        vector: [1, 2],
+        stroke: { lineCap: "round", lineJoin: "miter", miterLimit: 8 }
+      }
+    ]),
+    context,
+    { requestId: "stroke_details_patch" }
+  );
+  assert.equal(result.status, "ok", result.error?.message);
+  const patchGroup = (user.vectors as FakeVectorNode[])[0]!.children!;
+  const dashSet = () => (patchGroup[1] as FakeVectorNode).dashes;
+  assert.equal(patchGroup[1]!.lineCap!.value, 2);
+  assert.equal(patchGroup[1]!.lineJoin!.value, 1);
+  assert.equal(patchGroup[1]!.miterLimit!.value, 8);
+  // Unrequested paint stays untouched.
+  assert.deepEqual(patchGroup[1]!.color!.value, [1, 1, 1]);
+  assert.equal(patchGroup[1]!.width!.value, 2);
+  assert.equal(dashSet(), null);
+  // The normalized context reports the named values and the empty dash set.
+  context = await capturePlanContext(ae, 12);
+  const stroke = context.layers[0]!.vectors!.items.find((item) => item.path.join(".") === "1.2")!;
+  assert.deepEqual(stroke.lineCap, { value: "round", keyed: false, expressionEnabled: false });
+  assert.deepEqual(stroke.lineJoin, { value: "miter", keyed: false, expressionEnabled: false });
+  assert.deepEqual(stroke.miterLimit, { value: 8, keyed: false, expressionEnabled: false });
+  assert.equal(stroke.dashes, null);
+  // A dash set replaces the whole group, then a second set replaces the first.
+  result = await applyPlan(
+    ae,
+    editPlan(context, [
+      {
+        op: "setStroke",
+        layer: target,
+        vector: [1, 2],
+        stroke: {
+          dashes: {
+            pattern: [
+              { dash: 10, gap: 4 },
+              { dash: 2, gap: 6 }
+            ],
+            offset: 5
+          }
+        }
+      }
+    ]),
+    context,
+    { requestId: "stroke_details_dashes" }
+  );
+  assert.equal(result.status, "ok", result.error?.message);
+  assert.deepEqual(dashSet(), {
+    pattern: [
+      { dash: 10, gap: 4 },
+      { dash: 2, gap: 6 }
+    ],
+    offset: 5,
+    keyed: false,
+    expressionEnabled: false
+  });
+  context = await capturePlanContext(ae, 12);
+  assert.deepEqual(
+    context.layers[0]!.vectors!.items.find((item) => item.path.join(".") === "1.2")!.dashes,
+    {
+      pattern: [
+        { dash: 10, gap: 4 },
+        { dash: 2, gap: 6 }
+      ],
+      offset: 5,
+      keyed: false,
+      expressionEnabled: false
+    }
+  );
+  result = await applyPlan(
+    ae,
+    editPlan(context, [
+      {
+        op: "setStroke",
+        layer: target,
+        vector: [1, 2],
+        stroke: { dashes: { pattern: [{ dash: 3, gap: 3 }] } }
+      }
+    ]),
+    context,
+    { requestId: "stroke_details_replace" }
+  );
+  assert.equal(result.status, "ok", result.error?.message);
+  assert.deepEqual(dashSet()!.pattern, [{ dash: 3, gap: 3 }]);
+  assert.equal(dashSet()!.offset, 0);
+  // dashes null removes the set and inspection reports null again.
+  context = await capturePlanContext(ae, 12);
+  result = await applyPlan(
+    ae,
+    editPlan(context, [
+      { op: "setStroke", layer: target, vector: [1, 2], stroke: { dashes: null } }
+    ]),
+    context,
+    { requestId: "stroke_details_clear" }
+  );
+  assert.equal(result.status, "ok", result.error?.message);
+  assert.equal(dashSet(), null);
+  context = await capturePlanContext(ae, 12);
+  assert.equal(
+    context.layers[0]!.vectors!.items.find((item) => item.path.join(".") === "1.2")!.dashes,
+    null
+  );
+  // Additions with miterLimit and no lineJoin default to miter and write the limit.
+  result = await applyPlan(
+    ae,
+    editPlan(context, [
+      {
+        op: "setStroke",
+        layer: target,
+        group: [1],
+        index: 2,
+        stroke: {
+          color: "#000000",
+          width: 3,
+          lineCap: "projecting",
+          miterLimit: 2,
+          dashes: { pattern: [{ dash: 1, gap: 2 }] }
+        }
+      }
+    ]),
+    context,
+    { requestId: "stroke_details_add" }
+  );
+  assert.equal(result.status, "ok", result.error?.message);
+  const added = patchGroup[1]!;
+  assert.equal(added.lineCap!.value, 3);
+  assert.equal(added.lineJoin!.value, 1);
+  assert.equal(added.miterLimit!.value, 2);
+  assert.equal(added.width!.value, 3);
+  assert.deepEqual(dashSet()!.pattern, [{ dash: 1, gap: 2 }]);
+  assert.equal(dashSet()!.offset, 0);
+  assert.equal(added.opacity!.value, 100);
+  assert.equal(user.comment, "User shape comment");
+});
+test("fake stroke miterLimit enforces miter join, resets on non-miter joins and accepts switch-to-miter", async () => {
+  const ae = new FakeAe(),
+    user = userShape(ae),
+    target = { id: user.id };
+  let context = await capturePlanContext(ae, 12);
+  const before = structuredClone(user);
+  // Refused before running: bevel join paired with miterLimit.
+  let result = await applyPlan(
+    ae,
+    editPlan(context, [
+      {
+        op: "setStroke",
+        layer: target,
+        vector: [1, 2],
+        stroke: { lineJoin: "bevel", miterLimit: 8 }
+      }
+    ]),
+    context,
+    { requestId: "stroke_miter_bevel_refuse" }
+  );
+  assert.equal(result.status, "error");
+  assert.equal(result.error?.code, "INVALID_VALUE");
+  assert.equal(result.error?.operationIndex, 0);
+  assert.deepEqual(user, before);
+
+  // Set miterLimit to 8 under miter, then switch to round -> resets miterLimit to 4.
+  result = await applyPlan(
+    ae,
+    editPlan(context, [
+      { op: "setStroke", layer: target, vector: [1, 2], stroke: { miterLimit: 8 } },
+      { op: "setStroke", layer: target, vector: [1, 2], stroke: { lineJoin: "round" } }
+    ]),
+    context,
+    { requestId: "stroke_miter_reset" }
+  );
+  assert.equal(result.status, "ok", result.error?.message);
+  const strokeNode = (user.vectors as FakeVectorNode[])[0]!.children![1]!;
+  assert.equal(strokeNode.lineJoin!.value, 2);
+  assert.equal(strokeNode.miterLimit!.value, 4);
+
+  // Inspected join is round: patching miterLimit without lineJoin is refused.
+  context = await capturePlanContext(ae, 12);
+  result = await applyPlan(
+    ae,
+    editPlan(context, [
+      { op: "setStroke", layer: target, vector: [1, 2], stroke: { miterLimit: 8 } }
+    ]),
+    context,
+    { requestId: "stroke_miter_on_round" }
+  );
+  assert.equal(result.status, "error");
+  assert.equal(result.error?.code, "INVALID_VALUE");
+  assert.equal(result.error?.operationIndex, 0);
+
+  // Switch to bevel, then switch back to miter + set miterLimit in one op (independent of key order).
+  result = await applyPlan(
+    ae,
+    editPlan(context, [
+      { op: "setStroke", layer: target, vector: [1, 2], stroke: { lineJoin: "bevel" } }
+    ]),
+    context,
+    { requestId: "stroke_to_bevel" }
+  );
+  assert.equal(result.status, "ok", result.error?.message);
+  context = await capturePlanContext(ae, 12);
+  result = await applyPlan(
+    ae,
+    editPlan(context, [
+      {
+        op: "setStroke",
+        layer: target,
+        vector: [1, 2],
+        stroke: { miterLimit: 8, lineJoin: "miter" }
+      }
+    ]),
+    context,
+    { requestId: "stroke_bevel_to_miter" }
+  );
+  assert.equal(result.status, "ok", result.error?.message);
+  assert.equal(strokeNode.lineJoin!.value, 1);
+  assert.equal(strokeNode.miterLimit!.value, 8);
+  context = await capturePlanContext(ae, 12);
+  const inspected = context.layers[0]!.vectors!.items.find(
+    (item) => item.path.join(".") === "1.2"
+  )!;
+  assert.deepEqual(inspected.lineJoin, { value: "miter", keyed: false, expressionEnabled: false });
+  assert.deepEqual(inspected.miterLimit, { value: 8, keyed: false, expressionEnabled: false });
+
+  // Fixture plans strokeDetails and strokeJoins both apply cleanly.
+  for (const name of ["strokeDetails", "strokeJoins"] as const) {
+    const fresh = new FakeAe();
+    const freshContext = await capturePlanContext(fresh, 12);
+    const applied = await applyPlan(fresh, vectorStylePlans(freshContext)[name]!, freshContext, {
+      requestId: "fixture_" + name
+    });
+    assert.equal(applied.status, "ok", name + ": " + applied.error?.message);
+  }
+});
 test("fake partial paint failure keeps the created shape and earlier addition", async () => {
   const ae = new FakeAe(),
     context = await capturePlanContext(ae, 12);

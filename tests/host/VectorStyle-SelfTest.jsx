@@ -24,7 +24,11 @@
       strokeOpacity: "ADBE Vector Stroke Opacity",
       strokeWidth: "ADBE Vector Stroke Width",
       lineCap: "ADBE Vector Stroke Line Cap",
-      lineJoin: "ADBE Vector Stroke Line Join"
+      lineJoin: "ADBE Vector Stroke Line Join",
+      miterLimit: "ADBE Vector Stroke Miter Limit",
+      dashes: "ADBE Vector Stroke Dashes",
+      dash1: "ADBE Vector Stroke Dash 1",
+      offset: "ADBE Vector Stroke Offset"
     },
     scratch = [],
     settings = {},
@@ -213,6 +217,23 @@
   function value(layer, path, name) {
     return at(layer, path).property(name).value;
   }
+  // The dashes group always holds seven fixed slots (Dash 1, Gap 1 .. Gap 3,
+  // Offset); a slot is active (drawn, writable) only while canSetExpression is
+  // true. Active slots report "matchName=value", inactive ones "matchName=-",
+  // in native order.
+  function dashList(layer, path) {
+    var group = at(layer, path).property(S.dashes),
+      names = [],
+      item,
+      i;
+    if (!group) return "missing";
+    for (i = 1; i <= group.numProperties; i += 1) {
+      item = group.property(i);
+      names[names.length] =
+        item.matchName + (item.canSetExpression === true ? "=" + item.value : "=-");
+    }
+    return names.join(",");
+  }
   function rgb(hex) {
     return [
       parseInt(hex.substr(1, 2), 16) / 255,
@@ -284,7 +305,7 @@
       runner.unattended &&
       app.project &&
       /^2[67]\./.test(app.version), "Guarded existing AE 2026 or 2027 required");
-    require(fixtures.length === 3, "Generate three trusted vector style fixtures first");
+    require(fixtures.length === 5, "Generate five trusted vector style fixtures first");
     require(app.project.numItems <= 10000, "Bounded harness inventory");
     originalIds = ids();
     originalQueue = app.project.renderQueue.numItems;
@@ -371,6 +392,37 @@
           same(value(ring, [1, 2], S.fillColor), rgb("#336699")),
           "Created ring fill untouched"
         );
+      }
+      if (entry.name === "strokeJoins") {
+        var joined = app.project.layerByID(refs.card);
+        check(
+          value(joined, [1, 2], S.lineCap) === 2 &&
+            value(joined, [1, 2], S.lineJoin) === 2 &&
+            near(value(joined, [1, 2], S.miterLimit), 4),
+          "Plan wrote a round join over bevel; the native miter limit reads 4"
+        );
+      }
+      if (entry.name === "strokeDetails") {
+        var detailed = app.project.layerByID(refs.card);
+        check(
+          order(detailed, [1]) === "Shape - Rect,Graphic - Stroke,Graphic - Fill",
+          "Plan stroke added above the fill"
+        );
+        check(
+          near(value(detailed, [1, 2], S.strokeWidth), 6) &&
+            value(detailed, [1, 2], S.lineCap) === 1 &&
+            value(detailed, [1, 2], S.lineJoin) === 1 &&
+            near(value(detailed, [1, 2], S.miterLimit), 2),
+          "Plan wrote cap/join/miter (later patch wins)"
+        );
+        check(
+          dashList(detailed, [1, 2]) ===
+            "ADBE Vector Stroke Dash 1=10,ADBE Vector Stroke Gap 1=4," +
+              "ADBE Vector Stroke Dash 2=2,ADBE Vector Stroke Gap 2=6," +
+              "ADBE Vector Stroke Dash 3=-,ADBE Vector Stroke Gap 3=-,ADBE Vector Stroke Offset=5",
+          "Plan dashes activate two pairs plus offset; Dash 3/Gap 3 stay inactive"
+        );
+        check(same(value(detailed, [1, 2], S.strokeColor), [1, 1, 1]), "Plan stroke colour");
       }
       if (entry.name === "paintCopies") {
         var badge = app.project.layerByID(refs.polygon),
@@ -624,6 +676,237 @@
         "Paint refusal is pre-mutation " + j
       );
     }
+    // Stroke details: caps, joins, miter limit and dashes on existing artwork.
+    var strokePath = [2, 2],
+      beforeJoin = value(user, [2, 2], S.lineJoin),
+      beforeMiter = value(user, [2, 2], S.miterLimit),
+      detailProblem;
+    raw = handwritten(comp, [
+      {
+        op: "setStroke",
+        layer: { id: user.id },
+        vector: strokePath,
+        stroke: { lineCap: "butt" }
+      }
+    ]);
+    check(
+      raw.indexOf('"status":"ok"') >= 0 && value(user, strokePath, S.lineCap) === 1,
+      "Butt line cap: " + raw.substr(0, 240)
+    );
+    check(
+      value(user, strokePath, S.lineJoin) === beforeJoin &&
+        near(value(user, strokePath, S.miterLimit), beforeMiter),
+      "Unrequested join and miter limit kept"
+    );
+    raw = handwritten(comp, [
+      {
+        op: "setStroke",
+        layer: { id: user.id },
+        vector: strokePath,
+        stroke: { lineCap: "round" }
+      }
+    ]);
+    check(
+      raw.indexOf('"status":"ok"') >= 0 && value(user, strokePath, S.lineCap) === 2,
+      "Round line cap: " + raw.substr(0, 240)
+    );
+    raw = handwritten(comp, [
+      {
+        op: "setStroke",
+        layer: { id: user.id },
+        vector: strokePath,
+        stroke: { lineJoin: "miter", miterLimit: 8 }
+      }
+    ]);
+    check(
+      raw.indexOf('"status":"ok"') >= 0 &&
+        value(user, strokePath, S.lineJoin) === 1 &&
+        near(value(user, strokePath, S.miterLimit), 8),
+      "Miter join and miter limit 8: " + raw.substr(0, 240)
+    );
+    // AE keeps a miter limit only under a Miter join (another join resets it
+    // to 4), so a limit with a bevel join is refused before anything runs.
+    raw = handwritten(comp, [
+      {
+        op: "setStroke",
+        layer: { id: user.id },
+        vector: strokePath,
+        stroke: { lineJoin: "bevel", miterLimit: 8 }
+      }
+    ]);
+    check(
+      raw.indexOf('"code":"INVALID_VALUE"') >= 0 &&
+        value(user, strokePath, S.lineJoin) === 1 &&
+        near(value(user, strokePath, S.miterLimit), 8),
+      "Miter limit with a bevel join refused, stroke unchanged: " + raw.substr(0, 240)
+    );
+    raw = handwritten(comp, [
+      {
+        op: "setStroke",
+        layer: { id: user.id },
+        vector: strokePath,
+        stroke: { lineJoin: "bevel" }
+      }
+    ]);
+    check(
+      raw.indexOf('"status":"ok"') >= 0 &&
+        value(user, strokePath, S.lineJoin) === 3 &&
+        near(value(user, strokePath, S.miterLimit), 4),
+      "Bevel join resets the native miter limit to 4: " + raw.substr(0, 240)
+    );
+    raw = handwritten(comp, [
+      {
+        op: "setStroke",
+        layer: { id: user.id },
+        vector: strokePath,
+        stroke: {
+          dashes: {
+            pattern: [
+              { dash: 10, gap: 4 },
+              { dash: 2, gap: 6 }
+            ],
+            offset: 5
+          }
+        }
+      }
+    ]);
+    check(
+      raw.indexOf('"status":"ok"') >= 0 &&
+        dashList(user, strokePath) ===
+          "ADBE Vector Stroke Dash 1=10,ADBE Vector Stroke Gap 1=4," +
+            "ADBE Vector Stroke Dash 2=2,ADBE Vector Stroke Gap 2=6," +
+            "ADBE Vector Stroke Dash 3=-,ADBE Vector Stroke Gap 3=-,ADBE Vector Stroke Offset=5",
+      "Two dash pairs plus offset: five slots active, Dash 3/Gap 3 inactive: " + raw.substr(0, 240)
+    );
+    raw = call("inspectLayers", { compId: comp.id, layerIds: [user.id] });
+    check(
+      raw.indexOf('"lineCap":{"value":"round"') >= 0 &&
+        raw.indexOf('"lineJoin":{"value":"bevel"') >= 0 &&
+        raw.indexOf('"miterLimit":{"value":4,"keyed":false,"expressionEnabled":false}') >= 0 &&
+        raw.indexOf(
+          '"dashes":{"pattern":[{"dash":10,"gap":4},{"dash":2,"gap":6}],"offset":5,' +
+            '"keyed":false,"expressionEnabled":false}'
+        ) >= 0,
+      "Inspection reports caps, joins, the miter limit and the dash set"
+    );
+    raw = handwritten(comp, [
+      {
+        op: "setStroke",
+        layer: { id: user.id },
+        vector: strokePath,
+        stroke: { dashes: { pattern: [{ dash: 7, gap: 3 }] } }
+      }
+    ]);
+    check(
+      raw.indexOf('"status":"ok"') >= 0 &&
+        dashList(user, strokePath) ===
+          "ADBE Vector Stroke Dash 1=7,ADBE Vector Stroke Gap 1=3," +
+            "ADBE Vector Stroke Dash 2=-,ADBE Vector Stroke Gap 2=-,ADBE Vector Stroke Dash 3=-,ADBE Vector Stroke Gap 3=-,ADBE Vector Stroke Offset=-",
+      "One-pair replacement leaves only Dash 1/Gap 1 active: " + raw.substr(0, 240)
+    );
+    raw = call("inspectLayers", { compId: comp.id, layerIds: [user.id] });
+    check(
+      raw.indexOf(
+        '"dashes":{"pattern":[{"dash":7,"gap":3}],"offset":0,' +
+          '"keyed":false,"expressionEnabled":false}'
+      ) >= 0,
+      "Inspection reports the one-pair pattern; an inactive offset reads 0"
+    );
+    raw = handwritten(comp, [
+      {
+        op: "setStroke",
+        layer: { id: user.id },
+        vector: strokePath,
+        stroke: { dashes: null }
+      }
+    ]);
+    check(
+      raw.indexOf('"status":"ok"') >= 0 &&
+        dashList(user, strokePath) ===
+          "ADBE Vector Stroke Dash 1=-,ADBE Vector Stroke Gap 1=-,ADBE Vector Stroke Dash 2=-,ADBE Vector Stroke Gap 2=-,ADBE Vector Stroke Dash 3=-,ADBE Vector Stroke Gap 3=-,ADBE Vector Stroke Offset=-",
+      "dashes null deactivates every slot: " + raw.substr(0, 240)
+    );
+    raw = call("inspectLayers", { compId: comp.id, layerIds: [user.id] });
+    check(raw.indexOf('"dashes":null') >= 0, "Inspection reports no dashes after clearing");
+    raw = handwritten(comp, [
+      {
+        op: "addStroke",
+        layer: { id: user.id },
+        group: [2],
+        index: 1,
+        stroke: {
+          color: [0, 0, 1],
+          opacity: 100,
+          width: 3,
+          lineCap: "projecting",
+          lineJoin: "miter",
+          miterLimit: 2,
+          dashes: { pattern: [{ dash: 1, gap: 2 }] }
+        }
+      }
+    ]);
+    check(
+      raw.indexOf('"status":"ok"') >= 0 &&
+        order(user, [2]) ===
+          "Graphic - Stroke,Shape - Rect,Graphic - Stroke,Graphic - Fill,Group" &&
+        value(user, [2, 1], S.lineCap) === 3 &&
+        value(user, [2, 1], S.lineJoin) === 1 &&
+        near(value(user, [2, 1], S.miterLimit), 2) &&
+        near(value(user, [2, 1], S.strokeWidth), 3) &&
+        dashList(user, [2, 1]) ===
+          "ADBE Vector Stroke Dash 1=1,ADBE Vector Stroke Gap 1=2," +
+            "ADBE Vector Stroke Dash 2=-,ADBE Vector Stroke Gap 2=-,ADBE Vector Stroke Dash 3=-,ADBE Vector Stroke Gap 3=-,ADBE Vector Stroke Offset=-",
+      "Added stroke carries its details and dashes: " + raw.substr(0, 240)
+    );
+    check(
+      value(user, [2, 3], S.lineCap) === 2 &&
+        value(user, [2, 3], S.lineJoin) === 3 &&
+        dashList(user, [2, 3]) ===
+          "ADBE Vector Stroke Dash 1=-,ADBE Vector Stroke Gap 1=-,ADBE Vector Stroke Dash 2=-,ADBE Vector Stroke Gap 2=-,ADBE Vector Stroke Dash 3=-,ADBE Vector Stroke Gap 3=-,ADBE Vector Stroke Offset=-",
+      "The earlier stroke keeps its cap, join and no active dashes"
+    );
+    for (detailProblem = 0; detailProblem < 2; detailProblem += 1) {
+      check(
+        handwritten(comp, [
+          detailProblem === 0
+            ? {
+                op: "setStroke",
+                layer: { id: user.id },
+                vector: [2, 3],
+                stroke: { lineCap: "square" }
+              }
+            : {
+                op: "setFill",
+                layer: { id: user.id },
+                vector: [2, 3],
+                fill: { lineCap: "round" }
+              }
+        ]).indexOf('"code":"INVALID_VALUE"') >= 0,
+        "Stroke detail refusal " + detailProblem
+      );
+    }
+    // Native-only activation: the harness itself adds Dash 1 + Offset to the
+    // earlier stroke; the other slots stay inactive and the inspection reports
+    // the lone pair with a null gap plus the offset.
+    writeFixture(function () {
+      at(user, [2, 3]).property(S.dashes).addProperty(S.dash1);
+      at(user, [2, 3]).property(S.dashes).addProperty(S.offset);
+      at(user, [2, 3]).property(S.dashes).property(S.dash1).setValue(8);
+      at(user, [2, 3]).property(S.dashes).property(S.offset).setValue(3);
+    });
+    check(
+      dashList(user, [2, 3]) ===
+        "ADBE Vector Stroke Dash 1=8,ADBE Vector Stroke Gap 1=-,ADBE Vector Stroke Dash 2=-,ADBE Vector Stroke Gap 2=-,ADBE Vector Stroke Dash 3=-,ADBE Vector Stroke Gap 3=-,ADBE Vector Stroke Offset=3",
+      "Native Dash 1 + Offset activation; the other slots stay inactive"
+    );
+    raw = call("inspectLayers", { compId: comp.id, layerIds: [user.id] });
+    check(
+      raw.indexOf(
+        '"dashes":{"pattern":[{"dash":8,"gap":null}],"offset":3,' +
+          '"keyed":false,"expressionEnabled":false}'
+      ) >= 0,
+      "Inspection reports the lone active dash with a null gap and the offset"
+    );
     // Contents beyond the inspected bound report incomplete and refuse paint edits.
     var large = writeFixture(function () {
       var layer = comp.layers.addShape(),

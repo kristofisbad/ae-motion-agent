@@ -105,6 +105,60 @@ function nativeProperty(initial, label) {
   Object.defineProperty(p, "numKeys", { get: function () { return p.keys.length; } }); return p;
 }
 var verifiedVectors = ["ADBE Vector Group", "ADBE Vector Shape - Rect", "ADBE Vector Shape - Ellipse", "ADBE Vector Graphic - Fill", "ADBE Vector Graphic - Stroke", "ADBE Vector Shape - Star", "ADBE Vector Shape - Group", "ADBE Vector Filter - Trim"];
+var dashProperties = ["ADBE Vector Stroke Dash 1", "ADBE Vector Stroke Gap 1", "ADBE Vector Stroke Dash 2", "ADBE Vector Stroke Gap 2", "ADBE Vector Stroke Dash 3", "ADBE Vector Stroke Gap 3", "ADBE Vector Stroke Offset"];
+function dashSlot(name, node) {
+  var p = nativeProperty(name === "ADBE Vector Stroke Offset" ? 0 : 10, "dash:" + name);
+  p.matchName = name;
+  p.active = false;
+  var baseSetValue = p.setValue;
+  p.setValue = function (value) {
+    if (!p.active) throw {description: "property is hidden"};
+    baseSetValue(value);
+  };
+  p.remove = function () {
+    if (!p.active) return;
+    write("dash:remove");
+    p.active = false;
+    if (node) node.generation++;
+  };
+  Object.defineProperty(p, "canSetExpression", {
+    configurable: true,
+    get: function () { return !!p.active; }
+  });
+  var baseClone = p.fixtureClone;
+  p.fixtureClone = function (targetNode) {
+    var copy = dashSlot(name, targetNode);
+    var raw = baseClone();
+    Object.keys(raw).forEach(function (key) {
+      if (typeof raw[key] !== "function" && key !== "canSetExpression") copy[key] = raw[key];
+    });
+    copy.active = !!p.active;
+    return copy;
+  };
+  return p;
+}
+function wireStrokeMiter(node) {
+  var join = node.properties["ADBE Vector Stroke Line Join"];
+  var miter = node.properties["ADBE Vector Stroke Miter Limit"];
+  var joinValue = join.value;
+  if (joinValue !== 1) miter.value = 4;
+  Object.defineProperty(join, "value", {
+    enumerable: true,
+    configurable: true,
+    get: function () { return joinValue; },
+    set: function (value) { joinValue = value; if (value !== 1) miter.value = 4; }
+  });
+  var baseSetValue = miter.setValue;
+  miter.setValue = function (value) {
+    if (join.value !== 1) throw {description: "property is hidden"};
+    baseSetValue(value);
+  };
+  Object.defineProperty(miter, "canSetExpression", {
+    enumerable: true,
+    configurable: true,
+    get: function () { return join.value === 1; }
+  });
+}
 function vectorNode(name) {
   var node = {name: name, label: name.replace("ADBE Vector ", ""), enabled: true, generation: 0, properties: {}, children: null};
   if (name === "ADBE Vector Group") node.children = [];
@@ -115,6 +169,13 @@ function vectorNode(name) {
     node.properties["ADBE Vector Stroke Color"] = nativeProperty([1,1,1,1], "stroke");
     node.properties["ADBE Vector Stroke Opacity"] = nativeProperty(100, "stroke:opacity");
     node.properties["ADBE Vector Stroke Width"] = nativeProperty(2, "stroke:width");
+    node.properties["ADBE Vector Stroke Line Cap"] = nativeProperty(1, "stroke:cap");
+    node.properties["ADBE Vector Stroke Line Join"] = nativeProperty(1, "stroke:join");
+    node.properties["ADBE Vector Stroke Miter Limit"] = nativeProperty(4, "stroke:miter");
+    // AE keeps Miter Limit only under Line Join = Miter (1); other joins hide and reset it to 4 (AE 26.5).
+    wireStrokeMiter(node);
+    // A stroke's dashes group always holds seven fixed slots, all inactive initially (AE 26.5).
+    node.dashes = dashProperties.map(function (slotName) { return dashSlot(slotName, node); });
   } else if (name === "ADBE Vector Graphic - G-Fill") node.properties["ADBE Vector Fill Opacity"] = nativeProperty(100, "gradient:opacity");
   else if (name === "ADBE Vector Shape - Group") node.properties["ADBE Vector Shape"] = nativeProperty(new Shape(), "path");
   else if (name === "ADBE Vector Shape - Star") {
@@ -136,11 +197,36 @@ function vectorNode(name) {
 }
 // Item wrappers and Contents wrappers go stale when their list changes, like AE.
 // The root wrapper stays usable after its own addition (verified native usage).
+// The dashes group always holds seven fixed slots (Dash 1, Gap 1 .. Gap 3, Offset);
+// addProperty activates a slot, remove() deactivates it, and both invalidate wrappers like AE.
+function dashesGroup(node) {
+  var captured = node.generation, list = node.dashes, wrapper;
+  function live() { if (captured !== node.generation) throw {description: "Stale dashes wrapper"}; }
+  function find(key) {
+    if (typeof key === "number") return list[key - 1] || null;
+    for (var i = 0; i < list.length; i++) if (list[i].matchName === key) return list[i];
+    return null;
+  }
+  wrapper = {matchName: "ADBE Vector Stroke Dashes",
+    property: function (key) { live(); return find(key); },
+    canAddProperty: function (name) { return dashProperties.indexOf(name) >= 0; },
+    addProperty: function (name) {
+      live();
+      if (dashProperties.indexOf(name) < 0) throw {description: "Unverified dash matchName"};
+      write("dash:" + name);
+      var slot = find(name);
+      slot.active = true;
+      node.generation++;
+      return slot;
+    }};
+  Object.defineProperty(wrapper, "numProperties", {get: function () { live(); return list.length; }});
+  return wrapper;
+}
 function vectorItem(owner, list, node) {
   var captured = owner.generation;
   function live() { if (captured !== owner.generation) throw {description: "Stale indexed-group wrapper"}; }
   return {matchName: node.name, name: node.label, enabled: node.enabled, propertyIndex: list.indexOf(node) + 1,
-    property: function (key) { live(); if (node.children && key === "ADBE Vectors Group") return vectorList(node, node.children, true); return node.properties[key] || null; },
+    property: function (key) { live(); if (node.children && key === "ADBE Vectors Group") return vectorList(node, node.children, true); if (node.dashes && key === "ADBE Vector Stroke Dashes") return dashesGroup(node); return node.properties[key] || null; },
     moveTo: function (index) { live(); if (index < 1 || index > list.length) throw {description: "Move outside group"}; write("shape:move"); owner.generation++; list.splice(list.indexOf(node), 1); list.splice(index - 1, 0, node); }
   };
 }
@@ -161,12 +247,14 @@ function vectorList(owner, list, staleable) {
 }
 function shapeRoot(layer) { return vectorList({generation: 0}, [], false); }
 function eachVectorProperty(nodes, run) {
-  nodes.forEach(function (node) { Object.values(node.properties).forEach(run); if (node.children) eachVectorProperty(node.children, run); });
+  nodes.forEach(function (node) { Object.values(node.properties).forEach(run); if (node.dashes) node.dashes.forEach(run); if (node.children) eachVectorProperty(node.children, run); });
 }
 function copyVectorNodes(nodes) {
   return nodes.map(function (node) {
     var copy = {name: node.name, label: node.label, enabled: node.enabled, generation: 0, properties: {}, children: node.children ? copyVectorNodes(node.children) : null};
+    if (node.dashes) copy.dashes = node.dashes.map(function (p) { return p.fixtureClone(copy); });
     Object.keys(node.properties).forEach(function (key) { copy.properties[key] = node.properties[key].fixtureClone(); });
+    if (copy.name === "ADBE Vector Graphic - Stroke") wireStrokeMiter(copy);
     return copy;
   });
 }

@@ -45,7 +45,11 @@ function shapeTextContext(
         matchName: S.stroke,
         color: paint([1, 1, 1]),
         opacity: paint(100),
-        width: paint(4)
+        width: paint(4),
+        lineCap: { value: "butt", keyed: false, expressionEnabled: false },
+        lineJoin: { value: "miter", keyed: false, expressionEnabled: false },
+        miterLimit: { value: 4, keyed: false, expressionEnabled: false },
+        dashes: null
       },
       {
         path: [1, 4],

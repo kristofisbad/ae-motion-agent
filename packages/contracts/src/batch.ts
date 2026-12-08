@@ -203,9 +203,30 @@ export const BATCH_CONTRACT = {
     strokeColor: "ADBE Vector Stroke Color",
     strokeOpacity: "ADBE Vector Stroke Opacity",
     strokeWidth: "ADBE Vector Stroke Width",
+    // Stage 17 stroke details. Caps/joins are native enum properties; the dashes
+    // group holds Dash n/Gap n pairs in native order plus an optional Offset.
+    strokeLineCap: "ADBE Vector Stroke Line Cap",
+    strokeLineJoin: "ADBE Vector Stroke Line Join",
+    strokeMiterLimit: "ADBE Vector Stroke Miter Limit",
     gradientFill: "ADBE Vector Graphic - G-Fill",
     gradientStroke: "ADBE Vector Graphic - G-Stroke"
   },
+  // Dashes are a replaceable set: the group is emptied, then pairs are added in
+  // order (Dash 1, Gap 1, Dash 2, ...) and Offset last when requested.
+  strokeDashes: {
+    group: "ADBE Vector Stroke Dashes",
+    pairs: [
+      ["ADBE Vector Stroke Dash 1", "ADBE Vector Stroke Gap 1"],
+      ["ADBE Vector Stroke Dash 2", "ADBE Vector Stroke Gap 2"],
+      ["ADBE Vector Stroke Dash 3", "ADBE Vector Stroke Gap 3"]
+    ] as readonly (readonly [string, string])[],
+    offsetProperty: "ADBE Vector Stroke Offset",
+    offsetBound: 16000
+  },
+  // Native enum values: AE accepts only these; the plan and batch name them.
+  strokeLineCaps: { butt: 1, round: 2, projecting: 3 },
+  strokeLineJoins: { miter: 1, round: 2, bevel: 3 },
+  strokeMiterLimit: 100,
   // Native paths have bounded storage; vertex + relative handle stays within
   // +/-32000. AE 26.5 silently overflows coordinates such as +/-100000.
   geometryCoordinate: 16000,
@@ -613,6 +634,21 @@ export interface FillPatch {
 }
 export interface StrokePatch extends FillPatch {
   width?: number;
+  lineCap?: StrokeLineCap;
+  lineJoin?: StrokeLineJoin;
+  miterLimit?: number;
+  // null removes every dash/gap/offset property; a pattern replaces the whole set.
+  dashes?: StrokeDashes | null;
+}
+// One Dash n/Gap n pair; both values are pixels, bounded like the stroke width.
+export interface StrokeDashPair {
+  dash: number;
+  gap: number;
+}
+// AE stores dashes as up to three pairs plus one offset; only the whole set is writable.
+export interface StrokeDashes {
+  pattern: StrokeDashPair[];
+  offset?: number;
 }
 export interface BatchTrimKey {
   frame: number;
@@ -725,7 +761,15 @@ export type BatchOperation =
       layer: LayerTarget;
       group: VectorPath;
       index: number;
-      stroke: { color: Rgb; opacity: number; width: number };
+      stroke: {
+        color: Rgb;
+        opacity: number;
+        width: number;
+        lineCap?: StrokeLineCap;
+        lineJoin?: StrokeLineJoin;
+        miterLimit?: number;
+        dashes?: StrokeDashes | null;
+      };
     }
   | { op: "setRoundness"; layer: LayerTarget; vector: VectorPath; roundness: number }
   | { op: "setTrimPaths"; layer: LayerTarget; vector: VectorPath; trim: TrimPatch }
@@ -832,6 +876,8 @@ export type BatchOperation =
     };
 export type BlendMode = keyof typeof BATCH_CONTRACT.blendModes;
 export type MatteType = keyof typeof BATCH_CONTRACT.matteTypes;
+export type StrokeLineCap = keyof typeof BATCH_CONTRACT.strokeLineCaps;
+export type StrokeLineJoin = keyof typeof BATCH_CONTRACT.strokeLineJoins;
 export type LayerStyleName = keyof typeof BATCH_CONTRACT.layerStyles.writable;
 export type LayerStyleStrokePosition = keyof typeof BATCH_CONTRACT.layerStyles.strokePositions;
 export interface LayerStyleParams {
@@ -1507,27 +1553,66 @@ function trimPatch(value: unknown): boolean {
       trimField(value.offset, -BATCH_CONTRACT.trimOffset, BATCH_CONTRACT.trimOffset))
   );
 }
+function strokeDashesValue(value: unknown): boolean {
+  const dashes = BATCH_CONTRACT.strokeDashes;
+  if (value === null) return true;
+  if (!record(value) || !exact(value, ["pattern"], ["offset"])) return false;
+  if (
+    !Array.isArray(value.pattern) ||
+    value.pattern.length < 1 ||
+    value.pattern.length > dashes.pairs.length
+  )
+    return false;
+  return (
+    Array.from(value.pattern).every(
+      (pair) =>
+        record(pair) &&
+        exact(pair, ["dash", "gap"]) &&
+        number(pair.dash, 0, BATCH_CONTRACT.strokeWidth) &&
+        number(pair.gap, 0, BATCH_CONTRACT.strokeWidth)
+    ) &&
+    (!own(value, "offset") || number(value.offset, -dashes.offsetBound, dashes.offsetBound))
+  );
+}
 function paint(value: unknown, kind: string): boolean {
   const stroke = kind === "strokePatch" || kind === "strokeStyle";
   const isPatch = kind === "fillPatch" || kind === "strokePatch";
   const names = stroke
     ? isPatch
-      ? ["color", "colorKeys", "opacity", "width"]
-      : ["color", "opacity", "width"]
+      ? ["color", "colorKeys", "opacity", "width", "lineCap", "lineJoin", "miterLimit", "dashes"]
+      : ["color", "opacity", "width", "lineCap", "lineJoin", "miterLimit", "dashes"]
     : isPatch
       ? ["color", "colorKeys", "opacity"]
       : ["color", "opacity"];
   const required = stroke ? ["color", "opacity", "width"] : ["color", "opacity"];
   if (!record(value)) return false;
-  if (kind.endsWith("Style") ? !exact(value, required) : Object.keys(value).length === 0)
+  if (
+    kind.endsWith("Style")
+      ? !exact(
+          value,
+          required,
+          names.filter((name) => !required.includes(name))
+        )
+      : Object.keys(value).length === 0
+  )
     return false;
   if (isPatch && own(value, "color") && own(value, "colorKeys")) return false;
+  // AE hides and resets Miter Limit under non-miter joins, so pairing them is invalid.
+  if (stroke && own(value, "miterLimit") && own(value, "lineJoin") && value.lineJoin !== "miter")
+    return false;
   return (
     Object.keys(value).every((key) => names.includes(key)) &&
     (!own(value, "color") || vector(value.color, 3, 0, 1)) &&
     (!own(value, "colorKeys") || namedKeys(value.colorKeys, (v) => vector(v, 3, 0, 1))) &&
     (!own(value, "opacity") || number(value.opacity, 0, 100)) &&
-    (!own(value, "width") || number(value.width, 0, BATCH_CONTRACT.strokeWidth))
+    (!own(value, "width") || number(value.width, 0, BATCH_CONTRACT.strokeWidth)) &&
+    (!own(value, "lineCap") ||
+      (typeof value.lineCap === "string" && own(BATCH_CONTRACT.strokeLineCaps, value.lineCap))) &&
+    (!own(value, "lineJoin") ||
+      (typeof value.lineJoin === "string" &&
+        own(BATCH_CONTRACT.strokeLineJoins, value.lineJoin))) &&
+    (!own(value, "miterLimit") || number(value.miterLimit, 1, BATCH_CONTRACT.strokeMiterLimit)) &&
+    (!own(value, "dashes") || strokeDashesValue(value.dashes))
   );
 }
 export function temporalArray(value: unknown): value is TemporalEase[] {

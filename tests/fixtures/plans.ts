@@ -289,6 +289,43 @@ export function vectorStylePlans(context: PlanContext): Record<string, EditPlan>
       card,
       { op: "setStroke", layer, group: [1], index: 2, stroke: { color: "#FFFFFF", width: 4 } },
       { op: "setFill", layer, vector: [1, 3], fill: { color: "#000000" } }
+    ]),
+    // Stroke details on an added stroke, then a later patch of two of them.
+    strokeDetails: editPlan(context, [
+      card,
+      {
+        op: "setStroke",
+        layer,
+        group: [1],
+        index: 2,
+        stroke: {
+          color: "#FFFFFF",
+          width: 6,
+          lineCap: "round",
+          lineJoin: "miter",
+          miterLimit: 8,
+          dashes: {
+            pattern: [
+              { dash: 10, gap: 4 },
+              { dash: 2, gap: 6 }
+            ],
+            offset: 5
+          }
+        }
+      },
+      { op: "setStroke", layer, vector: [1, 2], stroke: { lineCap: "butt", miterLimit: 2 } }
+    ]),
+    // Non-miter joins (bevel, then round) without a miter limit.
+    strokeJoins: editPlan(context, [
+      card,
+      {
+        op: "setStroke",
+        layer,
+        group: [1],
+        index: 2,
+        stroke: { color: "#FFFFFF", width: 6, lineCap: "round", lineJoin: "bevel" }
+      },
+      { op: "setStroke", layer, vector: [1, 2], stroke: { lineJoin: "round" } }
     ])
   };
 }

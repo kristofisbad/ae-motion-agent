@@ -218,9 +218,15 @@ keyed?, keyedTruncated?}` (null for other layer types; older builds without it
   group's Contents), `matchName`, display-only `name`/`enabled` hints, and for
   solid fills/strokes their 3-component `color`, `opacity` (and stroke `width`),
   for `rect` its `roundness`, `size` and `position`, for `ellipse` its `size`
-  and `position`, and for `ADBE Vector Filter - Trim` its `start`, `end` and
-  `offset`, each with `keyed`/`expressionEnabled` (and `keys` count when `keyed`
-  is true). `vectors.keyed` lists every keyed property under Contents at any
+  and `position`, for `ADBE Vector Filter - Trim` its `start`, `end` and
+  `offset`, and for strokes their `lineCap`/`lineJoin` as named values
+  (`butt`/`round`/`projecting`, `miter`/`round`/`bevel`), their `miterLimit` and
+  their `dashes` (null when no dash/gap slot is active, otherwise
+  `{pattern: [{dash, gap}], offset, keyed, expressionEnabled}`: the pattern runs
+  to the highest active pair with null for an inactive dash or gap, an inactive
+  Offset reads 0, and the flags cover the active slots only), each with
+  `keyed`/`expressionEnabled` (and
+  `keys` count when `keyed` is true). `vectors.keyed` lists every keyed property under Contents at any
   depth (bounded to 100, `keyedTruncated: true` if exceeded) by matchName `path`
   and enclosing `vectorPath`, with keys in the same format as transform keys
   (including eases); `SHAPE` path values are summarised as `{vertices, closed}`.
@@ -238,7 +244,19 @@ keyed?, keyedTruncated?}` (null for other layer types; older builds without it
   `{layer, group: [..], index, fill|stroke}` adds a new solid item to that
   group (`[]` is the root contents) at its final one-based `index` (at most
   count + 1). Additions require `color` (and stroke `width`); `opacity` defaults
-  to AE's native 100. They compile to batch
+  to AE's native 100. A stroke patch (and a stroke addition) may also set
+  `lineCap` (`butt`/`round`/`projecting`), `lineJoin` (`miter`/`round`/`bevel`),
+  `miterLimit` (1-100; only under a resulting `miter` join, since AE resets the
+  limit to 4 under round/bevel, else `INVALID_VALUE`) and `dashes`: null deactivates every dash, gap and
+  offset slot, or `{pattern: [{dash, gap}, ..] (1-3 pairs, each 0-16000 px),
+offset? (|offset| <= 16000)}` replaces the whole set. The dashes group always
+  holds seven fixed slots (Dash 1, Gap 1 .. Dash 3, Gap 3, Offset); a slot is
+  active only while its `canSetExpression` is true, and a replacement deactivates
+  the unwanted slots, then activates the wanted ones and writes them, so it never
+  merges with the old pairs. Plans and batches name caps and joins; the host
+  writes AE's native
+  1/2/3. Dash values are static only: a keyed or expression-driven dash, gap or
+  offset refuses the whole set (`INVALID_VALUE`/`UNSUPPORTED`). They compile to batch
   `setFill`/`setStroke`/`addFill`/`addStroke`, one per plan operation. Opacity is
   0–100 and width 0–16000 px (AE itself has no maximum and stores unclamped
   colors, so both validators bound them). Paint applies to paths above it in the
@@ -257,8 +275,8 @@ vector, trim}`) or adds one (`{layer, group, index, trim}` -> batch
   properties refuse `UNSUPPORTED`; keyed `setFill`/`setStroke`/`setTrimPaths`
   cannot share a layer with `offsetKeys`/`scaleKeyTiming` in one plan.
 - Paint writes only requested fields: native alpha, blend/composite/fill-rule,
-  cap/join/miter, dashes/taper, names and visibility are preserved; hidden items
-  remain writable. Gradient fills/strokes refuse `UNSUPPORTED`, another kind or a
+  taper, names and visibility are preserved (cap/join/miter/dashes change only
+  when the patch names them); hidden items remain writable. Gradient fills/strokes refuse `UNSUPPORTED`, another kind or a
   group `INVALID_VALUE`, keyed properties `INVALID_VALUE` (AE throws on static
   writes), expression-driven properties `UNSUPPORTED`, missing paths
   `PROPERTY_NOT_FOUND` and non-shape layers `UNSUPPORTED`; only the patched

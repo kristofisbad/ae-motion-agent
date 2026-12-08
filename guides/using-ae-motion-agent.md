@@ -126,6 +126,11 @@ and `ae_describe_effect` describe built-in effects and their parameters
 - Recolor a shape or animate its colour: `setFill`/`setStroke` with the `vector`
   path from the layer's inspected `vectors` (`fill.color` for static, or
   `fill.colorKeys` for `[{frame, value, ease}]` keyframes).
+- "Buttcap the lines" or "dash this stroke": one `setStroke` per inspected stroke
+  with `stroke: {lineCap: "butt"}` or
+  `stroke: {dashes: {pattern: [{dash: 12, gap: 6}], offset: 0}}` (`dashes: null`
+  removes them); `lineJoin` (`miter`/`round`/`bevel`) works the same way, and
+  `miterLimit` (1-100) only with a `miter` join.
 - Draw-on with Trim Paths: `setTrimPaths` with `group: [1], index: 3` (or an
   inspected `vector` path) and `trim: {start: 0, end: [{frame: 0, value: 0,
 ease: "easeOut"}, {frame: 20, value: 100, ease: "easeIn"}], offset: 0}`.

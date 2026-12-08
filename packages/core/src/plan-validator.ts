@@ -18,6 +18,7 @@ import {
   type PlanKey,
   type ProjectContext,
   type PropertyState,
+  type StrokeLineJoin,
   type VectorState,
   type EffectsState,
   type EffectTarget,
@@ -113,11 +114,23 @@ function addedEffect(matchName: string, token: string): EffectSlot {
 function effectToken(target: EffectTarget): string {
   return "ref" in target ? "r:" + target.ref : "i:" + target.index;
 }
-type PaintField = "color" | "opacity" | "width" | "roundness" | "start" | "end" | "offset";
+type PaintField =
+  | "color"
+  | "opacity"
+  | "width"
+  | "lineCap"
+  | "lineJoin"
+  | "miterLimit"
+  | "dashes"
+  | "roundness"
+  | "start"
+  | "end"
+  | "offset";
 interface VectorNode {
   matchName: string;
   children?: VectorNode[];
   paint?: Partial<Record<PaintField, { keyed: boolean; expressionEnabled: boolean }>>;
+  lineJoin?: StrokeLineJoin;
 }
 const SHAPES = BATCH_CONTRACT.shapes;
 // Rebuild the inspected pre-order list as a tree so additions shift siblings.
@@ -128,21 +141,30 @@ export function vectorTree(state: VectorState | null): Model["vectors"] {
   const groups = new Map<string, VectorNode[]>([["", root]]);
   for (const item of state.items) {
     const node: VectorNode = { matchName: item.matchName };
+    if (item.lineJoin) node.lineJoin = item.lineJoin.value;
     for (const field of [
       "color",
       "opacity",
       "width",
+      "lineCap",
+      "lineJoin",
+      "miterLimit",
+      "dashes",
       "roundness",
       "start",
       "end",
       "offset"
     ] as const) {
       const paint = item[field];
+      // An empty dashes group is writable (setting dashes creates the pairs), so
+      // it always has a model entry even when the inspection reports null.
       if (paint)
         node.paint = {
           ...node.paint,
           [field]: { keyed: paint.keyed, expressionEnabled: paint.expressionEnabled }
         };
+      else if (field === "dashes")
+        node.paint = { ...node.paint, dashes: { keyed: false, expressionEnabled: false } };
     }
     if (item.matchName === SHAPES.group) {
       node.children = [];
@@ -162,14 +184,23 @@ function trimNode(trim?: { start?: unknown; end?: unknown; offset?: unknown }): 
     }
   };
 }
-function paintNode(kind: "fill" | "stroke"): VectorNode {
+function paintNode(kind: "fill" | "stroke", lineJoin?: StrokeLineJoin): VectorNode {
   const paint = { keyed: false, expressionEnabled: false };
   return {
     matchName: SHAPES[kind],
+    ...(kind === "stroke" ? { lineJoin: lineJoin ?? "miter" } : {}),
     paint:
       kind === "fill"
         ? { color: paint, opacity: paint }
-        : { color: paint, opacity: paint, width: paint }
+        : {
+            color: paint,
+            opacity: paint,
+            width: paint,
+            lineCap: paint,
+            lineJoin: paint,
+            miterLimit: paint,
+            dashes: paint
+          }
   };
 }
 export function defaultProperties(
@@ -858,7 +889,18 @@ export function validatePlan(
           const group = contents(model, op.group);
           if (op.index > group.length + 1)
             reject("INVALID_VALUE", "The added item's index exceeds the group's item count.");
-          group.splice(op.index - 1, 0, paintNode(kind));
+          if (
+            op.op === "setStroke" &&
+            op.stroke.miterLimit !== undefined &&
+            op.stroke.lineJoin !== undefined &&
+            op.stroke.lineJoin !== "miter"
+          )
+            reject("INVALID_VALUE", "miterLimit needs lineJoin miter.");
+          group.splice(
+            op.index - 1,
+            0,
+            paintNode(kind, op.op === "setStroke" ? (op.stroke.lineJoin ?? "miter") : undefined)
+          );
           continue;
         }
         const node = contents(model, op.vector.slice(0, -1))[op.vector[op.vector.length - 1]! - 1];
@@ -867,6 +909,13 @@ export function validatePlan(
           reject("UNSUPPORTED", "Gradient paint is not writable.");
         if (node.matchName !== SHAPES[kind])
           reject("INVALID_VALUE", "The addressed vector item is not a solid " + kind + ".");
+        // AE keeps Miter Limit only under a Miter join: refuse if the resulting
+        // join is non-miter or unknown (never guess when inspected lineJoin is absent).
+        if (op.op === "setStroke" && op.stroke.miterLimit !== undefined) {
+          const resultingJoin = op.stroke.lineJoin ?? node.lineJoin;
+          if (resultingJoin !== "miter")
+            reject("INVALID_VALUE", "miterLimit needs lineJoin miter.");
+        }
         const patch = op.op === "setFill" ? op.fill : op.stroke;
         for (const field of Object.keys(patch) as (keyof typeof patch)[]) {
           const paintField = field === "colorKeys" ? "color" : (field as PaintField);
@@ -880,6 +929,8 @@ export function validatePlan(
           } else if (paint.keyed)
             reject("INVALID_VALUE", "Static paint edits refuse keyed paint properties.");
         }
+        if (op.op === "setStroke" && op.stroke.lineJoin !== undefined)
+          node.lineJoin = op.stroke.lineJoin;
         continue;
       }
       if (op.op === "setRoundness") {

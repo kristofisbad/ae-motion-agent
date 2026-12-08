@@ -207,6 +207,9 @@ export async function capturePlanContext(host: PlanHost, compId: number): Promis
                     "color",
                     "opacity",
                     "width",
+                    "lineCap",
+                    "lineJoin",
+                    "miterLimit",
                     "roundness",
                     "start",
                     "end",
@@ -219,6 +222,10 @@ export async function capturePlanContext(host: PlanHost, compId: number): Promis
                       "color",
                       "opacity",
                       "width",
+                      "lineCap",
+                      "lineJoin",
+                      "miterLimit",
+                      "dashes",
                       "roundness",
                       "start",
                       "end",
@@ -238,6 +245,17 @@ export async function capturePlanContext(host: PlanHost, compId: number): Promis
                             }
                           ];
                         }
+                        // A dash set keeps its pattern/offset: the AI plans against it.
+                        if (key === "dashes" && isRecord(raw))
+                          return [
+                            key,
+                            {
+                              pattern: raw.pattern,
+                              offset: raw.offset,
+                              keyed: raw.keyed,
+                              expressionEnabled: raw.expressionEnabled
+                            }
+                          ];
                         return [key, raw];
                       })
                   );

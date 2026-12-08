@@ -78,6 +78,12 @@ export interface FakePaint {
   keyed: boolean;
   expressionEnabled: boolean;
 }
+export interface FakeDashes {
+  pattern: { dash: number | null; gap: number | null }[];
+  offset: number;
+  keyed: boolean;
+  expressionEnabled: boolean;
+}
 export interface FakeVectorNode {
   matchName: string;
   name: string;
@@ -86,6 +92,11 @@ export interface FakeVectorNode {
   color?: FakePaint;
   opacity?: FakePaint;
   width?: FakePaint;
+  lineCap?: FakePaint;
+  lineJoin?: FakePaint;
+  miterLimit?: FakePaint;
+  // null models an empty native dashes group: settable, nothing to preserve.
+  dashes?: FakeDashes | null;
   shapeProps?: Record<string, FakeProperty>;
 }
 const VECTORS = BATCH_CONTRACT.shapes;
@@ -105,7 +116,16 @@ export function fakePaint(
     enabled: true,
     color: paint([...color]),
     opacity: paint(options.opacity ?? 100),
-    ...(kind === "stroke" ? { width: paint(options.width ?? 2) } : {})
+    ...(kind === "stroke"
+      ? {
+          width: paint(options.width ?? 2),
+          // AE's defaults for a fresh stroke: butt cap, miter join, limit 4.
+          lineCap: paint(1),
+          lineJoin: paint(1),
+          miterLimit: paint(4),
+          dashes: null
+        }
+      : {})
   };
 }
 export interface FakeEffectParam {
@@ -662,14 +682,26 @@ function newLayer(
     ...(type === "shape" ? { vectors: [] } : {})
   };
 }
+// Native caps/joins are numbers; inspection reports the named values plans use.
+function nativeName(map: Record<string, number>, value: unknown): unknown {
+  const entry = Object.entries(map).find(([, numeric]) => numeric === value);
+  return entry ? entry[0] : value;
+}
 function flatten(nodes: FakeVectorNode[], prefix: number[] = []): JsonValue[] {
   return nodes.flatMap((node, index) => {
     const path = [...prefix, index + 1];
     const { children, shapeProps: _shapeProps, ...item } = node;
-    return [
-      { path, ...structuredClone(item) } as unknown as JsonValue,
-      ...(children ? flatten(children, path) : [])
-    ];
+    const entry = { path, ...structuredClone(item) } as Record<string, unknown>;
+    if (node.matchName === VECTORS.stroke) {
+      for (const [field, map] of [
+        ["lineCap", BATCH_CONTRACT.strokeLineCaps],
+        ["lineJoin", BATCH_CONTRACT.strokeLineJoins]
+      ] as const) {
+        const paint = entry[field] as FakePaint | undefined;
+        if (paint) paint.value = nativeName(map, paint.value) as number;
+      }
+    }
+    return [entry as unknown as JsonValue, ...(children ? flatten(children, path) : [])];
   });
 }
 function vectorGroup(layer: FakeLayer, path: number[]): FakeVectorNode[] {
@@ -712,7 +744,40 @@ function paintLayer(layer: FakeLayer, op: PaintOperation, checkTime?: (frame: nu
     if (node.matchName !== (stroke ? VECTORS.stroke : VECTORS.fill))
       reject("INVALID_VALUE", "Wrong paint kind.");
   }
-  for (const [field, value] of Object.entries(style)) {
+  // Apply lineJoin before miterLimit: AE keeps Miter Limit only under a Miter
+  // join and resets it to 4 under Round/Bevel joins (verified AE 26.5).
+  const entries = Object.entries(style).sort(([a], [b]) =>
+    a === "lineJoin"
+      ? -1
+      : b === "lineJoin"
+        ? 1
+        : a === "miterLimit"
+          ? 1
+          : b === "miterLimit"
+            ? -1
+            : 0
+  );
+  for (const [field, value] of entries) {
+    if (field === "dashes") {
+      // A dash set replaces the whole group; null empties it.
+      const dashes = node.dashes;
+      if (dashes === undefined) reject("PROPERTY_NOT_FOUND", "Missing paint property.");
+      if (dashes !== null && dashes.expressionEnabled)
+        reject("UNSUPPORTED", "Expression-driven paint.");
+      if (dashes !== null && dashes.keyed) reject("INVALID_VALUE", "Keyed paint.");
+      node.dashes =
+        value === null
+          ? null
+          : {
+              pattern: structuredClone(
+                (value as { pattern: { dash: number; gap: number }[] }).pattern
+              ),
+              offset: (value as { offset?: number }).offset ?? 0,
+              keyed: false,
+              expressionEnabled: false
+            };
+      continue;
+    }
     const paintField = field === "colorKeys" ? "color" : field;
     const paint = (node as unknown as Record<string, FakeVectorPaint | undefined>)[paintField];
     if (!paint) reject("PROPERTY_NOT_FOUND", "Missing paint property.");
@@ -725,7 +790,22 @@ function paintLayer(layer: FakeLayer, op: PaintOperation, checkTime?: (frame: nu
       paint.value = structuredClone(keys[0]!.value);
     } else {
       if (paint.keyed) reject("INVALID_VALUE", "Keyed paint.");
-      paint.value = structuredClone(value) as number | number[];
+      if (field === "miterLimit" && node.lineJoin?.value !== BATCH_CONTRACT.strokeLineJoins.miter)
+        reject("INVALID_VALUE", "A miter limit needs a Miter line join.");
+      // Named caps/joins are stored as AE's native numbers.
+      const native =
+        field === "lineCap"
+          ? (BATCH_CONTRACT.strokeLineCaps as Record<string, number>)[value as string]
+          : field === "lineJoin"
+            ? (BATCH_CONTRACT.strokeLineJoins as Record<string, number>)[value as string]
+            : undefined;
+      paint.value = structuredClone(native ?? value) as number | number[];
+      if (
+        field === "lineJoin" &&
+        native !== BATCH_CONTRACT.strokeLineJoins.miter &&
+        node.miterLimit
+      )
+        node.miterLimit.value = 4;
     }
   }
 }

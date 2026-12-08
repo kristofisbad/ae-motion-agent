@@ -24,6 +24,9 @@ import {
   type MarkerTarget,
   type BlendMode,
   type MatteType,
+  type StrokeDashes,
+  type StrokeLineCap,
+  type StrokeLineJoin,
   type LayerStyleName,
   type LayerStyleStrokePosition,
   type LayerStyleParams,
@@ -73,6 +76,8 @@ export const PLAN_LIMITS = {
   intentLength: 200,
   fonts: 10000
 } as const;
+// setStroke-only detail fields, in the order the error messages list them.
+const STROKE_DETAIL_FIELDS = ["lineCap", "lineJoin", "miterLimit", "dashes"] as const;
 export type PlanKey = {
   frame: number;
   value: PropertyValue;
@@ -91,6 +96,11 @@ export interface PlanFillPatch {
 }
 export interface PlanStrokePatch extends PlanFillPatch {
   width?: number;
+  lineCap?: StrokeLineCap;
+  lineJoin?: StrokeLineJoin;
+  miterLimit?: number;
+  // null removes every dash/gap/offset property; a pattern replaces the whole set.
+  dashes?: StrokeDashes | null;
 }
 export interface PlanTrimKey {
   frame: number;
@@ -474,6 +484,57 @@ const COLORAMA_DEFAULTS: PlanEffectParams = {
   "APC Colorama-0032": true,
   "APC Colorama-0036": 0
 };
+// Why a requested dash set is unusable, or undefined when it is fine. A set is
+// replaced wholesale, so every bound is checked before the host removes anything.
+function strokeDashesProblem(value: unknown): string | undefined {
+  const dashes = BATCH_CONTRACT.strokeDashes;
+  const pairs = dashes.pairs.length;
+  if (value === null) return undefined;
+  if (!record(value) || !exact(value, ["pattern"], ["offset"]))
+    return "setStroke dashes is null (no dashes) or {pattern, offset?}.";
+  if (!Array.isArray(value.pattern) || value.pattern.length < 1 || value.pattern.length > pairs)
+    return "setStroke dashes.pattern needs 1-" + pairs + " {dash, gap} pairs.";
+  if (
+    !value.pattern.every(
+      (pair) =>
+        record(pair) &&
+        exact(pair, ["dash", "gap"]) &&
+        typeof pair.dash === "number" &&
+        pair.dash >= 0 &&
+        pair.dash <= BATCH_CONTRACT.strokeWidth &&
+        typeof pair.gap === "number" &&
+        pair.gap >= 0 &&
+        pair.gap <= BATCH_CONTRACT.strokeWidth
+    )
+  )
+    return (
+      "setStroke dash and gap must be numbers 0-" + BATCH_CONTRACT.strokeWidth + " pixels each."
+    );
+  if (
+    own(value, "offset") &&
+    !(
+      typeof value.offset === "number" &&
+      value.offset >= -dashes.offsetBound &&
+      value.offset <= dashes.offsetBound
+    )
+  )
+    return (
+      "setStroke dashes.offset must be a number -" +
+      dashes.offsetBound +
+      " to " +
+      dashes.offsetBound +
+      "."
+    );
+  return undefined;
+}
+// A dash set is copied field by field so no unvalidated key reaches the host.
+function dashSet(dashes: StrokeDashes | null): StrokeDashes | null {
+  if (dashes === null) return null;
+  return {
+    pattern: dashes.pattern.map((pair) => ({ dash: pair.dash, gap: pair.gap })),
+    ...(dashes.offset === undefined ? {} : { offset: dashes.offset })
+  };
+}
 // Pure normalization shared by structural validation and the deterministic compiler.
 // Call only after planProblem succeeds; no native data or side effects here.
 export function planOperations(
@@ -642,6 +703,18 @@ export function planOperations(
         ...(style.opacity !== undefined || "group" in op ? { opacity: style.opacity ?? 100 } : {}),
         ...(op.op === "setStroke" && op.stroke.width !== undefined
           ? { width: op.stroke.width }
+          : {}),
+        ...(op.op === "setStroke" && op.stroke.lineCap !== undefined
+          ? { lineCap: op.stroke.lineCap }
+          : {}),
+        ...(op.op === "setStroke" && op.stroke.lineJoin !== undefined
+          ? { lineJoin: op.stroke.lineJoin }
+          : {}),
+        ...(op.op === "setStroke" && op.stroke.miterLimit !== undefined
+          ? { miterLimit: op.stroke.miterLimit }
+          : {}),
+        ...(op.op === "setStroke" && op.stroke.dashes !== undefined
+          ? { dashes: dashSet(op.stroke.dashes) }
           : {})
       };
       if ("vector" in op)
@@ -661,7 +734,15 @@ export function planOperations(
             layer: op.layer,
             group: op.group,
             index: op.index,
-            stroke: converted as { color: Rgb; opacity: number; width: number }
+            stroke: converted as {
+              color: Rgb;
+              opacity: number;
+              width: number;
+              lineCap?: StrokeLineCap;
+              lineJoin?: StrokeLineJoin;
+              miterLimit?: number;
+              dashes?: StrokeDashes | null;
+            }
           };
     }
     if (op.op === "setParent")
@@ -1027,8 +1108,8 @@ export function planProblem(
             ? ["color", "opacity"]
             : ["color", "colorKeys", "opacity"]
           : isAdd
-            ? ["color", "opacity", "width"]
-            : ["color", "colorKeys", "opacity", "width"];
+            ? ["color", "opacity", "width", ...STROKE_DETAIL_FIELDS]
+            : ["color", "colorKeys", "opacity", "width", ...STROKE_DETAIL_FIELDS];
       const required = !isAdd ? [] : op.op === "setFill" ? ["color"] : ["color", "width"];
       if (
         !record(style) ||
@@ -1057,6 +1138,50 @@ export function planProblem(
             : "Expected a nonempty " + names.join("/") + " paint patch with #RRGGBB colors.",
           index
         );
+    }
+    if (op.op === "setStroke" && record(op.stroke)) {
+      const stroke = op.stroke;
+      if (
+        own(stroke, "lineCap") &&
+        !(typeof stroke.lineCap === "string" && own(BATCH_CONTRACT.strokeLineCaps, stroke.lineCap))
+      )
+        return issue(
+          "INVALID_VALUE",
+          'setStroke lineCap must be "butt", "round" or "projecting".',
+          index
+        );
+      if (
+        own(stroke, "lineJoin") &&
+        !(
+          typeof stroke.lineJoin === "string" &&
+          own(BATCH_CONTRACT.strokeLineJoins, stroke.lineJoin)
+        )
+      )
+        return issue(
+          "INVALID_VALUE",
+          'setStroke lineJoin must be "miter", "round" or "bevel".',
+          index
+        );
+      if (
+        own(stroke, "miterLimit") &&
+        !(
+          typeof stroke.miterLimit === "number" &&
+          Number.isFinite(stroke.miterLimit) &&
+          stroke.miterLimit >= 1 &&
+          stroke.miterLimit <= BATCH_CONTRACT.strokeMiterLimit
+        )
+      )
+        return issue(
+          "INVALID_VALUE",
+          "setStroke miterLimit must be a number 1-" + BATCH_CONTRACT.strokeMiterLimit + ".",
+          index
+        );
+      if (own(stroke, "miterLimit") && own(stroke, "lineJoin") && stroke.lineJoin !== "miter")
+        return issue("INVALID_VALUE", "setStroke miterLimit needs lineJoin miter.", index);
+      if (own(stroke, "dashes")) {
+        const dashProblem = strokeDashesProblem(stroke.dashes);
+        if (dashProblem) return issue("INVALID_VALUE", dashProblem, index);
+      }
     }
     if (op.op === "setTrimPaths") {
       if (
@@ -1431,6 +1556,39 @@ const trimPatchSchema = {
   ),
   minProperties: 1
 };
+const lineCapSchema = { enum: Object.keys(BATCH_CONTRACT.strokeLineCaps) };
+const lineJoinSchema = { enum: Object.keys(BATCH_CONTRACT.strokeLineJoins) };
+const miterLimitSchema = {
+  type: "number",
+  minimum: 1,
+  maximum: BATCH_CONTRACT.strokeMiterLimit
+};
+const dashPatternSchema = {
+  type: "array",
+  minItems: 1,
+  maxItems: BATCH_CONTRACT.strokeDashes.pairs.length,
+  items: objectSchema({
+    dash: strokeWidthSchema,
+    gap: strokeWidthSchema
+  })
+};
+// null removes every dash; a pattern replaces the whole set.
+const dashesSchema = {
+  oneOf: [
+    { type: "null" },
+    objectSchema(
+      {
+        pattern: dashPatternSchema,
+        offset: {
+          type: "number",
+          minimum: -BATCH_CONTRACT.strokeDashes.offsetBound,
+          maximum: BATCH_CONTRACT.strokeDashes.offsetBound
+        }
+      },
+      ["offset"]
+    )
+  ]
+};
 function paintSchemas(op: "setFill" | "setStroke") {
   const key = op === "setFill" ? "fill" : "stroke";
   const patchFields: Record<string, unknown> = {
@@ -1439,9 +1597,19 @@ function paintSchemas(op: "setFill" | "setStroke") {
     opacity: opacitySchema
   };
   const addFields: Record<string, unknown> = { color: colorSchema, opacity: opacitySchema };
+  const addOptional = ["opacity"];
   if (op === "setStroke") {
     patchFields.width = strokeWidthSchema;
     addFields.width = strokeWidthSchema;
+    patchFields.lineCap = lineCapSchema;
+    patchFields.lineJoin = lineJoinSchema;
+    patchFields.miterLimit = miterLimitSchema;
+    patchFields.dashes = dashesSchema;
+    addFields.lineCap = lineCapSchema;
+    addFields.lineJoin = lineJoinSchema;
+    addFields.miterLimit = miterLimitSchema;
+    addFields.dashes = dashesSchema;
+    addOptional.push("lineCap", "lineJoin", "miterLimit", "dashes");
   }
   return [
     objectSchema({
@@ -1455,7 +1623,7 @@ function paintSchemas(op: "setFill" | "setStroke") {
       layer: targetSchema,
       group: groupPathSchema,
       index: vectorIndexSchema,
-      [key]: objectSchema(addFields, ["opacity"])
+      [key]: objectSchema(addFields, addOptional)
     })
   ];
 }

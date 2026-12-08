@@ -402,8 +402,8 @@ used.
 Goal: **every common AE task in one validated step**. Work through the ranked
 gap list in this order:
 
-1. Stroke details on `setStroke`: line cap (butt/round/square), line join
-   (miter/round/bevel), miter limit, dashes (dash, gap, offset, keyable).
+1. Stroke details on `setStroke` — shipped as static values (contract D20 in
+   `ae-motion-contracts`). Open: dash/gap/offset keys (keyable dashes).
 2. Masks on any layer: rect/ellipse/path, mode (add/subtract/intersect/none),
    inverted, feather, expansion, opacity, mask path keys.
 3. `setCompSettings` on existing comps: duration, size, fps, background,
@@ -564,5 +564,4 @@ that includes the measurement tool), park, or drop.
 
 ## 12. Next action
 
-Stage 17 item 1: stroke line cap, line join, miter limit and dashes on
-`setStroke`.
+Stage 17 item 2 (masks) and item 3 (`setCompSettings`), built in parallel.

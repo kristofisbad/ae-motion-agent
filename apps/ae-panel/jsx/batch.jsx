@@ -1124,9 +1124,31 @@ function validTrimPatch(value) {
       validTrimField(value.offset, -contract.batch.trimOffset, contract.batch.trimOffset))
   );
 }
+function validStrokeDashes(value) {
+  var dashes = contract.batch.strokeDashes,
+    key,
+    i,
+    pair;
+  if (value === null) return true;
+  if (!record(value)) return false;
+  for (key in value) if (own(value, key) && key !== "pattern" && key !== "offset") return false;
+  if (!own(value, "pattern") || !(value.pattern instanceof Array)) return false;
+  if (value.pattern.length < 1 || value.pattern.length > dashes.pairs.length) return false;
+  for (i = 0; i < value.pattern.length; i += 1) {
+    pair = value.pattern[i];
+    if (!exactFields(pair, ["dash", "gap"])) return false;
+    if (!boundedNumber(pair.dash, 0, contract.batch.strokeWidth)) return false;
+    if (!boundedNumber(pair.gap, 0, contract.batch.strokeWidth)) return false;
+  }
+  return (
+    !own(value, "offset") || boundedNumber(value.offset, -dashes.offsetBound, dashes.offsetBound)
+  );
+}
 function validPaint(value, type) {
   var isStroke = type === "strokePatch" || type === "strokeStyle",
     isPatch = type === "fillPatch" || type === "strokePatch",
+    caps = contract.batch.strokeLineCaps,
+    joins = contract.batch.strokeLineJoins,
     names = ["color", "opacity"],
     required = ["color", "opacity"],
     key,
@@ -1136,6 +1158,10 @@ function validPaint(value, type) {
   if (isPatch) names[names.length] = "colorKeys";
   if (isStroke) {
     names[names.length] = "width";
+    names[names.length] = "lineCap";
+    names[names.length] = "lineJoin";
+    names[names.length] = "miterLimit";
+    names[names.length] = "dashes";
     required[required.length] = "width";
   }
   if (!record(value)) return false;
@@ -1147,14 +1173,24 @@ function validPaint(value, type) {
       count += 1;
     }
   if (!isPatch) {
-    if (count !== required.length) return false;
+    // Additions write color, opacity and width; stroke details stay optional.
+    for (i = 0; i < required.length; i += 1) if (!own(value, required[i])) return false;
   } else if (count === 0) return false;
   if (isPatch && own(value, "color") && own(value, "colorKeys")) return false;
+  // AE keeps a miter limit only under a Miter join.
+  if (own(value, "miterLimit") && own(value, "lineJoin") && value.lineJoin !== "miter")
+    return false;
   return (
     (!own(value, "color") || vectorMatches(value.color, 3, 0, 1)) &&
     (!own(value, "colorKeys") || validNamedKeys(value.colorKeys, validRgb)) &&
     (!own(value, "opacity") || boundedNumber(value.opacity, 0, 100)) &&
-    (!own(value, "width") || boundedNumber(value.width, 0, contract.batch.strokeWidth))
+    (!own(value, "width") || boundedNumber(value.width, 0, contract.batch.strokeWidth)) &&
+    (!own(value, "lineCap") || (typeof value.lineCap === "string" && own(caps, value.lineCap))) &&
+    (!own(value, "lineJoin") ||
+      (typeof value.lineJoin === "string" && own(joins, value.lineJoin))) &&
+    (!own(value, "miterLimit") ||
+      boundedNumber(value.miterLimit, 1, contract.batch.strokeMiterLimit)) &&
+    (!own(value, "dashes") || validStrokeDashes(value.dashes))
   );
 }
 function validTextStyle(value, create) {
@@ -2425,7 +2461,14 @@ function copyBatchKeyStates(states) {
 function paintVectorNode(matchName) {
   var flags = { keyed: false, expressionEnabled: false },
     node = { matchName: matchName, children: null, paint: { color: flags, opacity: flags } };
-  if (matchName === contract.batch.shapes.stroke) node.paint.width = flags;
+  if (matchName === contract.batch.shapes.stroke) {
+    node.paint.width = flags;
+    node.paint.lineCap = flags;
+    node.paint.lineJoin = flags;
+    node.paint.miterLimit = flags;
+    // A fresh stroke has an empty dashes group: settable, never keyed.
+    node.paint.dashes = flags;
+  }
   return node;
 }
 function trimVectorNode(trim) {
@@ -2484,6 +2527,22 @@ function nativeVectorNodes(layer) {
     if (!property) return null;
     return { keyed: property.numKeys > 0, expressionEnabled: !!property.expressionEnabled };
   }
+  // Any keyed or expression-driven dash, gap or offset refuses the whole set.
+  function dashesFlags(item) {
+    var spec = contract.batch.strokeDashes,
+      group = item.property(spec.group),
+      flagsOut = { keyed: false, expressionEnabled: false },
+      i,
+      child;
+    if (!group) return null;
+    for (i = 1; i <= group.numProperties; i += 1) {
+      child = group.property(i);
+      if (!child) return null;
+      if (child.numKeys > 0) flagsOut.keyed = true;
+      if (child.expressionEnabled) flagsOut.expressionEnabled = true;
+    }
+    return flagsOut;
+  }
   function read(group, depth) {
     var nodes = [],
       i,
@@ -2505,7 +2564,11 @@ function nativeVectorNodes(layer) {
         node.paint = {
           color: flags(item, shapes.strokeColor),
           opacity: flags(item, shapes.strokeOpacity),
-          width: flags(item, shapes.strokeWidth)
+          width: flags(item, shapes.strokeWidth),
+          lineCap: flags(item, shapes.strokeLineCap),
+          lineJoin: flags(item, shapes.strokeLineJoin),
+          miterLimit: flags(item, shapes.strokeMiterLimit),
+          dashes: dashesFlags(item)
         };
       if (item.matchName === shapes.rect)
         node.paint = { roundness: flags(item, shapes.rectRoundness) };
@@ -3046,7 +3109,15 @@ function stubShapePropertyNames(matchName) {
   if (matchName === s.rect) return [s.rectSize, s.rectRoundness, s.rectPosition];
   if (matchName === s.ellipse) return [s.ellipseSize, s.ellipsePosition];
   if (matchName === s.fill) return [s.fillColor, s.fillOpacity];
-  if (matchName === s.stroke) return [s.strokeColor, s.strokeOpacity, s.strokeWidth];
+  if (matchName === s.stroke)
+    return [
+      s.strokeColor,
+      s.strokeOpacity,
+      s.strokeWidth,
+      s.strokeLineCap,
+      s.strokeLineJoin,
+      s.strokeMiterLimit
+    ];
   if (matchName === s.trimPaths) return [s.trimPathsStart, s.trimPathsEnd, s.trimPathsOffset];
   if (matchName === s.pathGroup) return [s.pathValue];
   if (matchName === s.polygon)
@@ -5411,6 +5482,92 @@ function editBatchPaint(layer, op, comp) {
     vectorItem(layer, path, name).property(opacity).setValue(style.opacity);
   if (own(style, "width"))
     vectorItem(layer, path, name).property(shapes.strokeWidth).setValue(style.width);
+  if (own(style, "lineCap"))
+    vectorItem(layer, path, name)
+      .property(shapes.strokeLineCap)
+      .setValue(contract.batch.strokeLineCaps[style.lineCap]);
+  if (own(style, "lineJoin"))
+    vectorItem(layer, path, name)
+      .property(shapes.strokeLineJoin)
+      .setValue(contract.batch.strokeLineJoins[style.lineJoin]);
+  // AE keeps Miter Limit only under a Miter join: another join hides it (setValue
+  // throws) and resets it to 4 (verified AE 26.5), so a limit needs a Miter join.
+  if (own(style, "miterLimit")) {
+    if (
+      vectorItem(layer, path, name).property(shapes.strokeLineJoin).value !==
+      contract.batch.strokeLineJoins.miter
+    )
+      fail("INVALID_VALUE", "A miter limit needs a Miter line join.");
+    vectorItem(layer, path, name).property(shapes.strokeMiterLimit).setValue(style.miterLimit);
+  }
+  if (own(style, "dashes")) setStrokeDashes(layer, path, style.dashes);
+}
+// The dashes group always holds seven slots (Dash 1, Gap 1 .. Gap 3, Offset);
+// addProperty activates a slot, remove() deactivates it, and only an active
+// slot accepts values or expressions (AE 26.5). Wrappers may go stale on every
+// activation, so each step reacquires the group from the layer root.
+function strokeDashesGroup(layer, path) {
+  var shapes = contract.batch.shapes,
+    spec = contract.batch.strokeDashes,
+    item = vectorItem(layer, path, shapes.stroke),
+    group = item.property(spec.group);
+  if (!group) fail("PROPERTY_NOT_FOUND", "The stroke has no dashes group.");
+  return group;
+}
+function strokeDashSlots() {
+  var spec = contract.batch.strokeDashes,
+    names = [],
+    i;
+  for (i = 0; i < spec.pairs.length; i += 1) {
+    names[names.length] = spec.pairs[i][0];
+    names[names.length] = spec.pairs[i][1];
+  }
+  names[names.length] = spec.offsetProperty;
+  return names;
+}
+function strokeDashSlot(layer, path, name) {
+  var slot = strokeDashesGroup(layer, path).property(name);
+  if (!slot) fail("UNSUPPORTED", "The stroke's dashes group lacks a native slot.");
+  return slot;
+}
+function setStrokeDashes(layer, path, dashes) {
+  var spec = contract.batch.strokeDashes,
+    names = strokeDashSlots(),
+    wanted = {},
+    values = {},
+    i,
+    name;
+  if (dashes !== null) {
+    for (i = 0; i < dashes.pattern.length; i += 1) {
+      wanted[spec.pairs[i][0]] = true;
+      values[spec.pairs[i][0]] = dashes.pattern[i].dash;
+      wanted[spec.pairs[i][1]] = true;
+      values[spec.pairs[i][1]] = dashes.pattern[i].gap;
+    }
+    if (own(dashes, "offset")) {
+      wanted[spec.offsetProperty] = true;
+      values[spec.offsetProperty] = dashes.offset;
+    }
+  }
+  // Deactivate unwanted slots first so a replacement never merges.
+  for (i = 0; i < names.length; i += 1) {
+    name = names[i];
+    if (!wanted[name] && strokeDashSlot(layer, path, name).canSetExpression === true) {
+      strokeDashSlot(layer, path, name).remove();
+      if (strokeDashSlot(layer, path, name).canSetExpression === true)
+        fail("HOST_EXCEPTION", "Native dash removal left the slot active.");
+    }
+  }
+  for (i = 0; i < names.length; i += 1) {
+    name = names[i];
+    if (!wanted[name]) continue;
+    if (strokeDashSlot(layer, path, name).canSetExpression !== true) {
+      strokeDashesGroup(layer, path).addProperty(name);
+      if (strokeDashSlot(layer, path, name).canSetExpression !== true)
+        fail("HOST_EXCEPTION", "Native dash addition did not activate the slot.");
+    }
+    strokeDashSlot(layer, path, name).setValue(values[name]);
+  }
 }
 function editBatchRoundness(layer, op) {
   var shapes = contract.batch.shapes;
