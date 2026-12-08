@@ -11,10 +11,14 @@ import {
 } from "@ae-motion-agent/contracts";
 import type * as BridgeModule from "../bridge/embedded";
 import { startChat, type Chat, type CompEntry, type PanelContext } from "./chat";
+import { openActions, type ActionsApi } from "./actions";
 
 declare global {
   interface Window {
-    __adobe_cep__?: CepHost & { getSystemPath(name: string): string };
+    __adobe_cep__?: CepHost & {
+      getSystemPath(name: string): string;
+      getHostEnvironment?(): string;
+    };
     require?: (name: string) => unknown;
     cep_node?: { require(name: string): unknown };
     cep?: {
@@ -76,6 +80,47 @@ function extensionPath(): string {
   if (raw === undefined) throw new Error("CEP host API is unavailable.");
   return decodeURI(raw.replace(/^file:\/\/\//, ""));
 }
+function bridgeModule(): typeof BridgeModule {
+  bridge ??= requireNode(extensionPath() + "/bridge/embedded.cjs") as typeof BridgeModule;
+  return bridge;
+}
+// AE's own Scripts folder (next to AfterFX.exe) and the user's
+// %APPDATA%\Adobe\After Effects\<major.minor>\Scripts, as File > Scripts lists them.
+function scriptFolders(): string[] {
+  const folders: string[] = [];
+  const cep = window.__adobe_cep__;
+  const app = cep?.getSystemPath("hostApplication");
+  if (app) {
+    const exe = decodeURI(app.replace(/^file:\/\/\//, "")).replace(/\//g, "\\");
+    folders.push(exe.replace(/\\[^\\]*$/, "") + "\\Scripts");
+  }
+  try {
+    const environment = JSON.parse(cep?.getHostEnvironment?.() ?? "{}") as { appVersion?: string };
+    const version = /^(\d+\.\d+)/.exec(environment.appVersion ?? "")?.[1];
+    const appData = (requireNode("process") as { env: Record<string, string | undefined> }).env
+      .APPDATA;
+    if (version && appData)
+      folders.push(appData + "\\Adobe\\After Effects\\" + version + "\\Scripts");
+  } catch {
+    // Only AE's own Scripts folder is listed then.
+  }
+  return folders;
+}
+const actionsApi: ActionsApi = {
+  list: () => bridgeModule().listActions(scriptFolders()),
+  review: (id, script) => bridgeModule().reviewAction(id, script),
+  pick() {
+    const result = window.cep?.fs?.showOpenDialogEx(false, false, "Add a script", "", [
+      "jsx",
+      "jsxbin"
+    ]);
+    const path = result && result.err === 0 ? result.data[0] : undefined;
+    return path ? bridgeModule().reviewPickedScript(path.replace(/\//g, "\\")) : null;
+  },
+  allow: (id, fingerprint) => bridgeModule().allowAction(id, fingerprint),
+  setEnabled: (id, enabled) => bridgeModule().setActionEnabled(id, enabled),
+  forget: (id) => bridgeModule().forgetAction(id)
+};
 function send(target: WebSocket, message: Parameters<typeof JSON.stringify>[0]): void {
   if (!disposed && target === socket && target.readyState === 1)
     target.send(JSON.stringify(message));
@@ -164,7 +209,7 @@ async function connect(): Promise<void> {
   let opened: WebSocket | undefined;
   try {
     status("Connecting…");
-    bridge ??= requireNode(extensionPath() + "/bridge/embedded.cjs") as typeof BridgeModule;
+    bridge = bridgeModule();
     const pairing = bridge.readPairing(extensionPath());
     const host = window.__adobe_cep__;
     if (host === undefined) throw new Error("CEP host API is unavailable.");
@@ -259,6 +304,10 @@ try {
   }
   chat = startChat(requireNode, extensionPath(), {
     storage,
+    actions: {
+      count: () => bridgeModule().allowedCount(),
+      open: () => openActions(actionsApi, () => undefined)
+    },
     host: {
       async listComps() {
         const data = (await readHost("listComps", { limit: LIMITS.compPage })) as {
