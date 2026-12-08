@@ -359,3 +359,98 @@ export function packOwnerActions(pack: ActionPack, fingerprint: string): OwnerAc
     covered: true
   }));
 }
+
+export interface PackCallFile {
+  // Absolute Windows path of a file to load, in order.
+  path: string;
+  bytes: number;
+  // Modification time in ms the core saw when it checked the fingerprint.
+  modified: number;
+}
+
+// What the core attaches to a compiled pack ownerAction: the approved pack's
+// call, checked again by the host against approved.json and the files' size
+// and modification time before anything loads.
+export interface PackCall {
+  id: string;
+  fingerprint: string;
+  kind: "pack" | "motionDock";
+  needs: ActionPackNeed[];
+  files: PackCallFile[];
+  call: string;
+  args: ActionPackArgs;
+  params: OwnerActionParam[];
+  minTargets: number;
+  maxTargets: number;
+}
+
+export function packCallShapeProblem(value: unknown, action: string): string | null {
+  if (!isRecord(value)) return "pack must be an object.";
+  if (
+    unknownKeys(value, [
+      "id",
+      "fingerprint",
+      "kind",
+      "needs",
+      "files",
+      "call",
+      "args",
+      "params",
+      "minTargets",
+      "maxTargets"
+    ])
+  )
+    return "pack has an unexpected field.";
+  if (typeof value.id !== "string" || !PACK_ID.test(value.id)) return "pack.id is invalid.";
+  if (!action.startsWith(`${ACTION_PACK_ID_PREFIX}${value.id}.`))
+    return "pack.id does not match the action.";
+  if (typeof value.fingerprint !== "string" || !/^[0-9a-f]{64}$/.test(value.fingerprint))
+    return "pack.fingerprint must be a SHA-256 hex string.";
+  if (value.kind !== "pack" && value.kind !== "motionDock") return "pack.kind is invalid.";
+  if (
+    !Array.isArray(value.needs) ||
+    !value.needs.every((need) => NEEDS.includes(need as ActionPackNeed))
+  )
+    return "pack.needs is invalid.";
+  if (
+    !Array.isArray(value.files) ||
+    value.files.length === 0 ||
+    value.files.length > ACTION_PACK_LIMITS.files ||
+    !value.files.every(
+      (file) =>
+        isRecord(file) &&
+        unknownKeys(file, ["path", "bytes", "modified"]) === null &&
+        typeof file.path === "string" &&
+        isAbsolutePackPath(file.path) &&
+        scriptPathProblem(file.path, "file") === null &&
+        Number.isSafeInteger(file.bytes) &&
+        (file.bytes as number) >= 0 &&
+        Number.isSafeInteger(file.modified) &&
+        (file.modified as number) >= 0
+    )
+  )
+    return "pack.files must be absolute script paths with size and modification time.";
+  if (packCallProblem(value.call)) return "pack.call is invalid.";
+  if (
+    value.kind === "motionDock" &&
+    !/^actions\.[A-Za-z_][A-Za-z0-9_]*$/.test(value.call as string)
+  )
+    return "Motion Dock calls must name an actions entry.";
+  if (!ARGS.includes(value.args as ActionPackArgs)) return "pack.args is invalid.";
+  if (!Array.isArray(value.params) || value.params.length > ACTION_PACK_LIMITS.params)
+    return "pack.params is invalid.";
+  const names = new Set<string>();
+  for (let i = 0; i < value.params.length; i += 1) {
+    const issue = paramProblem(value.params[i], `pack.params[${i}]`, names);
+    if (issue) return issue;
+  }
+  if (
+    !Number.isSafeInteger(value.minTargets) ||
+    !Number.isSafeInteger(value.maxTargets) ||
+    (value.minTargets as number) < 0 ||
+    (value.maxTargets as number) < (value.minTargets as number) ||
+    (value.maxTargets as number) > ACTION_PACK_LIMITS.maxTargets
+  )
+    return "pack.minTargets/maxTargets are invalid.";
+  return null;
+}

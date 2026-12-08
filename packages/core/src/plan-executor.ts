@@ -7,6 +7,7 @@ import {
   agentError,
   contextProblem,
   isId,
+  isPackActionId,
   isRecord,
   projectContextProblem,
   validateHostResult,
@@ -15,6 +16,7 @@ import {
   type HostRequest,
   type JsonValue,
   type OwnerAction,
+  type PackCall,
   type PlanContext,
   type ProjectContext,
   type ToolResult
@@ -335,6 +337,8 @@ export interface ApplyPlanOptions {
   requestId: string;
   dryRun?: boolean;
   ownerActions?: readonly OwnerAction[];
+  // Stage 16 (D19): approved pack calls by action id.
+  packCalls?: ReadonlyMap<string, PackCall>;
   // Output Cycle presets (D16): where the template is read and presets written.
   presetIo?: PresetIo;
 }
@@ -365,7 +369,12 @@ export async function applyPlan(
       fail("VALIDATION_FAILED", "dryRun must be a boolean.");
     // Compile/snapshot synchronously before any async boundary. Caller changes
     // cannot affect the request, assumptions or session pin already validated.
-    const compiled = compilePlan(plan, context, options.ownerActions ?? OWNER_ACTIONS),
+    const compiled = compilePlan(
+        plan,
+        context,
+        options.ownerActions ?? OWNER_ACTIONS,
+        options.packCalls
+      ),
       compId = compiled.batch.compId,
       inspectedIds = new Set("layers" in context ? context.layers.map((layer) => layer.id) : []);
     base.hostSessionId = compiled.hostSessionId;
@@ -460,11 +469,15 @@ export async function applyPlan(
             entry.action !== (expected.op as { action: string }).action ||
             typeof entry.controlLayerId !== "number" ||
             !Number.isSafeInteger(entry.controlLayerId) ||
-            entry.controlLayerId < 1 ||
-            inspectedIds.has(entry.controlLayerId) ||
-            !result.createdLayerIds.includes(entry.controlLayerId) ||
+            // Pack actions (D19) create no control layer and report 0.
+            (isPackActionId(entry.action as string)
+              ? entry.controlLayerId !== 0
+              : entry.controlLayerId < 1 ||
+                inspectedIds.has(entry.controlLayerId) ||
+                !result.createdLayerIds.includes(entry.controlLayerId)) ||
             !Array.isArray(entry.createdLayerIds) ||
-            !entry.createdLayerIds.includes(entry.controlLayerId) ||
+            (!isPackActionId(entry.action as string) &&
+              !entry.createdLayerIds.includes(entry.controlLayerId)) ||
             !entry.createdLayerIds.every(
               (id) =>
                 typeof id === "number" &&

@@ -8,10 +8,12 @@ import { join, dirname } from "node:path";
 import {
   ACTION_PACK_FILE,
   isAbsolutePackPath,
+  packActionId,
   packOwnerActions,
   parseActionPack,
   type ActionPack,
-  type OwnerAction
+  type OwnerAction,
+  type PackCall
 } from "@ae-motion-agent/contracts";
 
 export const PACK_APPROVALS_FILE = "approved.json";
@@ -333,4 +335,24 @@ export function scanPacks(root: string | null): PackScan {
 
 export function approvedPackOwnerActions(scan: PackScan): OwnerAction[] {
   return scan.approved.flatMap((loaded) => packOwnerActions(loaded.pack, loaded.fingerprint));
+}
+
+// The calls the compiler attaches to approved pack actions, by action id.
+export function approvedPackCalls(scan: PackScan): Map<string, PackCall> {
+  const calls = new Map<string, PackCall>();
+  for (const loaded of scan.approved)
+    for (const action of loaded.pack.actions)
+      calls.set(packActionId(loaded.pack.id, action.name), {
+        id: loaded.pack.id,
+        fingerprint: loaded.fingerprint,
+        kind: loaded.kind,
+        needs: [...loaded.pack.needs],
+        files: loaded.files.map((file) => ({ ...file })),
+        call: action.call,
+        args: action.args,
+        params: [...action.params],
+        minTargets: action.minTargets,
+        maxTargets: action.maxTargets
+      });
+  return calls;
 }

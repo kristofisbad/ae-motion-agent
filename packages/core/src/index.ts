@@ -85,6 +85,7 @@ export {
   type InstalledFont
 } from "./fonts";
 export {
+  approvedPackCalls,
   approvedPackOwnerActions,
   fingerprintFiles,
   loadPack,

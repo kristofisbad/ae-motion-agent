@@ -9,6 +9,7 @@ import {
   BATCH_CONTRACT,
   LIMITS,
   OWNER_ACTIONS,
+  isPackActionId,
   PROPERTY_ALIASES,
   TEXT_DOCUMENT_PATH,
   agentError,
@@ -923,7 +924,8 @@ export type FakeOwnerActionHandler = (context: {
   taskId: string;
   allocateLayerId: () => number;
 }) => {
-  controlLayer: FakeLayer;
+  // Pack actions (D19) create no control layer.
+  controlLayer: FakeLayer | null;
   createdLayers?: FakeLayer[];
   changedLayers?: FakeLayer[];
 };
@@ -1514,7 +1516,7 @@ export class FakeAe implements PlanHost {
           if (!this.ownerActionHandlers.has(op.action))
             reject("UNSUPPORTED", `Owner action "${op.action}" has no fake host handler.`);
           op.targets.forEach(target);
-          if (++layerCount > LIMITS.inspectLayers)
+          if (!isPackActionId(op.action) && ++layerCount > LIMITS.inspectLayers)
             reject("LIMIT_EXCEEDED", "Comp layer limit exceeded.");
           if (op.ref !== null) {
             const control = newLayer(0, "shape", [comp.width / 2, comp.height / 2]);
@@ -3462,17 +3464,17 @@ export class FakeAe implements PlanHost {
             if (!actionCreated.includes(entry.id)) actionCreated.push(entry.id);
             if (!actionChanged.includes(entry.id)) actionChanged.push(entry.id);
           };
-          addCreated(outcome.controlLayer);
+          if (outcome.controlLayer) addCreated(outcome.controlLayer);
           for (const extra of outcome.createdLayers ?? []) addCreated(extra);
           for (const entry of [...(outcome.changedLayers ?? []), ...targets]) {
             if (!changed.includes(entry.id)) changed.push(entry.id);
             if (!actionChanged.includes(entry.id)) actionChanged.push(entry.id);
           }
-          if (op.ref !== null) refs[op.ref] = outcome.controlLayer.id;
+          if (op.ref !== null && outcome.controlLayer) refs[op.ref] = outcome.controlLayer.id;
           ownerActions.push({
             operationIndex: index,
             action: op.action,
-            controlLayerId: outcome.controlLayer.id,
+            controlLayerId: outcome.controlLayer ? outcome.controlLayer.id : 0,
             createdLayerIds: actionCreated,
             changedLayerIds: actionChanged
           });
