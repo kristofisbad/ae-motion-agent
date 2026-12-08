@@ -485,8 +485,8 @@ that includes the measurement tool), park, or drop.
 
 ### Backlog (fix when a stage touches the area)
 
-- MCP tool text grows with every Stage 17 operation (budget raised to 19,900
-  characters for items 2 and 9). Before the next wave, move long-tail
+- MCP tool text grows with every Stage 17 operation (the masks branch raises
+  the budget to 19,900 characters). Before the next wave, move long-tail
   operation details into an on-demand guide resource so tool definitions stay
   small.
 
