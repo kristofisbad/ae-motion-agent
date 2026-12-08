@@ -109,6 +109,9 @@ Read before running a real-AE suite. `PLAN.md` §8 holds the testing model.
   health recognition, forced failure via `$.global.__PROXRIG_TEST_FAIL__` ->
   `PROXRIG_LIBRARY.setFault("create")` leaving no partial rig behind, and exact
   scratch cleanup.
+- `npm run test:ae:packs -- --owner-ready` — runs `tests/host/Packs-SelfTest.jsx`
+  with the two test packs from `tests/fixtures/packs` installed and approved for
+  the run only (`approved.json` backed up and restored, packs removed after).
 - `npm run fixture:s4 -- --owner-ready` — builds the 20-layer S4 fixture comp in
   the open project through the MCP server plus a test-only native harness.
 - `npm run capture:effects -- --owner-ready [--skip <matchName>]` — dev capture
