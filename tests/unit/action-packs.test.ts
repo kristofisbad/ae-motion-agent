@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  extractPackSource,
   findOwnerAction,
   isPackActionId,
   ownerActionParamsProblem,
@@ -76,7 +75,6 @@ test("a valid pack parses with defaults for optional lists", () => {
   const result = parseActionPack({ ...pack(), needs: undefined });
   assert.ok(result.ok);
   assert.deepEqual(result.pack.needs, []);
-  assert.deepEqual(result.pack.extract, []);
   assert.equal(result.pack.actions.length, 2);
 });
 
@@ -148,34 +146,6 @@ test("action and param rules", () => {
   const repeated = pack();
   (repeated.actions as Record<string, unknown>[])[1]!.name = "simplifyPath";
   assert.match(problem(repeated), /repeated/);
-});
-
-test("extracts write a pack-relative jsx that files load", () => {
-  const extract = {
-    output: "md/module.jsx",
-    from: "C:\\MD\\assets\\main.js",
-    start: "/*S*/",
-    end: "/*E*/"
-  };
-  assert.ok(parseActionPack(pack({ files: ["md/module.jsx"], extract: [extract] })).ok);
-  assert.match(problem(pack({ files: ["other.jsx"], extract: [extract] })), /listed in files/);
-  assert.match(
-    problem(pack({ files: ["md/module.jsx"], extract: [{ ...extract, start: "" }] })),
-    /start must be a marker/
-  );
-  assert.match(
-    problem(
-      pack({ files: ["C:\\x\\module.jsx"], extract: [{ ...extract, output: "C:\\x\\module.jsx" }] })
-    ),
-    /pack-relative \.jsx/
-  );
-});
-
-test("extractPackSource cuts between unique markers", () => {
-  assert.equal(extractPackSource("aa/*S*/body/*E*/zz", "/*S*/", "/*E*/"), "body");
-  assert.equal(extractPackSource("no markers", "/*S*/", "/*E*/"), null);
-  assert.equal(extractPackSource("/*S*/x/*S*/y/*E*/", "/*S*/", "/*E*/"), null);
-  assert.equal(extractPackSource("/*S*/x", "/*S*/", "/*E*/"), null);
 });
 
 test("approved pack actions validate like owner actions", () => {

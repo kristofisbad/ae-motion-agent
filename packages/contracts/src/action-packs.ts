@@ -16,13 +16,11 @@ export const ACTION_PACK_ID_PREFIX = "pack.";
 
 export const ACTION_PACK_LIMITS = {
   files: 32,
-  extracts: 16,
   actions: 64,
   params: 32,
   nameLength: 80,
   descriptionLength: 1000,
   pathLength: 260,
-  markerLength: 2000,
   maxTargets: 1000
 } as const;
 
@@ -30,16 +28,6 @@ export const ACTION_PACK_LIMITS = {
 export type ActionPackArgs = "none" | "object" | "positional";
 // Helpers the host defines before loading the pack's files.
 export type ActionPackNeed = "JSON" | "marks";
-
-export interface ActionPackExtract {
-  // Pack-relative .jsx file the panel writes at install; must also be in files.
-  output: string;
-  // Installed file to cut from (for example Motion Dock's UI bundle).
-  from: string;
-  // The text between the first start marker and the next end marker, markers excluded.
-  start: string;
-  end: string;
-}
 
 export interface ActionPackAction {
   name: string;
@@ -58,7 +46,6 @@ export interface ActionPack {
   tool: { name: string; version: string };
   needs: readonly ActionPackNeed[];
   files: readonly string[];
-  extract: readonly ActionPackExtract[];
   actions: readonly ActionPackAction[];
 }
 
@@ -279,29 +266,6 @@ function actionProblem(action: unknown, where: string, names: Set<string>): stri
   return null;
 }
 
-function extractProblem(extract: unknown, where: string, files: readonly string[]): string | null {
-  if (!isRecord(extract)) return `${where} must be an object.`;
-  const extra = unknownKeys(extract, ["output", "from", "start", "end"]);
-  if (extra) return `${where} has unknown field "${extra}".`;
-  const output = scriptPathProblem(extract.output, `${where}.output`);
-  if (output) return output;
-  if (isAbsolutePackPath(extract.output as string) || !/\.jsx$/i.test(extract.output as string))
-    return `${where}.output must be a pack-relative .jsx file.`;
-  if (!files.includes(extract.output as string))
-    return `${where}.output must also be listed in files.`;
-  const from = packPathProblem(extract.from, `${where}.from`);
-  if (from) return from;
-  for (const key of ["start", "end"] as const) {
-    if (
-      typeof extract[key] !== "string" ||
-      extract[key] === "" ||
-      (extract[key] as string).length > ACTION_PACK_LIMITS.markerLength
-    )
-      return `${where}.${key} must be a marker of 1-${ACTION_PACK_LIMITS.markerLength} characters.`;
-  }
-  return null;
-}
-
 export function parseActionPack(value: unknown): ActionPackParse {
   const fail = (problem: string): ActionPackParse => ({ ok: false, problem });
   if (!isRecord(value)) return fail("action.json must hold a JSON object.");
@@ -312,7 +276,6 @@ export function parseActionPack(value: unknown): ActionPackParse {
     "tool",
     "needs",
     "files",
-    "extract",
     "actions"
   ]);
   if (extra) return fail(`Unknown field "${extra}".`);
@@ -348,17 +311,6 @@ export function parseActionPack(value: unknown): ActionPackParse {
   }
   const lowered = files.map((file) => (file as string).replace(/\\/g, "/").toLowerCase());
   if (new Set(lowered).size !== lowered.length) return fail("files must not repeat a file.");
-  const extracts = value.extract ?? [];
-  if (!Array.isArray(extracts) || extracts.length > ACTION_PACK_LIMITS.extracts)
-    return fail(`extract must be a list of at most ${ACTION_PACK_LIMITS.extracts}.`);
-  const outputs = new Set<string>();
-  for (let i = 0; i < extracts.length; i += 1) {
-    const issue = extractProblem(extracts[i], `extract[${i}]`, files as string[]);
-    if (issue) return fail(issue);
-    const output = (extracts[i] as ActionPackExtract).output.toLowerCase();
-    if (outputs.has(output)) return fail(`extract[${i}].output repeats another extract's output.`);
-    outputs.add(output);
-  }
   const actions = value.actions;
   if (
     !Array.isArray(actions) ||
@@ -380,7 +332,6 @@ export function parseActionPack(value: unknown): ActionPackParse {
       tool: { name: tool.name as string, version: tool.version as string },
       needs: needs as ActionPackNeed[],
       files: files as string[],
-      extract: extracts as ActionPackExtract[],
       actions: actions as ActionPackAction[]
     }
   };
@@ -407,15 +358,4 @@ export function packOwnerActions(pack: ActionPack, fingerprint: string): OwnerAc
     maxTargets: action.maxTargets,
     covered: true
   }));
-}
-
-// The text an extract produces: between the first start marker and the next
-// end marker, markers excluded. null when a marker is missing or the start
-// marker occurs twice (an ambiguous cut after a tool update).
-export function extractPackSource(source: string, start: string, end: string): string | null {
-  const from = source.indexOf(start);
-  if (from < 0 || source.indexOf(start, from + 1) >= 0) return null;
-  const body = from + start.length;
-  const to = source.indexOf(end, body);
-  return to < 0 ? null : source.slice(body, to);
 }

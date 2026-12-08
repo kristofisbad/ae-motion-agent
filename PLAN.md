@@ -265,8 +265,8 @@ and real-AE coverage before it is listed in `ae_capabilities`. The standalone
 scripts keep working on their own and recognise rigs the agent made.
 
 Stage 16 adds a second kind (owner decisions 2026-12-07/08): user-installed
-packs for any installed tool, third-party ones included (Kease, Motion Dock),
-loaded with `$.evalFile` only after a person approved their exact files in
+packs that call installed tools in place, third-party ones included (Kease,
+Motion Dock custom tools; nothing copied, no licence gate bypassed), loaded with `$.evalFile` only after a person approved their exact files in
 the panel. The
 AI still never sends, installs or approves code; built-in actions keep the
 rules above.
@@ -424,8 +424,10 @@ Rules for all of these are in `ae-motion-contracts`. Stage 6 was never used.
 
 Goal: tools the owner has installed, including third-party ones they did not
 write, become actions the AI can call, without a build. Owner requests
-2026-12-07/08: Motion Dock (custom tools and its built-in modules), Kease and
-similar extensions and scripts.
+2026-12-07/08: Kease, Motion Dock custom tools and similar extensions and
+scripts. The owner wants to call installed tools, never take their code: a
+pack copies nothing, extracts nothing and never reaches a feature the tool
+itself locks behind its licence (2026-12-08).
 
 Rules (keep §1.1 and §4.3 safety): the AI never installs, approves or sends
 code at runtime. A pack is data (`action.json`) naming installed script files
@@ -434,7 +436,8 @@ AI calls only approved actions, with parameters checked against the manifest,
 inside the plan's one undo group. A pack has full ExtendScript power, so the
 approval dialog says so plainly. Packs for third-party tools reference the
 installed files in place (never copied into this repo); Claude writes and
-tests the manifests (owner decision 2026-12-08).
+tests the manifests, finding a tool's calls only to the extent needed to call
+it like its own buttons do (owner decision 2026-12-08).
 
 - [x] Pack format (`packages/contracts/src/action-packs.ts`): a folder under `%APPDATA%\ae-motion-agent\actions\<id>\`
       with `action.json`: id, name, the tool's name and version, files loaded
@@ -445,11 +448,6 @@ tests the manifests (owner decision 2026-12-08).
       how arguments are passed (none, one params object, positional), typed
       params with ranges and defaults, and a target count. Targets arrive as
       the selection in the opened comp. Contracts validate the manifest.
-- [ ] Extracted sources: a pack may name a source file plus start/end markers;
-      the panel cuts that text out at install (Motion Dock's built-in module
-      code lives inside its minified UI bundle) and stores the result in the
-      pack folder. The fingerprint covers the extracted text, so a Motion Dock
-      update refuses the pack until it is redone and approved again.
 - [ ] Panel: "Add action…" picks a folder, shows name, files, actions and a
       SHA-256 fingerprint, and asks the owner to allow it; list, disable and
       remove. Approvals live in the owner settings file.
@@ -462,19 +460,22 @@ tests the manifests (owner decision 2026-12-08).
       there) and report created/changed layers by diffing the comp, so
       ownership markers and clean/partial errors keep working. A function's
       `{success: false, error}` or thrown error fails the plan at its index.
-- [ ] Packs written and tested by Claude: Kease (functions found in its UI
-      code), the Motion Dock starter custom tool, and Motion Dock built-in
-      modules the owner names. Custom tools that declare `effects` are refused
-      with the reason (Motion Dock compiles those effects itself).
+- [ ] Packs written and tested by Claude: Kease (the calls its free buttons
+      make: ease in/mid/out, bounce, overshoot, continuous, simplify path,
+      copy/paste values) and the Motion Dock starter custom tool. Custom tools
+      that declare `effects` are refused with the reason (Motion Dock compiles
+      those effects itself). Motion Dock's built-in modules are out: their
+      code lives inside Motion Dock's UI bundle, and calling them would mean
+      copying it.
 - [ ] MCP: approved actions appear in `ae_capabilities` and the
       `ownerAction` operation; the owner-tools guide explains pack actions.
 - [ ] Move AutoCarousel, Cascade and ProxRig onto the same plumbing where it
       removes hand-written code (they stay bundled and pinned).
-- [ ] Tests: manifest validation, extraction, fingerprint refusal, a pack with
+- [ ] Tests: manifest validation, fingerprint refusal, a pack with
       parameters and a selection-based action in fake AE and in real AE 2026.
 
-Checkpoint 16: in real AE 2026 the owner approves the Kease pack and one
-Motion Dock pack in the panel, the AI uses both in a plan (one Ctrl+Z reverts
+Checkpoint 16: in real AE 2026 the owner approves the Kease pack and a Motion
+Dock custom-tool pack in the panel, the AI uses both in a plan (one Ctrl+Z reverts
 it), and editing or updating a pack's files makes it refused until approved
 again.
 
@@ -636,7 +637,7 @@ owner's decision here: continue (with a new stage plan), park, or drop.
 ## 12. Next action
 
 Stage 16 user-installed actions (§9), starting with the pack format
-(contracts), then the Kease and Motion Dock packs; then Stage 13 templates, starting with the
+(contracts, done), then the host loader, panel approval and the Kease pack; then Stage 13 templates, starting with the
 template format and expansion engine. Before that, run `test:ae:autocarousel`
 and `test:ae:batch` for the video-scripts fixes (see Backlog).
 Checkpoint 14 passed 2026-11-20 (run by Claude; the owner delegated the
