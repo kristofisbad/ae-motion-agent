@@ -6,6 +6,7 @@
     passed = 0,
     failed = 0,
     lines = [],
+    named,
     scratch = [],
     priorHost = $.global.AEMotionAgent,
     nonce =
@@ -259,8 +260,13 @@
     // An unusable card is refused by name and reason, before any write (video-scripts
     // fix list). An adjustment layer takes the same path as a null; addNull() would
     // leave a solid footage item in the project.
+    // Fresh 2D cards: the 3D carousel above made Card 1-3 3D, which the generic
+    // target check refuses before the card check runs.
     nullCard = addRectCard(comp, "Adjustment Card");
     nullCard.adjustmentLayer = true;
+    c1 = addRectCard(comp, "Spare 1");
+    c2 = addRectCard(comp, "Spare 2");
+    c3 = addRectCard(comp, "Spare 3");
     before = revision(comp);
     failRaw = call("applyBatch", {
       batch: {
@@ -297,11 +303,13 @@
         ]
       }
     });
-    check(
+    named =
       failRaw.indexOf("Card 1 (") >= 0 &&
-        failRaw.indexOf("Adjustment Card") >= 0 &&
-        failRaw.indexOf("is an adjustment layer") >= 0,
-      "card refusal names the card and reason"
+      failRaw.indexOf("Adjustment Card") >= 0 &&
+      failRaw.indexOf("is an adjustment layer") >= 0;
+    check(
+      named,
+      "card refusal names the card and reason" + (named ? "" : ": " + failRaw.substring(0, 500))
     );
     check(failRaw.indexOf('"partialChanges":false') >= 0, "card refusal reports no changes");
     check(revision(comp) === before, "card refusal keeps the revision");
