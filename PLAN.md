@@ -425,7 +425,11 @@ Rules for all of these are in `ae-motion-contracts`. Stage 6 was never used.
 Goal: anyone using this tool can make their own After Effects scripts callable
 through the MCP, without a build (owner, 2026-12-08). Two formats: our
 `action.json` pack, and Motion Dock custom-tool folders as people already write
-them. Kease is the example of an installed extension called in place. The owner wants to call installed tools, never take their code: a
+them. Kease is the example of an installed extension called in place. The
+panel also lists every script in AE's Scripts folders: an allowed script runs
+as a whole with the targets selected, like a preset the AI calls instead of
+building by hand (owner, 2026-12-08). ScriptUI panels are out: their buttons
+call functions sealed inside the file. The owner wants to call installed tools, never take their code: a
 pack copies nothing, extracts nothing and never reaches a feature the tool
 itself locks behind its licence (2026-12-08).
 
@@ -448,10 +452,11 @@ it like its own buttons do (owner decision 2026-12-08).
       how arguments are passed (none, one params object, positional), typed
       params with ranges and defaults, and a target count. Targets arrive as
       the selection in the opened comp. Contracts validate the manifest.
-- [ ] Panel: "Add action…" picks a folder, shows name, files, actions and a
-      SHA-256 fingerprint, and asks the owner to allow it; list, disable and
-      remove. Approvals live in the owner settings file.
-- [ ] Host: loads an approved pack's files with `$.evalFile` only when the
+- [x] Panel: Actions screen (settings menu) lists packs and Scripts-folder
+      scripts; Review shows tool, files, actions and fingerprint; Allow,
+      on/off, Remove (withdraws approval, keeps files); "Add action…" picks a
+      .jsx/.jsxbin. Owner click-through is part of Checkpoint 16.
+- [x] Host: loads an approved pack's files with `$.evalFile` only when the
       fingerprint still matches (changed files are refused until approved
       again); opens the target comp, selects the targets, calls the function
       and restores the selection after. Supplies `JSON` and a Motion Dock
@@ -460,6 +465,7 @@ it like its own buttons do (owner decision 2026-12-08).
       there) and report created/changed layers by diffing the comp, so
       ownership markers and clean/partial errors keep working. A function's
       `{success: false, error}` or thrown error fails the plan at its index.
+      Run actions (`run` instead of `call`) run a whole script file.
 - [ ] Packs written and tested by Claude: Kease (the calls its free buttons
       make: ease in/mid/out, bounce, overshoot, continuous, simplify path,
       copy/paste values) and the Motion Dock starter custom tool. Custom tools
@@ -477,13 +483,13 @@ it like its own buttons do (owner decision 2026-12-08).
       `ownerAction` operation; the owner-tools guide explains pack actions.
 - [ ] Move AutoCarousel, Cascade and ProxRig onto the same plumbing where it
       removes hand-written code (they stay bundled and pinned).
-- [ ] Tests: manifest validation, fingerprint refusal, a pack with
+- [x] Tests: manifest validation, fingerprint refusal, a pack with
       parameters and a selection-based action in fake AE and in real AE 2026.
 
 Checkpoint 16: in real AE 2026 the owner approves the Kease pack and a Motion
-Dock custom-tool pack in the panel, the AI uses both in a plan (one Ctrl+Z reverts
-it), and editing or updating a pack's files makes it refused until approved
-again.
+Dock custom-tool pack in the panel, allows one Scripts-folder script, the AI
+uses them in a plan (one Ctrl+Z reverts it), and editing or updating a pack's
+files makes it refused until approved again.
 
 ### Stage 13 — Template library v1 (M–L)
 
