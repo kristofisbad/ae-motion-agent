@@ -7,8 +7,7 @@ import {
   validateHostRequest,
   validateHostResult,
   type HostRequest,
-  type HostResult,
-  type PackCall
+  type HostResult
 } from "@ae-motion-agent/contracts";
 
 export interface CepHost {
@@ -20,54 +19,11 @@ export function hostScript(request: HostRequest): string {
   if (new TextEncoder().encode(json).byteLength > LIMITS.jsonBytes)
     throw new Error("Host request exceeds the payload limit.");
   const encoded = JSON.stringify(encodeURIComponent(json));
-  const loads = packLoadSteps(request);
   return (
-    "($.global.AEMotionAgent && $.global.AEMotionAgent.execute" +
-    (loads.length > 0 ? " && $.global.AEMotionAgent.packLoad" : "") +
-    ") ? (" +
-    loads.map((step) => step + ", ").join("") +
-    "$.global.AEMotionAgent.execute(decodeURIComponent(" +
+    "($.global.AEMotionAgent && $.global.AEMotionAgent.execute) ? $.global.AEMotionAgent.execute(decodeURIComponent(" +
     encoded +
-    "))) : 'AEMOTIONAGENT_HOST_NOT_LOADED'"
+    ")) : 'AEMOTIONAGENT_HOST_NOT_LOADED'"
   );
-}
-
-const literal = (text: string): string =>
-  "decodeURIComponent(" + JSON.stringify(encodeURIComponent(text)) + ")";
-
-// Stage 16 (D19): pack files must load at script top level, because
-// $.evalFile inside a host function keeps their declarations local. For each
-// approved pack in an applyBatch, the host first re-checks approval and the
-// files (packLoad answers "load", "skip" or "refused: ..."); only on "load"
-// does this top-level script run $.evalFile on the approved paths and report
-// packLoaded (with a Motion Dock tool's global `actions`). Paths and pack data
-// are URI-encoded JSON literals, never code.
-function packLoadSteps(request: HostRequest): string[] {
-  if (request.method !== "applyBatch") return [];
-  const batch = (request.params as { batch?: { operations?: unknown[] } }).batch;
-  const seen = new Set<string>();
-  const steps: string[] = [];
-  for (const op of batch?.operations ?? []) {
-    const pack = (op as { op?: string; pack?: PackCall }).pack;
-    if ((op as { op?: string }).op !== "ownerAction" || !pack) continue;
-    const key = pack.id + ":" + pack.fingerprint;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const packJson = literal(JSON.stringify(pack));
-    steps.push(
-      "($.global.AEMotionAgent.packLoad(" +
-        packJson +
-        ') === "load" ? (' +
-        pack.files
-          .filter((file) => file.run !== true)
-          .map((file) => "$.evalFile(new File(" + literal(file.path) + ")), ")
-          .join("") +
-        "$.global.AEMotionAgent.packLoaded(" +
-        packJson +
-        ', typeof actions === "undefined" ? null : actions)) : 0)'
-    );
-  }
-  return steps;
 }
 export function callHost(host: CepHost, request: HostRequest): Promise<HostResult> {
   // No timeout here: freeing the in-host busy fence before the real callback is

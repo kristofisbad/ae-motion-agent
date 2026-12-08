@@ -30,7 +30,6 @@
     "test:ae:autocarousel": "node scripts/run-ae-autocarousel.mjs",
     "test:ae:cascade": "node scripts/run-ae-cascade.mjs",
     "test:ae:proxrig": "node scripts/run-ae-proxrig.mjs",
-    "test:ae:packs": "node scripts/run-ae-packs.mjs",
     "clean": "node scripts/clean.mjs",
     "logs:clean": "node scripts/logs-clean.mjs",
     "fixture:s4": "node scripts/make-s4-fixture.mjs",

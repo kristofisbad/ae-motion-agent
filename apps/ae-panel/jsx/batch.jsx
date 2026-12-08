@@ -481,11 +481,7 @@ function batchField(value, type) {
   if (type === "frameRate") return boundedNumber(value, 1, 999);
   if (type === "pixelAspect") return boundedNumber(value, 0.01, 100);
   if (type === "actionId")
-    return (
-      typeof value === "string" &&
-      (/^[a-z][a-z0-9_.-]{0,63}$/.test(value) ||
-        /^pack\.[a-z][a-z0-9-]{1,39}\.[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(value))
-    );
+    return typeof value === "string" && /^[a-z][a-z0-9_.-]{0,63}$/.test(value);
   if (type === "optionalRef") return value === null || batchRef(value);
   if (type === "ownerActionParams") {
     if (!record(value)) return false;
@@ -504,8 +500,6 @@ function batchField(value, type) {
       }
     return true;
   }
-  if (type === "ownerTargets")
-    return value instanceof Array && (value.length === 0 || batchField(value, "layers"));
   if (type === "layers") {
     if (
       !(value instanceof Array) ||
@@ -1398,447 +1392,6 @@ ownerActionHandlers["proxrig.create"] = function (comp, targets, op) {
     changedLayers: created.targets
   };
 };
-// Stage 16 (D19): user-installed action packs. The core attaches op.pack only
-// for packs a person approved in the panel; the host checks approved.json and
-// each file's size and modification time again before loading anything. Pack
-// files are local files a person approved, never content received from the AI.
-var PACK_ACTION_PATTERN = /^pack\.([a-z][a-z0-9-]{1,39})\.([A-Za-z_][A-Za-z0-9_]{0,63})$/;
-// A call must reach a function the pack defines, not an ExtendScript or AE
-// built-in the AI could drive with its own arguments.
-var PACK_BLOCKED_ROOTS =
-  /^(\$|app|system|eval|Function|File|Folder|Socket|ExternalObject|BridgeTalk|XML|Window|CSXSEvent|Object|Array|String|Number|Boolean|Math|Date|RegExp|Error|JSON|marks|AEMotionAgent|AE_SELFTEST)$/;
-var loadedPacks = {};
-function isPackAction(actionId) {
-  return typeof actionId === "string" && PACK_ACTION_PATTERN.test(actionId);
-}
-function packsFolderPath() {
-  return Folder.userData.fsName + "/ae-motion-agent/actions";
-}
-function packFileText(path) {
-  var file = new File(path),
-    text;
-  file.encoding = "UTF-8";
-  if (!file.exists || !file.open("r")) return null;
-  try {
-    text = file.read();
-  } finally {
-    file.close();
-  }
-  return text;
-}
-function packCallPath(call, kind) {
-  var parts, i;
-  if (typeof call !== "string" || call.length > 200) return false;
-  parts = call.split(".");
-  if (parts.length < 1 || parts.length > 4) return false;
-  for (i = 0; i < parts.length; i += 1)
-    if (!/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(parts[i]) || es3Reserved(parts[i])) return false;
-  if (PACK_BLOCKED_ROOTS.test(parts[0]) && !(kind === "motionDock" && parts[0] === "actions"))
-    return false;
-  if (kind === "motionDock") return parts.length === 2 && parts[0] === "actions";
-  return true;
-}
-function es3Reserved(word) {
-  return /^(break|case|catch|continue|default|delete|do|else|finally|for|function|if|in|instanceof|new|return|switch|this|throw|try|typeof|var|void|while|with|abstract|boolean|byte|char|class|const|debugger|double|enum|export|extends|final|float|goto|implements|import|int|interface|long|native|package|private|protected|public|short|static|super|synchronized|throws|transient|volatile|null|true|false|undefined|prototype|constructor|__proto__)$/.test(
-    word
-  );
-}
-function packShapeProblem(op) {
-  var pack = op.pack,
-    match = PACK_ACTION_PATTERN.exec(op.action),
-    i,
-    file;
-  if (!record(pack)) return "pack is missing.";
-  if (
-    !exactFields(
-      pack,
-      [
-        "id",
-        "fingerprint",
-        "kind",
-        "needs",
-        "files",
-        "call",
-        "args",
-        "params",
-        "minTargets",
-        "maxTargets"
-      ].concat(own(pack, "run") ? ["run"] : [])
-    )
-  )
-    return "pack has missing or unexpected fields.";
-  if (!match || pack.id !== match[1]) return "pack.id does not match the action.";
-  if (typeof pack.fingerprint !== "string" || !/^[0-9a-f]{64}$/.test(pack.fingerprint))
-    return "pack.fingerprint is invalid.";
-  if (pack.kind !== "pack" && pack.kind !== "motionDock") return "pack.kind is invalid.";
-  if (!(pack.needs instanceof Array)) return "pack.needs is invalid.";
-  for (i = 0; i < pack.needs.length; i += 1)
-    if (pack.needs[i] !== "JSON" && pack.needs[i] !== "marks") return "pack.needs is invalid.";
-  if (!(pack.files instanceof Array) || pack.files.length < 1 || pack.files.length > 32)
-    return "pack.files is invalid.";
-  for (i = 0; i < pack.files.length; i += 1) {
-    file = pack.files[i];
-    if (
-      !record(file) ||
-      !exactFields(file, ["path", "bytes", "modified"].concat(own(file, "run") ? ["run"] : [])) ||
-      (own(file, "run") && file.run !== true) ||
-      typeof file.path !== "string" ||
-      !/^[A-Za-z]:[\\\/]/.test(file.path) ||
-      !/\.(jsx|jsxbin)$/i.test(file.path) ||
-      typeof file.bytes !== "number" ||
-      Math.floor(file.bytes) !== file.bytes ||
-      file.bytes < 0 ||
-      typeof file.modified !== "number" ||
-      Math.floor(file.modified) !== file.modified ||
-      file.modified < 0
-    )
-      return "pack.files is invalid.";
-  }
-  if (
-    pack.kind === "motionDock" &&
-    (pack.files.length !== 1 || !/\.jsx$/i.test(pack.files[0].path))
-  )
-    return "Motion Dock packs load one host/actions.jsx file.";
-  if (own(pack, "run")) {
-    if (pack.kind !== "pack" || pack.call !== "" || !packRunFile(pack))
-      return "pack.run must be one of the pack's run files, with an empty call.";
-    if (pack.args !== "none" || !(pack.params instanceof Array) || pack.params.length > 0)
-      return "pack.run actions take no params.";
-  } else if (!packCallPath(pack.call, pack.kind)) return "pack.call is invalid.";
-  if (pack.args !== "none" && pack.args !== "object" && pack.args !== "positional")
-    return "pack.args is invalid.";
-  if (!(pack.params instanceof Array) || pack.params.length > 32) return "pack.params is invalid.";
-  for (i = 0; i < pack.params.length; i += 1)
-    if (!record(pack.params[i]) || typeof pack.params[i].name !== "string")
-      return "pack.params is invalid.";
-  if (
-    typeof pack.minTargets !== "number" ||
-    typeof pack.maxTargets !== "number" ||
-    Math.floor(pack.minTargets) !== pack.minTargets ||
-    Math.floor(pack.maxTargets) !== pack.maxTargets ||
-    pack.minTargets < 0 ||
-    pack.maxTargets < pack.minTargets ||
-    pack.maxTargets > 1000
-  )
-    return "pack.minTargets/maxTargets are invalid.";
-  return "";
-}
-function packApproved(pack) {
-  var text = packFileText(packsFolderPath() + "/approved.json"),
-    list,
-    i;
-  if (text === null) return false;
-  try {
-    list = parseJson(text.replace(/^\uFEFF/, ""));
-  } catch (ignore) {
-    return false;
-  }
-  if (!(list instanceof Array)) return false;
-  for (i = 0; i < list.length; i += 1)
-    if (
-      record(list[i]) &&
-      list[i].id === pack.id &&
-      list[i].fingerprint === pack.fingerprint &&
-      list[i].enabled === true
-    )
-      return true;
-  return false;
-}
-// Seconds: ExtendScript's File.modified does not keep milliseconds.
-function packFilesProblem(pack) {
-  var i, entry, file, modified;
-  for (i = 0; i < pack.files.length; i += 1) {
-    entry = pack.files[i];
-    file = new File(entry.path);
-    if (!file.exists) return entry.path + " is missing";
-    modified = file.modified;
-    if (
-      file.length !== entry.bytes ||
-      !(modified instanceof Date) ||
-      Math.floor(modified.getTime() / 1000) !== Math.floor(entry.modified / 1000)
-    )
-      return file.displayName + " changed since it was approved";
-  }
-  return "";
-}
-// The owner-action shape the shared validation reads, after the pack checks.
-function packContractAction(op, index) {
-  var problem = packShapeProblem(op);
-  if (problem !== "") batchFail("VALIDATION_FAILED", problem, index);
-  if (op.ref !== null)
-    batchFail("INVALID_VALUE", "Pack actions create no control layer; ref must be null.", index);
-  if (!packApproved(op.pack))
-    batchFail(
-      "UNSUPPORTED",
-      'Pack "' + op.pack.id + '" is not approved in the AE Motion Agent panel.',
-      index
-    );
-  problem = packFilesProblem(op.pack);
-  if (problem !== "")
-    batchFail(
-      "UNSUPPORTED",
-      'Pack "' + op.pack.id + '": ' + problem + "; approve it again in the panel.",
-      index
-    );
-  return {
-    id: op.action,
-    covered: true,
-    params: op.pack.params,
-    minTargets: op.pack.minTargets,
-    maxTargets: op.pack.maxTargets
-  };
-}
-function packMarkMatches(value, data) {
-  var key;
-  if (data === undefined || data === null) return true;
-  if (!record(value)) return false;
-  for (key in data) if (own(data, key) && value[key] !== data[key]) return false;
-  return true;
-}
-// Motion Dock's `marks` API for custom tools, stored as one comment line per
-// pack ("AEMotionAgentPack:<id> <json>") beside the user's own comment text.
-function packMarks(packId) {
-  var tag = "AEMotionAgentPack:" + packId;
-  function lines(item) {
-    var text = String(item.comment || "");
-    return text === "" ? [] : text.split(/\r?\n/);
-  }
-  function find(list) {
-    var i;
-    for (i = 0; i < list.length; i += 1)
-      if (list[i] === tag || list[i].indexOf(tag + " ") === 0) return i;
-    return -1;
-  }
-  function get(item) {
-    var list = lines(item),
-      at = find(list),
-      text;
-    if (at < 0) return null;
-    text = list[at].substring(tag.length + 1);
-    if (text === "") return null;
-    try {
-      return parseJson(text);
-    } catch (ignore) {
-      return null;
-    }
-  }
-  function has(item) {
-    return find(lines(item)) >= 0;
-  }
-  return {
-    set: function (item, data) {
-      var list = lines(item),
-        at = find(list),
-        line = data === undefined || data === null ? tag : tag + " " + stringify(data);
-      if (at >= 0) list[at] = line;
-      else list[list.length] = line;
-      item.comment = list.join("\n");
-    },
-    has: has,
-    get: get,
-    clear: function (item) {
-      var list = lines(item),
-        at = find(list);
-      if (at < 0) return;
-      list.splice(at, 1);
-      item.comment = list.join("\n");
-    },
-    layers: function (comp, data) {
-      var out = [],
-        i,
-        layer;
-      for (i = 1; i <= comp.numLayers; i += 1) {
-        layer = comp.layer(i);
-        if (has(layer) && packMarkMatches(get(layer), data)) out[out.length] = layer;
-      }
-      return out;
-    },
-    items: function (data) {
-      var out = [],
-        i,
-        item,
-        p = project();
-      for (i = 1; i <= p.numItems; i += 1) {
-        item = p.item(i);
-        if (has(item) && packMarkMatches(get(item), data)) out[out.length] = item;
-      }
-      return out;
-    }
-  };
-}
-function packJsonShim() {
-  return {
-    parse: function (text) {
-      return parseJson(String(text));
-    },
-    stringify: function (value) {
-      return stringify(value);
-    }
-  };
-}
-// Pack files must load at script top level: $.evalFile inside a host function
-// keeps their declarations local (verified AE 26.5). The core's top-level host
-// script asks packLoad first, runs $.evalFile itself when told "load", then
-// reports packLoaded; runPackAction calls only a pack loaded this way.
-function packLoadRequest(json) {
-  var pack, problem;
-  try {
-    pack = parseJson(String(json));
-  } catch (ignore) {
-    return "refused: malformed pack";
-  }
-  if (!record(pack) || typeof pack.id !== "string") return "refused: malformed pack";
-  problem = packShapeProblem({ action: "pack." + pack.id + ".load", pack: pack });
-  if (problem !== "") return "refused: " + problem;
-  if (!packApproved(pack)) return "refused: not approved";
-  problem = packFilesProblem(pack);
-  if (problem !== "") return "refused: " + problem;
-  if (loadedPacks["$" + pack.id] && loadedPacks["$" + pack.id].fingerprint === pack.fingerprint)
-    return "skip";
-  return "load";
-}
-function packLoadedReport(json, actions) {
-  var pack;
-  if (packLoadRequest(json) !== "load") return "refused";
-  pack = parseJson(String(json));
-  if (pack.kind === "motionDock") {
-    // Clear the global the tool's file declared, so tools do not share it.
-    $.global["actions"] = undefined;
-    if (!record(actions)) return "refused: no actions object";
-  }
-  loadedPacks["$" + pack.id] = {
-    fingerprint: pack.fingerprint,
-    actions: pack.kind === "motionDock" ? actions : null
-  };
-  return "ok";
-}
-// Helpers a pack asked for, in the global scope only while its action runs.
-function packNeedsIn(pack) {
-  var globals = $.global,
-    saved = [],
-    i,
-    key;
-  for (i = 0; i < pack.needs.length; i += 1) {
-    key = pack.needs[i] === "JSON" ? "JSON" : "marks";
-    if (key === "JSON" && typeof globals[key] !== "undefined") continue;
-    saved[saved.length] = { key: key, had: own(globals, key), value: globals[key] };
-    globals[key] = key === "JSON" ? packJsonShim() : packMarks(pack.id);
-  }
-  return saved;
-}
-function packNeedsOut(saved) {
-  var globals = $.global,
-    i;
-  for (i = saved.length - 1; i >= 0; i -= 1) {
-    if (saved[i].had) globals[saved[i].key] = saved[i].value;
-    else if (!delete globals[saved[i].key]) globals[saved[i].key] = undefined;
-  }
-}
-function packFunction(pack, entry) {
-  var parts = pack.call.split("."),
-    owner = $.global,
-    i = 0,
-    fn;
-  if (pack.kind === "motionDock") {
-    owner = entry.actions;
-    i = 1;
-  }
-  for (; i < parts.length - 1; i += 1) {
-    if (owner === null || owner === undefined) return null;
-    owner = owner[parts[i]];
-  }
-  if (owner === null || owner === undefined) return null;
-  fn = owner[parts[parts.length - 1]];
-  return typeof fn === "function" ? { owner: owner, fn: fn } : null;
-}
-// Many scripts open their own undo group. AE nests groups (verified AE 26.5:
-// begin/end inside the plan's group raises no warning), so a pack's own calls
-// stay inside the plan's one undo step. app.beginUndoGroup cannot be replaced
-// by a script (assignment is ignored), so there is no guard to add.
-function packErrorText(error) {
-  if (error && error.description) return String(error.description);
-  if (error && error.message) return String(error.message);
-  return String(error);
-}
-// Runs one approved pack action with the targets as the comp's selection; the
-// batch restores the selection afterwards. Layers the action adds are reported
-// as created (and get the ownership marker); the targets as changed.
-function packRunFile(pack) {
-  var i;
-  if (typeof pack.run !== "string" || !(pack.files instanceof Array)) return false;
-  for (i = 0; i < pack.files.length; i += 1)
-    if (record(pack.files[i]) && pack.files[i].run === true && pack.files[i].path === pack.run)
-      return true;
-  return false;
-}
-// A run action runs the whole file inside this function, the way File >
-// Scripts does: the script's own declarations stay local, which is what a
-// self-contained script expects. It cannot return a refusal.
-function runPackAction(comp, targets, op) {
-  var pack = op.pack,
-    entry,
-    target,
-    before = {},
-    previous = project().activeItem,
-    args = [],
-    values,
-    created = [],
-    result,
-    saved,
-    i,
-    name;
-  if (packFilesProblem(pack) !== "")
-    fail("UNSUPPORTED", 'Pack "' + pack.id + '" changed during the plan; approve it again.');
-  entry = loadedPacks["$" + pack.id];
-  if (!entry || entry.fingerprint !== pack.fingerprint)
-    fail(
-      "UNSUPPORTED",
-      'Pack "' + pack.id + '" is not loaded; the AE Motion Agent panel loads approved packs.'
-    );
-  target = own(pack, "run") ? { run: pack.run } : packFunction(pack, entry);
-  if (!target)
-    fail("UNSUPPORTED", 'Pack "' + pack.id + '" does not define the function ' + pack.call + ".");
-  for (i = 1; i <= comp.numLayers; i += 1) before["$" + comp.layer(i).id] = true;
-  if (previous !== comp) comp.openInViewer();
-  for (i = 1; i <= comp.numLayers; i += 1)
-    if (comp.layer(i).selected) comp.layer(i).selected = false;
-  for (i = 0; i < targets.length; i += 1) targets[i].selected = true;
-  if (pack.args === "object") {
-    values = {};
-    for (i = 0; i < pack.params.length; i += 1) {
-      name = pack.params[i].name;
-      if (own(op.params, name)) values[name] = op.params[name];
-    }
-    args[0] = values;
-  } else if (pack.args === "positional")
-    for (i = 0; i < pack.params.length; i += 1) args[i] = op.params[pack.params[i].name];
-  saved = packNeedsIn(pack);
-  try {
-    if (own(target, "run")) $.evalFile(new File(target.run));
-    else result = target.fn.apply(target.owner, args);
-  } catch (error) {
-    fail("HOST_EXCEPTION", "Pack action " + op.action + " failed: " + packErrorText(error));
-  } finally {
-    packNeedsOut(saved);
-    if (previous instanceof CompItem && previous !== comp) {
-      try {
-        previous.openInViewer();
-      } catch (ignore) {}
-    }
-  }
-  if (record(result) && result.success === false)
-    fail(
-      "UNSUPPORTED",
-      "Pack action " +
-        op.action +
-        " refused: " +
-        (result.error ? String(result.error) : "no reason given") +
-        "."
-    );
-  for (i = 1; i <= comp.numLayers; i += 1)
-    if (!own(before, "$" + comp.layer(i).id)) created[created.length] = comp.layer(i);
-  return { createdLayers: created, changedLayers: targets };
-}
 function findContractOwnerAction(id) {
   var list = contract.ownerActions,
     i;
@@ -1864,11 +1417,7 @@ function validateOwnerAction(op, refs, index) {
       batchFail("VALIDATION_FAILED", "Duplicate created-layer reference.", index);
     refs["$" + op.ref] = true;
   }
-  if (own(op, "pack") && !isPackAction(op.action))
-    batchFail("VALIDATION_FAILED", "Only pack actions carry a pack.", index);
-  action = isPackAction(op.action)
-    ? packContractAction(op, index)
-    : findContractOwnerAction(op.action);
+  action = findContractOwnerAction(op.action);
   if (!action || !action.covered)
     batchFail("UNSUPPORTED", 'Owner action "' + op.action + '" is not available.', index);
   if (op.targets.length < action.minTargets || op.targets.length > action.maxTargets)
@@ -2069,7 +1618,6 @@ function validateBatch(batch) {
       );
     names = ["op"];
     for (key in fields) if (own(fields, key)) names[names.length] = key;
-    if (op.op === "ownerAction" && own(op, "pack")) names[names.length] = "pack";
     if (op.op === "createShape" && op.shape === "rect" && own(op, "roundness")) {
       names[names.length] = "roundness";
       if (!batchField(op.roundness, "roundness"))
@@ -4713,10 +4261,10 @@ function preflightBatch(batch) {
         continue;
       }
       if (op.op === "ownerAction") {
-        if (!isPackAction(op.action) && !own(ownerActionHandlers, op.action))
+        if (!own(ownerActionHandlers, op.action))
           fail("UNSUPPORTED", 'Owner action "' + op.action + '" has no host handler.');
         for (j = 0; j < op.targets.length; j += 1) resolve(op.targets[j]);
-        if (!isPackAction(op.action)) layerCount += 1;
+        layerCount += 1;
         if (layerCount > contract.limits.inspectLayers)
           fail("LIMIT_EXCEEDED", "Created layers would exceed the comp state-fencing limit.");
         if (op.ref !== null) {
@@ -7947,9 +7495,7 @@ function applyBatch(batch, result) {
         ownerTargets = [];
         for (j = 0; j < op.targets.length; j += 1)
           ownerTargets[ownerTargets.length] = context.targets[targetIdentity(op.targets[j])];
-        ownerResult = isPackAction(op.action)
-          ? runPackAction(comp, ownerTargets, op)
-          : ownerActionHandlers[op.action](comp, ownerTargets, op, batch.taskId);
+        ownerResult = ownerActionHandlers[op.action](comp, ownerTargets, op, batch.taskId);
         ownerCreatedIds = [];
         ownerChangedIds = [];
         if (ownerResult && ownerResult.controlLayer) {

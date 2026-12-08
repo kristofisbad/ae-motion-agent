@@ -1208,6 +1208,7 @@ export function planProblem(
         return issue("VALIDATION_FAILED", "Project plans may contain only createComp.", index);
       if (
         !Array.isArray(op.targets) ||
+        op.targets.length === 0 ||
         op.targets.length > LIMITS.inspectLayers ||
         !op.targets.every(
           (layer) =>
@@ -1219,7 +1220,7 @@ export function planProblem(
       )
         return issue(
           "INVALID_VALUE",
-          "ownerAction targets must be a list of inspected layer IDs (the action sets how many).",
+          "ownerAction targets must be a nonempty list of inspected layer IDs.",
           index
         );
       if (own(op, "params") && !record(op.params))

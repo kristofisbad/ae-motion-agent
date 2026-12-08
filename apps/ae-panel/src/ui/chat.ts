@@ -40,8 +40,6 @@ export interface ChatHost {
 }
 export interface ChatOptions {
   host: ChatHost;
-  // Stage 16: the settings menu's "Actions" row (allowed count, open screen).
-  actions?: { count(): number; open(): void } | undefined;
   storage?: Pick<Storage, "getItem" | "setItem"> | undefined;
 }
 export interface Chat {
@@ -330,17 +328,6 @@ export function startChat(
             "lv"
           )
         );
-        if (options.actions) {
-          const actions = options.actions;
-          let count = "";
-          try {
-            count = String(actions.count());
-          } catch {
-            count = "";
-          }
-          panel.appendChild(rule());
-          choose(panel, item("menu", "Actions", count), () => actions.open());
-        }
       },
       false
     )

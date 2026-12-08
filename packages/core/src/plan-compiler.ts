@@ -9,9 +9,7 @@ import {
   type EditPlan,
   type HostBatch,
   type JsonValue,
-  isPackActionId,
   type OwnerAction,
-  type PackCall,
   type PlanContext,
   type ProjectContext
 } from "@ae-motion-agent/contracts";
@@ -43,9 +41,7 @@ function canonical(value: JsonValue): JsonValue {
 export function compilePlan(
   plan: unknown,
   context: PlanContext | ProjectContext,
-  ownerActions: readonly OwnerAction[] = OWNER_ACTIONS,
-  // Stage 16 (D19): approved pack calls by action id, from the pack store.
-  packCalls: ReadonlyMap<string, PackCall> = new Map()
+  ownerActions: readonly OwnerAction[] = OWNER_ACTIONS
 ): CompiledPlan {
   const issue = validatePlan(plan, context, ownerActions);
   if (issue) throw new MotionAgentError(issue);
@@ -69,24 +65,11 @@ export function compilePlan(
     compId: "compId" in typed.target ? typed.target.compId : null,
     expectRevision: typed.target.expectRevision,
     // A user applyPreset keeps the expressions its preset brings only when the owner enabled expressions.
-    operations: planOperations(typed, ownerActions).map((op, index) => {
-      if (op.op === "applyPreset" && op.keep === null)
-        return { ...op, expressions: expressionsEnabled() };
-      if (op.op === "ownerAction" && isPackActionId(op.action)) {
-        const pack = packCalls.get(op.action);
-        if (!pack)
-          throw new MotionAgentError({
-            code: "UNSUPPORTED",
-            message: `Pack action "${op.action}" is not approved or its files changed.`,
-            retryable: false,
-            partialChanges: false,
-            hint: "Ask the user to approve the pack again in the AE Motion Agent panel.",
-            operationIndex: index
-          });
-        return { ...op, pack };
-      }
-      return op;
-    })
+    operations: planOperations(typed, ownerActions).map((op) =>
+      op.op === "applyPreset" && op.keep === null
+        ? { ...op, expressions: expressionsEnabled() }
+        : op
+    )
   };
   const batchIssue = batchProblem(batch, ownerActions);
   if (batchIssue)

@@ -8,7 +8,6 @@ import {
   type OwnerAction,
   type OwnerActionParamValue
 } from "./owner-actions";
-import { isPackActionId, packCallShapeProblem, type PackCall } from "./action-packs";
 
 export const TEXT_JUSTIFICATIONS = ["left", "center", "right"] as const;
 export type TextJustification = (typeof TEXT_JUSTIFICATIONS)[number];
@@ -344,8 +343,7 @@ export const BATCH_CONTRACT = {
     // Stage 12 owner actions: reviewed core bundled at build, called with params only.
     ownerAction: {
       action: "actionId",
-      // Like layers, but may be empty: a pack action can take no targets.
-      targets: "ownerTargets",
+      targets: "layers",
       ref: "optionalRef",
       name: "optionalName",
       params: "ownerActionParams"
@@ -800,8 +798,6 @@ export type BatchOperation =
       ref: string | null;
       name: string | null;
       params: Record<string, OwnerActionParamValue>;
-      // Stage 16: set by the core for approved pack actions only (D19).
-      pack?: PackCall;
     }
   | {
       op: "copyAnimation";
@@ -1028,8 +1024,6 @@ function field(value: unknown, kind: string): boolean {
       return number(value, 1, 999);
     case "pixelAspect":
       return number(value, 0.01, 100);
-    case "ownerTargets":
-      return Array.isArray(value) && (value.length === 0 || field(value, "layers"));
     case "layers":
       return (
         Array.isArray(value) &&
@@ -1226,11 +1220,7 @@ function field(value: unknown, kind: string): boolean {
         )
       );
     case "actionId":
-      return (
-        typeof value === "string" &&
-        (/^[a-z][a-z0-9_.-]{0,63}$/.test(value) ||
-          /^pack\.[a-z][a-z0-9-]{1,39}\.[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(value))
-      );
+      return typeof value === "string" && /^[a-z][a-z0-9_.-]{0,63}$/.test(value);
     case "optionalRef":
       return value === null || ref(value);
     case "ownerActionParams":
@@ -1623,12 +1613,7 @@ export function batchProblem(
         "Project-scoped batches contain only createComp, copyAnimation, copyEffects, recolor or createImage (with like).",
         index
       );
-    const optionalFields =
-      op.op === "createShape" && op.shape === "rect"
-        ? ["roundness"]
-        : op.op === "ownerAction"
-          ? ["pack"]
-          : [];
+    const optionalFields = op.op === "createShape" && op.shape === "rect" ? ["roundness"] : [];
     if (!exact(op, ["op", ...Object.keys(fields)], optionalFields))
       return problem("VALIDATION_FAILED", "Missing or unexpected operation field.", index);
     for (const [key, kind] of Object.entries(fields)) {
@@ -1724,34 +1709,7 @@ export function batchProblem(
       }
       if (++created > BATCH_CONTRACT.limits.createdLayers)
         return problem("LIMIT_EXCEEDED", "Too many layers or comps created by one batch.", index);
-      // A compiled pack action carries its approved call, which describes its
-      // params and target counts (the bridge re-checks batches without the
-      // pack list). Plan-level checks run before the core attaches it.
-      let packAction: OwnerAction | null = null;
-      if (own(op, "pack")) {
-        if (!isPackActionId(op.action as string))
-          return problem("VALIDATION_FAILED", "Only pack actions carry a pack.", index);
-        const packIssue = packCallShapeProblem(op.pack, op.action as string);
-        if (packIssue) return problem("VALIDATION_FAILED", packIssue, index);
-        const pack = op.pack as PackCall;
-        packAction = {
-          id: op.action as string,
-          version: 1,
-          source: { repo: `pack:${pack.id}`, commit: pack.fingerprint, files: [] },
-          description: "",
-          params: pack.params,
-          minTargets: pack.minTargets,
-          maxTargets: pack.maxTargets,
-          covered: true
-        };
-      }
-      if (isPackActionId(op.action as string) && op.ref !== null)
-        return problem(
-          "INVALID_VALUE",
-          "Pack actions create no control layer; ref must be null.",
-          index
-        );
-      const action = packAction ?? findOwnerAction(op.action as string, ownerActions);
+      const action = findOwnerAction(op.action as string, ownerActions);
       if (!action || !action.covered)
         return problem(
           "UNSUPPORTED",

@@ -95,13 +95,3 @@ export function requestCancel(requestId: string): void {
 export function clearCancel(requestId: string): void {
   rmSync(cancelMarker(requestId), { force: true });
 }
-
-export {
-  allowAction,
-  allowedCount,
-  forgetAction,
-  listActions,
-  reviewAction,
-  reviewPickedScript,
-  setActionEnabled
-} from "./actions";

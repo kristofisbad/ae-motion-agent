@@ -155,29 +155,3 @@ owner's Dribbble reference (shot 26918673).
   hint.
 - **Non-goals (owner: no bloat).** No settings screen, history, thumbnails or
   quick actions.
-
-## Actions screen (Stage 16, owner-approved mock-ups 2026-12-08)
-
-- **Entry.** Last row of the settings menu, below a hairline: "Actions" with
-  the allowed count (Phosphor menu icon). It opens a full-panel view
-  (`.actions-view`): "‹ Back" pill and the title; Escape closes the sheet,
-  then the view.
-- **List.** One card per pack, then one per script not reviewed yet: name,
-  status chip (Allowed green, Off, Changed yellow, Not allowed, Can't load
-  red), detail line ("Kease 2.4.5 · 8 actions", "Motion Dock tool · 3
-  actions", "Script", or the load problem). Allowed/Off/Changed carry an
-  on/off switch (`role="switch"`, disabled while Changed); Changed, Not
-  allowed and scripts get Review; Changed also Remove (withdraws the
-  approval, keeps every file). "Add action…" (full-width accent button)
-  picks a .jsx or .jsxbin with the CEP file dialog.
-- **Sheet.** "Allow <name>?", one warning sentence (full access; for run
-  scripts: message boxes wait for a click), Tool, Files (name · size),
-  Actions, Check (first 16 fingerprint hex in groups of 4), Cancel and Allow.
-  Allow approves only the fingerprint shown; a change meanwhile is refused.
-- **Scripts.** Top-level .jsx/.jsxbin in AE's own Scripts folder (next to
-  AfterFX.exe) and `%APPDATA%\Adobe\After Effects\<major.minor>\Scripts`,
-  skipping "(…)" names and subfolders. Review writes the generated pack
-  `actions\script-<name>\action.json` (one `run` action pointing at the
-  installed file, description from its header comment) before the sheet;
-  nothing runs until Allow. The node side lives in
-  `apps/ae-panel/src/bridge/actions.ts`, bundled into `embedded.cjs`.

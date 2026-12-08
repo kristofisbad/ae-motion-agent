@@ -93,13 +93,6 @@ Read before running a real-AE suite. `PLAN.md` §8 holds the testing model.
   - follow-up `setProperty` in one undo group, selection restoration, standalone
     `acFindManagedCarousels`/`acResolveInstance` health recognition, forced
     failure leaving no partial rig behind, and exact scratch cleanup.
-- `npm run test:ae:packs -- --owner-ready` — Stage 16 pack actions: copies the
-  two test packs from `tests/fixtures/packs` into `%APPDATA%\ae-motion-agent\actions`,
-  approves them for the run (`approved.json` backed up and restored; written
-  as `[]` when it did not exist, never deleted), stages
-  `tests/host/Packs-SelfTest.jsx` with their approved calls, and removes only
-  those two test-pack folders afterwards. Never put a blocked call such as
-  `app.quit` in a real-AE test. The test pack opens its own undo group on purpose (nesting check). Never run generic Undo (`app.executeCommand(16)`) inside a script: it raised repeated modal "Undo group mismatch" warnings that blocked AE.
 - `npm run test:ae:cascade -- --owner-ready` — runs
   `tests/host/Cascade-SelfTest.jsx` in a marked scratch comp against
   `.local/stage-12/jsx/host.jsx` (with `cascade.create` enabled for the run).
@@ -116,9 +109,6 @@ Read before running a real-AE suite. `PLAN.md` §8 holds the testing model.
   health recognition, forced failure via `$.global.__PROXRIG_TEST_FAIL__` ->
   `PROXRIG_LIBRARY.setFault("create")` leaving no partial rig behind, and exact
   scratch cleanup.
-- `npm run test:ae:packs -- --owner-ready` — runs `tests/host/Packs-SelfTest.jsx`
-  with the two test packs from `tests/fixtures/packs` installed and approved for
-  the run only (`approved.json` backed up and restored, packs removed after).
 - `npm run fixture:s4 -- --owner-ready` — builds the 20-layer S4 fixture comp in
   the open project through the MCP server plus a test-only native harness.
 - `npm run capture:effects -- --owner-ready [--skip <matchName>]` — dev capture

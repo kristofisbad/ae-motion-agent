@@ -28,10 +28,7 @@ import {
   agentError,
   isRecord,
   listCoveredOwnerActions,
-  OWNER_ACTIONS,
   type AgentError,
-  type OwnerAction,
-  type PackCall,
   type EditPlan,
   type HostMethod,
   type PreviewOverride,
@@ -52,10 +49,6 @@ import {
 } from "@ae-motion-agent/contracts/effects";
 import { compareFrames, decodePng, encodePng } from "@ae-motion-agent/visual";
 import {
-  approvedPackCalls,
-  approvedPackOwnerActions,
-  packsRoot,
-  scanPacks,
   AE_NOT_CONNECTED_HINT,
   MISMATCH_HINT,
   MotionAgentError,
@@ -396,19 +389,6 @@ export const TOOLS = [
   }
 ] as const;
 
-// Stage 16 (D19): bundled owner actions plus the packs a person approved in the
-// panel, read fresh for every call so an approval or file change applies at once.
-function ownerActionState(): {
-  ownerActions: OwnerAction[];
-  packCalls: Map<string, PackCall>;
-} {
-  const scan = scanPacks(packsRoot());
-  return {
-    ownerActions: [...OWNER_ACTIONS, ...approvedPackOwnerActions(scan)],
-    packCalls: approvedPackCalls(scan)
-  };
-}
-
 // Capabilities come from the contracts so they never drift from validation.
 function capabilities(): JsonValue {
   return {
@@ -424,7 +404,7 @@ function capabilities(): JsonValue {
       inspectKeys: LIMITS.inspectKeys
     },
     templates: 0,
-    ownerActions: listCoveredOwnerActions(ownerActionState().ownerActions).map((action) => ({
+    ownerActions: listCoveredOwnerActions().map((action) => ({
       id: action.id,
       version: action.version,
       description: action.description,
@@ -1298,8 +1278,7 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
     dryRun: unknown,
     planHost: PlanHost
   ): Promise<CallToolResult> {
-    const actions = ownerActionState();
-    const issue = resolvedPlanProblem(plan, actions.ownerActions);
+    const issue = resolvedPlanProblem(plan);
     if (issue) return refusal(issue);
     const target = (plan as EditPlan).target;
     const context =
@@ -1308,8 +1287,6 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
         : await capturePlanContext(planHost, target.compId);
     const result = await applyPlan(planHost, plan, context, {
       requestId: randomUUID(),
-      ownerActions: actions.ownerActions,
-      packCalls: actions.packCalls,
       ...(dryRun === undefined ? {} : { dryRun: dryRun as boolean })
     });
     if (dryRun !== true && (result.status === "ok" || result.error?.partialChanges === true))

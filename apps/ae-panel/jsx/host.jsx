@@ -1795,10 +1795,5 @@
     }
     return encoded;
   }
-  $.global.AEMotionAgent = {
-    execute: execute,
-    // Stage 16 (D19): used only by the core's top-level pack load script.
-    packLoad: packLoadRequest,
-    packLoaded: packLoadedReport
-  };
+  $.global.AEMotionAgent = { execute: execute };
 })(/* @HOST_CONTRACT@ */ {});
