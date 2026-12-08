@@ -918,3 +918,40 @@ export function shapeTextPlans(context: PlanContext): Record<string, EditPlan> {
     ])
   };
 }
+// Stage 17 item 9: setLayerSwitches on created layers (round-trip switches and lock-last).
+export function layerSwitchesItemPlans(context: PlanContext): Record<string, EditPlan> {
+  return {
+    layerSwitches: editPlan(context, [
+      { ...card, ref: "hero", name: "Hero Shape" },
+      {
+        op: "createSolid",
+        ref: "plate",
+        name: "Solid Plate",
+        size: [640, 360],
+        fill: "#224466",
+        position: [960, 540]
+      },
+      {
+        op: "setLayerSwitches",
+        layer: { ref: "hero" },
+        switches: {
+          motionBlur: true,
+          shy: true,
+          solo: true,
+          quality: "draft",
+          label: 7
+        }
+      },
+      {
+        op: "setLayerSwitches",
+        layer: { ref: "plate" },
+        switches: {
+          adjustmentLayer: true,
+          quality: "wireframe",
+          label: 16,
+          locked: true
+        }
+      }
+    ])
+  };
+}

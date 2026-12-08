@@ -159,7 +159,12 @@ ease: "easeOut"}, {frame: 20, value: 100, ease: "easeIn"}], offset: 0}`.
   every layer below it.
 - Layer switches: `setBlendMode` (`mode` in camelCase, e.g. `screen`, `add`,
   `multiply`, `overlay`, `softLight`, `colorDodge`, `stencilAlpha`);
-  `setLayerEnabled` turns a layer's video on or off. A hidden layer still works
+  `setLayerEnabled` turns a layer's video on or off; `setLayerSwitches {layer,
+switches}` patches any nonempty subset of `motionBlur`, `shy`, `locked`,
+  `solo`, `collapseTransformation`, `adjustmentLayer`, `quality`
+  (`best`|`draft`|`wireframe`) and `label` (0–16). AV switches refuse cameras
+  and lights; unlock a locked layer with `locked: false` before editing it, and
+  put `locked: true` last on that layer. A hidden layer still works
   as a matte or as an effect layer input such as Displacement Map Layer.
 - Track matte: `{"op": "setTrackMatte", "layer": {"ref": "art"}, "matte":
 {"ref": "map"}, "type": "alpha"}` (`alpha`, `alphaInverted`, `luma`,

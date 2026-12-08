@@ -306,6 +306,8 @@ export function validatePlan(
   // speeds introduced in this plan; native preflight also checks existing ones.
   // Layers whose effect stack applyPreset changed by an unknown set of effects.
   const sealedEffects = new Set<string>();
+  // Layers locked by setLayerSwitches {locked: true} in this plan: no later op may target them.
+  const lockedInPlan = new Set<string>();
   const customEasing = new Map<
     PropertyState,
     { timeSeconds: number; key: Extract<PlanKey, { ease: "custom" }> }[]
@@ -395,6 +397,7 @@ export function validatePlan(
             locked: false,
             threeD: false,
             owned: true,
+            canSetCollapseTransformation: true,
             timing: { startSeconds: 0, inSeconds: 0, outSeconds: context.comp.durationSeconds },
             properties: defaultProperties(center, center),
             vectors: null,
@@ -477,6 +480,7 @@ export function validatePlan(
               locked: false,
               threeD: false,
               owned: true,
+              canSetCollapseTransformation: true,
               timing: {
                 startSeconds,
                 inSeconds: startSeconds,
@@ -540,6 +544,7 @@ export function validatePlan(
               locked: false,
               threeD: false,
               owned: true,
+              canSetCollapseTransformation: false,
               timing: structuredClone(likeModel.state.timing),
               properties: copiedProps,
               vectors: null,
@@ -588,6 +593,11 @@ export function validatePlan(
             locked: false,
             threeD: false,
             owned: true,
+            // AE 26.5: text and shape layers always collapse (canSet false); solids,
+            // adjustment layers and precomps can switch it; images and nulls cannot.
+            ...(op.op === "createSolid" || op.op === "createAdjustment"
+              ? { canSetCollapseTransformation: true }
+              : { canSetCollapseTransformation: false }),
             timing: { startSeconds: 0, inSeconds: 0, outSeconds: context.comp.durationSeconds },
             properties: [
               ...(op.op === "createAdjustment"
@@ -615,6 +625,44 @@ export function validatePlan(
             effects: { complete: true, items: [] }
           }
         });
+        continue;
+      }
+      if (op.op === "setLayerSwitches") {
+        const identity = layerIdentity(op.layer);
+        const model = models.get(identity);
+        if (!model?.alive)
+          reject(
+            "LAYER_NOT_FOUND",
+            "The inspected layer is missing or was deleted earlier in the plan."
+          );
+        if (lockedInPlan.has(identity))
+          reject(
+            "LAYER_LOCKED",
+            "Setting locked: true must be the last operation on that layer in the plan."
+          );
+        if (model.state.locked && op.switches.locked !== false)
+          reject(
+            "LAYER_LOCKED",
+            "The inspected target is locked; unlock it with locked: false before editing."
+          );
+        const avOnly = BATCH_CONTRACT.layerSwitches.avOnly as readonly string[];
+        if (
+          (model.state.type === "camera" || model.state.type === "light") &&
+          Object.keys(op.switches).some((key) => avOnly.includes(key))
+        )
+          reject(
+            "UNSUPPORTED",
+            "motionBlur, collapseTransformation, adjustmentLayer, quality and solo require an AV layer."
+          );
+        if (op.switches.collapseTransformation !== undefined) {
+          if (model.state.type === "null" || model.state.canSetCollapseTransformation === false)
+            reject("UNSUPPORTED", "This layer does not support collapseTransformation.");
+        }
+        if (op.switches.locked === false) model.state.locked = false;
+        if (op.switches.locked === true) {
+          model.state.locked = true;
+          lockedInPlan.add(identity);
+        }
         continue;
       }
       if (op.op === "addMarkers" || op.op === "removeOwnedMarkers") {

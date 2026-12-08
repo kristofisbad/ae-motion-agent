@@ -431,6 +431,7 @@ function batchField(value, type) {
     return typeof value === "string" && own(contract.batch.blendModes, value);
   if (type === "matteType")
     return value === null || (typeof value === "string" && own(contract.batch.matteTypes, value));
+  if (type === "layerSwitches") return validLayerSwitches(value);
   if (type === "text") return boundedText(value, contract.batch.limits.textLength);
   if (type === "replacementText")
     return (
@@ -960,6 +961,32 @@ function validateCopyOperation(op, compId, refs, index) {
           index
         );
   }
+}
+function validLayerSwitches(value) {
+  var cfg = contract.batch.layerSwitches,
+    key,
+    count = 0;
+  if (!record(value)) return false;
+  for (key in value) {
+    if (!own(value, key)) continue;
+    if (!listed(cfg.fields, key)) return false;
+    count += 1;
+  }
+  if (count === 0) return false;
+  if (own(value, "motionBlur") && typeof value.motionBlur !== "boolean") return false;
+  if (own(value, "shy") && typeof value.shy !== "boolean") return false;
+  if (own(value, "locked") && typeof value.locked !== "boolean") return false;
+  if (own(value, "solo") && typeof value.solo !== "boolean") return false;
+  if (own(value, "collapseTransformation") && typeof value.collapseTransformation !== "boolean")
+    return false;
+  if (own(value, "adjustmentLayer") && typeof value.adjustmentLayer !== "boolean") return false;
+  if (
+    own(value, "quality") &&
+    (typeof value.quality !== "string" || !own(contract.batch.layerQualities, value.quality))
+  )
+    return false;
+  if (own(value, "label") && !integer(value.label, 0, cfg.labelMax)) return false;
+  return true;
 }
 function validLayerStyleParams(style, params) {
   var ls = contract.batch.layerStyles,
@@ -1835,6 +1862,7 @@ function validateBatch(batch) {
         op.op === "setBlendMode" ||
         op.op === "setLayerEnabled" ||
         op.op === "setGuideLayer" ||
+        op.op === "setLayerSwitches" ||
         op.op === "setLayerStyle" ||
         op.op === "centerAnchor"
       )
@@ -1940,14 +1968,14 @@ function installedFont(name) {
     }
   fail("FONT_MISSING", "The requested PostScript font is not installed.");
 }
-function targetLayer(comp, target, anyKind) {
+function targetLayer(comp, target, anyKind, ignoreLock) {
   var layer;
   if (typeof project().layerByID !== "function")
     fail("UNSUPPORTED", "Native layer ID lookup is unavailable.");
   layer = project().layerByID(target.id);
   if (!layer || !layer.containingComp || layer.containingComp.id !== comp.id)
     fail("LAYER_NOT_FOUND", "A target layer is missing from the requested comp.");
-  if (layer.locked) fail("LAYER_LOCKED", "The target layer is locked.");
+  if (!ignoreLock && layer.locked) fail("LAYER_LOCKED", "The target layer is locked.");
   if (
     !anyKind &&
     (layer.threeDLayer || layer instanceof CameraLayer || layer instanceof LightLayer)
@@ -2940,7 +2968,15 @@ function resolveCopySource(from, defaultComp, targetsMap, originsMap, deletedMap
     fail("UNSUPPORTED", "Copy operations support 2D layers only.");
   return { comp: srcComp, layer: layer, refIdentity: null };
 }
-function resolveCopyTargets(to, srcInfo, defaultComp, targetsMap, deletedMap, compSelections) {
+function resolveCopyTargets(
+  to,
+  srcInfo,
+  defaultComp,
+  targetsMap,
+  deletedMap,
+  compSelections,
+  lockedMap
+) {
   var resolved = [],
     srcId = srcInfo.layer ? srcInfo.layer.id : 0,
     hasWildcard,
@@ -2951,7 +2987,8 @@ function resolveCopyTargets(to, srcInfo, defaultComp, targetsMap, deletedMap, co
     dstLayer,
     ident,
     matches,
-    candidate;
+    candidate,
+    candLocked;
   if (to instanceof Array) {
     for (i = 0; i < to.length; i += 1) {
       item = to[i];
@@ -2964,12 +3001,23 @@ function resolveCopyTargets(to, srcInfo, defaultComp, targetsMap, deletedMap, co
         if (own(deletedMap, ident))
           fail("LAYER_NOT_FOUND", "Target layer was deleted or precomposed earlier in this batch.");
         if (!own(targetsMap, ident)) fail("LAYER_NOT_FOUND", "Unknown target layer reference.");
+        if (lockedMap && own(lockedMap, ident) && lockedMap[ident])
+          fail("LAYER_LOCKED", "The target layer is locked.");
         dstLayer = targetsMap[ident];
         resolved[resolved.length] = { comp: dstComp, layer: dstLayer, refIdentity: ident };
       } else {
-        if (defaultComp && dstComp.id === defaultComp.id && own(deletedMap, "$id:" + item.id))
+        ident = "$id:" + item.id;
+        if (defaultComp && dstComp.id === defaultComp.id && own(deletedMap, ident))
           fail("LAYER_NOT_FOUND", "Target layer was deleted or precomposed earlier in this batch.");
-        dstLayer = targetLayer(dstComp, { id: item.id }, false);
+        dstLayer = targetLayer(
+          dstComp,
+          { id: item.id },
+          false,
+          !!(lockedMap && defaultComp && dstComp.id === defaultComp.id && own(lockedMap, ident))
+        );
+        if (lockedMap && defaultComp && dstComp.id === defaultComp.id && own(lockedMap, ident)) {
+          if (lockedMap[ident]) fail("LAYER_LOCKED", "The target layer is locked.");
+        }
         if (srcId && dstLayer.id === srcId)
           fail("INVALID_VALUE", "Target layer cannot be the source layer itself.");
         targetsMap["$id:" + dstLayer.id] = dstLayer;
@@ -3016,7 +3064,15 @@ function resolveCopyTargets(to, srcInfo, defaultComp, targetsMap, deletedMap, co
       );
     for (j = 0; j < matches.length; j += 1) {
       candidate = matches[j];
-      if (candidate.locked)
+      candLocked = !!candidate.locked;
+      if (
+        lockedMap &&
+        defaultComp &&
+        dstComp.id === defaultComp.id &&
+        own(lockedMap, "$id:" + candidate.id)
+      )
+        candLocked = !!lockedMap["$id:" + candidate.id];
+      if (candLocked)
         fail("LAYER_LOCKED", 'Matched target layer "' + candidate.name + '" is locked.');
       if (
         candidate.threeDLayer ||
@@ -3512,7 +3568,8 @@ function runCopyAnimation(
   timingModels,
   keyBudgets,
   copiedProps,
-  mutate
+  mutate,
+  lockedMap
 ) {
   var srcInfo = resolveCopySource(
       op.from,
@@ -3528,7 +3585,8 @@ function runCopyAnimation(
       defaultComp,
       targetsMap,
       deletedMap,
-      compSelections
+      compSelections,
+      lockedMap
     ),
     plans = [],
     reports = [],
@@ -3862,7 +3920,8 @@ function runCopyEffects(
   effectOpsState,
   installed,
   copiedEffects,
-  mutate
+  mutate,
+  lockedMap
 ) {
   var srcInfo = resolveCopySource(
       op.from,
@@ -3878,7 +3937,8 @@ function runCopyEffects(
       defaultComp,
       targetsMap,
       deletedMap,
-      compSelections
+      compSelections,
+      lockedMap
     ),
     fxSnapshots,
     replaceNames = {},
@@ -4159,6 +4219,8 @@ function preflightBatch(batch) {
     graph = {},
     mattes = {},
     deleted = {},
+    lockedState = {},
+    lockedInPlan = {},
     userContent = {},
     selections = [],
     originalItems = null,
@@ -4204,13 +4266,17 @@ function preflightBatch(batch) {
         ? "$id:" + layer.trackMatteLayer.id
         : "$native";
   }
+  function isLayerLocked(identity, layer) {
+    if (own(lockedState, identity)) return !!lockedState[identity];
+    return !!(layer && layer.locked);
+  }
   function resolve(target, anyKind) {
     var identity = targetIdentity(target),
       layer = null;
     if (own(deleted, identity))
       fail("LAYER_NOT_FOUND", "A layer was deleted or precomposed earlier in this batch.");
     if (own(target, "id")) {
-      layer = targetLayer(comp, target, anyKind);
+      layer = targetLayer(comp, target, anyKind, true);
       targets[identity] = layer;
     } else {
       if (!own(targets, identity)) fail("LAYER_NOT_FOUND", "Unknown created-layer reference.");
@@ -4218,6 +4284,8 @@ function preflightBatch(batch) {
       // property snapshots. Ordered times/controls are independently copied below.
       layer = origins[identity] || null;
     }
+    if (own(lockedInPlan, identity) || isLayerLocked(identity, layer))
+      fail("LAYER_LOCKED", "The target layer is locked.");
     return layer;
   }
   for (i = 0; i < batch.operations.length; i += 1) {
@@ -4404,6 +4472,76 @@ function preflightBatch(batch) {
         };
         continue;
       }
+      if (op.op === "setLayerSwitches") {
+        identity = targetIdentity(op.layer);
+        if (own(deleted, identity))
+          fail("LAYER_NOT_FOUND", "A layer was deleted or precomposed earlier in this batch.");
+        if (own(op.layer, "id")) {
+          layer = targetLayer(comp, op.layer, true, true);
+          targets[identity] = layer;
+        } else {
+          if (!own(targets, identity)) fail("LAYER_NOT_FOUND", "Unknown created-layer reference.");
+          layer = origins[identity] || null;
+        }
+        if (own(lockedInPlan, identity))
+          fail(
+            "LAYER_LOCKED",
+            "Setting locked: true must be the last operation on that layer in the plan."
+          );
+        if (isLayerLocked(identity, layer) && op.switches.locked !== false)
+          fail(
+            "LAYER_LOCKED",
+            "The target layer is locked; unlock it with locked: false before editing."
+          );
+        if (layer && !isAvLayer(layer)) {
+          for (j = 0; j < contract.batch.layerSwitches.avOnly.length; j += 1)
+            if (own(op.switches, contract.batch.layerSwitches.avOnly[j]))
+              fail(
+                "UNSUPPORTED",
+                "motionBlur, collapseTransformation, adjustmentLayer, quality and solo require an AV layer."
+              );
+        }
+        if (
+          own(op.switches, "quality") &&
+          (typeof LayerQuality === "undefined" ||
+            typeof LayerQuality[contract.batch.layerQualities[op.switches.quality]] ===
+              "undefined" ||
+            (layer && typeof layer.quality === "undefined"))
+        )
+          fail("UNSUPPORTED", "This After Effects build lacks the requested layer quality.");
+        if (own(op.switches, "collapseTransformation")) {
+          if (layer) {
+            if (typeof layer.canSetCollapseTransformation === "boolean") {
+              if (!layer.canSetCollapseTransformation)
+                fail("UNSUPPORTED", "This layer does not support collapseTransformation.");
+            } else if (!(
+              (layer.source && layer.source instanceof CompItem) ||
+              (layer.source &&
+                typeof SolidSource !== "undefined" &&
+                layer.source.mainSource instanceof SolidSource &&
+                !layer.nullLayer)
+            ))
+              fail("UNSUPPORTED", "This layer does not support collapseTransformation.");
+          } else if (
+            createdTypes[identity] === "createText" ||
+            createdTypes[identity] === "createShape" ||
+            createdTypes[identity] === "createImage" ||
+            createdTypes[identity] === "createNull"
+          ) {
+            // AE 26.5: text/shape layers always collapse (canSet false); images
+            // and nulls cannot; created solids and adjustment layers can.
+            fail("UNSUPPORTED", "This layer does not support collapseTransformation.");
+          }
+        }
+        if (own(op.switches, "locked")) {
+          if (op.switches.locked === false) lockedState[identity] = false;
+          else if (op.switches.locked === true) {
+            lockedState[identity] = true;
+            lockedInPlan[identity] = true;
+          }
+        }
+        continue;
+      }
       if (op.op === "addMarkers" || op.op === "removeOwnedMarkers") {
         if (own(op.target, "comp")) {
           identity = "$comp";
@@ -4439,7 +4577,8 @@ function preflightBatch(batch) {
           timingModels,
           copyKeyBudgets,
           copiedProps,
-          false
+          false,
+          lockedState
         );
         continue;
       }
@@ -4459,12 +4598,13 @@ function preflightBatch(batch) {
           effectOpsState,
           installed,
           copiedEffects,
-          false
+          false,
+          lockedState
         );
         continue;
       }
       if (op.op === "recolor") {
-        runRecolor(op, comp, targets, deleted, compSelections, null, false);
+        runRecolor(op, comp, targets, deleted, compSelections, null, false, lockedState);
         continue;
       }
       if (op.op === "fitFont") {
@@ -4478,7 +4618,16 @@ function preflightBatch(batch) {
               "Cannot run fitFont on a layer written by copyAnimation in the same plan; split into a later plan."
             );
         }
-        preflightFitFont(op, comp, targets, createdTypes, deleted, models, expressionModels);
+        preflightFitFont(
+          op,
+          comp,
+          targets,
+          createdTypes,
+          deleted,
+          models,
+          expressionModels,
+          lockedState
+        );
         continue;
       }
       identity = targetIdentity(op.layer);
@@ -4565,6 +4714,7 @@ function preflightBatch(batch) {
         cloneIdentity = "$ref:" + op.ref;
         targets[cloneIdentity] = null;
         origins[cloneIdentity] = layer;
+        lockedState[cloneIdentity] = false;
         if (own(userContent, identity) || (own(op.layer, "id") && holdsUserLayers(layer)))
           userContent[cloneIdentity] = true;
         graph[cloneIdentity] = graph[identity];
@@ -6686,7 +6836,8 @@ function runRecolor(
   deletedMap,
   compSelections,
   changedLayerIds,
-  doWrite
+  doWrite,
+  lockedMap
 ) {
   var colorMap = {},
     skipSet = {},
@@ -7087,11 +7238,14 @@ function runRecolor(
         layer = targetsMap ? targetsMap[ident] : null;
         if (doWrite && !layer) fail("LAYER_NOT_FOUND", "Target layer reference is missing.");
         if (layer) {
-          if (layer.locked) fail("LAYER_LOCKED", "Target layer is locked.");
+          if (lockedMap && own(lockedMap, ident) ? lockedMap[ident] : layer.locked)
+            fail("LAYER_LOCKED", "Target layer is locked.");
           layerCompId = defaultComp.id;
           if (!own(explicitByComp, "$" + layerCompId)) explicitByComp["$" + layerCompId] = [];
           explicitByComp["$" + layerCompId][explicitByComp["$" + layerCompId].length] = layer;
           explicitLayerSet["$" + layerCompId + ":" + layer.id] = true;
+        } else if (lockedMap && own(lockedMap, ident) && lockedMap[ident]) {
+          fail("LAYER_LOCKED", "Target layer is locked.");
         }
       } else {
         layerCompId = own(target, "compId") ? target.compId : defaultComp.id;
@@ -7100,7 +7254,14 @@ function runRecolor(
         layer = p.layerByID(target.id);
         if (!layer || !layer.containingComp || layer.containingComp.id !== layerCompId)
           fail("LAYER_NOT_FOUND", "Target layer is missing from comp " + layerCompId + ".");
-        if (layer.locked) fail("LAYER_LOCKED", "Target layer is locked.");
+        if (
+          lockedMap &&
+          defaultComp &&
+          layerCompId === defaultComp.id &&
+          own(lockedMap, "$id:" + target.id)
+        ) {
+          if (lockedMap["$id:" + target.id]) fail("LAYER_LOCKED", "Target layer is locked.");
+        } else if (layer.locked) fail("LAYER_LOCKED", "Target layer is locked.");
         if (!own(explicitByComp, "$" + layerCompId)) explicitByComp["$" + layerCompId] = [];
         explicitByComp["$" + layerCompId][explicitByComp["$" + layerCompId].length] = layer;
         explicitLayerSet["$" + layerCompId + ":" + layer.id] = true;
@@ -7132,7 +7293,17 @@ function runRecolor(
     for (j = 0; j < layersList.length; j += 1) {
       layer = layersList[j];
       if (!layer) continue;
-      if (layer.locked) {
+      if (
+        lockedMap &&
+        defaultComp &&
+        comp.id === defaultComp.id &&
+        own(lockedMap, "$id:" + layer.id)
+      ) {
+        if (lockedMap["$id:" + layer.id]) {
+          recordSkip(comp.id, layer.id, "layer", null, "locked");
+          continue;
+        }
+      } else if (layer.locked) {
         recordSkip(comp.id, layer.id, "layer", null, "locked");
         continue;
       }
@@ -7212,7 +7383,8 @@ function preflightFitFont(
   createdTypes,
   deletedMap,
   models,
-  expressionModels
+  expressionModels,
+  lockedMap
 ) {
   var path = contract.batch.textDocumentPath,
     time = op.frame * comp.frameDuration,
@@ -7249,7 +7421,7 @@ function preflightFitFont(
       fail("LAYER_NOT_FOUND", "Target layer was deleted earlier in the batch.");
     layer = own(targetsMap, ident) ? targetsMap[ident] : null;
     if (own(target, "id") && !layer) {
-      layer = targetLayer(comp, target);
+      layer = targetLayer(comp, target, false, !!(lockedMap && own(lockedMap, ident)));
       targetsMap[ident] = layer;
     }
     for (k = 0; k < checkPaths.length; k += 1) {
@@ -7272,7 +7444,9 @@ function preflightFitFont(
       continue;
     }
     if (!(layer instanceof TextLayer)) fail("UNSUPPORTED", "fitFont requires text layers.");
-    if (layer.locked) fail("LAYER_LOCKED", "Target layer is locked.");
+    if (lockedMap && own(lockedMap, ident)) {
+      if (lockedMap[ident]) fail("LAYER_LOCKED", "Target layer is locked.");
+    } else if (layer.locked) fail("LAYER_LOCKED", "Target layer is locked.");
     if (layer.threeDLayer) fail("UNSUPPORTED", "Only 2D layers are writable.");
     source = layer.property(path[0]);
     if (source) source = source.property(path[1]);
@@ -7512,6 +7686,27 @@ function applyFitFont(op, comp, targetsMap, fontObj, changedLayerIds) {
     frame: op.frame,
     layers: reportLayers
   };
+}
+function applyLayerSwitches(layer, op) {
+  var sw = op.switches;
+  // Refuse before any write so an unsupported collapse never leaves a partial op.
+  if (
+    own(sw, "collapseTransformation") &&
+    typeof layer.canSetCollapseTransformation === "boolean" &&
+    !layer.canSetCollapseTransformation
+  )
+    fail("UNSUPPORTED", "This layer does not support collapseTransformation.");
+  // Unlock first so other switches in the same operation can write cleanly.
+  if (own(sw, "locked") && sw.locked === false) layer.locked = false;
+  if (own(sw, "shy")) layer.shy = sw.shy;
+  if (own(sw, "label")) layer.label = sw.label;
+  if (own(sw, "solo")) layer.solo = sw.solo;
+  if (own(sw, "motionBlur")) layer.motionBlur = sw.motionBlur;
+  if (own(sw, "collapseTransformation")) layer.collapseTransformation = sw.collapseTransformation;
+  if (own(sw, "adjustmentLayer")) layer.adjustmentLayer = sw.adjustmentLayer;
+  if (own(sw, "quality")) layer.quality = LayerQuality[contract.batch.layerQualities[sw.quality]];
+  // Lock last so earlier switches in the same operation succeed before locking.
+  if (own(sw, "locked") && sw.locked === true) layer.locked = true;
 }
 function applyBatch(batch, result) {
   var context,
@@ -7792,6 +7987,7 @@ function applyBatch(batch, result) {
           layer.blendingMode = BlendingMode[contract.batch.blendModes[op.mode]];
         else if (op.op === "setLayerEnabled") layer.enabled = op.enabled;
         else if (op.op === "setGuideLayer") layer.guideLayer = op.guide;
+        else if (op.op === "setLayerSwitches") applyLayerSwitches(layer, op);
         else if (op.op === "setLayerStyle") applyLayerStyle(comp, layer, op);
         else if (op.op === "setTrackMatte") {
           if (op.matte === null) layer.removeTrackMatte();

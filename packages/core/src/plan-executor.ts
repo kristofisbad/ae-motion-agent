@@ -184,6 +184,9 @@ export async function capturePlanContext(host: PlanHost, compId: number): Promis
       ...(entry.markers === undefined
         ? {}
         : { markers: entry.markers, ownedMarkers: entry.ownedMarkers }),
+      ...(typeof entry.canSetCollapseTransformation === "boolean"
+        ? { canSetCollapseTransformation: entry.canSetCollapseTransformation }
+        : {}),
       trackMatte:
         entry.trackMatte === undefined
           ? fail("PROTOCOL_MISMATCH", "Missing track matte inspection.")

@@ -307,6 +307,16 @@
     if (layer.source instanceof CompItem) return "precomp";
     return "footage";
   }
+  function isAvLayer(layer) {
+    if (layer instanceof CameraLayer || layer instanceof LightLayer) return false;
+    if (
+      layer instanceof TextLayer ||
+      layer instanceof ShapeLayer ||
+      (typeof AVLayer !== "undefined" && layer instanceof AVLayer)
+    )
+      return true;
+    return false;
+  }
   // Plan name for a native enum value (BlendingMode, TrackMatteType), else null.
   function enumName(names, values, value) {
     var key;
@@ -343,10 +353,14 @@
   }
   function layerSummary(layer) {
     var blendMode = null,
+      quality = null,
+      av = isAvLayer(layer),
       summary,
       src;
     if (typeof layer.blendingMode !== "undefined" && typeof BlendingMode !== "undefined")
       blendMode = enumName(contract.batch.blendModes, BlendingMode, layer.blendingMode);
+    if (av && typeof layer.quality !== "undefined" && typeof LayerQuality !== "undefined")
+      quality = enumName(contract.batch.layerQualities, LayerQuality, layer.quality);
     summary = {
       id: layer.id,
       index: layer.index,
@@ -363,7 +377,13 @@
       owned: ownedLayer(layer),
       adjustment: !!layer.adjustmentLayer,
       blendMode: blendMode,
-      trackMatte: trackMatteState(layer)
+      trackMatte: trackMatteState(layer),
+      shy: !!layer.shy,
+      solo: av ? !!layer.solo : false,
+      motionBlur: av ? !!layer.motionBlur : false,
+      collapseTransformation: av ? !!layer.collapseTransformation : false,
+      quality: quality,
+      label: typeof layer.label === "number" ? layer.label : 0
     };
     if (layer.guideLayer) summary.guide = true;
     src = layerSourceSummary(layer);
@@ -1027,6 +1047,8 @@
     result.effects = effectSnapshot(layer, comp);
     styles = layerStylesSnapshot(layer);
     if (styles) result.styles = styles;
+    if (isAvLayer(layer) && typeof layer.canSetCollapseTransformation === "boolean")
+      result.canSetCollapseTransformation = layer.canSetCollapseTransformation;
     return result;
   }
   function status() {

@@ -15,6 +15,7 @@ import {
   vectorStylePlans,
   effectPlans,
   layerSwitchPlans,
+  layerSwitchesItemPlans,
   shapeTextPlans,
   compositionPlans,
   projectContext,
@@ -1000,6 +1001,25 @@ if (placeCompSource.split(placeCompMarker).length !== 2)
 writeFileSync(
   ".local/stage-2/CompiledPlaceComp-SelfTest.jsx",
   placeCompSource.replace(placeCompMarker, () => JSON.stringify(placeCompFixtures)),
+  "utf8"
+);
+const layerSwitchesItem = Object.entries(layerSwitchesItemPlans(context)).map(([name, plan]) => ({
+  name,
+  batch: compilePlan(plan, context).batch
+}));
+const layerSwitchesSource = readFileSync("tests/host/LayerSwitches-SelfTest.jsx", "utf8"),
+  layerSwitchesMarker = "/* @LAYER_SWITCHES_PLANS@ */ []",
+  layerQualitiesMarker = "/* @LAYER_QUALITIES@ */ {}";
+if (
+  layerSwitchesSource.split(layerSwitchesMarker).length !== 2 ||
+  layerSwitchesSource.split(layerQualitiesMarker).length !== 2
+)
+  throw new Error("Expected LayerSwitches fixture markers.");
+writeFileSync(
+  ".local/stage-2/CompiledLayerSwitches-SelfTest.jsx",
+  layerSwitchesSource
+    .replace(layerSwitchesMarker, () => JSON.stringify(layerSwitchesItem))
+    .replace(layerQualitiesMarker, () => JSON.stringify(BATCH_CONTRACT.layerQualities)),
   "utf8"
 );
 process.stdout.write(

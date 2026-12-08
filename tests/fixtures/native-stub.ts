@@ -7,6 +7,7 @@ const nativeEnum = (keys: string[]) =>
 export const nativeStub = `
 var BlendingMode = ${nativeEnum(Object.values(BATCH_CONTRACT.blendModes))};
 var TrackMatteType = ${nativeEnum([...Object.values(BATCH_CONTRACT.matteTypes), "NO_TRACK_MATTE"])};
+var LayerQuality = ${nativeEnum(Object.values(BATCH_CONTRACT.layerQualities))};
 var ParagraphJustification = { LEFT_JUSTIFY: 1, CENTER_JUSTIFY: 2, RIGHT_JUSTIFY: 3, FULL_JUSTIFY_LASTLINE_LEFT: 4 };
 var events = [], groupDepth = 0, nextLayerId = 100, failAt = "";
 function CompItem() {}
@@ -313,7 +314,8 @@ function nativeComp(name, width, height, pixelAspect, duration, frameRate) {
   nativeItems.push(created); app.project.numItems = nativeItems.length; return created;
 }
 function makeLayer(type) {
-  var layer = type === "text" ? new TextLayer() : type === "shape" ? new ShapeLayer() : new AVLayer();
+  var isCamOrLight = type === "camera" || type === "light";
+  var layer = type === "text" ? new TextLayer() : type === "shape" ? new ShapeLayer() : type === "camera" ? new CameraLayer() : type === "light" ? new LightLayer() : new AVLayer();
   layer.nullLayer = type === 'null';
   layer.id = nextLayerId++; layer.name = "New"; layer.comment = "Native default comment"; layer.containingComp = comp;
   var startTime = 0, inPoint = 0, outPoint = comp.duration;
@@ -325,12 +327,27 @@ function makeLayer(type) {
   }});
   Object.defineProperty(layer, 'inPoint', {get: function() {return inPoint;}, set: function(value) {write('timing:in'); inPoint=value; if(outPoint<inPoint)outPoint=inPoint;}});
   Object.defineProperty(layer, 'outPoint', {get: function() {return outPoint;}, set: function(value) {write('timing:out'); if(value<inPoint){outPoint=inPoint;inPoint=value;}else outPoint=value;}});
-  layer.locked = false; layer.enabled = true; layer.selected = true; layer.threeDLayer = false; layer.stretch = 100;
+  var lockedVal = false, selectedVal = true, shyVal = false, labelVal = 0;
+  function assertUnlocked() { if (groupDepth > 0 && lockedVal) throw { description: "After Effects error: Layer is locked." }; }
+  Object.defineProperty(layer, "locked", {get: function () { return lockedVal; }, set: function (value) { if (groupDepth > 0) write("switch:locked"); lockedVal = !!value; if (lockedVal) selectedVal = false; }});
+  Object.defineProperty(layer, "selected", {get: function () { return selectedVal; }, set: function (value) { selectedVal = !!value; }});
+  Object.defineProperty(layer, "shy", {get: function () { return shyVal; }, set: function (value) { assertUnlocked(); if (groupDepth > 0) write("switch:shy"); shyVal = !!value; }});
+  Object.defineProperty(layer, "label", {get: function () { return labelVal; }, set: function (value) { assertUnlocked(); if (groupDepth > 0) write("switch:label"); labelVal = value; }});
+  layer.enabled = true; layer.threeDLayer = isCamOrLight; layer.stretch = 100;
   var parentLayer = null;
   Object.defineProperty(layer, "parent", {get: function () { return parentLayer; }, set: function (value) { if (groupDepth > 0 || failAt === "parent") write("parent"); parentLayer = value; }});
-  var blending = BlendingMode.NORMAL, adjustment = false;
-  Object.defineProperty(layer, "blendingMode", {get: function () { return blending; }, set: function (value) { write("blend"); blending = value; }});
-  Object.defineProperty(layer, "adjustmentLayer", {get: function () { return adjustment; }, set: function (value) { write("adjustment"); adjustment = value; }});
+  if (!isCamOrLight) {
+    var blending = BlendingMode.NORMAL, adjustment = false, soloVal = false, motionBlurVal = false, collapseVal = false, qualityVal = LayerQuality.BEST;
+    Object.defineProperty(layer, "blendingMode", {get: function () { return blending; }, set: function (value) { assertUnlocked(); write("blend"); blending = value; }});
+    Object.defineProperty(layer, "adjustmentLayer", {get: function () { return adjustment; }, set: function (value) { assertUnlocked(); write("adjustment"); adjustment = !!value; }});
+    Object.defineProperty(layer, "solo", {get: function () { return soloVal; }, set: function (value) { assertUnlocked(); if (groupDepth > 0) write("switch:solo"); soloVal = !!value; }});
+    Object.defineProperty(layer, "motionBlur", {get: function () { return motionBlurVal; }, set: function (value) { assertUnlocked(); if (groupDepth > 0) write("switch:motionBlur"); motionBlurVal = !!value; }});
+    Object.defineProperty(layer, "collapseTransformation", {get: function () { return collapseVal; }, set: function (value) { assertUnlocked(); if (groupDepth > 0) write("switch:collapse"); collapseVal = !!value; }});
+    Object.defineProperty(layer, "quality", {get: function () { return qualityVal; }, set: function (value) { assertUnlocked(); if (groupDepth > 0) write("switch:quality"); qualityVal = value; }});
+    // AE 26.5: text and shape layers always collapse and cannot switch it.
+    layer.canSetCollapseTransformation = type === "precomp";
+    if (type === "shape" || type === "text") collapseVal = true;
+  }
   layer.hasTrackMatte = false; layer.isTrackMatte = false; layer.trackMatteLayer = null; layer.trackMatteType = TrackMatteType.NO_TRACK_MATTE;
   layer.setTrackMatte = function (matte, type) { write("matte:set"); layer.hasTrackMatte = true; layer.trackMatteLayer = matte; layer.trackMatteType = type; matte.isTrackMatte = true; matte.enabled = false; };
   layer.removeTrackMatte = function () { write("matte:remove"); layer.hasTrackMatte = false; layer.trackMatteLayer = null; layer.trackMatteType = TrackMatteType.NO_TRACK_MATTE; };
@@ -353,7 +370,8 @@ function makeLayer(type) {
   layer.moveAfter = function (other) { write("order:after"); allLayers.splice(allLayers.indexOf(layer), 1); allLayers.splice(allLayers.indexOf(other) + 1, 0, layer); };
   layer.duplicate = function() {
     write('duplicate'); var copy=makeLayer(type), name=layer.name, comment=layer.comment;
-    ['locked','enabled','parent','threeDLayer','nullLayer','stretch','source'].forEach(function(key){if(key in layer)copy[key]=layer[key];});
+    ['enabled','parent','threeDLayer','nullLayer','stretch','source'].forEach(function(key){if(key in layer)copy[key]=layer[key];});
+    if (layer.locked) copy.locked = true;
     copy.fixtureTiming(layer.startTime,layer.inPoint,layer.outPoint);
     Object.keys(layer.transforms).forEach(function(key){copy.transforms[key]=layer.transforms[key].fixtureClone();});
     copy.sourceText=layer.sourceText.fixtureClone();
@@ -374,6 +392,7 @@ comp.layers.addNull = function(duration) {
 };
 comp.layers.addSolid = function(fill, name, width, height, pixelAspect, duration) {
   write('create:solid'); var layer = makeLayer('footage'); layer.source = nativeSource(name, [width,height], fill, pixelAspect);
+  layer.canSetCollapseTransformation = true;
   layer.transforms['ADBE Anchor Point'].value = [width/2,height/2,0]; layer.outPoint = duration;
   allLayers.forEach(function(l) {l.selected=false;}); allLayers.unshift(layer); return layer;
 };
@@ -385,7 +404,7 @@ app.project.importFile = function (options) {
   item.id = nextItemId++; item.name = options.file.fsName.split("\\\\").pop(); item.width = known.width; item.height = known.height;
   item.comment = ""; item.parentFolder = rootFolder; item.mainSource = {}; nativeItems.push(item); app.project.numItems = nativeItems.length; return item;
 };
-comp.layers.add = function (item) { write("create:footage"); var layer = makeLayer("footage"); layer.source = item; layer.transforms["ADBE Anchor Point"].value = [item.width / 2, item.height / 2, 0]; allLayers.forEach(function(l) {l.selected=false;}); allLayers.unshift(layer); return layer; };
+comp.layers.add = function (item) { write("create:footage"); var layer = makeLayer(item instanceof CompItem ? "precomp" : "footage"); layer.source = item; layer.transforms["ADBE Anchor Point"].value = [item.width / 2, item.height / 2, 0]; allLayers.forEach(function(l) {l.selected=false;}); allLayers.unshift(layer); return layer; };
 // Moves all attributes: same objects, new native IDs, stack order kept.
 comp.layers.precompose = function (indices, name, moveAll) {
   write("precompose");
@@ -394,7 +413,7 @@ comp.layers.precompose = function (indices, name, moveAll) {
   var nested = nativeComp(name, comp.width, comp.height, comp.pixelAspect, comp.duration, comp.frameRate);
   nested.comment = comp.comment || ""; // AE copies the original comp comment (probe-verified).
   moved.forEach(function (layer) { allLayers.splice(allLayers.indexOf(layer), 1); layer.id = nextLayerId++; layer.containingComp = nested; nested.nativeLayers.push(layer); otherLayers.push(layer); });
-  var container = makeLayer("footage"); container.source = nested; container.name = name; container.comment = "";
+  var container = makeLayer("precomp"); container.source = nested; container.name = name; container.comment = "";
   container.transforms["ADBE Anchor Point"].value = [comp.width / 2, comp.height / 2, 0];
   container.transforms["ADBE Position"].value = [comp.width / 2, comp.height / 2, 0];
   allLayers.forEach(function (l) { l.selected = false; }); container.selected = true; allLayers.splice(at, 0, container);

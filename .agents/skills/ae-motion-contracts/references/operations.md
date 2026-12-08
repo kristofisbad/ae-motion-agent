@@ -587,6 +587,32 @@ EffectTarget|null, property: path|string, expression: string|null}`.
   reports `guide: true` when enabled (omitted when false) and `source: {name,
 width, height, kind, compId?}` (`"file"`, `"solid"`, `"other"`, or `"comp"`)
   for AV layers with a source.
+- `setLayerSwitches {layer, switches}` patches any nonempty subset of:
+  `motionBlur` (boolean, `AVLayer.motionBlur`), `shy` (boolean, `Layer.shy`),
+  `locked` (boolean, `Layer.locked`), `solo` (boolean, `AVLayer.solo`),
+  `collapseTransformation` (boolean, `AVLayer.collapseTransformation`),
+  `adjustmentLayer` (boolean, `AVLayer.adjustmentLayer`), `quality`
+  (`"best"|"draft"|"wireframe"`, `AVLayer.quality` via `LayerQuality`), and
+  `label` (integer `0–16`, `Layer.label`). `samplingQuality` is omitted.
+  3D AV layers are allowed; cameras and lights allow only non-AV switches
+  (`shy`, `locked`, `label`) and refuse AV-only switches (`motionBlur`,
+  `collapseTransformation`, `adjustmentLayer`, `quality`, `solo`) with
+  `UNSUPPORTED`. `collapseTransformation` checks native
+  `canSetCollapseTransformation` when present (otherwise allows only precomp
+  and non-null solid layers). AE 26.5 reports it false on text and shape layers
+  (always collapsed), so those, created images and nulls refuse `UNSUPPORTED`
+  before any write; created solids and adjustment layers may set it. Locked layers refuse every write (`LAYER_LOCKED`) unless
+  an earlier `setLayerSwitches` in the same plan unlocked them with
+  `locked: false` (within one `setLayerSwitches`, `locked: false` writes first
+  and `locked: true` writes last); setting `locked: true` must be the last
+  operation targeting that layer in the plan (later ops on it refuse
+  `LAYER_LOCKED`). AE 26.5 selects locked layers, so selection restore keeps a
+  locked layer selected. Inspection
+  (`ae_inspect_comp` and `ae_inspect_layers`) reports `shy`, `solo`,
+  `motionBlur`, `collapseTransformation`, `quality` (`null` on cameras/lights)
+  and `label` alongside the existing `locked`, `enabled`, `adjustment`,
+  `blendMode`, `guide` and `trackMatte`; `ae_inspect_layers` also reports
+  `canSetCollapseTransformation` on AV layers when available.
 - `setLayerStyle {layer, style, enabled?, ...}` adds, edits, or disables a
   layer style under `"ADBE Layer Styles"` on a live, unlocked 2D non-camera/
   non-light layer. Supported styles: `stroke` (`size` 0–250, `color` `#RRGGBB`,

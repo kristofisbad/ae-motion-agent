@@ -70,7 +70,7 @@ test("ae_explain_comp reports hierarchy, keys, expressions, effects and limits",
     "effects outside the catalog (remove, enable or reorder only)"
   ]);
   assert.deepEqual(byId[title.id].unsupported, [
-    "3D layer (not writable)",
+    "3D layer (switches only)",
     "expressions (read-only)"
   ]);
   assert.equal(byId[title.id].expressions[0].expression, "wiggle(2, 20)");

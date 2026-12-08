@@ -33,7 +33,8 @@ import {
   type PropertyPath,
   type PropertyValue,
   type BlendMode,
-  type MatteType
+  type MatteType,
+  type LayerQuality
 } from "@ae-motion-agent/contracts";
 import { EFFECT_CATALOG } from "@ae-motion-agent/contracts/effects";
 import {
@@ -561,12 +562,19 @@ export interface FakeLayer {
   vectorKeyed?: JsonValue[];
   // Enabled/stored layer styles (ADBE Layer Styles).
   styles?: Record<string, Record<string, JsonValue>>;
-  // Layer switches (Stage 9b-4); absent means AE's defaults.
+  // Layer switches (Stage 9b-4 & Stage 17 item 9); absent means AE's defaults.
   enabled?: boolean;
   guide?: boolean;
   adjustment?: boolean;
   blendMode?: BlendMode;
   trackMatte?: { layerId: number; type: MatteType };
+  shy?: boolean;
+  solo?: boolean;
+  motionBlur?: boolean;
+  collapseTransformation?: boolean;
+  quality?: LayerQuality;
+  label?: number;
+  canSetCollapseTransformation?: boolean;
   // Effects in native order. params null: outside the catalog (read-only values).
   effects?: FakeEffect[];
   // Layer markers in time order; absent means none.
@@ -1299,13 +1307,13 @@ export class FakeAe implements PlanHost {
       outFrame: layer.timing.outPoint / comp.frameDuration,
       startFrame: layer.timing.startTime / comp.frameDuration,
       flags: {
-        guide: false,
-        shy: false,
-        solo: false,
+        guide: layer.guide ?? false,
+        shy: layer.shy ?? false,
+        solo: layer.solo ?? false,
         stretch: 100,
         timeRemap: false,
-        collapse: false,
-        motionBlur: false
+        collapse: layer.collapseTransformation ?? false,
+        motionBlur: layer.motionBlur ?? false
       },
       source:
         layer.sourceId === undefined
@@ -1357,8 +1365,20 @@ export class FakeAe implements PlanHost {
       kind: item.fill !== null ? "solid" : "file"
     };
   }
+  private canCollapseLayer(layer: FakeLayer): boolean {
+    if (typeof layer.canSetCollapseTransformation === "boolean")
+      return layer.canSetCollapseTransformation;
+    if (layer.type === "camera" || layer.type === "light" || layer.type === "null") return false;
+    // AE 26.5: text and shape layers always collapse and cannot switch it.
+    if (layer.type === "shape" || layer.type === "text") return false;
+    if (layer.type === "precomp") return true;
+    // Footage: allow solids, refuse raster file footage by default.
+    const item = layer.sourceId !== undefined ? this.items.get(layer.sourceId) : undefined;
+    return item?.kind === "footage" && item.fill !== null;
+  }
   private layerData(layer: FakeLayer, comp: FakeComp, detail = false): JsonValue {
     const source = this.layerSourceSummary(layer);
+    const av = layer.type !== "camera" && layer.type !== "light";
     return {
       id: layer.id,
       name: layer.name,
@@ -1373,12 +1393,18 @@ export class FakeAe implements PlanHost {
       ...(source ? { source } : {}),
       owned: ownership.test(layer.comment),
       adjustment: layer.adjustment ?? false,
-      blendMode:
-        layer.type === "camera" || layer.type === "light" ? null : (layer.blendMode ?? "normal"),
+      blendMode: av ? (layer.blendMode ?? "normal") : null,
       trackMatte: layer.trackMatte ? { ...layer.trackMatte } : null,
+      shy: layer.shy ?? false,
+      solo: av ? (layer.solo ?? false) : false,
+      motionBlur: av ? (layer.motionBlur ?? false) : false,
+      collapseTransformation: av ? (layer.collapseTransformation ?? false) : false,
+      quality: av ? (layer.quality ?? "best") : null,
+      label: layer.label ?? 0,
       ...layer.timing,
       ...(detail
         ? {
+            ...(av ? { canSetCollapseTransformation: this.canCollapseLayer(layer) } : {}),
             markers: (layer.markers ?? []).length,
             ownedMarkers: ownedMarkerCount(layer.markers),
             properties: layer.properties.map((property) => ({
@@ -1517,6 +1543,7 @@ export class FakeAe implements PlanHost {
     const shadowComp: { markers: FakeMarker[] } = { markers: structuredClone(comp.markers ?? []) };
     const keyBudgets = new Map<string, number>();
     const effectOpsState = { count: 0 };
+    const lockedInPlan = new Set<string>();
     for (const [operationIndex, op] of batch.operations.entries()) {
       try {
         if (op.op === "copyAnimation" || op.op === "copyEffects") {
@@ -1559,6 +1586,35 @@ export class FakeAe implements PlanHost {
               reject("UNSUPPORTED", "fitFont refuses expression-driven Position.");
             if (this.measureWorld(m.layer, comp, time) === null)
               reject("UNSUPPORTED", "fitFont requires 2D parent hierarchy.");
+          }
+          continue;
+        }
+        if (op.op === "setLayerSwitches") {
+          const id = identity(op.layer);
+          const m = models.get(id);
+          if (!m?.alive) reject("LAYER_NOT_FOUND", "Target missing or deleted.");
+          if (lockedInPlan.has(id))
+            reject(
+              "LAYER_LOCKED",
+              "Setting locked: true must be the last operation on that layer in the plan."
+            );
+          if (m.layer.locked && op.switches.locked !== false)
+            reject("LAYER_LOCKED", "Target is locked.");
+          const avOnly = BATCH_CONTRACT.layerSwitches.avOnly as readonly string[];
+          if (
+            (m.layer.type === "camera" || m.layer.type === "light") &&
+            Object.keys(op.switches).some((key) => avOnly.includes(key))
+          )
+            reject(
+              "UNSUPPORTED",
+              "motionBlur, collapseTransformation, adjustmentLayer, quality and solo require an AV layer."
+            );
+          if (op.switches.collapseTransformation !== undefined && !this.canCollapseLayer(m.layer))
+            reject("UNSUPPORTED", "This layer does not support collapseTransformation.");
+          if (op.switches.locked === false) m.layer.locked = false;
+          if (op.switches.locked === true) {
+            m.layer.locked = true;
+            lockedInPlan.add(id);
           }
           continue;
         }
@@ -1692,6 +1748,9 @@ export class FakeAe implements PlanHost {
           if (op.op === "createAdjustment")
             layer.properties.find((property) => property.path[1] === "ADBE Anchor Point")!.value =
               center;
+          if (op.op === "createImage") layer.canSetCollapseTransformation = false;
+          if (op.op === "createSolid" || op.op === "createAdjustment")
+            layer.canSetCollapseTransformation = true;
           if (op.op === "createNull")
             layer.properties.find((property) => property.path[1] === "ADBE Opacity")!.value = 0;
           if (op.op === "createSolid")
@@ -3860,7 +3919,22 @@ export class FakeAe implements PlanHost {
           else if (op.op === "setBlendMode") target.blendMode = op.mode;
           else if (op.op === "setLayerEnabled") target.enabled = op.enabled;
           else if (op.op === "setGuideLayer") target.guide = op.guide;
-          else if (op.op === "setLayerStyle") {
+          else if (op.op === "setLayerSwitches") {
+            const sw = op.switches;
+            if (sw.locked === false) target.locked = false;
+            if (sw.shy !== undefined) target.shy = sw.shy;
+            if (sw.label !== undefined) target.label = sw.label;
+            if (sw.solo !== undefined) target.solo = sw.solo;
+            if (sw.motionBlur !== undefined) target.motionBlur = sw.motionBlur;
+            if (sw.collapseTransformation !== undefined)
+              target.collapseTransformation = sw.collapseTransformation;
+            if (sw.adjustmentLayer !== undefined) target.adjustment = sw.adjustmentLayer;
+            if (sw.quality !== undefined) target.quality = sw.quality;
+            if (sw.locked === true) {
+              target.locked = true;
+              target.selected = false;
+            }
+          } else if (op.op === "setLayerStyle") {
             const styles = (target.styles ??= {});
             const defaults: Record<string, Record<string, JsonValue>> = {
               stroke: {

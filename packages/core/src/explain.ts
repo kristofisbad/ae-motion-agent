@@ -24,9 +24,11 @@ const transformMatchNames = new Set<string>(Object.values(PROPERTY_ALIASES).map(
 // What a plan cannot change on this layer, in words the AI can repeat.
 function unsupported(layer: ExplainedLayer): string[] {
   const notes: string[] = [];
-  if (layer.type === "camera" || layer.type === "light") notes.push("camera or light layer");
-  if (layer.threeD) notes.push("3D layer (not writable)");
-  if (layer.locked) notes.push("locked");
+  // setLayerSwitches (shy, locked, label) still works on these layers.
+  if (layer.type === "camera" || layer.type === "light")
+    notes.push("camera or light layer (switches only)");
+  if (layer.threeD) notes.push("3D layer (switches only)");
+  if (layer.locked) notes.push("locked (unlock with setLayerSwitches first)");
   if (layer.expressions.length > 0) notes.push("expressions (read-only)");
   // Catalog effects are editable (Stage 9b); others can only be removed, toggled or moved.
   if (

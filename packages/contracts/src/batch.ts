@@ -102,6 +102,27 @@ export const BATCH_CONTRACT = {
     luma: "LUMA",
     lumaInverted: "LUMA_INVERTED"
   },
+  // Stage 17 item 9: plan layer quality name -> native LayerQuality enum key.
+  layerQualities: {
+    best: "BEST",
+    draft: "DRAFT",
+    wireframe: "WIREFRAME"
+  },
+  // Layer switch patch fields; avOnly fields require an AVLayer (camera/light refuse UNSUPPORTED).
+  layerSwitches: {
+    fields: [
+      "motionBlur",
+      "shy",
+      "locked",
+      "solo",
+      "collapseTransformation",
+      "adjustmentLayer",
+      "quality",
+      "label"
+    ],
+    avOnly: ["motionBlur", "collapseTransformation", "adjustmentLayer", "quality", "solo"],
+    labelMax: 16
+  },
   // createImage: an absolute local drive path the user gave (no UNC or device
   // paths, no "..", PNG/JPEG only); the host also checks existence and size.
   imageFile: {
@@ -355,6 +376,7 @@ export const BATCH_CONTRACT = {
     setBlendMode: { layer: "layer", mode: "blendMode" },
     setLayerEnabled: { layer: "layer", enabled: "boolean" },
     setGuideLayer: { layer: "layer", guide: "boolean" },
+    setLayerSwitches: { layer: "layer", switches: "layerSwitches" },
     setTrackMatte: { layer: "layer", matte: "parent", type: "matteType" },
     setLayerStyle: { layer: "layer", style: "layerStyleName", params: "layerStyleParams" },
     // Markers on the comp ({comp: true}) or one layer ({layer}); replaceOwned
@@ -830,6 +852,8 @@ export type BatchOperation =
   | { op: "setLayerEnabled"; layer: LayerTarget; enabled: boolean }
   // Guide layer switch; guide layers never render in parent comps or the render queue.
   | { op: "setGuideLayer"; layer: LayerTarget; guide: boolean }
+  // Stage 17 item 9: nonempty layer switches patch (unlock-first / lock-last).
+  | { op: "setLayerSwitches"; layer: LayerTarget; switches: LayerSwitchesPatch }
   | { op: "setTrackMatte"; layer: LayerTarget; matte: LayerTarget; type: MatteType }
   | { op: "setTrackMatte"; layer: LayerTarget; matte: null; type: null }
   | { op: "setLayerStyle"; layer: LayerTarget; style: LayerStyleName; params: LayerStyleParams }
@@ -876,6 +900,17 @@ export type BatchOperation =
     };
 export type BlendMode = keyof typeof BATCH_CONTRACT.blendModes;
 export type MatteType = keyof typeof BATCH_CONTRACT.matteTypes;
+export type LayerQuality = keyof typeof BATCH_CONTRACT.layerQualities;
+export interface LayerSwitchesPatch {
+  motionBlur?: boolean;
+  shy?: boolean;
+  locked?: boolean;
+  solo?: boolean;
+  collapseTransformation?: boolean;
+  adjustmentLayer?: boolean;
+  quality?: LayerQuality;
+  label?: number;
+}
 export type StrokeLineCap = keyof typeof BATCH_CONTRACT.strokeLineCaps;
 export type StrokeLineJoin = keyof typeof BATCH_CONTRACT.strokeLineJoins;
 export type LayerStyleName = keyof typeof BATCH_CONTRACT.layerStyles.writable;
@@ -1148,6 +1183,26 @@ function field(value: unknown, kind: string): boolean {
       return typeof value === "string" && own(BATCH_CONTRACT.blendModes, value);
     case "matteType":
       return value === null || (typeof value === "string" && own(BATCH_CONTRACT.matteTypes, value));
+    case "layerSwitches":
+      return (
+        record(value) &&
+        Object.keys(value).length > 0 &&
+        Object.keys(value).every((key) =>
+          (BATCH_CONTRACT.layerSwitches.fields as readonly string[]).includes(key)
+        ) &&
+        (!own(value, "motionBlur") || typeof value.motionBlur === "boolean") &&
+        (!own(value, "shy") || typeof value.shy === "boolean") &&
+        (!own(value, "locked") || typeof value.locked === "boolean") &&
+        (!own(value, "solo") || typeof value.solo === "boolean") &&
+        (!own(value, "collapseTransformation") ||
+          typeof value.collapseTransformation === "boolean") &&
+        (!own(value, "adjustmentLayer") || typeof value.adjustmentLayer === "boolean") &&
+        (!own(value, "quality") ||
+          (typeof value.quality === "string" &&
+            own(BATCH_CONTRACT.layerQualities, value.quality))) &&
+        (!own(value, "label") ||
+          (integer(value.label, 0) && value.label <= BATCH_CONTRACT.layerSwitches.labelMax))
+      );
     case "path":
       return propertySpec(value) !== undefined;
     case "value":
@@ -1972,6 +2027,7 @@ export function batchProblem(
           "setBlendMode",
           "setLayerEnabled",
           "setGuideLayer",
+          "setLayerSwitches",
           "setLayerStyle",
           "centerAnchor"
         ].includes(op.op)

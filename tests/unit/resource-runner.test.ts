@@ -35,6 +35,8 @@ const recolorFitFontReport =
 const createImageLikeReport =
   "PASS CompiledCreateImageLike-SelfTest.jsx: 25 passed, 0 failed; AE 27.0\n";
 const placeCompReport = "PASS CompiledPlaceComp-SelfTest.jsx: 24 passed, 0 failed; AE 27.0\n";
+const layerSwitchesReport =
+  "PASS CompiledLayerSwitches-SelfTest.jsx: 40 passed, 0 failed; AE 27.0\n";
 const allReports =
   planReport +
   resourceReport +
@@ -56,7 +58,8 @@ const allReports =
   expressionsPresetsReport +
   recolorFitFontReport +
   createImageLikeReport +
-  placeCompReport;
+  placeCompReport +
+  layerSwitchesReport;
 for (const [label, output, complete, failed] of [
   ["all complete", allReports, true, false],
   ["only baseline", planReport, false, true],
@@ -107,6 +110,13 @@ for (const [label, output, complete, failed] of [
   [
     "trusted placeComp FAIL",
     allReports.replace("PASS CompiledPlaceComp", "FAIL CompiledPlaceComp"),
+    true,
+    true
+  ],
+  ["missing layerSwitches", allReports.replace(layerSwitchesReport, ""), false, true],
+  [
+    "trusted layerSwitches FAIL",
+    allReports.replace("PASS CompiledLayerSwitches", "FAIL CompiledLayerSwitches"),
     true,
     true
   ],
@@ -263,7 +273,7 @@ for (const [label, output, complete, failed] of [
     assert.equal(released, complete);
     assert.equal(launched, true);
     assert.equal(dispatched.length, 1);
-    assert.equal(dispatched[0]!.filter((arg) => arg.endsWith("-SelfTest.jsx")).length, 21);
+    assert.equal(dispatched[0]!.filter((arg) => arg.endsWith("-SelfTest.jsx")).length, 22);
     assert.deepEqual(JSON.parse(writes.get("/fixture/.local/stage-2/selftest-owner.json")!), owner);
     const review = JSON.parse(writes.get("/fixture/.local/stage-2/native-session.json")!) as {
       knownHostCompletion: boolean;

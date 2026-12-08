@@ -24,6 +24,7 @@ import {
   type MarkerTarget,
   type BlendMode,
   type MatteType,
+  type LayerSwitchesPatch,
   type StrokeDashes,
   type StrokeLineCap,
   type StrokeLineJoin,
@@ -270,6 +271,7 @@ export type PlanOperation =
   | { op: "setBlendMode"; layer: LayerTarget; mode: BlendMode }
   | { op: "setLayerEnabled"; layer: LayerTarget; enabled: boolean }
   | { op: "setGuideLayer"; layer: LayerTarget; guide: boolean }
+  | { op: "setLayerSwitches"; layer: LayerTarget; switches: LayerSwitchesPatch }
   | { op: "setTrackMatte"; layer: LayerTarget; matte: LayerTarget; type: MatteType }
   | { op: "setTrackMatte"; layer: LayerTarget; matte: null }
   // Layer styles (ADBE Layer Styles): add/edit/disable. Removing a style = enabled false.
@@ -803,7 +805,8 @@ export function planOperations(
       op.op === "scaleKeyTiming" ||
       op.op === "setBlendMode" ||
       op.op === "setLayerEnabled" ||
-      op.op === "setGuideLayer"
+      op.op === "setGuideLayer" ||
+      op.op === "setLayerSwitches"
     )
       return { ...op };
     if (op.op === "setLayerStyle") {
@@ -925,6 +928,7 @@ export function planProblem(
       setBlendMode: ["layer", "mode"],
       setLayerEnabled: ["layer", "enabled"],
       setGuideLayer: ["layer", "guide"],
+      setLayerSwitches: ["layer", "switches"],
       setTrackMatte: op.matte === null ? ["layer", "matte"] : ["layer", "matte", "type"],
       setLayerStyle: ["layer", "style"],
       addMarkers: ["target", "markers"],
@@ -1203,6 +1207,36 @@ export function planProblem(
         )
       )
         return issue("INVALID_VALUE", "Expected a nonempty start/end/offset trim patch.", index);
+    }
+    if (op.op === "setLayerSwitches") {
+      const sw = op.switches;
+      if (
+        !record(sw) ||
+        Object.keys(sw).length === 0 ||
+        !Object.keys(sw).every((key) =>
+          (BATCH_CONTRACT.layerSwitches.fields as readonly string[]).includes(key)
+        ) ||
+        (own(sw, "motionBlur") && typeof sw.motionBlur !== "boolean") ||
+        (own(sw, "shy") && typeof sw.shy !== "boolean") ||
+        (own(sw, "locked") && typeof sw.locked !== "boolean") ||
+        (own(sw, "solo") && typeof sw.solo !== "boolean") ||
+        (own(sw, "collapseTransformation") && typeof sw.collapseTransformation !== "boolean") ||
+        (own(sw, "adjustmentLayer") && typeof sw.adjustmentLayer !== "boolean") ||
+        (own(sw, "quality") &&
+          !(typeof sw.quality === "string" && own(BATCH_CONTRACT.layerQualities, sw.quality))) ||
+        (own(sw, "label") &&
+          !(
+            typeof sw.label === "number" &&
+            Number.isSafeInteger(sw.label) &&
+            sw.label >= 0 &&
+            sw.label <= BATCH_CONTRACT.layerSwitches.labelMax
+          ))
+      )
+        return issue(
+          "INVALID_VALUE",
+          "setLayerSwitches switches must be a nonempty patch of motionBlur, shy, locked, solo, collapseTransformation, adjustmentLayer, quality (best|draft|wireframe) or label (0-16).",
+          index
+        );
     }
     if (op.op === "setParent" && own(op, "keep") && op.keep !== "world" && op.keep !== "values")
       return issue("INVALID_VALUE", 'setParent keep must be "world" or "values".', index);
@@ -2123,6 +2157,25 @@ const operationSchemas = [
     op: { const: "setGuideLayer" },
     layer: targetSchema,
     guide: { type: "boolean" }
+  }),
+  objectSchema({
+    op: { const: "setLayerSwitches" },
+    layer: targetSchema,
+    switches: {
+      type: "object",
+      minProperties: 1,
+      properties: {
+        motionBlur: { type: "boolean" },
+        shy: { type: "boolean" },
+        locked: { type: "boolean" },
+        solo: { type: "boolean" },
+        collapseTransformation: { type: "boolean" },
+        adjustmentLayer: { type: "boolean" },
+        quality: { type: "string", enum: Object.keys(BATCH_CONTRACT.layerQualities) },
+        label: { type: "integer", minimum: 0, maximum: BATCH_CONTRACT.layerSwitches.labelMax }
+      },
+      additionalProperties: false
+    }
   }),
   objectSchema({
     op: { const: "setTrackMatte" },

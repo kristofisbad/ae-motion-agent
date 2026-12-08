@@ -86,6 +86,8 @@ export interface LayerState {
   // Marker counts (all, and those the agent created); absent from older hosts.
   markers?: number;
   ownedMarkers?: number;
+  // Native AVLayer.canSetCollapseTransformation; absent on cameras/lights and older hosts.
+  canSetCollapseTransformation?: boolean;
 }
 export interface PlanContext {
   schemaVersion: 1;
@@ -382,6 +384,8 @@ export function contextProblem(value: unknown): AgentError | undefined {
       typeof layer.threeD !== "boolean" ||
       typeof layer.owned !== "boolean" ||
       !markerCounts(layer, "markers") ||
+      (layer.canSetCollapseTransformation !== undefined &&
+        typeof layer.canSetCollapseTransformation !== "boolean") ||
       !object(layer.timing) ||
       ![layer.timing.startSeconds, layer.timing.inSeconds, layer.timing.outSeconds].every(
         (time) => typeof time === "number" && Number.isFinite(time)
