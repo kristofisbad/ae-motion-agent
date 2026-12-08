@@ -485,6 +485,11 @@ that includes the measurement tool), park, or drop.
 
 ### Backlog (fix when a stage touches the area)
 
+- MCP tool text grows with every Stage 17 operation (budget raised to 19,900
+  characters for items 2 and 9). Before the next wave, move long-tail
+  operation details into an on-demand guide resource so tool definitions stay
+  small.
+
 - Scene text estimates run about 25% large; `createText` positions the
   baseline, so "centered" text needs an anchor from the inspected `sourceRect`.
 - No rotation on SceneSpec elements; no blur on shapes (mask feather comes
@@ -564,4 +569,9 @@ that includes the measurement tool), park, or drop.
 
 ## 12. Next action
 
-Stage 17 item 2 (masks) and item 3 (`setCompSettings`), built in parallel.
+Stage 17, shipped: items 1 (stroke details) and 9 (layer switches). In
+progress, one git worktree per item, each verified in real AE before merging:
+item 2 masks (built and reviewed; its last real-AE run timed out in the
+Resources harness, so AE needs a look before tests resume), item 3
+`setCompSettings` and item 14 project housekeeping (building). Then the
+remaining items in waves.
