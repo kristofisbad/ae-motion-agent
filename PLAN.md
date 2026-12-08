@@ -422,10 +422,10 @@ Rules for all of these are in `ae-motion-contracts`. Stage 6 was never used.
 
 ### Stage 16 — User-installed actions (M–L, next)
 
-Goal: tools the owner has installed, including third-party ones they did not
-write, become actions the AI can call, without a build. Owner requests
-2026-12-07/08: Kease, Motion Dock custom tools and similar extensions and
-scripts. The owner wants to call installed tools, never take their code: a
+Goal: anyone using this tool can make their own After Effects scripts callable
+through the MCP, without a build (owner, 2026-12-08). Two formats: our
+`action.json` pack, and Motion Dock custom-tool folders as people already write
+them. Kease is the example of an installed extension called in place. The owner wants to call installed tools, never take their code: a
 pack copies nothing, extracts nothing and never reaches a feature the tool
 itself locks behind its licence (2026-12-08).
 
@@ -467,6 +467,12 @@ it like its own buttons do (owner decision 2026-12-08).
       those effects itself). Motion Dock's built-in modules are out: their
       code lives inside Motion Dock's UI bundle, and calling them would mean
       copying it.
+- [ ] Motion Dock custom-tool folders work as packs: `tool.json` plus
+      `host/actions.jsx` (`var actions = {name: function (args) {...}}`,
+      returning `{success, error?}`); every action becomes one AI action with
+      no parameters unless an optional `action.json` beside `tool.json`
+      describes them. The host supplies `JSON` and a `marks` shim; tools that
+      declare `effects` are refused with the reason.
 - [ ] MCP: approved actions appear in `ae_capabilities` and the
       `ownerAction` operation; the owner-tools guide explains pack actions.
 - [ ] Move AutoCarousel, Cascade and ProxRig onto the same plumbing where it
