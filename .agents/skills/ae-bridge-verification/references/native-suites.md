@@ -93,6 +93,14 @@ Read before running a real-AE suite. `PLAN.md` §8 holds the testing model.
   - follow-up `setProperty` in one undo group, selection restoration, standalone
     `acFindManagedCarousels`/`acResolveInstance` health recognition, forced
     failure leaving no partial rig behind, and exact scratch cleanup.
+- `npm run test:ae:packs -- --owner-ready` — Stage 16 pack actions: copies the
+  two test packs from `tests/fixtures/packs` into `%APPDATA%\ae-motion-agent\actions`,
+  approves them for the run (`approved.json` backed up and restored; written
+  as `[]` when it did not exist, never deleted), stages
+  `tests/host/Packs-SelfTest.jsx` with their approved calls, and removes only
+  those two test-pack folders afterwards. Never put a blocked call such as
+  `app.quit` in a real-AE test. If AE shows "Undo group mismatch", a pack's
+  own undo calls escaped the guard: stop and report.
 - `npm run test:ae:cascade -- --owner-ready` — runs
   `tests/host/Cascade-SelfTest.jsx` in a marked scratch comp against
   `.local/stage-12/jsx/host.jsx` (with `cascade.create` enabled for the run).

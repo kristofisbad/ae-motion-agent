@@ -473,7 +473,7 @@ it like its own buttons do (owner decision 2026-12-08).
       no parameters unless an optional `action.json` beside `tool.json`
       describes them. The host supplies `JSON` and a `marks` shim; tools that
       declare `effects` are refused with the reason.
-- [ ] MCP: approved actions appear in `ae_capabilities` and the
+- [x] MCP: approved actions appear in `ae_capabilities` and the
       `ownerAction` operation; the owner-tools guide explains pack actions.
 - [ ] Move AutoCarousel, Cascade and ProxRig onto the same plumbing where it
       removes hand-written code (they stay bundled and pinned).

@@ -680,6 +680,31 @@ null, name: string | null, params}`. Host dispatch runs inside the plan's
   when `ref` is non-null, and reports `createdLayerIds`, `changedLayerIds` and
   `data.ownerActions[] {operationIndex, action, controlLayerId, createdLayerIds,
 changedLayerIds}`.
+- Pack actions (Stage 16, D19): ids `pack.<packId>.<action>` come from packs
+  a person approved (`approvedPackOwnerActions`), and the MCP server merges
+  them with the bundled actions for every capabilities and apply call. The
+  compiled op carries `pack: PackCall` (`{id, fingerprint, kind, needs,
+files[{path, bytes, modified}], call, args, params, minTargets,
+maxTargets}`); `batchProblem` validates params and target counts from it, so
+  the bridge needs no pack list. `ref` must be null, `targets` may be empty
+  (`ownerTargets` field type), and the result reports `controlLayerId: 0`.
+  Loading: the core's top-level `hostScript` asks
+  `AEMotionAgent.packLoad(json)` (approval in `approved.json`, shape, file
+  size and modification time in seconds) and, only on `"load"`, runs
+  `$.evalFile` on the approved paths itself, then reports
+  `AEMotionAgent.packLoaded(json, actions)`; `$.evalFile` inside a host
+  function would keep the file's declarations local (verified AE 26.5).
+  `runPackAction` re-checks the files, opens the comp, selects the targets,
+  passes `none` / one params object / positional params, supplies `JSON` and
+  Motion Dock `marks` (comment lines `AEMotionAgentPack:<id> <json>`) only
+  during the call, swaps `app.beginUndoGroup`/`endUndoGroup` for no-ops during
+  the call (AE does not nest groups; a tool's own end call closed the plan's
+  group and raised modal "Undo group mismatch" warnings) and refuses the
+  action when the swap fails, restores the previous active comp, fails with
+  `HOST_EXCEPTION` on a throw or `UNSUPPORTED` on `{success: false, error}`,
+  and reports added layers as created (with the ownership marker) and the
+  targets as changed. Call paths whose first part is a built-in (`app`,
+  `system`, `$`, `File`, ...) are refused in contracts and the host.
 - Bundling: `OWNER_ACTION_BUNDLES` pins source repo commit hashes; `scripts/build.mjs`
   reads `git -C <repo> show <commit>:<path>` when the sibling repo is present
   and verifies parity with the ES3-linted snapshots under

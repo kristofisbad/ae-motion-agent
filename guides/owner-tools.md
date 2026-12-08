@@ -126,3 +126,26 @@ keyed animation (`cascade.create`).
   ]
 }
 ```
+
+## Installed pack actions (`pack.<pack>.<action>`)
+
+The user can install their own scripts, or tools such as Kease or Motion Dock
+custom tools, as packs and approve them in the AE Motion Agent panel. Approved
+pack actions appear in `ae_capabilities` `ownerActions` with ids like
+`pack.kease.simplifyPath`; their descriptions say what they do and which tool
+they come from.
+
+- Use one only when its description fits the request. Call it like any owner
+  action: `{"op": "ownerAction", "action": "pack.<pack>.<action>", "targets":
+[...], "params": {...}}`. Never pass `ref`; pack actions have no control
+  layer (`controlLayerId` is 0).
+- The targets become the selected layers of the target comp while the action
+  runs (that is how these tools work); `targets` may be empty when
+  `minTargets` is 0. The selection is restored afterwards.
+- Layers the action adds are reported in `createdLayerIds`; the targets in
+  `changedLayerIds`. Inspect again before planning further on those layers: a
+  pack can change things this tool does not track.
+- A refusal such as "not approved" or "changed since it was approved" means
+  the user must approve the pack again in the panel. Tell them; never retry.
+  "refused: <reason>" is the tool's own message (for example "No selection").
+- You can never install, approve or edit a pack.
