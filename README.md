@@ -261,8 +261,10 @@ matching entry in your client's config.
 
 ## Planned features
 
-- The Codex explainer fix list — reference measurement tool, SVG import, text
-  animators and more (the next work; [PLAN.md §9](PLAN.md))
+- Next work — current stage and order in [PLAN.md §9](PLAN.md): the Stage 16
+  revert, then Stage 17 built-in operations (every common AE task in one
+  validated step: stroke caps and dashes, masks, comp settings, text animators
+  and more), then the template library
 - A curated template library for good-looking motion (Stage 13)
 
 No AI image or video generation is planned.

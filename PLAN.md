@@ -1,29 +1,21 @@
 # AE Motion Agent — Plan
 
-Current stage: **Stage 13 — Template library v1** (Checkpoint 14 passed
-2026-11-20, tag `stage-14`). Stage 14 ran before Stage 13 (owner,
-2026-11-20); the numbers are kept. Next work before Stage 13: Stage 16,
-user-installed actions (§9). The Codex explainer fix list was dropped by the
-owner on 2026-12-07 (in git history).
-Target: Windows 11 + **Adobe After Effects 2026** (the working version, owner
-decision 2026-12-01; 2027 stays supported by the code but is not the target),
-developed from WSL.
-Quality target: editable, good-looking, approximately correct motion graphics,
-not pixel-perfect reconstruction.
+Current stage: **Stage 16 revert** (small; Stage 16 was tried and dropped by
+the owner on 2026-12-08). Next: **Stage 17 — built-in operations**, then
+**Stage 13 — Templates v2**, then the Stage 15 decision. Target: Windows 11 +
+**Adobe After Effects 2026**, the primary tested version (AE 2027 is supported
+by the code but not the primary target; the panel loads in AE 2024 or newer,
+untested below 2026), developed from WSL. Quality target: editable,
+good-looking, approximately correct motion graphics, not pixel-perfect
+reconstruction.
 
 This file is the single source of truth for scope, architecture, the roadmap
 and checkpoints. It describes what is planned, not history. Shipped behaviour
 lives in the project skill `ae-motion-contracts` (operations, runtime,
 panel); real-AE test procedures and prompt suites live in
 `ae-bridge-verification`. When a stage ships, move its rules there and delete
-its checklist here.
-
-The roadmap was renumbered on 2026-10-28 and reordered on 2026-11-09, when
-owner actions moved ahead as Stage 12 (reason in §9). Commits before
-2026-10-28 use the oldest numbers: old 10a/10c (panel) shipped, old 10b/10d
-are now Stage 11, old 9b-5/9b-6 are Stage 14, old 11 is Stage 13 and old 12 is
-Stage 15. Commits from 2026-10-28 to 2026-11-09 call today's Stage 14
-"Stage 12" and today's Stage 15 "Stage 14".
+its checklist here. Stage numbers in commits before the 2026-10-28 renumbering
+are older; the mapping is in git history.
 
 ---
 
@@ -49,20 +41,21 @@ You: "Make HELLO slide up over 15 frames, then stagger the three icons in."
 
 These are not reopened without a concrete reason recorded in this file.
 
-| Decision             | Choice                                                                                                                                                                                                                                |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Product shape        | Local tool for the owner first; a product/service may come later                                                                                                                                                                      |
-| Scope of AI          | The AI **controls After Effects only**. No AI image or video generation                                                                                                                                                               |
-| Agent                | Any MCP client is the agent. The AE chat panel also runs the agent locally (owner's Claude subscription via Claude Code, or an API key) over the same MCP tools                                                                       |
-| Code reuse           | Own `figma-to-ae` code may be reused (done for the bridge, CEP scaffold and PNG code). Third-party GitHub projects are **reference only**: read for ideas, never copy code                                                            |
-| Execution safety     | The AI never sends raw ExtendScript. It sends validated plans compiled by our code; expression text (opt-in, D15) is data AE's expression engine evaluates                                                                            |
-| Undo                 | Each applied plan is one AE undo group, so one Ctrl+Z reverts it                                                                                                                                                                      |
-| Quality source       | A template library tuned by the owner's motion-design taste                                                                                                                                                                           |
-| Video recreation     | Research experiment, not a promised feature                                                                                                                                                                                           |
-| Platform             | Windows; AE 2026 is primary and tested (owner decision 2026-12-01; 2027 stays supported by the code but is not the target — this reverses the 2027-only move of 2026-11-12). The panel loads in AE 2024 or newer, untested below 2026 |
-| Desktop test consent | One owner “ready” authorizes the current AE session. No repeated prompt or empty/clean/unsaved-project gate; tests isolate marked scratch comps and preserve existing artwork.                                                        |
-| Owner scripts        | The owner's own AE scripts become **owner actions** (§4.3, Stage 12): reviewed code bundled at build, plus user-installed packs a person approved in the panel (Stage 16, 2026-12-07); called with typed parameters only              |
-| Effects              | Every built-in AE effect, through a catalog captured from real AE; third-party plugins stay out                                                                                                                                       |
+| Decision             | Choice                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Product shape        | Local tool for the owner first; a product/service may come later                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Scope of AI          | The AI **controls After Effects only**. No AI image or video generation                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| Agent                | Any MCP client is the agent. The AE chat panel also runs the agent locally (owner's Claude subscription via Claude Code, or an API key) over the same MCP tools                                                                                                                                                                                                                                                                                                                                                       |
+| Code reuse           | Own `figma-to-ae` code may be reused (done for the bridge, CEP scaffold and PNG code). Third-party GitHub projects are **reference only**: read for ideas, never copy code                                                                                                                                                                                                                                                                                                                                            |
+| Execution safety     | The AI never sends raw ExtendScript. It sends validated plans compiled by our code; expression text (opt-in, D15) is data AE's expression engine evaluates                                                                                                                                                                                                                                                                                                                                                            |
+| Undo                 | Each applied plan is one AE undo group, so one Ctrl+Z reverts it                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Quality source       | A template library tuned by the owner's motion-design taste                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| Templates            | Bundled in the repo plus a personal library in `%APPDATA%\ae-motion-agent\templates`; import/export of template JSON through the panel only (Stage 13)                                                                                                                                                                                                                                                                                                                                                                |
+| Video recreation     | Research experiment, not a promised feature                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| Platform             | Windows. AE 2026 is primary and tested; AE 2027 is supported by the code but not the primary target. The panel loads in AE 2024 or newer, untested below 2026                                                                                                                                                                                                                                                                                                                                                         |
+| Desktop test consent | One owner "ready" authorizes the current AE session. No repeated prompt or empty/clean/unsaved-project gate; tests isolate marked scratch comps and preserve existing artwork                                                                                                                                                                                                                                                                                                                                         |
+| Owner scripts        | **Bundled owner actions only** (§4.3, Stage 12): reviewed code bundled at build, called with typed parameters. User-installed packs and Scripts-folder scripts were tried in Stage 16 and dropped by the owner on 2026-12-08: most installed scripts are dialogs or ScriptUI panels the AI cannot drive, every tool needs a hand-written manifest, and built-in operations plus templates reach the same goal for everyone. New rigs that need pseudo-effects or real script logic are added as bundled owner actions |
+| Effects              | Every built-in AE effect, through a catalog captured from real AE; third-party plugins stay out                                                                                                                                                                                                                                                                                                                                                                                                                       |
 
 ### 1.2 How we differ from existing tools
 
@@ -83,7 +76,7 @@ competes on depth of AE control:
    editable layers.
 6. **Local and open:** no account or cloud, works with any MCP client, projects
    stay on the machine.
-7. **The owner's tools:** the AI calls the owner's own AE scripts (AutoCarousel,
+7. **The owner's tools:** the AI calls the owner's own AE rigs (AutoCarousel,
    Cascade, ProxRig) as single validated steps. General AE control is what
    every competitor, and probably Adobe, will offer; these rigs and the
    owner's templates are what only this project has.
@@ -93,8 +86,9 @@ competes on depth of AE control:
 - AI image, video, audio, or voice generation.
 - A multi-provider model abstraction: the panel supports only the owner's
   Claude subscription (via Claude Code) and an Anthropic API key.
-- macOS, multiple AE versions, cross-platform packaging.
-- 3D scenes, cameras, lights, camera solving.
+- macOS, cross-platform packaging (supported AE versions: §1.1 Platform).
+- 3D scenes, cameras, lights, camera solving (whether 2.5D card flips come in
+  is an owner decision, §11).
 - Inverse kinematics, complex character systems (simple template rigs only).
 - Third-party plugin automation (Element 3D, Trapcode, etc.).
 - Pixel-perfect recreation, exact easing recovery, exact font identification.
@@ -106,19 +100,19 @@ competes on depth of AE control:
 
 ## 2. User modes
 
-| Mode             | Example                                                | Status            |
-| ---------------- | ------------------------------------------------------ | ----------------- |
-| Inspect          | "What is in this comp? Which layers have expressions?" | Shipped           |
-| Simple create    | "Create HELLO and slide it up over 15 frames"          | Shipped           |
-| Edit existing    | "Stagger the selected layers by 2 frames"              | Shipped           |
-| Self-check       | "Render frame 30 and fix anything off-screen"          | Shipped           |
-| Scene generation | "5-second kinetic typography intro, blue palette"      | Shipped           |
-| Image recreation | "Rebuild this style frame in AE"                       | Shipped           |
-| Effects          | "Add a soft glow and a displacement-map wobble"        | Shipped           |
-| Chat in AE       | Any of these typed into the AE panel                   | Shipped           |
-| Owner tools      | "Make these six cards a carousel"                      | Stage 12          |
-| Template motion  | "Pop in the logo with a bounce, then a lower third"    | Stage 13          |
-| Video recreation | "Roughly recreate this 4-second clip"                  | Stage 15 (decide) |
+| Mode                        | Example                                                | Status            |
+| --------------------------- | ------------------------------------------------------ | ----------------- |
+| Inspect                     | "What is in this comp? Which layers have expressions?" | Shipped           |
+| Simple create               | "Create HELLO and slide it up over 15 frames"          | Shipped           |
+| Edit existing               | "Stagger the selected layers by 2 frames"              | Shipped           |
+| Self-check                  | "Render frame 30 and fix anything off-screen"          | Shipped           |
+| Scene generation            | "5-second kinetic typography intro, blue palette"      | Shipped           |
+| Image recreation            | "Rebuild this style frame in AE"                       | Shipped           |
+| Effects                     | "Add a soft glow and a displacement-map wobble"        | Shipped           |
+| Chat in AE                  | Any of these typed into the AE panel                   | Shipped           |
+| Owner tools                 | "Make these six cards a carousel"                      | Shipped           |
+| Template motion and layouts | "Pop in the logo with a bounce", "put these in a grid" | Stage 13          |
+| Video recreation            | "Roughly recreate this 4-second clip"                  | Stage 15 (decide) |
 
 Behaviour rules for all modes:
 
@@ -158,22 +152,21 @@ Behaviour rules for all modes:
                           After Effects 2026
 ```
 
-| Layer        | Does                                                                            | Never does                                            |
-| ------------ | ------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| AI agent     | Understands requests, inspects, writes plans, picks templates, judges renders   | Send raw scripts; bypass validation                   |
-| Agent runner | Runs the panel's AI conversation through Claude Code or the API, MCP tools only | Touch AE except via MCP tools; store keys in the repo |
-| MCP server   | Exposes tools, validates, compiles, enforces limits, logs, stores templates     | Contain AE host code; call AI models                  |
-| Bridge       | Transport, pairing, health, timeouts, request IDs                               | Interpret plans; retry mutations silently             |
-| AE panel     | Shows connection state, forwards validated batches, chat view                   | Plan anything itself; expose keys after entry         |
-| Host JSX     | Execute whitelisted operations in AE; return structured results                 | `eval` received code; call network; decide design     |
+| Layer        | Does                                                                                 | Never does                                            |
+| ------------ | ------------------------------------------------------------------------------------ | ----------------------------------------------------- |
+| AI agent     | Understands requests, inspects, writes plans, picks templates, judges renders        | Send raw scripts; bypass validation                   |
+| Agent runner | Runs the panel's AI conversation through Claude Code or the API, MCP tools only      | Touch AE except via MCP tools; store keys in the repo |
+| MCP server   | Exposes tools, validates, compiles, enforces limits, logs (template store: Stage 13) | Contain AE host code; call AI models                  |
+| Bridge       | Transport, pairing, health, timeouts, request IDs                                    | Interpret plans; retry mutations silently             |
+| AE panel     | Shows connection state, forwards validated batches, chat view                        | Plan anything itself; expose keys after entry         |
+| Host JSX     | Execute whitelisted operations in AE; return structured results                      | `eval` received code; call network; decide design     |
 
 MCP is the only public interface: every modern AI client supports it, and the
 core (validator, compiler, executor) is plain TypeScript with a direct API
 that tests and the panel's API-key backend call without MCP.
 
-Architecture decisions D1–D8 (transport, port, layer identity, frame render,
-undo, figma-to-ae reuse, panel backend, revision scope) are recorded with
-their evidence in `ae-motion-contracts` → `references/runtime.md`. Reopen one
+Architecture decisions (rows D1+ in `ae-motion-contracts` →
+`references/runtime.md`) are recorded there with their evidence. Reopen one
 only with a reason recorded here.
 
 ### 3.2 Motion layers (the "Motion API")
@@ -181,11 +174,11 @@ only with a reason recorded here.
 The AI should think in motion-design moves, not single keyframes. Three levels,
 each built only from the level below, all executed through `ae_apply_plan`:
 
-| Level              | Examples                                                       | Source                                    |
-| ------------------ | -------------------------------------------------------------- | ----------------------------------------- |
-| 1. Primitives      | create, set transform, keys, easing, parent, duplicate, timing | EditPlan operations (shipped)             |
-| 2. Motion moves    | stagger, split text, entrance/exit, overshoot, layout          | `stagger` macro, owner actions, templates |
-| 3. Design concepts | card sequence, logo ending, SaaS transition, typography intro  | Templates and scenes                      |
+| Level              | Examples                                                       | Source                                                    |
+| ------------------ | -------------------------------------------------------------- | --------------------------------------------------------- |
+| 1. Primitives      | create, set transform, keys, easing, parent, duplicate, timing | EditPlan operations (shipped)                             |
+| 2. Motion moves    | stagger, entrance/exit, overshoot, layout, grid                | `stagger` macro, owner actions, templates (repeat/layout) |
+| 3. Design concepts | card sequence, logo ending, SaaS transition, typography intro  | Templates and scenes                                      |
 
 Prefer a few composable, predictable moves over many one-off tools. The
 owner's taste lives in levels 2–3: templates are **captured from the owner's
@@ -203,73 +196,61 @@ Every contract carries `schemaVersion`. The prose rules of shipped contracts
 compare, effects) are in `ae-motion-contracts`. This section keeps only
 planned contracts and the limits.
 
-### 4.1 Template (Stage 13)
+### 4.1 Template v2 (Stage 13)
 
-```text
-Template
-- id, version, name, category (entrance|exit|emphasis|loop|text|rig|layout)
-- description (written for the AI: when to use, when not to)
-- appliesTo (text|shape|any|group)
-- params[] { name, type, default, min, max, description }
-- build: operation list with parameter placeholders, relative frames
-- preview: path to a reference render (GIF/PNG strip) approved by the owner
-- approvedBy / approvedAt (owner approval gate)
-```
+| Field      | Content                                                                                                                                                                                                                       |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Identity   | id, version, name, category (entrance, exit, emphasis, loop, text, rig, layout)                                                                                                                                               |
+| Text       | description, written for the AI: when to use, when not to                                                                                                                                                                     |
+| Applies to | text, shape, any, group, or a selection of N layers                                                                                                                                                                           |
+| Params     | `{ name, type, default, min, max, description }`                                                                                                                                                                              |
+| Steps      | EditPlan operations with `{param}` placeholders, relative frames                                                                                                                                                              |
+| Repeat     | per-layer `{ over: targets \| count, as: i, formulas }`: numbers, `+ - * / ( )`, identifiers `i`, `n`, `w`, `h`, comp width/height and params, functions `min`, `max`, `round`, `sin`, `cos` — parsed to an AST, never `eval` |
+| Control    | `{ null, effects[], expressions[] }` — a control null with Slider/Angle/Checkbox/Point/Color controls for rigs; expressions gated by the D15 setting                                                                          |
+| Origin     | bundled \| personal                                                                                                                                                                                                           |
+| Status     | draft \| approved                                                                                                                                                                                                             |
+| Preview    | path to the owner-approved reference render                                                                                                                                                                                   |
+| Approval   | approvedAt                                                                                                                                                                                                                    |
 
 Templates are data (JSON), not code. The compiler expands them into plain
 EditPlan operations, so they get the same validation as everything else.
 
 ### 4.2 Limits (defaults, configurable)
 
-| Limit                                                 | Default                           |
-| ----------------------------------------------------- | --------------------------------- |
-| Operations per plan                                   | 300                               |
-| Layers created per plan                               | 100                               |
-| Keyframes per property per plan                       | 60                                |
-| Comp duration created                                 | 120 s                             |
-| Created comp size / frame rate / pixel aspect         | 4–30000 px / 1–999 fps / 0.01–100 |
-| Layers moved by one precompose                        | 1000                              |
-| Frames per render call                                | 6                                 |
-| Correction passes per task                            | 2                                 |
-| Bridge request timeout                                | 30 s (render: 120 s)              |
-| Payload size                                          | 2 MB                              |
-| Existing items inventoried before null/solid creation | 10000                             |
-| Vertices per created Bézier path                      | 256                               |
-| Points per created regular polygon                    | 128                               |
-| Inspected shape-content items per layer               | 256                               |
-| Inspected shape-content nesting depth                 | 16                                |
-| Stroke width written by a plan                        | 0–16000 px                        |
-| Effects per layer after an add / effect ops per plan  | 16 / 64                           |
-| Inspected effects per layer / parameters per effect   | 32 / 128                          |
-| SceneSpec elements                                    | 100                               |
+| Limit                                                 | Default                                                         |
+| ----------------------------------------------------- | --------------------------------------------------------------- |
+| Operations per plan                                   | 300                                                             |
+| Layers created per plan                               | 100                                                             |
+| Keyframes per property per plan                       | 60                                                              |
+| Comp duration created                                 | 120 s                                                           |
+| Created comp size / frame rate / pixel aspect         | 4–30000 px / 1–999 fps / 0.01–100                               |
+| Layers moved by one precompose                        | 1000                                                            |
+| Frames per render call                                | 6                                                               |
+| Correction passes per task                            | 2                                                               |
+| Bridge request timeout                                | 30 s                                                            |
+| Render call budget (D13)                              | 90 s default, 300 s max total; one frame's PNG wait up to 120 s |
+| Payload size                                          | 2 MB                                                            |
+| Existing items inventoried before null/solid creation | 10000                                                           |
+| Vertices per created Bézier path                      | 256                                                             |
+| Points per created regular polygon                    | 128                                                             |
+| Inspected shape-content items per layer               | 256                                                             |
+| Inspected shape-content nesting depth                 | 16                                                              |
+| Stroke width written by a plan                        | 0–16000 px                                                      |
+| Effects per layer after an add / effect ops per plan  | 16 / 64                                                         |
+| Inspected effects per layer / parameters per effect   | 32 / 128                                                        |
+| SceneSpec elements                                    | 100                                                             |
 
-### 4.3 Owner actions (owner's own scripts, Stage 12)
+### 4.3 Owner actions (Stage 12, shipped)
 
-```text
-OwnerAction
-- id ("cascade.create"), version, source repo + commit
-- description (written for the AI: when to use, when not to)
-- params[] { name, type, default, min, max, description }  (from contracts)
-- targets: layer IDs from the current inspection
-- result: created/changed layer IDs, like any operation
-```
-
-Rules: only the owner's own repos; each action is the script's core function
-separated from its ScriptUI panel, hand-checked ES3, bundled into the host at
-build (never sent at runtime, never `eval`). The AI calls it as an EditPlan
-operation with parameters only, inside the plan's single undo group, with the
-same validation, stale-state and partial-failure rules. The bundled core opens
-no undo group of its own; the plan's group wraps it. Expressions an action
-writes are the script's reviewed text, never AI-written. Each action needs fake
-and real-AE coverage before it is listed in `ae_capabilities`. The standalone
-scripts keep working on their own and recognise rigs the agent made.
-
-Stage 16 adds a second kind (owner decisions 2026-12-07/08): user-installed
-packs that call installed tools in place, third-party ones included (Kease,
-Motion Dock custom tools; nothing copied, no licence gate bypassed), loaded with `$.evalFile` only after a person approved their exact files in
-the panel. The
-AI still never sends, installs or approves code; built-in actions keep the
-rules above.
+The owner-action contract lives in `ae-motion-contracts` →
+`references/operations.md` ("Owner actions"). Rules: only the owner's own
+repos; each action is the script's core function separated from its ScriptUI
+panel, hand-checked ES3, bundled into the host at build (never sent at
+runtime, never `eval`); the AI calls it as an EditPlan operation with typed
+parameters inside the plan's single undo group. New rigs that need
+pseudo-effects or real script logic are added as bundled owner actions. There
+are no user-installed packs or Scripts-folder scripts (tried in Stage 16,
+dropped 2026-12-08).
 
 ---
 
@@ -279,29 +260,30 @@ Names use the `ae_` prefix. Descriptions are written for the AI and state when
 to use each tool. Keep the set small; prefer one powerful validated tool
 (`ae_apply_plan`) over dozens of micro-tools.
 
-| Tool                 | Status   | Mutates | Purpose                                                                                              |
-| -------------------- | -------- | ------- | ---------------------------------------------------------------------------------------------------- |
-| `ae_status`          | shipped  | no      | Connection, AE version, builds, project revision, active comp                                        |
-| `ae_capabilities`    | shipped  | no      | Supported operations, properties, ease classes, limits                                               |
-| `ae_list_comps`      | shipped  | no      | Project comps with folder, size, timing, layer count, active flag and `usedIn`                       |
-| `ae_inspect_comp`    | shipped  | no      | Comp settings + paged layer list, `revision`                                                         |
-| `ae_inspect_layers`  | shipped  | no      | Detailed properties/keys/text style/vectors/effects for layer IDs or the selection                   |
-| `ae_explain_comp`    | shipped  | no      | Structured summary: hierarchy, animated properties, expressions, effects, unsupported items          |
-| `ae_list_fonts`      | shipped  | no      | Installed fonts (PostScript names)                                                                   |
-| `ae_list_effects`    | shipped  | no      | Built-in catalog effects AE still lists                                                              |
-| `ae_describe_effect` | shipped  | no      | One effect's parameters: type, units, range, dropdown items, default, keyable                        |
-| `ae_apply_plan`      | shipped  | yes     | Validate + compile + execute an EditPlan in one undo group; `dryRun` returns the compiled steps only |
-| `ae_build_scene`     | shipped  | yes     | Validate + compile a SceneSpec into a new comp                                                       |
-| `ae_render_frame`    | shipped  | no\*    | Render frames to PNG and return them as images (\*temp files only)                                   |
-| `ae_compare_frames`  | shipped  | no\*    | Compare a reference image with a rendered frame; similarity, difference regions, one image           |
-| `ae_undo_last`       | shipped  | no      | Manual Ctrl+Z instructions (D5); never dispatches Undo                                               |
-| `ae_list_templates`  | Stage 13 | no      | Templates with descriptions and params                                                               |
-| `ae_apply_template`  | Stage 13 | yes     | Expand a template onto layers (sugar over `ae_apply_plan`)                                           |
-| `ae_save_template`   | Stage 13 | no\*\*  | Capture owned/selected animation as a draft template (\*\*writes the template store)                 |
+| Tool                 | Status   | Mutates  | Purpose                                                                                                                                   |
+| -------------------- | -------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `ae_status`          | shipped  | no       | Connection, AE version, builds, project revision, active comp                                                                             |
+| `ae_capabilities`    | shipped  | no       | Supported operations, properties, ease classes, limits                                                                                    |
+| `ae_list_comps`      | shipped  | no       | Project comps with folder, size, timing, layer count, active flag and `usedIn`                                                            |
+| `ae_inspect_comp`    | shipped  | no       | Comp settings + paged layer list, `revision`                                                                                              |
+| `ae_inspect_layers`  | shipped  | no       | Detailed properties/keys/text style/vectors/effects for layer IDs or the selection                                                        |
+| `ae_explain_comp`    | shipped  | no       | Structured summary: hierarchy, animated properties, expressions, effects, unsupported items                                               |
+| `ae_list_fonts`      | shipped  | no       | Installed fonts (PostScript names)                                                                                                        |
+| `ae_list_effects`    | shipped  | no       | Built-in catalog effects AE still lists                                                                                                   |
+| `ae_describe_effect` | shipped  | no       | One effect's parameters: type, units, range, dropdown items, default, keyable                                                             |
+| `ae_apply_plan`      | shipped  | yes      | Validate + compile + execute an EditPlan in one undo group; `dryRun` returns the compiled steps only                                      |
+| `ae_build_scene`     | shipped  | yes      | Validate + compile a SceneSpec into a new comp                                                                                            |
+| `ae_render_frame`    | shipped  | no\*     | Render frames to PNG and return them as images (\*temp files only)                                                                        |
+| `ae_compare_frames`  | shipped  | no\*     | Compare a reference image with a rendered frame; similarity, difference regions, one image                                                |
+| `ae_undo_last`       | shipped  | no       | Manual Ctrl+Z instructions (D5); never dispatches Undo                                                                                    |
+| `ae_list_templates`  | Stage 13 | no       | Templates with descriptions and params                                                                                                    |
+| `ae_apply_template`  | Stage 13 | yes      | Expand a template onto layers (sugar over `ae_apply_plan`)                                                                                |
+| `ae_save_template`   | Stage 13 | no\*\*   | Measure the user's animated layers into a draft template, usable after the user approves its preview (\*\*writes the template store)      |
+| `ae_import_template` | Stage 13 | no\*\*\* | Panel-only import of a template JSON file the user picked; the AI never imports or approves (\*\*\*writes the store after owner approval) |
 
-Runtime guides under `guides/` (usage, self-check, scene building,
-recreation) are served as MCP resources and prompts so every client gets the
-same guidance.
+Runtime guides under `guides/` (usage, self-check, scene building, recreation,
+owner tools, effects) are served as MCP resources and prompts so every client
+gets the same guidance.
 
 ---
 
@@ -330,6 +312,12 @@ same guidance.
     renders are stored in an ignored local folder with a cleanup command.
 12. Host JSX stays ES3 and uses verified matchNames (`addProperty` with a wrong
     matchName can hang AE); effects come only from the captured catalog.
+13. Templates are data only, validated like plans on load and import. Import
+    reads a JSON file the user picked in the panel, and the owner approves a
+    template after seeing its preview; the AI never imports or approves.
+14. Template formulas are a small parsed language compiled to an AST, never
+    `eval`. Rig expressions in templates go through the D15 setting and
+    guards, like any expression text.
 
 ---
 
@@ -354,21 +342,21 @@ Layout and commands: see `AGENTS.md`.
 Every stage uses three kinds of checks. A stage is **not done** until all
 three pass for its checkpoint.
 
-| Kind            | What                                                                              | Runs                                       |
-| --------------- | --------------------------------------------------------------------------------- | ------------------------------------------ |
-| 🤖 Automatic    | Unit, contract, validator, compiler, fake-AE tests                                | Every change, no AE needed, `npm test`     |
-| 🎬 Real AE      | JSX harnesses and scripted MCP sessions against real AE 2026 (2027 also accepted) | Each checkpoint and when host code changes |
-| 👀 Owner review | The owner looks at results in AE and approves                                     | Checkpoints marked 👀                      |
+| Kind         | What                                                                         | Runs                                       |
+| ------------ | ---------------------------------------------------------------------------- | ------------------------------------------ |
+| Automatic    | Unit, contract, validator, compiler, fake-AE tests                           | Every change, no AE needed, `npm test`     |
+| Real AE      | JSX harnesses and scripted MCP sessions against real AE 2026 (2027 accepted) | Each checkpoint and when host code changes |
+| Owner review | The owner looks at results in AE and approves                                | Checkpoints marked for owner review        |
 
 Rules:
 
 - Fake-AE success never counts as done. The real-AE test must pass too.
-- One owner “ready” is enough authorization for the current AE session; tests
+- One owner "ready" is enough authorization for the current AE session; tests
   use isolated marked scratch comps in the open project, never existing
   artwork. Owner-project checks use a permitted **copy**.
 - Prompt checks store the prompt, plan, results and a render in ignored
-  `tests/results/` and a one-line result in the stage's checkpoint. Prompt suites live
-  in `ae-bridge-verification` → `references/prompt-suites.md`.
+  `tests/results/` and a one-line result in the stage's checkpoint. Prompt
+  suites live in `ae-bridge-verification` → `references/prompt-suites.md`.
 - Each checkpoint that passes gets a commit and a Git tag `stage-N`.
 
 Quality labels for visual results (owner rating):
@@ -380,19 +368,6 @@ Quality labels for visual results (owner rating):
 
 Order is strict: do not start a stage until the previous checkpoint passes.
 Sizes: S (an evening), M (a few sessions), L (a week+ of spare time).
-
-Order after Stage 11 (set 2026-11-09): owner actions, then templates, then
-more primitives. Reason: the engine is already safe and broad. The open risk
-is that results look amateur (§10), and general AE control is where
-Higgsfield, the open-source servers and Adobe compete. The owner's scripts and
-taste are what no other tool has, and one action call replaces dozens of
-hand-written key operations. New primitives (Stage 14) are added because an
-action, a template or a recreation needs them, not to widen coverage.
-
-Reordered 2026-11-20 by the owner: Stage 14 (shape, text and effect
-features) runs before Stage 13 (templates). Reason: the owner wants the
-primitives first, and draw-on templates already depend on Stage 14's trim
-paths. The order is now 12, 14, 13, 15.
 
 ### Shipped
 
@@ -417,202 +392,179 @@ paths. The order is now 12, 14, 13, 15.
 | —      | —          | OpenTable fix list (2026-11-24/25): cross-comp copies, measure, recolor, fitFont, expressions, presets (D11–D17) |
 | —      | —          | `placeComp`: place an existing comp as a layer in another comp (owner request 2026-11-25)                        |
 | —      | —          | video-scripts fix list (2026-12-07): stale project, named effect/carousel errors, inspect `fields` + cap         |
+| 16     | —          | Tried and dropped (owner, 2026-12-08): user-installed action packs and Scripts-folder calling — reverted below   |
 
-Rules for all of these are in `ae-motion-contracts`. Stage 6 was never used.
+Rules for all shipped stages are in `ae-motion-contracts`. Stage 6 was never
+used.
 
-### Stage 16 — User-installed actions (M–L, next)
+### Stage 16 revert (S, current)
 
-Goal: anyone using this tool can make their own After Effects scripts callable
-through the MCP, without a build (owner, 2026-12-08). Two formats: our
-`action.json` pack, and Motion Dock custom-tool folders as people already write
-them. Kease is the example of an installed extension called in place. The
-panel also lists every script in AE's Scripts folders: an allowed script runs
-as a whole with the targets selected, like a preset the AI calls instead of
-building by hand (owner, 2026-12-08). ScriptUI panels are out: their buttons
-call functions sealed inside the file. The owner wants to call installed tools, never take their code: a
-pack copies nothing, extracts nothing and never reaches a feature the tool
-itself locks behind its licence (2026-12-08).
+Remove user-installed packs and installed-script calling entirely:
 
-Rules (keep §1.1 and §4.3 safety): the AI never installs, approves or sends
-code at runtime. A pack is data (`action.json`) naming installed script files
-and the functions the AI may call; a person approves it once in the panel; the
-AI calls only approved actions, with parameters checked against the manifest,
-inside the plan's one undo group. A pack has full ExtendScript power, so the
-approval dialog says so plainly. Packs for third-party tools reference the
-installed files in place (never copied into this repo); Claude writes and
-tests the manifests, finding a tool's calls only to the extent needed to call
-it like its own buttons do (owner decision 2026-12-08).
+- `git revert` (newest first, never reset) the pack commits: `044a196`,
+  `efc0af8`, `d58ab43`, `63013d7`, `fe6c542`, `c6e149e`, `8d8c32c`, `b0b0ba0`,
+  `02ff743`, `10c45e7`, `745364a`, `a9229a9`. Keep the other session's commits
+  (`4c5aaa2` tooling, `904176b` dependencies, `13c25ea` CI, `6a481e9` bridge
+  replay slot, `3c52ecf` owner-action re-pins, `daf79c9`/`8163aba`
+  AutoCarousel tests, `340ac7e`, `379a056`).
+- Hand-edit the mixed files after the reverts: the D19 row and "D1–D19"
+  references in the skill plus the `test:ae:packs` entries in
+  `ae-bridge-verification` (from `bbbbf2b`), the `test:ae:packs` line in
+  `package.json` (expect conflicts with `4c5aaa2`, also in
+  `package-lock.json`), and the `ownerAction` targets check in `plan.ts`
+  (restore the nonempty-targets message from `02ff743`).
+- Delete the pack code: contracts `action-packs.ts` (+ its export, the
+  `PackCall` fields, `isPackActionId` uses); core `action-pack-store.ts` (+
+  exports, pack paths in host-call/plan-compiler/plan-executor); the pack scan
+  in the MCP `server.ts`; the `batch.jsx` pack section and `host.jsx`
+  `packLoad`; the panel actions files, the settings-menu Actions row, the
+  Scripts-folder scan and its CSS; the pack tests, fixtures and
+  `Packs-SelfTest.jsx`; `scripts/run-ae-packs.mjs`.
+- Record the drop as a decision row in `ae-motion-contracts` →
+  `references/runtime.md` (owner, 2026-12-08, reason in §1.1, plus the
+  lessons: AE nests undo groups, `$.evalFile` keeps declarations local,
+  `alert` cannot be intercepted, never call `app.executeCommand(16)` in a
+  probe), and update the skill references and `guides/owner-tools.md`.
+- On Windows, remove the leftover packs and `approved.json` under
+  `%APPDATA%\ae-motion-agent\actions\` (owner-approved cleanup only) and the
+  ignored `.local/stage-16/` folder.
 
-- [x] Pack format (`packages/contracts/src/action-packs.ts`): a folder under `%APPDATA%\ae-motion-agent\actions\<id>\`
-      with `action.json`: id, name, the tool's name and version, files loaded
-      in order (pack-relative or absolute paths to the installed tool;
-      `.jsx`/`.jsxbin`), and actions, each with a description for the AI,
-      the function to call (a dotted global path such as
-      `KeaseDavBos.simplifyPositionPath`, or a Motion Dock `actions` key),
-      how arguments are passed (none, one params object, positional), typed
-      params with ranges and defaults, and a target count. Targets arrive as
-      the selection in the opened comp. Contracts validate the manifest.
-- [x] Panel: Actions screen (settings menu) lists packs and Scripts-folder
-      scripts; Review shows tool, files, actions and fingerprint; Allow,
-      on/off, Remove (withdraws approval, keeps files); "Add action…" picks a
-      .jsx/.jsxbin. Owner click-through is part of Checkpoint 16.
-- [x] Host: loads an approved pack's files with `$.evalFile` only when the
-      fingerprint still matches (changed files are refused until approved
-      again); opens the target comp, selects the targets, calls the function
-      and restores the selection after. Supplies `JSON` and a Motion Dock
-      `marks` shim where the pack asks for them. Actions run inside the plan's
-      undo group (verify in real AE what a tool's own `beginUndoGroup` does
-      there) and report created/changed layers by diffing the comp, so
-      ownership markers and clean/partial errors keep working. A function's
-      `{success: false, error}` or thrown error fails the plan at its index.
-      Run actions (`run` instead of `call`) run a whole script file.
-- [ ] Packs written and tested by Claude: Kease (the calls its free buttons
-      make: ease in/mid/out, bounce, overshoot, continuous, simplify path,
-      copy/paste values) and the Motion Dock starter custom tool. Custom tools
-      that declare `effects` are refused with the reason (Motion Dock compiles
-      those effects itself). Motion Dock's built-in modules are out: their
-      code lives inside Motion Dock's UI bundle, and calling them would mean
-      copying it.
-- [ ] Motion Dock custom-tool folders work as packs: `tool.json` plus
-      `host/actions.jsx` (`var actions = {name: function (args) {...}}`,
-      returning `{success, error?}`); every action becomes one AI action with
-      no parameters unless an optional `action.json` beside `tool.json`
-      describes them. The host supplies `JSON` and a `marks` shim; tools that
-      declare `effects` are refused with the reason.
-- [x] MCP: approved actions appear in `ae_capabilities` and the
-      `ownerAction` operation; the owner-tools guide explains pack actions.
-- [ ] Move AutoCarousel, Cascade and ProxRig onto the same plumbing where it
-      removes hand-written code (they stay bundled and pinned).
-- [x] Tests: manifest validation, fingerprint refusal, a pack with
-      parameters and a selection-based action in fake AE and in real AE 2026.
+Checks: `npm run check`; `test:ae:batch` and `test:ae:plans` on AE 2026;
+`test:ae:autocarousel` and `test:ae:proxrig` for the `3c52ecf` re-pins;
+`npm run panel:install`; the panel settings menu shows no Actions row.
 
-Checkpoint 16: in real AE 2026 the owner approves the Kease pack and a Motion
-Dock custom-tool pack in the panel, allows one Scripts-folder script, the AI
-uses them in a plan (one Ctrl+Z reverts it), and editing or updating a pack's
-files makes it refused until approved again.
+### Stage 17 — Built-in operations (M–L, next)
 
-### Stage 13 — Template library v1 (M–L)
+Goal: **every common AE task in one validated step**. Work through the ranked
+gap list in this order:
 
-Goal: good-looking motion from the owner's taste.
+1. Stroke details on `setStroke`: line cap (butt/round/square), line join
+   (miter/round/bevel), miter limit, dashes (dash, gap, offset, keyable).
+2. Masks on any layer: rect/ellipse/path, mode (add/subtract/intersect/none),
+   inverted, feather, expansion, opacity, mask path keys.
+3. `setCompSettings` on existing comps: duration, size, fps, background,
+   work area, motion-blur switch.
+4. Transform control: separate dimensions (X/Y), spatial interpolation (motion
+   path, auto-orient), `setKeyframes {replace: true}`, re-ease keys in place,
+   custom eases on `setEffectKeys`.
+5. Text: animators with a range selector (opacity, position, scale, rotation,
+   blur, fill, tracking; character or word) for typewriter and word reveals;
+   leading, text box, stroke, all caps, baseline shift; per-character styles;
+   source text keys.
+6. Shape geometry and keys: star (points, radii, roundness); keyable
+   rect/ellipse size, roundness, polygon radius; path keys (morph);
+   multi-contour paths.
+7. Shape modifiers: Repeater, Offset Paths, Merge Paths, Round Corners, Wiggle
+   Paths, Zig Zag, Pucker & Bloat, Twist.
+8. Gradient fill/stroke on shapes: linear/radial, start/end, colour stops.
+9. Layer switches: motion blur, shy, lock, solo, collapse transformations,
+   quality, label colour, adjustment toggle.
+10. Time: remapping (keys, freeze frame), stretch, reverse, sequence layers,
+    precompose "leave attributes".
+11. Layer styles: outer/inner glow, inner shadow, bevel, gradient overlay.
+12. Import and assets: SVG; video, audio, image-sequence footage; replace
+    footage/source; UI-layer stack import.
+13. Align and distribute to comp or selection — one operation, reused by
+    layout templates.
+14. Project housekeeping: folders, move and rename items and comps.
+15. Convert text/vector layers to shapes (whitelisted menu command after a
+    probe).
 
-A template step may be an owner action (it is an EditPlan operation), so
-"typewriter" or "stagger entrance" can use the owner's script once its action
-is listed. Draw-on templates (trim paths) wait for Stage 14.
+Every new operation: a guarded real-AE matchName probe first, fake-AE/ES3
+parity tests, a native harness on AE 2026, and guide text.
 
-- [ ] Template format (§4.1), expansion engine, parameter validation.
-- [ ] `ae_list_templates`, `ae_apply_template`, `ae_save_template` (draft
-      until approved).
-- [ ] Recipe capture: `ae_save_template` measures selected animated layers in
-      the owner's own finished projects (keys, easing, distance, duration,
-      stagger) into a draft template. Read-only on the source project.
-- [ ] First 8 templates, captured from the owner's projects where possible:
-      slide+fade in, pop with overshoot, stagger entrance, typewriter,
-      scale-in, continuous spin loop, logo reveal, lower third, with exit
+**Checkpoint 17:** the owner prompt suite — "buttcap the lines", "dash this
+stroke", "mask a wipe reveal", "put these in a grid" — each done in one plan on
+AE 2026.
+
+### Stage 13 — Templates v2 (L)
+
+Goal: good-looking motion from the owner's taste, plus layouts and rigs (§4.1).
+
+- [ ] Template format and expansion engine (§4.1).
+- [ ] Per-layer `repeat` with the parsed formula language (§4.1).
+- [ ] Control + expression steps for rigs: control null with
+      Slider/Angle/Checkbox/Point/Color controls, expressions gated by D15.
+- [ ] Layout templates: grid, row/column, circle, stack.
+- [ ] The first 8 motion templates, captured from the owner's projects where
+      possible: slide+fade in, pop with overshoot, stagger entrance,
+      typewriter, scale-in, spin loop, logo reveal, lower third, with exit
       variants where they make sense.
-- [ ] Preview render (short PNG strip or GIF) per template, stored with it.
-- [ ] Guide resource "motion basics": when to use which template, timing
-      conventions, stagger rules.
+- [ ] Personal library in `%APPDATA%\ae-motion-agent\templates`:
+      `ae_save_template` measures the user's animated layers into a draft,
+      usable after the user approves its preview.
+- [ ] Import/export of template JSON files via the panel only; the AI never
+      imports or approves.
+- [ ] Panel template list: PNG mock-ups to the owner's Downloads first; the
+      owner approves before any UI is built.
+- [ ] Guide "motion basics": when to use which template, timing conventions,
+      stagger rules.
 
-Tests: 🤖 deterministic expansion and parameter bounds; 🎬 each template on
-short text, long text, a shape, and at 24/30/60 fps; 👀 the owner reviews every
-template's motion — **the most important review in the project**.
+Safety: templates are data only, validated like plans on load and import;
+formulas never eval; expressions only with D15 on.
 
-**Checkpoint 13 (open):** all 8 templates approved by the owner; then tag
-`stage-13`.
+Tests: deterministic expansion and parameter bounds; each template on short
+text, long text, a shape, and at 24/30/60 fps in real AE 2026.
+
+**Checkpoint 13:** the owner approves every bundled template's motion, saves
+one personal template, exports and re-imports it; then tag `stage-13`.
 
 ### Stage 15 — Video recreation decision (research)
 
-Two experiment runs (2026-10-26 and, with effects and mattes, 2026-10-27;
-comps "S12 Clip1–3" and "S12b Clip1–3") rebuilt three clips from 10 fps
-contact sheets with one `ae_build_scene` plus a few plans: landmark
-similarity 95.7–99.4, every landmark equal or better in the rerun. Timing is
-the easy part (ffmpeg scene detection finds only hard cuts); the gap is native
-features — true trim-path draw-on, keyed colours, roundness, cursors — which
-Stage 14 adds.
-
-Codex explainer test (2026-11-26): a full 28 s ad rebuilt and matched with
-every-frame measurement. Cut frames now land exactly; median element error
-fell from 19–138 px to 1–17 px in the text scenes. What made it work was
-measuring every reference frame (positions, sizes, cuts, typing states) and
-the comp the same way, not the builder model; it needs a measurement tool
-(the dropped Codex fix list had one) to be usable without hand-written scripts.
-
-**Checkpoint 15 (open):** after Stage 14, rerun the clips and write the
-owner's decision here: continue (with a new stage plan), park, or drop.
+Checkpoint 14 already rebuilt the three experiment clips (landmark similarity
+95.7–99.4, every landmark equal or better than the earlier builds), so the
+native-feature gap that blocked video recreation is closed. The 2026-11-26
+explainer test matched a full 28 s ad frame by frame, but staying usable needs
+a measurement tool that reads every reference frame, which does not exist yet.
+The only open item is the owner's decision: continue (with a new stage plan
+that includes the measurement tool), park, or drop.
 
 ### Backlog (fix when a stage touches the area)
 
-- OpenTable owner-project build (2026-11-23, prompt suites "Owner-project
-  builds"): `ae_render_frame` returns corrupt PNGs (IDAT "chunk too big")
-  once a frame's PNG reaches about 100 KB (photo-heavy UI at 512 px, or six
-  frames in one call); 384 px and one frame per call worked. Fixed
-  2026-11-24 (stdout relay in the WSL launchers, D13). Rect size and roundness can't be keyed. No 3D layers or camera.
-- OpenTable fix list leftovers: its suites ran on AE 26.5 only; render
-  cancel between frames is unit-tested only.
-- video-scripts fix list leftover: the stale-project fix (`sameRevisionProject`,
-  "Object is invalid" after an AE restart or project reopen) is not reproduced
-  in real AE, because that needs the owner's project closed; confirm it on the
-  next real AE restart with the panel open. The host changes (clean error
-  when nothing changed, carousel card reasons) still need
-  `test:ae:autocarousel` and `test:ae:batch` in real AE: the 2026-12-07 run got
-  no result within 180 s; AE was later closed and the lease released).
-- Shapes: `setStroke` has no line cap or join (the Coeh logo uses round caps).
-- Effects guide: add a soft ambient-light recipe (blurred soft shape, not Glow
-  on an opaque fill); Gemini builds made the effect still's glow a hard
-  ellipse.
-- agy clients: quote effect-param object keys and break on tool replies over
-  about 1 MB; brief agy builders to render one frame at 512 px or less and
-  compare with `image: false`.
+- Scene text estimates run about 25% large; `createText` positions the
+  baseline, so "centered" text needs an anchor from the inspected `sourceRect`.
+- No rotation on SceneSpec elements; no blur on shapes (mask feather comes
+  with Stage 17 item 2).
+- The 100-element SceneSpec cap is too small for dense frames; no selection
+  click order in inspection (`panelContext` already reads it).
+- `effectRef` must be unique plan-wide and the "Duplicate effect reference."
+  error gives no hint.
+- (unverified) `centerAnchor` refuses keyed Scale after a `removeKeyframes`
+  earlier in the plan; the Node side looks fixed, the host side needs a repro.
+- `Check:` noise: the off-screen check once showed a correctly placed rescaled
+  image as 43% visible; "invisible (opacity 0)" is not suppressed for a
+  fade-out at the out point. No upscale warning when an image is drawn larger
+  than its source pixels.
+- (unverified) `ae_compare_frames` cannot read `\\wsl.localhost` paths.
+- Render cancel between frames is unit-tested only.
 - Owner actions: AutoCarousel's `path` shape and ProxRig's pose reaction need
   a path-layer or pose-layer parameter; rig controls are `Pseudo/...` effects
-  that later plans cannot edit (settings are chosen at create). Next
-  candidates: Path+, Bounds+ (§11 question 3).
-- Tokens (Checkpoint 12 study, `.local/stage-12/token-study/report.md`):
-  pre-loading the inspected comp into the panel request (~14k per request)
-  and compacting inspect/apply results (~3–12k) are not done yet.
-- Text: one style per text layer; `createText` positions the baseline, so
-  "centered" text needs an anchor from the inspected `sourceRect`;
-  `ae_build_scene` text estimates run ~25% large at 125–165 px.
-- Shapes: no rotation on SceneSpec elements, no feather or blur on shapes.
-- The 100-element SceneSpec cap is hit by dense frames (a month calendar).
-- The off-screen check reported a correctly placed rescaled image as 43%
-  visible.
-- `ae_compare_frames` cannot read `\\wsl.localhost` paths.
-- Selection click order is not inspected (`stagger` offers stack orders and
-  `given`; `panelContext` already reads click order).
-- Run S3/S4 from a second MCP client (Codex or Gemini CLI).
-- S7 motion polish (bicycle pedalling) and an optional owner curve set.
-- Waived Stage 8 desktop checks: panel restart and bridge loss, AE kill
-  mid-plan, the panel Cancel click, a 1-hour 50-plan session. Run them if a
-  failure points there.
+  that later plans cannot edit. The `3c52ecf` re-pins are covered by the
+  Stage 16 revert checks.
+- Tokens: pre-loading the inspected comp into the panel request and
+  compacting inspect/apply results are not done yet.
+- (unverified) the stale-project fix (`sameRevisionProject`) is not confirmed
+  after a real AE restart with the panel open.
+- Stage 11 leftovers: a live API-key request (only if the owner supplies a
+  key), Stop through `wsl.exe` ending the Windows process, self-check cases
+  1–2 through the panel. Waived Stage 8 desktop checks: panel restart and
+  bridge loss, AE kill mid-plan, the panel Cancel click, a 1-hour 50-plan
+  session.
+- Run S3/S4 from a second MCP client; S7 motion polish (bicycle pedalling).
+- Effects guide: add a soft ambient-light recipe (blurred soft shape, not Glow
+  on an opaque fill).
+- Stopped-plan chip wording (also §11); `createImage` paths in the audit log.
 
 ### Later (not scheduled)
 
-- **Public release.** Let others install it for free: public repository with
-  a licence, a Windows-native install (no WSL), a signed panel package and a
+- **Public release.** Let others install it for free: public repository with a
+  licence, a Windows-native install (no WSL), a signed panel package and a
   published MCP server; users bring their own AI client. Needs an owner
   decision first.
 - Reference adaptation: reuse a reference's structure with the owner's text,
   logo, and colors.
-- Restricted expressions (wiggle, loopOut, time-based rotation).
-- More rigs, more templates.
-- **Ideas seen in other AE MCP servers** (reviewed 2026-11-16:
-  `a-y-ibrahim/after-effects-mcp`; ideas only, no code, per §1.1). Each would
-  be a typed, validated operation with fake and real-AE tests:
-  - Audio-reactive keys: the server analyses a WAV file from a user-selected
-    folder (amplitude per frame, optional beat detection) and the plan writes
-    ordinary keys on a chosen property. Analysis only, no audio generation.
-  - Data-driven keys: keys built from a CSV/JSON series for chart-style
-    animation, within the existing key limits.
-  - Animation presets (`.ffx`) from a user-selected folder. A preset can carry
-    expressions and third-party effects, so this needs the same decision as
-    AI-written expressions plus a readback that refuses what the catalog does
-    not know.
-
-  Already covered here, so not adopted: frame render-back (`ae_render_frame`,
-  1–6 frames), the panel/server version check (`BUILD_ID`), per-request IDs
-  and one undo step. Out by §1.3: cameras, macOS, raw ExtendScript.
-
+- Audio-reactive keys (analyse a user-selected WAV per frame and write ordinary
+  keys) and data-driven keys (CSV/JSON series for chart-style animation).
 - Specialized agents (Director, Designer, Reviewer) on the same core. Only one
   agent ever writes to AE; the others produce plans or structured feedback.
 
@@ -620,52 +572,34 @@ owner's decision here: continue (with a new stage plan), park, or drop.
 
 ## 10. Risks
 
-| Risk                                   | Impact                      | Mitigation                                                             |
-| -------------------------------------- | --------------------------- | ---------------------------------------------------------------------- |
-| `addProperty` wrong matchName hangs AE | AE freezes                  | Only verified matchNames and the captured effect catalog               |
-| AI writes invalid plans often          | Bad UX, wasted usage        | Stage 10: compact schemas, clear hints, guide examples, dry run        |
-| Token cost per task too high           | Owner's usage runs out      | Stage 10 budgets and measurement                                       |
-| Generated scenes look amateur          | Low value                   | Owner actions and the template library, with owner approval gates      |
-| Others ship general AE control         | The engine alone is no edge | Stages 12–13 first: the owner's scripts and taste, not more primitives |
-| Render is slow                         | Self-check is slow          | Downscale, render only key frames, limit per task                      |
-| Vision coordinates imprecise           | Weak recreation             | `ae_compare_frames` regions; add CV helpers only when needed           |
-| Scope creep                            | Nothing finishes            | Strict stage order; Backlog and Later lists; non-goals                 |
+| Risk                                   | Impact                      | Mitigation                                                                  |
+| -------------------------------------- | --------------------------- | --------------------------------------------------------------------------- |
+| `addProperty` wrong matchName hangs AE | AE freezes                  | Only verified matchNames and the captured effect catalog                    |
+| AI writes invalid plans often          | Bad UX, wasted usage        | Stage 10: compact schemas, clear hints, guide examples, dry run             |
+| Token cost per task too high           | Owner's usage runs out      | Stage 10 budgets and measurement                                            |
+| Generated scenes look amateur          | Low value                   | Owner actions and the template library, with owner approval gates           |
+| Others ship general AE control         | The engine alone is no edge | Depth of built-in operations (Stage 17) plus the owner's templates and rigs |
+| Render is slow                         | Self-check is slow          | Downscale, render only key frames, limit per task                           |
+| Vision coordinates imprecise           | Weak recreation             | `ae_compare_frames` regions; add CV helpers only when needed                |
+| Scope creep                            | Nothing finishes            | Strict stage order; Backlog and Later lists; non-goals                      |
 
 ## 11. Open questions (answer when the stage needs them)
 
 1. Which MCP clients to officially document besides Claude Code?
-2. Where do templates live for use across projects — repo only, or also a
-   user folder? (Stage 13)
-3. Which owner scripts become owner actions after the first three (Stage 12
+2. Which owner scripts become owner actions after the first three (Stage 12
    proposes Path+, Bounds+)?
-4. Which 10–20 SaaS moves should be captured as the first templates? (Stage 13)
-5. Should the project become public and free to install? (Later)
-6. Wording of a stopped plan chip in the panel ("outcome unknown" or keep
-   "Stopped."): owner decision pending.
-7. The effect catalog was captured in AE 2027 (`scripts/capture-effects.mjs`
-   requires 2027; the catalog is per-version data). Decide whether to
-   recapture it in AE 2026, the working version.
+3. Which 10–20 SaaS moves should be captured as the first templates? (Stage 13)
+4. Should the project become public and free to install? (Later)
+5. Wording of a stopped plan chip in the panel ("outcome unknown" or keep
+   "Stopped.")?
+6. The effect catalog was captured in AE 2027 (`scripts/capture-effects.mjs`
+   requires 2027; the catalog is per-version data). Recapture it in AE 2026,
+   the working version?
+7. 2.5D scope (owner decision): the 3D layer switch plus X/Y rotation and Z
+   position for 2.5D card flips, render queue entries and Essential Graphics
+   properties — in or out? Cameras and lights stay out either way.
 
 ## 12. Next action
 
-Stage 16 user-installed actions (§9), starting with the pack format
-(contracts, done), then the host loader, panel approval and the Kease pack; then Stage 13 templates, starting with the
-template format and expansion engine. Before that, run `test:ae:autocarousel`
-and `test:ae:batch` for the video-scripts fixes (see Backlog).
-Checkpoint 14 passed 2026-11-20 (run by Claude; the owner delegated the
-ratings and asked for strong builder models): rebuilt in AE 27.0x78, landmark
-similarity vs the earlier pre-Stage-14 builds:
-
-| Reference      | Stage 14 build                   | Earlier build                    | Builder                |
-| -------------- | -------------------------------- | -------------------------------- | ---------------------- |
-| Effect still   | 95.9                             | 95.2                             | Claude Opus 5.5 medium |
-| Title entrance | 98.9 / 98.8 / 98.9               | 98.8 / 98.5 / 98.8               | Claude Opus 5.5 medium |
-| Explainer      | 99.0 / 97.6 / 98.4 / 98.9 / 99.0 | 98.9 / 98.8 / 96.7 / 98.8 / 98.9 | Claude Opus 5.5 medium |
-| Coeh logo      | 99.4 / 98.1 / 99.5 / 99.1        | 99.1 / 97.6 / 99.4 / 99.2        | Gemini 4 Neon medium   |
-
-Landmark frames were re-picked, so rows compare by position. Comps `S14b …`
-are in the open unsaved project (`S14 …` are the weaker Gemini Hydrogen
-builds). The run found and fixed plans being refused in comps with trim
-paths (e1cc22c). Left from Stage 11 (not blocking): a live API-key request if
-the owner ever supplies a key, verifying that Stop through `wsl.exe` really
-ends the Windows process, and self-check cases 1–2 through the panel.
+The Stage 16 revert (§9), then Stage 17 item 1: stroke line cap, line join,
+miter limit and dashes on `setStroke`.
