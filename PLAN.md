@@ -1,8 +1,8 @@
 # AE Motion Agent — Plan
 
-Current stage: **Stage 16 revert** (small; Stage 16 was tried and dropped by
-the owner on 2026-12-08). Next: **Stage 17 — built-in operations**, then
-**Stage 13 — Templates v2**, then the Stage 15 decision. Target: Windows 11 +
+Current stage: **Stage 17 — built-in operations** (Stage 16 was tried,
+dropped by the owner on 2026-12-08 and reverted; D19). Next: **Stage 13 —
+Templates v2**, then the Stage 15 decision. Target: Windows 11 +
 **Adobe After Effects 2026**, the primary tested version (AE 2027 is supported
 by the code but not the primary target; the panel loads in AE 2024 or newer,
 untested below 2026), developed from WSL. Quality target: editable,
@@ -371,69 +371,33 @@ Sizes: S (an evening), M (a few sessions), L (a week+ of spare time).
 
 ### Shipped
 
-| Stage  | Tag        | Delivered                                                                                                        |
-| ------ | ---------- | ---------------------------------------------------------------------------------------------------------------- |
-| 0      | `stage-0`  | Verified foundation: WSL↔Windows transport, IDs, frame render, undo (D1–D6)                                      |
-| 1      | `stage-1`  | Typed AE engine: bridge, pairing, panel install, low-level batch, revisions, recovery                            |
-| 2      | `stage-2`  | EditPlan v1: nineteen operations, validator, compiler, executor, fake AE                                         |
-| 3      | `stage-3`  | MCP server, usage guide, audit log                                                                               |
-| 4      | `stage-4`  | Editing: `stagger`, key retiming, `ae_explain_comp`, `ae_list_comps`, paged inspection                           |
-| 5      | `stage-5`  | Self-check: `ae_render_frame`, `Check:` warnings, self-check guide                                               |
-| 7      | `stage-7`  | Scenes: SceneSpec, `ae_build_scene`, curves, rigs, image import, text fit                                        |
-| 8      | —          | Hardening: build check, cancel, large comps, log rotation, uninstall (desktop checks waived)                     |
-| 9      | `stage-9`  | Image recreation: `ae_compare_frames`, recreation guide                                                          |
-| 9b-1–4 | —          | Scene fixes, effect catalog, effect operations, layer switches and track mattes                                  |
-| 10     | `stage-10` | Efficiency: compact schemas, lean panel session, live progress, −69% tokens                                      |
-| Panel  | —          | Chat panel with Claude Code backend, redesign, model/thinking menus, `+` attachments, lean polish (11-0)         |
-| 11     | `stage-11` | Panel finish: API-key backend (D10), decluttered layout, plain replies; S3 10/10 through the panel               |
-| —      | —          | Markers: `addMarkers`, `removeOwnedMarkers` (owner request 2026-11-18, for beat grids from video-scripts)        |
-| 12     | `stage-12` | Owner actions: `autocarousel.create`, `cascade.create`, `proxrig.create`, owner-tools guide; leaner panel prompt |
-| 14     | `stage-14` | Trim paths, roundness, colour keys, text tracking/justify, SceneSpec effects, effects guide                      |
-| —      | —          | OpenTable fix list (2026-11-24/25): cross-comp copies, measure, recolor, fitFont, expressions, presets (D11–D17) |
-| —      | —          | `placeComp`: place an existing comp as a layer in another comp (owner request 2026-11-25)                        |
-| —      | —          | video-scripts fix list (2026-12-07): stale project, named effect/carousel errors, inspect `fields` + cap         |
-| 16     | —          | Tried and dropped (owner, 2026-12-08): user-installed action packs and Scripts-folder calling — reverted below   |
+| Stage  | Tag        | Delivered                                                                                                               |
+| ------ | ---------- | ----------------------------------------------------------------------------------------------------------------------- |
+| 0      | `stage-0`  | Verified foundation: WSL↔Windows transport, IDs, frame render, undo (D1–D6)                                             |
+| 1      | `stage-1`  | Typed AE engine: bridge, pairing, panel install, low-level batch, revisions, recovery                                   |
+| 2      | `stage-2`  | EditPlan v1: nineteen operations, validator, compiler, executor, fake AE                                                |
+| 3      | `stage-3`  | MCP server, usage guide, audit log                                                                                      |
+| 4      | `stage-4`  | Editing: `stagger`, key retiming, `ae_explain_comp`, `ae_list_comps`, paged inspection                                  |
+| 5      | `stage-5`  | Self-check: `ae_render_frame`, `Check:` warnings, self-check guide                                                      |
+| 7      | `stage-7`  | Scenes: SceneSpec, `ae_build_scene`, curves, rigs, image import, text fit                                               |
+| 8      | —          | Hardening: build check, cancel, large comps, log rotation, uninstall (desktop checks waived)                            |
+| 9      | `stage-9`  | Image recreation: `ae_compare_frames`, recreation guide                                                                 |
+| 9b-1–4 | —          | Scene fixes, effect catalog, effect operations, layer switches and track mattes                                         |
+| 10     | `stage-10` | Efficiency: compact schemas, lean panel session, live progress, −69% tokens                                             |
+| Panel  | —          | Chat panel with Claude Code backend, redesign, model/thinking menus, `+` attachments, lean polish (11-0)                |
+| 11     | `stage-11` | Panel finish: API-key backend (D10), decluttered layout, plain replies; S3 10/10 through the panel                      |
+| —      | —          | Markers: `addMarkers`, `removeOwnedMarkers` (owner request 2026-11-18, for beat grids from video-scripts)               |
+| 12     | `stage-12` | Owner actions: `autocarousel.create`, `cascade.create`, `proxrig.create`, owner-tools guide; leaner panel prompt        |
+| 14     | `stage-14` | Trim paths, roundness, colour keys, text tracking/justify, SceneSpec effects, effects guide                             |
+| —      | —          | OpenTable fix list (2026-11-24/25): cross-comp copies, measure, recolor, fitFont, expressions, presets (D11–D17)        |
+| —      | —          | `placeComp`: place an existing comp as a layer in another comp (owner request 2026-11-25)                               |
+| —      | —          | video-scripts fix list (2026-12-07): stale project, named effect/carousel errors, inspect `fields` + cap                |
+| 16     | —          | Tried and dropped (owner, 2026-12-08): user-installed action packs and Scripts-folder calling — reverted (524a9f5, D19) |
 
 Rules for all shipped stages are in `ae-motion-contracts`. Stage 6 was never
 used.
 
-### Stage 16 revert (S, current)
-
-Remove user-installed packs and installed-script calling entirely:
-
-- `git revert` (newest first, never reset) the pack commits: `044a196`,
-  `efc0af8`, `d58ab43`, `63013d7`, `fe6c542`, `c6e149e`, `8d8c32c`, `b0b0ba0`,
-  `02ff743`, `10c45e7`, `745364a`, `a9229a9`. Keep the other session's commits
-  (`4c5aaa2` tooling, `904176b` dependencies, `13c25ea` CI, `6a481e9` bridge
-  replay slot, `3c52ecf` owner-action re-pins, `daf79c9`/`8163aba`
-  AutoCarousel tests, `340ac7e`, `379a056`).
-- Hand-edit the mixed files after the reverts: the D19 row and "D1–D19"
-  references in the skill plus the `test:ae:packs` entries in
-  `ae-bridge-verification` (from `bbbbf2b`), the `test:ae:packs` line in
-  `package.json` (expect conflicts with `4c5aaa2`, also in
-  `package-lock.json`), and the `ownerAction` targets check in `plan.ts`
-  (restore the nonempty-targets message from `02ff743`).
-- Delete the pack code: contracts `action-packs.ts` (+ its export, the
-  `PackCall` fields, `isPackActionId` uses); core `action-pack-store.ts` (+
-  exports, pack paths in host-call/plan-compiler/plan-executor); the pack scan
-  in the MCP `server.ts`; the `batch.jsx` pack section and `host.jsx`
-  `packLoad`; the panel actions files, the settings-menu Actions row, the
-  Scripts-folder scan and its CSS; the pack tests, fixtures and
-  `Packs-SelfTest.jsx`; `scripts/run-ae-packs.mjs`.
-- Record the drop as a decision row in `ae-motion-contracts` →
-  `references/runtime.md` (owner, 2026-12-08, reason in §1.1, plus the
-  lessons: AE nests undo groups, `$.evalFile` keeps declarations local,
-  `alert` cannot be intercepted, never call `app.executeCommand(16)` in a
-  probe), and update the skill references and `guides/owner-tools.md`.
-- On Windows, remove the leftover packs and `approved.json` under
-  `%APPDATA%\ae-motion-agent\actions\` (owner-approved cleanup only) and the
-  ignored `.local/stage-16/` folder.
-
-Checks: `npm run check`; `test:ae:batch` and `test:ae:plans` on AE 2026;
-`test:ae:autocarousel` and `test:ae:proxrig` for the `3c52ecf` re-pins;
-`npm run panel:install`; the panel settings menu shows no Actions row.
-
-### Stage 17 — Built-in operations (M–L, next)
+### Stage 17 — Built-in operations (M–L, current)
 
 Goal: **every common AE task in one validated step**. Work through the ranked
 gap list in this order:
@@ -539,8 +503,7 @@ that includes the measurement tool), park, or drop.
 - Render cancel between frames is unit-tested only.
 - Owner actions: AutoCarousel's `path` shape and ProxRig's pose reaction need
   a path-layer or pose-layer parameter; rig controls are `Pseudo/...` effects
-  that later plans cannot edit. The `3c52ecf` re-pins are covered by the
-  Stage 16 revert checks.
+  that later plans cannot edit.
 - Tokens: pre-loading the inspected comp into the panel request and
   compacting inspect/apply results are not done yet.
 - (unverified) the stale-project fix (`sameRevisionProject`) is not confirmed
@@ -601,5 +564,5 @@ that includes the measurement tool), park, or drop.
 
 ## 12. Next action
 
-The Stage 16 revert (§9), then Stage 17 item 1: stroke line cap, line join,
-miter limit and dashes on `setStroke`.
+Stage 17 item 1: stroke line cap, line join, miter limit and dashes on
+`setStroke`.
