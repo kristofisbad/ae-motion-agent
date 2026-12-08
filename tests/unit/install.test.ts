@@ -3,6 +3,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { BRIDGE_PORT } from "@ae-motion-agent/contracts";
 import { installPanel, uninstallPanel } from "../../scripts/install-artifacts.mjs";
 import { localToken } from "../../scripts/pairing.mjs";
 
@@ -45,7 +46,7 @@ test("installer adds only our paired user-level extension and updates it", async
   assert.equal(path, join(f.user, "local.ae-motion-agent"));
   assert.deepEqual(JSON.parse(await readFile(join(path, "pairing.json"), "utf8")), {
     schemaVersion: 1,
-    port: 38422,
+    port: BRIDGE_PORT,
     token: f.token
   });
   await writeFile(join(f.source, "ui.js"), "new build");

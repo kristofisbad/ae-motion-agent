@@ -406,11 +406,67 @@ test("explicit pre-dispatch mutation refusal remains partialChanges false", asyn
     (error) => code("AE_NOT_CONNECTED")(error) && !(error as MotionAgentError).detail.partialChanges
   );
 });
-test("read request IDs roll over while a mutation replay fence is never evicted", async (t) => {
+test("requests rejected before dispatch do not use mutation ID slots; dispatched IDs stay fenced", async (t) => {
   const bridge = await setup(t),
     socket = new WebSocket("ws://127.0.0.1:" + bridge.port);
   t.after(() => socket.terminate());
   await once(socket, "open");
+  const registered = receive(socket, (item) => item.kind === "registered");
+  socket.send(
+    JSON.stringify(
+      frame("register", "reg-slots", {
+        role: "client",
+        instanceId: "slots-client",
+        token,
+        build: BUILD_ID
+      })
+    )
+  );
+  await registered;
+  const request = (requestId: string) =>
+    frame("request", requestId, {
+      request: {
+        schemaVersion: 1,
+        requestId,
+        method: "applyBatch",
+        params: { batch: mutation }
+      },
+      hostSessionId: "panel-1"
+    });
+  async function send(requestId: string): Promise<string> {
+    const reply = receive(socket, (item) => item.kind === "error" && item.replyTo === requestId);
+    socket.send(JSON.stringify(request(requestId)));
+    const item = await reply;
+    return item.kind === "error" ? item.payload.code : "none";
+  }
+  // Far more rejections than the 8192 slots, all with distinct IDs.
+  for (let i = 0; i < 8200; i++) assert.equal(await send("slot-" + i), "AE_NOT_CONNECTED");
+  // A rejected ID may be retried; it was never recorded.
+  assert.equal(await send("slot-0"), "AE_NOT_CONNECTED");
+  // A busy rejection is also pre-dispatch.
+  const host = await panel(t, bridge);
+  const received = receive(host, (item) => item.kind === "request");
+  socket.send(JSON.stringify(request("dispatched")));
+  const sent = await received;
+  assert.equal(await send("busy-1"), "AE_BUSY");
+  assert.equal(await send("busy-1"), "AE_BUSY");
+  assert.equal(await send("dispatched"), "VALIDATION_FAILED");
+  if (sent.kind !== "request") throw new Error("No request");
+  host.send(
+    JSON.stringify(
+      frame("response", "done", { hostSessionId: "panel-1", result: ok(sent.id) }, sent.id)
+    )
+  );
+  await receive(socket, (item) => item.kind === "response");
+  assert.equal(await send("dispatched"), "VALIDATION_FAILED");
+});
+test("read request IDs roll over while a mutation replay fence is never evicted", async (t) => {
+  const bridge = await setup(t),
+    socket = new WebSocket("ws://127.0.0.1:" + bridge.port);
+  // A dispatching panel: only dispatched IDs are recorded in the fence.
+  t.after(() => socket.terminate());
+  await once(socket, "open");
+  responds(await panel(t, bridge));
   const registered = receive(socket, (item) => item.kind === "registered");
   socket.send(
     JSON.stringify(
@@ -423,7 +479,7 @@ test("read request IDs roll over while a mutation replay fence is never evicted"
     )
   );
   await registered;
-  const fenced = receive(socket, (item) => item.kind === "error" && item.replyTo === "fenced");
+  const fenced = receive(socket, (item) => item.kind === "response" && item.replyTo === "fenced");
   socket.send(
     JSON.stringify(
       frame("request", "fenced", {
@@ -438,38 +494,28 @@ test("read request IDs roll over while a mutation replay fence is never evicted"
     )
   );
   await fenced;
-  await new Promise<void>((resolve, reject) => {
-    let replies = 0;
-    const timer = setTimeout(() => reject(new Error("Capacity replies timed out")), 10000);
-    function listener(raw: WebSocket.RawData): void {
-      const item = parseEnvelope(raw.toString());
-      if (item.kind !== "error") return;
-      assert.equal(item.payload.code, "AE_NOT_CONNECTED");
-      if (++replies === 8192) {
-        clearTimeout(timer);
-        socket.removeListener("message", listener);
-        resolve();
-      }
-    }
-    socket.on("message", listener);
-    for (let i = 0; i < 8192; i++)
-      socket.send(
-        JSON.stringify(
-          frame("request", "capacity-" + i, {
-            request: { schemaVersion: 1, requestId: "capacity-" + i, method: "status", params: {} }
-          })
-        )
-      );
-  });
+  // One at a time: the bridge refuses overlapping host calls with AE_BUSY.
+  for (let i = 0; i < 8192; i++) {
+    const requestId = "capacity-" + i;
+    const reply = receive(socket, (item) => "replyTo" in item && item.replyTo === requestId);
+    socket.send(
+      JSON.stringify(
+        frame("request", requestId, {
+          request: { schemaVersion: 1, requestId, method: "status", params: {} }
+        })
+      )
+    );
+    assert.equal((await reply).kind, "response");
+  }
   for (const [requestId, expected] of [
     // Still inside the read window: a duplicate.
     ["capacity-0", "VALIDATION_FAILED"],
     // A full read window rolls over instead of refusing new work.
-    ["capacity-new", "AE_NOT_CONNECTED"],
+    ["capacity-new", "ok"],
     // The mutation sent before 8193 reads is still fenced.
     ["fenced", "VALIDATION_FAILED"]
   ] as const) {
-    const reply = receive(socket, (item) => item.kind === "error" && item.replyTo === requestId);
+    const reply = receive(socket, (item) => "replyTo" in item && item.replyTo === requestId);
     socket.send(
       JSON.stringify(
         frame("request", requestId, {
@@ -478,8 +524,7 @@ test("read request IDs roll over while a mutation replay fence is never evicted"
       )
     );
     const item = await reply;
-    assert.equal(item.kind, "error");
-    if (item.kind === "error") assert.equal(item.payload.code, expected);
+    assert.equal(item.kind === "error" ? item.payload.code : "ok", expected);
   }
 });
 test("loopback and reserved-port guards hold at runtime", async () => {

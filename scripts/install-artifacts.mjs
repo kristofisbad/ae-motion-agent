@@ -92,6 +92,7 @@ export async function installPanel({
   try {
     await cp(source, staging, { recursive: true });
     await writeFile(
+      // Must equal BRIDGE_PORT in packages/contracts (asserted in tests/unit/install.test.ts).
       join(staging, "pairing.json"),
       JSON.stringify({ schemaVersion: 1, port: 38422, token }) + "\n",
       { mode: 0o600 }

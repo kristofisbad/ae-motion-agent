@@ -61,7 +61,7 @@ function busyError(active: ActiveRequest): AgentError {
       " s so far); try again or cancel",
     {
       retryable: true,
-      hint: "Retry in a few seconds. A host call cannot be interrupted inside ExtendScript; do not replay it.",
+      hint: "Retry in a few seconds. A host call cannot be interrupted inside ExtendScript; do not replay it. If AE_BUSY persists after a timeout, close and reopen the AE Motion Agent panel.",
       busy: { method, seconds }
     }
   );
@@ -136,9 +136,15 @@ export async function startBridge(options: BridgeOptions): Promise<BridgeHandle>
     // A disconnected requester does not cancel an already dispatched host call.
     // Keep the busy fence until its real reply or the panel disconnects.
   }
-  function remember(requestId: string, mutates: boolean): AgentError | undefined {
+  function isReplay(requestId: string): AgentError | undefined {
     if (seen.has(requestId) || seenReads.has(requestId))
       return agentError("VALIDATION_FAILED", "Duplicate request ID; requests are never replayed.");
+    return undefined;
+  }
+  // Called only once a request is about to be dispatched, so requests rejected
+  // before dispatch (not connected, stale session, busy) never use a slot and
+  // may be retried with the same ID.
+  function remember(requestId: string, mutates: boolean): AgentError | undefined {
     if (!mutates) {
       // Replaying a read is harmless, so read IDs roll over instead of filling
       // the fence and blocking a long session.
@@ -277,10 +283,7 @@ export async function startBridge(options: BridgeOptions): Promise<BridgeHandle>
         return;
       }
       if (message.kind === "request" && peer.role === "client") {
-        const duplicate = remember(
-          message.id,
-          HOST_CONTRACT.methods[message.payload.request.method].mutates
-        );
+        const duplicate = isReplay(message.id);
         if (duplicate !== undefined) {
           error(socket, duplicate, message.id);
           return;
@@ -308,6 +311,14 @@ export async function startBridge(options: BridgeOptions): Promise<BridgeHandle>
         }
         if (active !== undefined) {
           error(socket, busyError(active), message.id);
+          return;
+        }
+        const exhausted = remember(
+          message.id,
+          HOST_CONTRACT.methods[message.payload.request.method].mutates
+        );
+        if (exhausted !== undefined) {
+          error(socket, exhausted, message.id);
           return;
         }
         const target = panel;
