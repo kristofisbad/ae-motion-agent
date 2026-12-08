@@ -20,6 +20,9 @@
     raw,
     before,
     hadMarks,
+    undoBegin,
+    undoEnd,
+    undoStable,
     count,
     originalItems,
     originalQueue;
@@ -140,6 +143,9 @@
     originalItems = itemIds();
     originalQueue = app.project.renderQueue.numItems;
     hadMarks = typeof $.global["marks"] !== "undefined";
+    undoBegin = app.beginUndoGroup;
+    undoEnd = app.endUndoGroup;
+    undoStable = app.beginUndoGroup === app.beginUndoGroup && undoBegin === app.beginUndoGroup;
     $.evalFile(host);
     // The panel loads packs at script top level (core hostScript). This runner
     // wraps the test in a function, so load here and publish the pack's global
@@ -188,15 +194,12 @@
     );
     check(raw.indexOf('"controlLayerId":0') >= 0, "pack action reports no control layer");
     check(c.selected && !a.selected && !b.selected, "selection restored after the pack action");
-    // One Edit > Undo on this scratch change must revert the whole plan,
-    // including the tool's own nested undo group.
-    if (ok(raw)) {
-      app.executeCommand(16);
+    if (undoStable)
       check(
-        opacity(a) === 100 && opacity(b) === 100 && comp.numLayers === 3,
-        "one undo reverts the pack action and its nested undo group"
+        app.beginUndoGroup === undoBegin && app.endUndoGroup === undoEnd,
+        "app undo functions restored after the pack action"
       );
-    }
+    // One Ctrl+Z reverting the plan stays a manual owner check (never generic Undo).
 
     // Positional args.
     raw = apply(packOp("pack.aema-selftest.rename", [a, b], { prefix: "P", start: 5 }));

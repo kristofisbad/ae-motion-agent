@@ -1742,6 +1742,28 @@ function packFunction(pack, entry) {
   fn = owner[parts[parts.length - 1]];
   return typeof fn === "function" ? { owner: owner, fn: fn } : null;
 }
+// Many scripts open their own undo group. AE does not nest groups: a tool's
+// endUndoGroup closes the plan's group early and every later group shows a
+// modal "Undo group mismatch" warning (seen in AE 26.5). While a pack runs,
+// its begin/end calls become no-ops so the plan stays one undo step.
+function packUndoGuardIn() {
+  var saved = { begin: app.beginUndoGroup, end: app.endUndoGroup, active: false };
+  try {
+    app.beginUndoGroup = function () {};
+    app.endUndoGroup = function () {};
+    saved.active = app.beginUndoGroup !== saved.begin && app.endUndoGroup !== saved.end;
+  } catch (ignore) {
+    saved.active = false;
+  }
+  if (!saved.active) packUndoGuardOut(saved);
+  return saved;
+}
+function packUndoGuardOut(saved) {
+  try {
+    app.beginUndoGroup = saved.begin;
+    app.endUndoGroup = saved.end;
+  } catch (ignore) {}
+}
 function packErrorText(error) {
   if (error && error.description) return String(error.description);
   if (error && error.message) return String(error.message);
@@ -1761,6 +1783,7 @@ function runPackAction(comp, targets, op) {
     created = [],
     result,
     saved,
+    undo,
     i,
     name;
   if (packFilesProblem(pack) !== "")
@@ -1788,6 +1811,12 @@ function runPackAction(comp, targets, op) {
     args[0] = values;
   } else if (pack.args === "positional")
     for (i = 0; i < pack.params.length; i += 1) args[i] = op.params[pack.params[i].name];
+  undo = packUndoGuardIn();
+  if (!undo.active)
+    fail(
+      "UNSUPPORTED",
+      "Pack actions need to keep the plan's undo group, and this After Effects does not allow it."
+    );
   saved = packNeedsIn(pack);
   try {
     result = target.fn.apply(target.owner, args);
@@ -1795,6 +1824,7 @@ function runPackAction(comp, targets, op) {
     fail("HOST_EXCEPTION", "Pack action " + op.action + " failed: " + packErrorText(error));
   } finally {
     packNeedsOut(saved);
+    packUndoGuardOut(undo);
     if (previous instanceof CompItem && previous !== comp) {
       try {
         previous.openInViewer();
