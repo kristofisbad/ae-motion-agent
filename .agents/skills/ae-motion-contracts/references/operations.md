@@ -712,7 +712,7 @@ maxTargets}`); `batchProblem` validates params and target counts from it, so
   inside `host.jsx`'s private closure, with a build-time top-level name
   collision check against `host.jsx` and `batch.jsx`) and binary `.ffx` presets
   under `apps/ae-panel/ffx/` (copied to `dist/ae-panel/ffx/`).
-- `autocarousel.create` (pinned to `autocarousel@43815fd1de75992a009cf55a37be10e1023f1d53`):
+- `autocarousel.create` (pinned to `autocarousel@70b88e950ee6ede5ba2d83189340718520e26e6b`):
   wraps `acCreateCarouselCore(comp, cards, options)` on 4–50 targets, setting
   `AC_FFX_ROOT` in `host.jsx` to the first folder that holds `Carousel 3D
 Ellipse.ffx`: beside `$.fileName` (hosts loaded with `$.evalFile`, as the
@@ -741,7 +741,7 @@ changedLayers: cardLayers}`. Shapes are `linear`, `ellipse`, `sphere`;
   (0–1000, default 4) to the controller's `Delay` slider in the same plan,
   returning `{controlLayer, changedLayers: memberLayers}`. Covered since
   `test:ae:cascade` passed (AE 27.0x78).
-- `proxrig.create` (pinned to `proxrig@e7a75281e543de5b2c5b14fbedfdddd05b8672bf`):
+- `proxrig.create` (pinned to `proxrig@f4e44fa05631a23fca9cbba355f46d9a08b9c956`):
   wraps `PROXRIG_LIBRARY.createRigCore(comp, drivers, targets, propertyIds, null)`
   on 2–50 targets where the first `driverCount` (1–49, default 1, must be
   `< targets.length`) layers are drivers and the rest are reacting targets,

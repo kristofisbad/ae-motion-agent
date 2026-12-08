@@ -457,11 +457,11 @@ test("pinned AutoCarousel core bundle matches git show at pinned commit and is i
   const root = process.cwd();
   const bundled = await loadOwnerActionBundles(root, OWNER_ACTION_BUNDLES);
   assert.match(bundled, /function acCreateCarouselCore\(comp, cards, options\)/);
-  assert.match(bundled, /43815fd1de75992a009cf55a37be10e1023f1d53/);
+  assert.match(bundled, /70b88e950ee6ede5ba2d83189340718520e26e6b/);
   assert.match(bundled, /CASCADE_LIBRARY\.createRigCore = createRigCore/);
   assert.match(bundled, /cf554d6564b4defe5c3fcd98f3a10eff0166a9cd/);
   assert.match(bundled, /PROXRIG_LIBRARY\.createRigCore = createRigCore/);
-  assert.match(bundled, /e7a75281e543de5b2c5b14fbedfdddd05b8672bf/);
+  assert.match(bundled, /f4e44fa05631a23fca9cbba355f46d9a08b9c956/);
   const builtHostPath = resolve(root, "dist/ae-panel/jsx/host.jsx");
   if (existsSync(builtHostPath)) {
     const builtHost = await readFile(builtHostPath, "utf8");

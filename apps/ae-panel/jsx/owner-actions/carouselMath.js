@@ -1,4 +1,4 @@
-// AutoCarousel v10 carousel math (ES3, single source).
+// AutoCarousel v11 carousel math (ES3, single source).
 // The panel preview loads this file, the host includes it, and the host
 // copies each function's source into the generated card expressions, so the
 // preview, the host checks, and the rig always share one implementation.

@@ -643,7 +643,7 @@ function acCleanTransform(mode, transform) {
         if (!input.hasOwnProperty(key)) continue;
         var value = input[key];
         var isVector = key === "position" || (key === "rotation" && mode === "3D");
-        if (key === "scale") clean.scale = acNumber(value, 100, 0, 100000);
+        if (key === "scale") clean.scale = acNumber(value, 100, 1, 100000);
         else if (key === "rotation" && !isVector && !(value instanceof Array)) clean.rotation = acNumber(value, 0, -100000, 100000);
         else if (isVector && value instanceof Array && value.length === size) {
             for (var d = 0; d < size; d++) clean[key][d] = acNumber(value[d], 0, -100000, 100000);
@@ -723,11 +723,22 @@ function acClearOwnedExpressions(layer, mode, instanceId) {
 }
 
 // Rewrites every card for its slot; the effect, settings, and keys stay.
-function acRewriteCards(info, cards) {
+// Atomic: when a write fails, the previous slots (info.cards) are written
+// back and the original error is rethrown, never masked by the restore.
+function acWriteCardSlots(info, cards) {
     for (var i = 0; i < cards.length; i++) {
         var meta = acReadMetadata(cards[i].comment).data;
         acStoreCardMetadata(cards[i], info.id, info.mode, info.shape, i, Number(meta.seed), meta.original3D === "1");
         acWriteCard(cards[i], info.mode, info.shape, info.id, i, cards.length, Number(meta.seed), info.controller.index);
+    }
+}
+
+function acRewriteCards(info, cards) {
+    try {
+        acWriteCardSlots(info, cards);
+    } catch (error) {
+        try { acWriteCardSlots(info, info.cards); } catch (restoreError) {}
+        throw error;
     }
 }
 
@@ -881,10 +892,11 @@ function acAddSelectedCards(instanceId) {
         acRewriteCards(info, all);
     } catch (error) {
         for (var r = 0; r < fresh.length; r++) {
-            acClearOwnedExpressions(fresh[r], info.mode, instanceId);
-            acRestoreCardMetadata(fresh[r], instanceId, true);
+            try {
+                acClearOwnedExpressions(fresh[r], info.mode, instanceId);
+                acRestoreCardMetadata(fresh[r], instanceId, true);
+            } catch (cleanupError) {}
         }
-        acRewriteCards(info, info.cards);
         throw error;
     } finally {
         acRestoreSelection(comp, selection);
@@ -996,12 +1008,42 @@ function acPropertyHasKeyInRange(property, start, end) {
     return false;
 }
 
+// Keys inside the bake range (and the static value) before a plan writes.
+function acBakeSnapshot(property, start, end) {
+    var snap = {keys: [], value: null};
+    try { if (property.numKeys === 0) snap.value = acCopyValue(property.value); } catch (valueError) {}
+    for (var i = 1; i <= property.numKeys; i++) {
+        var time = property.keyTime(i);
+        if (time >= start - 0.000001 && time <= end + 0.000001) {
+            var entry = {time: time, value: acCopyValue(property.keyValue(i)), inType: null, outType: null};
+            try { entry.inType = property.keyInInterpolationType(i); entry.outType = property.keyOutInterpolationType(i); } catch (typeError) {}
+            snap.keys.push(entry);
+        }
+    }
+    return snap;
+}
+
+function acBakeRestore(property, snap, start, end) {
+    for (var key = property.numKeys; key >= 1; key--) {
+        var keyTime = property.keyTime(key);
+        if (keyTime >= start - 0.000001 && keyTime <= end + 0.000001) property.removeKey(key);
+    }
+    if (snap.value !== null && property.numKeys === 0 && snap.keys.length === 0) property.setValue(snap.value);
+    for (var i = 0; i < snap.keys.length; i++) {
+        property.setValueAtTime(snap.keys[i].time, snap.keys[i].value);
+        if (snap.keys[i].inType !== null) {
+            try { property.setInterpolationTypeAtKey(property.nearestKeyIndex(snap.keys[i].time), snap.keys[i].inType, snap.keys[i].outType); } catch (typeError) {}
+        }
+    }
+}
+
 function acBakeCarouselInstance(instanceId, kind) {
     var comp = acActiveComp();
     var info = acResolveInstance(comp, instanceId);
     if (kind !== "frame" && kind !== "workArea") throw new Error("Choose Frame or Work area.");
     var times = acBakeTimes(comp, kind);
     var plans = [];
+    var AC_BAKE_MAX_SAMPLES = 200000;
     for (var i = 0; i < info.cards.length; i++) {
         var properties = acControlledProperties(info.cards[i], info.mode);
         for (var p = 0; p < properties.length; p++) {
@@ -1019,11 +1061,14 @@ function acBakeCarouselInstance(instanceId, kind) {
             });
         }
     }
+    if (times.length * plans.length > AC_BAKE_MAX_SAMPLES) throw new Error("Baking would sample " + (times.length * plans.length) + " values (" + times.length + " frames x " + plans.length + " properties across " + info.cards.length + " cards); the limit is " + AC_BAKE_MAX_SAMPLES + ". Shorten the work area or bake in parts.");
     app.beginUndoGroup(kind === "frame" ? "AutoCarousel Bake Frame" : "AutoCarousel Bake Work Area");
     // Plans before "written" hold their baked keys and only the remaining
-    // (ProxRig) blocks; a failure restores only the untouched ones, so no
-    // property gets both its baked keys and the carousel block.
+    // (ProxRig) blocks; a failure restores the failed plan and every later
+    // one (keys snapshotted before they are touched), so no property gets
+    // both its baked keys and the carousel block.
     var written = 0;
+    var snapshots = [];
     try {
         for (var s = 0; s < plans.length; s++) {
             var samplePlan = plans[s];
@@ -1035,6 +1080,7 @@ function acBakeCarouselInstance(instanceId, kind) {
         }
         for (var j = 0; j < plans.length; j++) {
             var plan = plans[j];
+            snapshots[j] = acBakeSnapshot(plan.property, times[0], times[times.length - 1]);
             plan.property.expression = "";
             if (kind === "frame") plan.property.setValue(plan.values[0]);
             else {
@@ -1068,6 +1114,8 @@ function acBakeCarouselInstance(instanceId, kind) {
         acRemoveOrDetachController(info.controller, instanceId);
     } catch (error) {
         for (var r = written; r < plans.length; r++) {
+            try { plans[r].property.expression = ""; } catch (clearError) {}
+            if (snapshots[r]) { try { acBakeRestore(plans[r].property, snapshots[r], times[0], times[times.length - 1]); } catch (keyError) {} }
             try { plans[r].property.expression = plans[r].originalExpr; } catch (restoreError) {}
         }
         throw error;

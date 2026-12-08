@@ -1,4 +1,4 @@
-// AutoCarousel v10 effect schema (ES3, single source). The host builds and
+// AutoCarousel v11 effect schema (ES3, single source). The host builds and
 // reads the effect from it, tools/build-ffx.js generates the .ffx files from
 // it, and the panel preview takes its defaults from it.
 var AC_SHAPES = {"2D": ["linear", "ellipse", "path"], "3D": ["linear", "ellipse", "path", "sphere"]};
