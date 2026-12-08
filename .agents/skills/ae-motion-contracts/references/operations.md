@@ -697,10 +697,7 @@ maxTargets}`); `batchProblem` validates params and target counts from it, so
   `runPackAction` re-checks the files, opens the comp, selects the targets,
   passes `none` / one params object / positional params, supplies `JSON` and
   Motion Dock `marks` (comment lines `AEMotionAgentPack:<id> <json>`) only
-  during the call, swaps `app.beginUndoGroup`/`endUndoGroup` for no-ops during
-  the call (AE does not nest groups; a tool's own end call closed the plan's
-  group and raised modal "Undo group mismatch" warnings) and refuses the
-  action when the swap fails, restores the previous active comp, fails with
+  during the call, lets a tool's own `app.beginUndoGroup`/`endUndoGroup` nest inside the plan's group (AE nests them without warnings, verified AE 26.5; scripts cannot replace those functions), restores the previous active comp, fails with
   `HOST_EXCEPTION` on a throw or `UNSUPPORTED` on `{success: false, error}`,
   and reports added layers as created (with the ownership marker) and the
   targets as changed. Call paths whose first part is a built-in (`app`,

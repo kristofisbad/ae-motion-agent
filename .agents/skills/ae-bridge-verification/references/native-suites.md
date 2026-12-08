@@ -99,8 +99,7 @@ Read before running a real-AE suite. `PLAN.md` §8 holds the testing model.
   as `[]` when it did not exist, never deleted), stages
   `tests/host/Packs-SelfTest.jsx` with their approved calls, and removes only
   those two test-pack folders afterwards. Never put a blocked call such as
-  `app.quit` in a real-AE test. If AE shows "Undo group mismatch", a pack's
-  own undo calls escaped the guard: stop and report.
+  `app.quit` in a real-AE test. The test pack opens its own undo group on purpose (nesting check). Never run generic Undo (`app.executeCommand(16)`) inside a script: it raised repeated modal "Undo group mismatch" warnings that blocked AE.
 - `npm run test:ae:cascade -- --owner-ready` — runs
   `tests/host/Cascade-SelfTest.jsx` in a marked scratch comp against
   `.local/stage-12/jsx/host.jsx` (with `cascade.create` enabled for the run).

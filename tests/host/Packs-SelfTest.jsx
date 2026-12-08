@@ -20,10 +20,8 @@
     raw,
     before,
     hadMarks,
-    undoBegin,
-    undoEnd,
-    undoStable,
     count,
+    level,
     originalItems,
     originalQueue;
   function itemIds() {
@@ -143,9 +141,6 @@
     originalItems = itemIds();
     originalQueue = app.project.renderQueue.numItems;
     hadMarks = typeof $.global["marks"] !== "undefined";
-    undoBegin = app.beginUndoGroup;
-    undoEnd = app.endUndoGroup;
-    undoStable = app.beginUndoGroup === app.beginUndoGroup && undoBegin === app.beginUndoGroup;
     $.evalFile(host);
     // The panel loads packs at script top level (core hostScript). This runner
     // wraps the test in a function, so load here and publish the pack's global
@@ -194,11 +189,6 @@
     );
     check(raw.indexOf('"controlLayerId":0') >= 0, "pack action reports no control layer");
     check(c.selected && !a.selected && !b.selected, "selection restored after the pack action");
-    if (undoStable)
-      check(
-        app.beginUndoGroup === undoBegin && app.endUndoGroup === undoEnd,
-        "app undo functions restored after the pack action"
-      );
     // One Ctrl+Z reverting the plan stays a manual owner check (never generic Undo).
 
     // Positional args.
@@ -232,6 +222,7 @@
     // Refusals before anything loads: wrong fingerprint, changed file.
     before = revision();
     count = comp.numLayers;
+    level = opacity(a);
     raw = copy(CALLS["pack.aema-selftest.setOpacity"]);
     raw.fingerprint = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
     raw = apply(
@@ -249,7 +240,7 @@
     );
     raw = "";
     check(
-      revision() === before && comp.numLayers === count && opacity(a) === 100,
+      revision() === before && comp.numLayers === count && opacity(a) === level,
       "refusals changed nothing"
     );
   } catch (error) {
