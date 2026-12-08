@@ -436,7 +436,7 @@ approval dialog says so plainly. Packs for third-party tools reference the
 installed files in place (never copied into this repo); Claude writes and
 tests the manifests (owner decision 2026-12-08).
 
-- [ ] Pack format: a folder under `%APPDATA%\ae-motion-agent\actions\<id>\`
+- [x] Pack format (`packages/contracts/src/action-packs.ts`): a folder under `%APPDATA%\ae-motion-agent\actions\<id>\`
       with `action.json`: id, name, the tool's name and version, files loaded
       in order (pack-relative or absolute paths to the installed tool;
       `.jsx`/`.jsxbin`), and actions, each with a description for the AI,
