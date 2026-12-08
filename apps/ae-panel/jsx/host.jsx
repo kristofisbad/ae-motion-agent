@@ -550,14 +550,14 @@
   }
   // The dashes group always holds seven slots; a slot is active (drawn and
   // writable) only when canSetExpression is true (AE 26.5). The pattern runs to
-  // the highest active pair, an inactive dash or gap reads null, and an inactive
-  // Offset reads 0. No active dash or gap reports null (no dashes).
+  // the highest active pair (empty when only Offset is active), an inactive dash,
+  // gap or Offset reads null, and no active slot at all reports null.
   function dashesSnapshot(item, comp) {
     var dashes = contract.batch.strokeDashes,
       group = item.property(dashes.group),
       pattern = [],
       flags = { keyed: false, expressionEnabled: false },
-      offset = 0,
+      offset = null,
       last = -1,
       values = [],
       i,
@@ -588,7 +588,7 @@
       if (snap.expressionEnabled) flags.expressionEnabled = true;
       offset = snap.value;
     }
-    if (last < 0) return null;
+    if (last < 0 && offset === null) return null;
     for (k = 0; k <= last; k += 1)
       pattern[pattern.length] = { dash: values[k][0], gap: values[k][1] };
     return {

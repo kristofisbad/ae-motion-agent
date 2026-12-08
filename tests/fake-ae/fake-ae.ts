@@ -80,7 +80,7 @@ export interface FakePaint {
 }
 export interface FakeDashes {
   pattern: { dash: number | null; gap: number | null }[];
-  offset: number;
+  offset: number | null;
   keyed: boolean;
   expressionEnabled: boolean;
 }
@@ -772,7 +772,7 @@ function paintLayer(layer: FakeLayer, op: PaintOperation, checkTime?: (frame: nu
               pattern: structuredClone(
                 (value as { pattern: { dash: number; gap: number }[] }).pattern
               ),
-              offset: (value as { offset?: number }).offset ?? 0,
+              offset: (value as { offset?: number }).offset ?? null,
               keyed: false,
               expressionEnabled: false
             };

@@ -814,6 +814,21 @@ test("semantic paint preflight refuses keyed or expression-driven stroke details
       code: "UNSUPPORTED"
     },
     {
+      // A keyed or expression-driven join can leave Miter at another frame.
+      label: "miter limit under a keyed miter join",
+      mutate: (stroke) =>
+        (stroke.lineJoin = { value: "miter", keyed: true, expressionEnabled: false }),
+      stroke: { miterLimit: 8 },
+      code: "INVALID_VALUE"
+    },
+    {
+      label: "miter limit under an expression-driven miter join",
+      mutate: (stroke) =>
+        (stroke.lineJoin = { value: "miter", keyed: false, expressionEnabled: true }),
+      stroke: { miterLimit: 8 },
+      code: "INVALID_VALUE"
+    },
+    {
       label: "expression miter limit",
       mutate: (stroke) => (stroke.miterLimit = numeric(4, false, true)),
       stroke: { miterLimit: 8 },
@@ -1611,13 +1626,18 @@ test("ES3 7-slot dashes inspect partial or offset-only states, deactivate excess
     assert.equal(vectorsProblem("shape", normalized), false);
   }
 
-  // (b) Only Offset active -> dashes reports null; writing a dash set deactivates Offset.
+  // (b) Only Offset active -> an empty pattern with the offset; writing a dash set deactivates Offset.
   {
     const f = native();
     f.evaluate(
       "var d = shape.root.groups[0].children[1].dashes; d[6].active = true; d[6].value = 7;"
     );
-    assert.equal(inspectStroke(f).stroke.dashes, null);
+    assert.deepEqual(inspectStroke(f).stroke.dashes, {
+      pattern: [],
+      offset: 7,
+      keyed: false,
+      expressionEnabled: false
+    });
     const result = f.apply([
       {
         op: "setStroke",
@@ -1630,7 +1650,7 @@ test("ES3 7-slot dashes inspect partial or offset-only states, deactivate excess
     assert.equal(f.evaluate<boolean>("shape.root.groups[0].children[1].dashes[6].active"), false);
     assert.deepEqual(inspectStroke(f).stroke.dashes, {
       pattern: [{ dash: 8, gap: 4 }],
-      offset: 0,
+      offset: null,
       keyed: false,
       expressionEnabled: false
     });
@@ -1694,7 +1714,7 @@ test("ES3 7-slot dashes inspect partial or offset-only states, deactivate excess
     assert.equal(inspectStroke(f, copyId).stroke.dashes, null);
     assert.deepEqual(inspectStroke(f, 500).stroke.dashes, {
       pattern: [{ dash: 3, gap: 3 }],
-      offset: 0,
+      offset: null,
       keyed: false,
       expressionEnabled: false
     });
@@ -1709,7 +1729,7 @@ test("ES3 7-slot dashes inspect partial or offset-only states, deactivate excess
     );
     assert.deepEqual(inspectStroke(f).stroke.dashes, {
       pattern: [{ dash: 10, gap: 4 }],
-      offset: 0,
+      offset: null,
       keyed: true,
       expressionEnabled: false
     });

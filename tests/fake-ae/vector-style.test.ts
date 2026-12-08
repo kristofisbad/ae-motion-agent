@@ -307,7 +307,7 @@ test("fake stroke details patch, add, replace and clear dashes with inspection r
   );
   assert.equal(result.status, "ok", result.error?.message);
   assert.deepEqual(dashSet()!.pattern, [{ dash: 3, gap: 3 }]);
-  assert.equal(dashSet()!.offset, 0);
+  assert.equal(dashSet()!.offset, null);
   // dashes null removes the set and inspection reports null again.
   context = await capturePlanContext(ae, 12);
   result = await applyPlan(
@@ -353,7 +353,7 @@ test("fake stroke details patch, add, replace and clear dashes with inspection r
   assert.equal(added.miterLimit!.value, 2);
   assert.equal(added.width!.value, 3);
   assert.deepEqual(dashSet()!.pattern, [{ dash: 1, gap: 2 }]);
-  assert.equal(dashSet()!.offset, 0);
+  assert.equal(dashSet()!.offset, null);
   assert.equal(added.opacity!.value, 100);
   assert.equal(user.comment, "User shape comment");
 });

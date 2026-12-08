@@ -221,10 +221,11 @@ keyed?, keyedTruncated?}` (null for other layer types; older builds without it
   and `position`, for `ADBE Vector Filter - Trim` its `start`, `end` and
   `offset`, and for strokes their `lineCap`/`lineJoin` as named values
   (`butt`/`round`/`projecting`, `miter`/`round`/`bevel`), their `miterLimit` and
-  their `dashes` (null when no dash/gap slot is active, otherwise
+  their `dashes` (null when no slot is active, otherwise
   `{pattern: [{dash, gap}], offset, keyed, expressionEnabled}`: the pattern runs
-  to the highest active pair with null for an inactive dash or gap, an inactive
-  Offset reads 0, and the flags cover the active slots only), each with
+  to the highest active pair with null for an inactive dash or gap, and is empty
+  when only Offset is active; an inactive Offset reads null; the flags cover the
+  active slots only), each with
   `keyed`/`expressionEnabled` (and
   `keys` count when `keyed` is true). `vectors.keyed` lists every keyed property under Contents at any
   depth (bounded to 100, `keyedTruncated: true` if exceeded) by matchName `path`
@@ -246,8 +247,10 @@ keyed?, keyedTruncated?}` (null for other layer types; older builds without it
   count + 1). Additions require `color` (and stroke `width`); `opacity` defaults
   to AE's native 100. A stroke patch (and a stroke addition) may also set
   `lineCap` (`butt`/`round`/`projecting`), `lineJoin` (`miter`/`round`/`bevel`),
-  `miterLimit` (1-100; only under a resulting `miter` join, since AE resets the
-  limit to 4 under round/bevel, else `INVALID_VALUE`) and `dashes`: null deactivates every dash, gap and
+  `miterLimit` (1-100; only under a resulting static `miter` join, else
+  `INVALID_VALUE`: AE resets the limit to 4 under round/bevel, so a keyed or
+  expression-driven join is refused too, and a later join change in the same or
+  another plan resets the limit to 4) and `dashes`: null deactivates every dash, gap and
   offset slot, or `{pattern: [{dash, gap}, ..] (1-3 pairs, each 0-16000 px),
 offset? (|offset| <= 16000)}` replaces the whole set. The dashes group always
   holds seven fixed slots (Dash 1, Gap 1 .. Dash 3, Gap 3, Offset); a slot is

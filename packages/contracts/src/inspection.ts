@@ -18,12 +18,12 @@ export interface VectorValueState<T> {
   expressionEnabled: boolean;
 }
 export interface VectorPaintState extends VectorValueState<JsonValue> {}
-// The stroke's dashes group as one replaceable set (null when no dash or gap is
-// active); inactive slots inside the pattern read null, and keyed/expressionEnabled
-// cover every active dash, gap and offset property.
+// The stroke's dashes group as one replaceable set (null when no slot is active;
+// an empty pattern when only Offset is); inactive dash, gap or Offset slots read
+// null, and keyed/expressionEnabled cover every active slot.
 export interface VectorDashesState {
   pattern: { dash: number | null; gap: number | null }[];
-  offset: number;
+  offset: number | null;
   keyed: boolean;
   expressionEnabled: boolean;
 }
@@ -204,14 +204,15 @@ function dashesState(value: unknown): boolean {
     Object.keys(value).length !== 4 ||
     typeof value.keyed !== "boolean" ||
     typeof value.expressionEnabled !== "boolean" ||
-    !finiteValue(value.offset) ||
+    !nullableFiniteValue(value.offset) ||
     !Array.isArray(value.pattern) ||
-    value.pattern.length < 1 ||
     value.pattern.length > BATCH_CONTRACT.strokeDashes.pairs.length
   )
     return false;
   // The pattern runs to the highest active pair: an earlier pair may be fully
-  // inactive (AE activates slots in any order), the last one never is.
+  // inactive (AE activates slots in any order), the last one never is. An empty
+  // pattern means only the Offset slot is active, so offset is then a number.
+  if (value.pattern.length === 0) return value.offset !== null;
   const last = value.pattern[value.pattern.length - 1];
   return (
     value.pattern.every(

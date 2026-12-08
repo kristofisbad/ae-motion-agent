@@ -807,10 +807,10 @@
     raw = call("inspectLayers", { compId: comp.id, layerIds: [user.id] });
     check(
       raw.indexOf(
-        '"dashes":{"pattern":[{"dash":7,"gap":3}],"offset":0,' +
+        '"dashes":{"pattern":[{"dash":7,"gap":3}],"offset":null,' +
           '"keyed":false,"expressionEnabled":false}'
       ) >= 0,
-      "Inspection reports the one-pair pattern; an inactive offset reads 0"
+      "Inspection reports the one-pair pattern; an inactive offset reads null"
     );
     raw = handwritten(comp, [
       {

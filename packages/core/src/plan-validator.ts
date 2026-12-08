@@ -915,6 +915,10 @@ export function validatePlan(
           const resultingJoin = op.stroke.lineJoin ?? node.lineJoin;
           if (resultingJoin !== "miter")
             reject("INVALID_VALUE", "miterLimit needs lineJoin miter.");
+          // A keyed or expression-driven join can leave Miter at another frame.
+          const join = node.paint?.lineJoin;
+          if (op.stroke.lineJoin === undefined && (!join || join.keyed || join.expressionEnabled))
+            reject("INVALID_VALUE", "miterLimit needs a static miter lineJoin.");
         }
         const patch = op.op === "setFill" ? op.fill : op.stroke;
         for (const field of Object.keys(patch) as (keyof typeof patch)[]) {
