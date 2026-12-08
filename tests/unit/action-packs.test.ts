@@ -162,3 +162,29 @@ test("approved pack actions validate like owner actions", () => {
   assert.match(ownerActionParamsProblem(curve, { influence: 500 })!.message, /<= 100/);
   assert.match(ownerActionParamsProblem(curve, { nope: 1 })!.message, /Unknown parameter/);
 });
+
+test("run actions run one script file with no params and are never loaded", () => {
+  const run = (change: Record<string, unknown> = {}) =>
+    withAction({
+      call: undefined,
+      run: "C:\\Scripts\\Sort Layers by In Point.jsx",
+      args: "none",
+      params: [],
+      ...change
+    });
+  const parsed = parseActionPack({ ...run(), files: [] });
+  assert.equal(parsed.ok, true, parsed.ok ? "" : parsed.problem);
+  assert.match(problem({ ...run({ call: "A.b" }) }), /exactly one of call or run/);
+  assert.match(problem(withAction({ call: undefined })), /exactly one of call or run/);
+  assert.match(problem(run({ args: "object" })), /args must be "none"/);
+  assert.match(problem(run({ run: "C:\\Scripts\\notes.txt" })), /run/);
+  assert.match(problem(run({ run: "../outside.jsx" })), /run/);
+  assert.match(
+    problem({ ...run(), files: ["C:\\Scripts\\Sort Layers by In Point.jsx"] }),
+    /must not also be a loaded file/
+  );
+  assert.match(
+    problem({ ...pack(), files: [] }),
+    /files must list the scripts that define the called functions/
+  );
+});

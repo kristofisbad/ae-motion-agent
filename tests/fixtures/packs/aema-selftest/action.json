@@ -2,7 +2,10 @@
   "schemaVersion": 1,
   "id": "aema-selftest",
   "name": "AE Motion Agent self-test pack",
-  "tool": { "name": "Self-test", "version": "1" },
+  "tool": {
+    "name": "Self-test",
+    "version": "1"
+  },
   "files": ["host/main.jsx"],
   "actions": [
     {
@@ -58,6 +61,15 @@
       "name": "boom",
       "description": "Throws, to test error reporting.",
       "call": "AEMATestPack.boom",
+      "args": "none",
+      "params": [],
+      "minTargets": 0,
+      "maxTargets": 10
+    },
+    {
+      "name": "runRename",
+      "description": "Run a whole script file that renames the selected layers.",
+      "run": "host/run-rename.jsx",
       "args": "none",
       "params": [],
       "minTargets": 0,

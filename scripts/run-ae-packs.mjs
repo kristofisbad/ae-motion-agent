@@ -83,9 +83,10 @@ try {
     if (TEST_PACKS.includes(call.id))
       calls[actionId] = {
         ...call,
+        ...(call.run === undefined ? {} : { run: toWindows(call.run) }),
         files: call.files.map((file) => ({ ...file, path: toWindows(file.path) }))
       };
-  if (Object.keys(calls).length !== 5) throw new Error("Expected 5 approved test pack actions.");
+  if (Object.keys(calls).length !== 6) throw new Error("Expected 6 approved test pack actions.");
   const source = await readFile(resolve(root, "tests/host/Packs-SelfTest.jsx"), "utf8");
   const placeholder = /\/\*@PACK_CALLS@\*\/\s*null/;
   if (!placeholder.test(source)) throw new Error("Self-test placeholder missing.");

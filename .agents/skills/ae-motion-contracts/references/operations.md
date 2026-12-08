@@ -694,7 +694,14 @@ maxTargets}`); `batchProblem` validates params and target counts from it, so
   `$.evalFile` on the approved paths itself, then reports
   `AEMotionAgent.packLoaded(json, actions)`; `$.evalFile` inside a host
   function would keep the file's declarations local (verified AE 26.5).
-  `runPackAction` re-checks the files, opens the comp, selects the targets,
+  A run action (`run` instead of `call`; args `"none"`, no params)
+  runs one whole script file the way File > Scripts does: its file is stamped
+  and fingerprinted with the pack (`label run:<path>`, `PackCallFile.run:
+true`), never loaded at top level, and `runPackAction` runs it with
+  `$.evalFile` inside the host function after selecting the targets; a throw
+  fails with `HOST_EXCEPTION`, and it cannot return a refusal. Scripts cannot
+  intercept `alert`, `confirm` or `app.beginUndoGroup` (verified AE 26.5), so a
+  run script's message box waits for the user. `runPackAction` re-checks the files, opens the comp, selects the targets,
   passes `none` / one params object / positional params, supplies `JSON` and
   Motion Dock `marks` (comment lines `AEMotionAgentPack:<id> <json>`) only
   during the call, lets a tool's own `app.beginUndoGroup`/`endUndoGroup` nest inside the plan's group (AE nests them without warnings, verified AE 26.5; scripts cannot replace those functions), restores the previous active comp, fails with

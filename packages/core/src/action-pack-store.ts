@@ -27,6 +27,7 @@ export type PackKind = "pack" | "motionDock";
 export interface PackFileStamp {
   // Absolute Windows path the host loads.
   path: string;
+  run?: true;
   bytes: number;
   // File modification time in ms; the host re-checks size and time before loading.
   modified: number;
@@ -238,13 +239,25 @@ export function loadPack(folder: string, folderName: string): LoadedPack {
   if (kind === "motionDock" && exists(join(folder, ACTION_PACK_FILE)))
     entries.push({ label: ACTION_PACK_FILE, data: readFileSync(join(folder, ACTION_PACK_FILE)) });
   const files: PackFileStamp[] = [];
-  for (const file of parsed.pack.files) {
+  const runs = [
+    ...new Set(
+      parsed.pack.actions.flatMap((action) => (action.run === undefined ? [] : [action.run]))
+    )
+  ];
+  for (const [file, run] of [
+    ...parsed.pack.files.map((file) => [file, false] as const),
+    ...runs.map((file) => [file, true] as const)
+  ]) {
     const path = absoluteFile(folder, file);
     const stat = statSync(path);
     if (!stat.isFile()) throw new Error(`${file} is not a file.`);
     if (stat.size > MAX_FILE_BYTES) throw new Error(`${file} is larger than 8 MB.`);
-    entries.push({ label: file, data: readFileSync(path) });
-    files.push({ path, bytes: stat.size, modified: Math.floor(stat.mtimeMs) });
+    entries.push({ label: run ? `run:${file}` : file, data: readFileSync(path) });
+    files.push(
+      run
+        ? { path, bytes: stat.size, modified: Math.floor(stat.mtimeMs), run: true }
+        : { path, bytes: stat.size, modified: Math.floor(stat.mtimeMs) }
+    );
   }
   return { folder, kind, pack: parsed.pack, files, fingerprint: fingerprintFiles(entries) };
 }
@@ -348,7 +361,8 @@ export function approvedPackCalls(scan: PackScan): Map<string, PackCall> {
         kind: loaded.kind,
         needs: [...loaded.pack.needs],
         files: loaded.files.map((file) => ({ ...file })),
-        call: action.call,
+        call: action.call ?? "",
+        ...(action.run === undefined ? {} : { run: absoluteFile(loaded.folder, action.run) }),
         args: action.args,
         params: [...action.params],
         minTargets: action.minTargets,

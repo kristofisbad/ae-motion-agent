@@ -1450,18 +1450,21 @@ function packShapeProblem(op) {
     file;
   if (!record(pack)) return "pack is missing.";
   if (
-    !exactFields(pack, [
-      "id",
-      "fingerprint",
-      "kind",
-      "needs",
-      "files",
-      "call",
-      "args",
-      "params",
-      "minTargets",
-      "maxTargets"
-    ])
+    !exactFields(
+      pack,
+      [
+        "id",
+        "fingerprint",
+        "kind",
+        "needs",
+        "files",
+        "call",
+        "args",
+        "params",
+        "minTargets",
+        "maxTargets"
+      ].concat(own(pack, "run") ? ["run"] : [])
+    )
   )
     return "pack has missing or unexpected fields.";
   if (!match || pack.id !== match[1]) return "pack.id does not match the action.";
@@ -1477,7 +1480,8 @@ function packShapeProblem(op) {
     file = pack.files[i];
     if (
       !record(file) ||
-      !exactFields(file, ["path", "bytes", "modified"]) ||
+      !exactFields(file, ["path", "bytes", "modified"].concat(own(file, "run") ? ["run"] : [])) ||
+      (own(file, "run") && file.run !== true) ||
       typeof file.path !== "string" ||
       !/^[A-Za-z]:[\\\/]/.test(file.path) ||
       !/\.(jsx|jsxbin)$/i.test(file.path) ||
@@ -1495,7 +1499,12 @@ function packShapeProblem(op) {
     (pack.files.length !== 1 || !/\.jsx$/i.test(pack.files[0].path))
   )
     return "Motion Dock packs load one host/actions.jsx file.";
-  if (!packCallPath(pack.call, pack.kind)) return "pack.call is invalid.";
+  if (own(pack, "run")) {
+    if (pack.kind !== "pack" || pack.call !== "" || !packRunFile(pack))
+      return "pack.run must be one of the pack's run files, with an empty call.";
+    if (pack.args !== "none" || !(pack.params instanceof Array) || pack.params.length > 0)
+      return "pack.run actions take no params.";
+  } else if (!packCallPath(pack.call, pack.kind)) return "pack.call is invalid.";
   if (pack.args !== "none" && pack.args !== "object" && pack.args !== "positional")
     return "pack.args is invalid.";
   if (!(pack.params instanceof Array) || pack.params.length > 32) return "pack.params is invalid.";
@@ -1754,6 +1763,17 @@ function packErrorText(error) {
 // Runs one approved pack action with the targets as the comp's selection; the
 // batch restores the selection afterwards. Layers the action adds are reported
 // as created (and get the ownership marker); the targets as changed.
+function packRunFile(pack) {
+  var i;
+  if (typeof pack.run !== "string" || !(pack.files instanceof Array)) return false;
+  for (i = 0; i < pack.files.length; i += 1)
+    if (record(pack.files[i]) && pack.files[i].run === true && pack.files[i].path === pack.run)
+      return true;
+  return false;
+}
+// A run action runs the whole file inside this function, the way File >
+// Scripts does: the script's own declarations stay local, which is what a
+// self-contained script expects. It cannot return a refusal.
 function runPackAction(comp, targets, op) {
   var pack = op.pack,
     entry,
@@ -1775,7 +1795,7 @@ function runPackAction(comp, targets, op) {
       "UNSUPPORTED",
       'Pack "' + pack.id + '" is not loaded; the AE Motion Agent panel loads approved packs.'
     );
-  target = packFunction(pack, entry);
+  target = own(pack, "run") ? { run: pack.run } : packFunction(pack, entry);
   if (!target)
     fail("UNSUPPORTED", 'Pack "' + pack.id + '" does not define the function ' + pack.call + ".");
   for (i = 1; i <= comp.numLayers; i += 1) before["$" + comp.layer(i).id] = true;
@@ -1794,7 +1814,8 @@ function runPackAction(comp, targets, op) {
     for (i = 0; i < pack.params.length; i += 1) args[i] = op.params[pack.params[i].name];
   saved = packNeedsIn(pack);
   try {
-    result = target.fn.apply(target.owner, args);
+    if (own(target, "run")) $.evalFile(new File(target.run));
+    else result = target.fn.apply(target.owner, args);
   } catch (error) {
     fail("HOST_EXCEPTION", "Pack action " + op.action + " failed: " + packErrorText(error));
   } finally {

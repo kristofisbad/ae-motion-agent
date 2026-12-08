@@ -29,10 +29,14 @@ export type ActionPackArgs = "none" | "object" | "positional";
 // Helpers the host defines before loading the pack's files.
 export type ActionPackNeed = "JSON" | "marks";
 
+// An action either calls a function the pack's loaded files define (`call`),
+// or runs one script file as a whole with the targets selected (`run`), the
+// way File > Scripts runs it. A run file is never loaded ahead of time.
 export interface ActionPackAction {
   name: string;
   description: string;
-  call: string;
+  call?: string;
+  run?: string;
   args: ActionPackArgs;
   params: readonly OwnerActionParam[];
   minTargets: number;
@@ -229,6 +233,7 @@ function actionProblem(action: unknown, where: string, names: Set<string>): stri
     "name",
     "description",
     "call",
+    "run",
     "args",
     "params",
     "minTargets",
@@ -241,8 +246,17 @@ function actionProblem(action: unknown, where: string, names: Set<string>): stri
   names.add(action.name);
   if (!text(action.description, ACTION_PACK_LIMITS.descriptionLength))
     return `${where}.description is required (max ${ACTION_PACK_LIMITS.descriptionLength} characters).`;
-  const callIssue = packCallProblem(action.call);
-  if (callIssue) return `${where}.call ${callIssue}`;
+  if ((action.call === undefined) === (action.run === undefined))
+    return `${where} needs exactly one of call or run.`;
+  if (action.run !== undefined) {
+    const runIssue = scriptPathProblem(action.run, `${where}.run`);
+    if (runIssue) return runIssue;
+    if (action.args !== "none" || !Array.isArray(action.params) || action.params.length > 0)
+      return `${where} runs a file, so args must be "none" and params empty.`;
+  } else {
+    const callIssue = packCallProblem(action.call);
+    if (callIssue) return `${where}.call ${callIssue}`;
+  }
   if (!ARGS.includes(action.args as ActionPackArgs))
     return `${where}.args must be one of: ${ARGS.join(", ")}.`;
   if (!Array.isArray(action.params) || action.params.length > ACTION_PACK_LIMITS.params)
@@ -303,8 +317,8 @@ export function parseActionPack(value: unknown): ActionPackParse {
   )
     return fail(`needs must list unique helpers from: ${NEEDS.join(", ")}.`);
   const files = value.files;
-  if (!Array.isArray(files) || files.length === 0 || files.length > ACTION_PACK_LIMITS.files)
-    return fail(`files must list 1-${ACTION_PACK_LIMITS.files} script files.`);
+  if (!Array.isArray(files) || files.length > ACTION_PACK_LIMITS.files)
+    return fail(`files must list at most ${ACTION_PACK_LIMITS.files} script files.`);
   for (let i = 0; i < files.length; i += 1) {
     const issue = scriptPathProblem(files[i], `files[${i}]`);
     if (issue) return fail(issue);
@@ -323,6 +337,17 @@ export function parseActionPack(value: unknown): ActionPackParse {
     const issue = actionProblem(actions[i], `actions[${i}]`, names);
     if (issue) return fail(issue);
   }
+  const runs = new Set(
+    (actions as ActionPackAction[])
+      .filter((action) => action.run !== undefined)
+      .map((action) => action.run!.replace(/\\/g, "/").toLowerCase())
+  );
+  if (files.length === 0 && (actions as ActionPackAction[]).some((action) => action.call))
+    return fail("files must list the scripts that define the called functions.");
+  if (lowered.some((file) => runs.has(file)))
+    return fail("A run file must not also be a loaded file.");
+  if (runs.size + files.length > ACTION_PACK_LIMITS.files)
+    return fail(`A pack may use at most ${ACTION_PACK_LIMITS.files} script files.`);
   return {
     ok: true,
     pack: {
@@ -361,8 +386,10 @@ export function packOwnerActions(pack: ActionPack, fingerprint: string): OwnerAc
 }
 
 export interface PackCallFile {
-  // Absolute Windows path of a file to load, in order.
+  // Absolute Windows path of a file to load, in order (or, with run, a file
+  // only checked here and run by its action, never loaded at top level).
   path: string;
+  run?: true;
   bytes: number;
   // Modification time in ms the core saw when it checked the fingerprint.
   modified: number;
@@ -377,7 +404,10 @@ export interface PackCall {
   kind: "pack" | "motionDock";
   needs: ActionPackNeed[];
   files: PackCallFile[];
+  // "" for a run action.
   call: string;
+  // Absolute path of the file a run action runs; one of files with run: true.
+  run?: string;
   args: ActionPackArgs;
   params: OwnerActionParam[];
   minTargets: number;
@@ -394,6 +424,7 @@ export function packCallShapeProblem(value: unknown, action: string): string | n
       "needs",
       "files",
       "call",
+      "run",
       "args",
       "params",
       "minTargets",
@@ -419,7 +450,8 @@ export function packCallShapeProblem(value: unknown, action: string): string | n
     !value.files.every(
       (file) =>
         isRecord(file) &&
-        unknownKeys(file, ["path", "bytes", "modified"]) === null &&
+        unknownKeys(file, ["path", "bytes", "modified", "run"]) === null &&
+        (file.run === undefined || file.run === true) &&
         typeof file.path === "string" &&
         isAbsolutePackPath(file.path) &&
         scriptPathProblem(file.path, "file") === null &&
@@ -430,7 +462,17 @@ export function packCallShapeProblem(value: unknown, action: string): string | n
     )
   )
     return "pack.files must be absolute script paths with size and modification time.";
-  if (packCallProblem(value.call)) return "pack.call is invalid.";
+  if (value.run !== undefined) {
+    const runFile = value.run;
+    if (
+      value.call !== "" ||
+      typeof runFile !== "string" ||
+      !value.files.some((file) => isRecord(file) && file.run === true && file.path === runFile)
+    )
+      return "pack.run must be one of the pack's run files, with an empty call.";
+    if (value.args !== "none" || !Array.isArray(value.params) || value.params.length > 0)
+      return "pack.run actions take no params.";
+  } else if (packCallProblem(value.call)) return "pack.call is invalid.";
   if (
     value.kind === "motionDock" &&
     !/^actions\.[A-Za-z_][A-Za-z0-9_]*$/.test(value.call as string)

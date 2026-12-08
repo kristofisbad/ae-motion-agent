@@ -195,6 +195,21 @@
     raw = apply(packOp("pack.aema-selftest.rename", [a, b], { prefix: "P", start: 5 }));
     check(ok(raw) && a.name === "P5" && b.name === "P6", "positional args renamed the targets");
 
+    // A run action runs a whole script file with the targets selected.
+    raw = apply(packOp("pack.aema-selftest.runRename", [b, c], {}));
+    check(
+      ok(raw) &&
+        a.name === "P5" &&
+        ((b.name === "Ran 1" && c.name === "Ran 2") || (b.name === "Ran 2" && c.name === "Ran 1")),
+      "a run action ran the file on the selected targets"
+    );
+    raw = apply(packOp("pack.aema-selftest.runRename", [], {}));
+    check(
+      !ok(raw) && raw.indexOf("HOST_EXCEPTION") >= 0 && raw.indexOf("No selection") >= 0,
+      "a run file's throw fails the plan with its message"
+    );
+    check(typeof $.global.comp === "undefined", "a run file defines nothing global");
+
     // A thrown error fails the plan at its index.
     raw = apply(packOp("pack.aema-selftest.boom", [], {}));
     check(

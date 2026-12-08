@@ -189,7 +189,10 @@ test("pack batches load approved files at top level only when the host says load
     fingerprint: "a".repeat(64),
     kind: "pack" as const,
     needs: [],
-    files: [{ path: "C:\\packs\\fa der\\main.jsx", bytes: 1, modified: 1000 }],
+    files: [
+      { path: "C:\\packs\\fa der\\main.jsx", bytes: 1, modified: 1000 },
+      { path: "C:\\packs\\fa der\\sort.jsx", bytes: 1, modified: 1000, run: true as const }
+    ],
     call: "Fader.fadeIn",
     args: "none" as const,
     params: [],
@@ -232,6 +235,7 @@ test("pack batches load approved files at top level only when the host says load
   } as unknown as HostRequest;
   const script = hostScript(batchRequest);
   assert.ok(!script.includes("fa der"), "paths are encoded literals, never raw text");
+  // Run files are checked with the pack but only ever run by their action.
   for (const answer of ["load", "skip", "refused: not approved"]) {
     const events: string[] = [];
     const result = runInNewContext(script, {

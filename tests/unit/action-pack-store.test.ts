@@ -3,7 +3,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { packCallShapeProblem } from "@ae-motion-agent/contracts";
 import {
+  approvedPackCalls,
   approvedPackOwnerActions,
   motionDockActionNames,
   packsRoot,
@@ -196,4 +198,74 @@ var actions = {
   assert.deepEqual(motionDockActionNames(src), ["a", "d", "f"]);
   assert.deepEqual(motionDockActionNames("var actions = { a: function () {"), []);
   assert.deepEqual(motionDockActionNames("nothing here"), []);
+});
+
+test("run actions stamp their file, fingerprint it, and call it by absolute path", () => {
+  const dir = root();
+  try {
+    const folder = join(dir, "sorter");
+    mkdirSync(folder);
+    const script = join(folder, "Sort Layers.jsx");
+    writeFileSync(script, "(function () { app.project; })();\n");
+    writeFileSync(
+      join(folder, "action.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        id: "sorter",
+        name: "Sort Layers",
+        tool: { name: "File > Scripts", version: "1" },
+        files: [],
+        actions: [
+          {
+            name: "run",
+            description: "Sort layers by in point.",
+            run: "Sort Layers.jsx",
+            args: "none",
+            params: [],
+            minTargets: 0,
+            maxTargets: 1000
+          }
+        ]
+      })
+    );
+    const first = scanPacks(dir).listings[0]!;
+    assert.equal(first.status, "notApproved", first.problem ?? "");
+    writeApprovals(dir, [
+      { id: "sorter", fingerprint: first.fingerprint!, enabled: true, approvedAt: "2026-12-08" }
+    ]);
+    const call = approvedPackCalls(scanPacks(dir)).get("pack.sorter.run")!;
+    assert.equal(call.call, "");
+    assert.equal(call.run, script);
+    assert.deepEqual(
+      call.files.map((file) => [file.path, file.run]),
+      [[script, true]]
+    );
+    // On Windows these are drive paths; the shape check needs one.
+    const windowsPath = "C:\\Scripts\\Sort Layers.jsx";
+    const onWindows = {
+      ...call,
+      run: windowsPath,
+      files: call.files.map((file) => ({ ...file, path: windowsPath }))
+    };
+    assert.equal(packCallShapeProblem(onWindows, "pack.sorter.run"), null);
+    assert.match(
+      packCallShapeProblem({ ...onWindows, call: "Sorter.run" }, "pack.sorter.run") ?? "",
+      /empty call/
+    );
+    assert.match(
+      packCallShapeProblem(
+        { ...onWindows, files: onWindows.files.map((file) => ({ ...file, run: undefined })) },
+        "pack.sorter.run"
+      ) ?? "",
+      /run files/
+    );
+    writeFileSync(script, "(function () { app.project; app; })();\n");
+    assert.equal(
+      scanPacks(dir).listings[0]!.status,
+      "changed",
+      "editing the script needs approval"
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

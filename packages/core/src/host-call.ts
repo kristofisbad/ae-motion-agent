@@ -58,7 +58,10 @@ function packLoadSteps(request: HostRequest): string[] {
       "($.global.AEMotionAgent.packLoad(" +
         packJson +
         ') === "load" ? (' +
-        pack.files.map((file) => "$.evalFile(new File(" + literal(file.path) + ")), ").join("") +
+        pack.files
+          .filter((file) => file.run !== true)
+          .map((file) => "$.evalFile(new File(" + literal(file.path) + ")), ")
+          .join("") +
         "$.global.AEMotionAgent.packLoaded(" +
         packJson +
         ', typeof actions === "undefined" ? null : actions)) : 0)'
