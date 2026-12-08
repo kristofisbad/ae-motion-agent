@@ -148,4 +148,11 @@ they come from.
 - A refusal such as "not approved" or "changed since it was approved" means
   the user must approve the pack again in the panel. Tell them; never retry.
   "refused: <reason>" is the tool's own message (for example "No selection").
+- Scripts the user allowed from AE's Scripts folders appear as
+  `pack.script-<name>.run`: the whole script runs on the target comp with the
+  targets selected, takes no params, and its description quotes the script's
+  own header. Prefer an allowed tool or script that does what was asked (a
+  grid, a sort, an ease) over building the same thing operation by operation.
+  A script may show a message box; the plan then waits until the user clicks
+  OK.
 - You can never install, approve or edit a pack.
