@@ -1,0 +1,8 @@
+{
+  "name": "AEMA MD Test",
+  "tagline": "",
+  "description": "Test-only Motion Dock style tool.",
+  "width": "half",
+  "minWidth": 120,
+  "minHeight": 120
+}

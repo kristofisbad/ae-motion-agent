@@ -182,3 +182,96 @@ test("synchronous CEP exception becomes a structured failure", async () => {
   );
   assert.equal(result.error?.code, "HOST_EXCEPTION");
 });
+
+test("pack batches load approved files at top level only when the host says load", () => {
+  const pack = {
+    id: "fader",
+    fingerprint: "a".repeat(64),
+    kind: "pack" as const,
+    needs: [],
+    files: [{ path: "C:\\packs\\fa der\\main.jsx", bytes: 1, modified: 1000 }],
+    call: "Fader.fadeIn",
+    args: "none" as const,
+    params: [],
+    minTargets: 0,
+    maxTargets: 5
+  };
+  const batchRequest = {
+    schemaVersion: 1,
+    requestId: "req2",
+    method: "applyBatch",
+    params: {
+      batch: {
+        schemaVersion: 1,
+        taskId: "p_1",
+        summary: "pack",
+        compId: 12,
+        expectRevision: "r1-abc",
+        operations: [
+          {
+            op: "ownerAction",
+            action: "pack.fader.fadeIn",
+            targets: [],
+            ref: null,
+            name: null,
+            params: {},
+            pack
+          },
+          {
+            op: "ownerAction",
+            action: "pack.fader.fadeIn",
+            targets: [],
+            ref: null,
+            name: null,
+            params: {},
+            pack
+          }
+        ]
+      }
+    }
+  } as unknown as HostRequest;
+  const script = hostScript(batchRequest);
+  assert.ok(!script.includes("fa der"), "paths are encoded literals, never raw text");
+  for (const answer of ["load", "skip", "refused: not approved"]) {
+    const events: string[] = [];
+    const result = runInNewContext(script, {
+      $: {
+        global: {
+          AEMotionAgent: {
+            packLoad(json: string) {
+              events.push("check:" + JSON.parse(json).id);
+              return answer;
+            },
+            packLoaded(json: string, actions: unknown) {
+              events.push("loaded:" + JSON.parse(json).fingerprint.length + ":" + String(actions));
+              return "ok";
+            },
+            execute() {
+              events.push("execute");
+              return "ok";
+            }
+          }
+        },
+        evalFile(file: { path: string }) {
+          events.push("evalFile:" + file.path);
+        }
+      },
+      File: function (this: { path: string }, path: string) {
+        this.path = path;
+      }
+    });
+    assert.equal(result, "ok");
+    assert.deepEqual(
+      events,
+      answer === "load"
+        ? ["check:fader", "evalFile:C:\\packs\\fa der\\main.jsx", "loaded:64:null", "execute"]
+        : ["check:fader", "execute"],
+      answer
+    );
+  }
+  assert.equal(
+    runInNewContext(script, { $: { global: { AEMotionAgent: { execute: () => "ok" } } } }),
+    "AEMOTIONAGENT_HOST_NOT_LOADED",
+    "an older host without packLoad is refused, not half-run"
+  );
+});

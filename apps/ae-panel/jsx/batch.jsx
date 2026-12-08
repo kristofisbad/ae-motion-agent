@@ -1667,33 +1667,41 @@ function packJsonShim() {
     }
   };
 }
-// Loads with $.evalFile at global scope, as AE loads any script. A Motion Dock
-// tool's `var actions` is captured and the global name restored, so tools do
-// not overwrite each other's actions.
-function loadActionPack(pack) {
-  var entry = loadedPacks["$" + pack.id],
-    globals = $.global,
-    hadActions,
-    previousActions,
-    i;
-  if (entry && entry.fingerprint === pack.fingerprint) return entry;
-  entry = { fingerprint: pack.fingerprint, actions: null };
+// Pack files must load at script top level: $.evalFile inside a host function
+// keeps their declarations local (verified AE 26.5). The core's top-level host
+// script asks packLoad first, runs $.evalFile itself when told "load", then
+// reports packLoaded; runPackAction calls only a pack loaded this way.
+function packLoadRequest(json) {
+  var pack, problem;
+  try {
+    pack = parseJson(String(json));
+  } catch (ignore) {
+    return "refused: malformed pack";
+  }
+  if (!record(pack) || typeof pack.id !== "string") return "refused: malformed pack";
+  problem = packShapeProblem({ action: "pack." + pack.id + ".load", pack: pack });
+  if (problem !== "") return "refused: " + problem;
+  if (!packApproved(pack)) return "refused: not approved";
+  problem = packFilesProblem(pack);
+  if (problem !== "") return "refused: " + problem;
+  if (loadedPacks["$" + pack.id] && loadedPacks["$" + pack.id].fingerprint === pack.fingerprint)
+    return "skip";
+  return "load";
+}
+function packLoadedReport(json, actions) {
+  var pack;
+  if (packLoadRequest(json) !== "load") return "refused";
+  pack = parseJson(String(json));
   if (pack.kind === "motionDock") {
-    hadActions = own(globals, "actions");
-    previousActions = globals["actions"];
-    globals["actions"] = undefined;
-    try {
-      $.evalFile(new File(pack.files[0].path));
-      entry.actions = globals["actions"];
-    } finally {
-      // A script's `var actions` cannot be deleted in ES3; leave it undefined.
-      globals["actions"] = hadActions ? previousActions : undefined;
-    }
-    if (!record(entry.actions))
-      fail("UNSUPPORTED", 'Pack "' + pack.id + '" defines no actions object.');
-  } else for (i = 0; i < pack.files.length; i += 1) $.evalFile(new File(pack.files[i].path));
-  loadedPacks["$" + pack.id] = entry;
-  return entry;
+    // Clear the global the tool's file declared, so tools do not share it.
+    $.global["actions"] = undefined;
+    if (!record(actions)) return "refused: no actions object";
+  }
+  loadedPacks["$" + pack.id] = {
+    fingerprint: pack.fingerprint,
+    actions: pack.kind === "motionDock" ? actions : null
+  };
+  return "ok";
 }
 // Helpers a pack asked for, in the global scope only while its action runs.
 function packNeedsIn(pack) {
@@ -1757,7 +1765,12 @@ function runPackAction(comp, targets, op) {
     name;
   if (packFilesProblem(pack) !== "")
     fail("UNSUPPORTED", 'Pack "' + pack.id + '" changed during the plan; approve it again.');
-  entry = loadActionPack(pack);
+  entry = loadedPacks["$" + pack.id];
+  if (!entry || entry.fingerprint !== pack.fingerprint)
+    fail(
+      "UNSUPPORTED",
+      'Pack "' + pack.id + '" is not loaded; the AE Motion Agent panel loads approved packs.'
+    );
   target = packFunction(pack, entry);
   if (!target)
     fail("UNSUPPORTED", 'Pack "' + pack.id + '" does not define the function ' + pack.call + ".");
