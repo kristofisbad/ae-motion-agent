@@ -8,6 +8,7 @@ export const nativeStub = `
 var BlendingMode = ${nativeEnum(Object.values(BATCH_CONTRACT.blendModes))};
 var TrackMatteType = ${nativeEnum([...Object.values(BATCH_CONTRACT.matteTypes), "NO_TRACK_MATTE"])};
 var LayerQuality = ${nativeEnum(Object.values(BATCH_CONTRACT.layerQualities))};
+var MaskMode = { NONE: 6812, ADD: 6813, SUBTRACT: 6814, INTERSECT: 6815, LIGHTEN: 6816, DARKEN: 6817, DIFFERENCE: 6818 };
 var ParagraphJustification = { LEFT_JUSTIFY: 1, CENTER_JUSTIFY: 2, RIGHT_JUSTIFY: 3, FULL_JUSTIFY_LASTLINE_LEFT: 4 };
 var events = [], groupDepth = 0, nextLayerId = 100, failAt = "";
 function CompItem() {}
@@ -302,6 +303,62 @@ function effectParade(layer) {
   Object.defineProperty(parade, "numProperties", {get: function () { return list.length; }});
   return parade;
 }
+function maskNode(index) {
+  var shape = nativeProperty(new Shape(), "mask:path");
+  shape.matchName = "ADBE Mask Shape"; shape.propertyValueType = PropertyValueType.SHAPE;
+  var feather = nativeProperty([0, 0], "mask:feather");
+  feather.matchName = "ADBE Mask Feather"; feather.propertyValueType = PropertyValueType.TwoD;
+  var opacity = nativeProperty(100, "mask:opacity");
+  opacity.matchName = "ADBE Mask Opacity"; opacity.propertyValueType = PropertyValueType.OneD;
+  var expansion = nativeProperty(0, "mask:expansion");
+  expansion.matchName = "ADBE Mask Offset"; expansion.propertyValueType = PropertyValueType.OneD;
+  return {
+    name: "Mask " + index,
+    maskMode: MaskMode.ADD,
+    inverted: false,
+    locked: false,
+    props: {
+      "ADBE Mask Shape": shape,
+      "ADBE Mask Feather": feather,
+      "ADBE Mask Opacity": opacity,
+      "ADBE Mask Offset": expansion
+    }
+  };
+}
+function copyMaskNode(node) {
+  var copy = {
+    name: node.name,
+    maskMode: node.maskMode,
+    inverted: node.inverted,
+    locked: node.locked,
+    props: {}
+  };
+  Object.keys(node.props).forEach(function (k) { copy.props[k] = node.props[k].fixtureClone(); });
+  return copy;
+}
+function maskParade(layer) {
+  var owner = {generation: 0}, list = [];
+  function wrap(node) {
+    var captured = owner.generation, w;
+    function live() { if (captured !== owner.generation) throw {description: "Stale mask wrapper"}; }
+    var ordered = [node.props["ADBE Mask Shape"], node.props["ADBE Mask Feather"], node.props["ADBE Mask Opacity"], node.props["ADBE Mask Offset"]];
+    w = {matchName: "ADBE Mask Atom", propertyType: PropertyType.NAMED_GROUP, propertyIndex: list.indexOf(node) + 1,
+      property: function (key) { live(); if (typeof key === "number") return ordered[key - 1] || null; return node.props[key] || null; },
+      remove: function () { live(); write("mask:remove"); owner.generation++; list.splice(list.indexOf(node), 1); }};
+    Object.defineProperty(w, "numProperties", {get: function () { live(); return ordered.length; }});
+    Object.defineProperty(w, "name", {get: function () { return node.name; }, set: function (value) { live(); write("mask:name"); node.name = value; }});
+    Object.defineProperty(w, "maskMode", {get: function () { return node.maskMode; }, set: function (value) { live(); write("mask:mode"); node.maskMode = value; }});
+    Object.defineProperty(w, "inverted", {get: function () { return node.inverted; }, set: function (value) { live(); write("mask:inverted"); node.inverted = !!value; }});
+    Object.defineProperty(w, "locked", {get: function () { return node.locked; }, set: function (value) { node.locked = !!value; }});
+    return w;
+  }
+  var parade = {nodes: list, matchName: "ADBE Mask Parade",
+    property: function (index) { return list[index - 1] ? wrap(list[index - 1]) : null; },
+    canAddProperty: function (name) { return name === "ADBE Mask Atom"; },
+    addProperty: function (name) { if (name !== "ADBE Mask Atom") throw {description: "Unverified mask matchName"}; write("mask:add"); owner.generation++; var node = maskNode(list.length + 1); list.push(node); return wrap(node); }};
+  Object.defineProperty(parade, "numProperties", {get: function () { return list.length; }});
+  return parade;
+}
 var allLayers = [], otherLayers = [];
 function nativeComp(name, width, height, pixelAspect, duration, frameRate) {
   if (width < 4 || width > 30000 || height < 4 || height > 30000 || pixelAspect < 0.01 || pixelAspect > 100 || !(duration > 0) || duration > 10800 || frameRate < 1 || frameRate > 999) throw {description: "Native addComp range"};
@@ -354,7 +411,7 @@ function makeLayer(type) {
   layer.transforms = { "ADBE Anchor Point": nativeProperty([0,0,0], "anchor"), "ADBE Position": nativeProperty([0,0,0], "position"), "ADBE Scale": nativeProperty([100,100,100], "scale"), "ADBE Rotate Z": nativeProperty(0, "rotation"), "ADBE Opacity": nativeProperty(100, "opacity") };
   var doc = {text: "", font: "ArialMT", fontSize: 12, applyFill: true, fillColor: [1,1,1], tracking: 0, justification: 1};
   Object.defineProperty(doc, "fontObject", {get: function () {return {postScriptName: doc.font};}, set: function(font) {doc.font = font.postScriptName;}});
-  layer.sourceText = nativeProperty(doc, "text"); layer.root = shapeRoot(layer); layer.effects = effectParade(layer);
+  layer.sourceText = nativeProperty(doc, "text"); layer.root = shapeRoot(layer); layer.effects = effectParade(layer); layer.masks = maskParade(layer);
   // Generic enumeration for key retiming: Marker, Transform, Text. Shape
   // contents enumerate as an empty group here; native suites cover them.
   function group(type, members, name) { var g = {propertyType: type, name: name, numProperties: members.length, property: function(i) { return members[i-1]; }}; return g; }
@@ -362,7 +419,7 @@ function makeLayer(type) {
   function topLevel() { var list = [marker, group(PropertyType.NAMED_GROUP, Object.values(layer.transforms), "Transform")]; if (layer instanceof TextLayer) list.push(group(PropertyType.NAMED_GROUP, [layer.sourceText], "Text")); list.push(group(PropertyType.INDEXED_GROUP, [], "Contents")); return list; }
   Object.defineProperty(layer, "numProperties", {get: function() { return topLevel().length; }});
   layer.marker = marker;
-  layer.property = function(name) { if (typeof name === "number") return topLevel()[name-1] || null; if (name === "ADBE Marker") return marker; if (name === "ADBE Transform Group") return {property: function(key) {return layer.transforms[key] || null;}}; if (name === "ADBE Text Properties") return {property: function(key) {return key === "ADBE Text Document" ? layer.sourceText : null;}}; if (name === "ADBE Root Vectors Group") return layer.root; if (name === "ADBE Effect Parade") return layer.effects; return null; };
+  layer.property = function(name) { if (typeof name === "number") return topLevel()[name-1] || null; if (name === "ADBE Marker") return marker; if (name === "ADBE Transform Group") return {property: function(key) {return layer.transforms[key] || null;}}; if (name === "ADBE Text Properties") return {property: function(key) {return key === "ADBE Text Document" ? layer.sourceText : null;}}; if (name === "ADBE Root Vectors Group") return layer.root; if (name === "ADBE Effect Parade") return layer.effects; if (name === "ADBE Mask Parade") return layer.masks; return null; };
   layer.sourceRectAtTime = function () { return {left:0, top:0, width:100, height:100}; };
   layer.setParentWithJump = function (parent) { write("parent"); parentLayer = parent; };
   layer.remove = function () { write("delete"); allLayers.splice(allLayers.indexOf(layer), 1); };
@@ -376,6 +433,7 @@ function makeLayer(type) {
     Object.keys(layer.transforms).forEach(function(key){copy.transforms[key]=layer.transforms[key].fixtureClone();});
     copy.sourceText=layer.sourceText.fixtureClone();
     copyVectorNodes(layer.root.groups).forEach(function(node){copy.root.groups.push(node);});
+    layer.masks.nodes.forEach(function(node){copy.masks.nodes.push(copyMaskNode(node));});
     Object.defineProperty(copy,'name',{get:function(){return name;},set:function(value){write('duplicate:name');name=value;}});
     Object.defineProperty(copy,'comment',{get:function(){return comment;},set:function(value){write('duplicate:comment');comment=value;}});
     allLayers.forEach(function(other){other.selected=false;});copy.selected=true;

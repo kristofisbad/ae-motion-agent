@@ -85,8 +85,8 @@ The unit the AI submits for create/edit work.
   `setParent`, `centerAnchor`, `setOrder`, `setTiming` (in/out/start), `rename`, `duplicate`,
   `delete` (owned layers only unless the user explicitly asked), `createComp`,
   `placeComp`, `precompose`.
-- Macro: `stagger`. Key retiming: `offsetKeys`, `scaleKeyTiming`. Effects and
-  layer switches: see their sections below.
+- Macro: `stagger`. Key retiming: `offsetKeys`, `scaleKeyTiming`. Effects,
+  masks and layer switches: see their sections below.
 - Ease classes: `linear`, `hold`, `ease`, `easeIn`, `easeOut`, plus
   `custom` (speed/influence).
 
@@ -568,6 +568,66 @@ params}`. The host keeps only that Colorama, removes every other effect and ever
 effectRef: string|null, name: string|null, params}` (an effect operation:
   `effectRef` is bound like `addEffect`'s) and `setExpression {layer, effect:
 EffectTarget|null, property: path|string, expression: string|null}`.
+
+### Mask operations (D22)
+
+- `addMask {layer, ref?, mask: MaskSpec}`, `setMask {layer, mask, patch}`,
+  `setMaskKeys {layer, mask, property: "path"|"feather"|"opacity"|"expansion",
+keys: [{frame, value, ease?}]}` and `removeMask {layer, mask}` operate on
+  `"ADBE Mask Parade"` of any live, unlocked 2D AV layer in a comp-targeted
+  plan; camera and light layers (no parade) refuse `UNSUPPORTED`. At most 32
+  masks may be added per plan/batch and a layer cannot exceed 32 total masks
+  (existing + added − earlier removals, `LIMIT_EXCEEDED`).
+- `MaskSpec`: `shape` is exactly one of `{rect: {x, y, width, height}}`,
+  `{ellipse: {x, y, width, height}}` (4 vertices, cubic tangent factor `0.5523`),
+  or `{path: {vertices: [[x, y]..] (3–1000), inTangents?, outTangents?
+(relative, same length; omitted defaults to zero), closed: boolean}}`, in
+  layer-space px with coordinates and box far corners bounded by
+  `±BATCH_CONTRACT.geometryCoordinate` (`±16000`) and `width > 0`, `height > 0`.
+  Optional fields: `mode` (`add`/`subtract`/`intersect`/`lighten`/`darken`/
+  `difference`/`none`, default `add`), `inverted` (boolean, default `false`),
+  `feather` (`[x, y]`, each `0–1000`, default `[0, 0]`), `expansion`
+  (`-16000..16000`, default `0`), `opacity` (`0–100`, default `100`), `name`
+  (1–64 printable characters; omitted keeps AE's auto name).
+- Identity and refs: `addMask` appends at the end of `"ADBE Mask Parade"` (`"ADBE
+Mask Atom"`) and binds its optional `ref` in a plan-wide mask-ref namespace
+  (mask refs are unique across the whole plan, separate from layer/effect refs).
+  `mask` is `{ref}` from an earlier `addMask` on the same layer or a
+  1-based inspected `{index}` (1–32) on an inspected `{id}` layer, fenced by
+  `expectRevision`. Like effects, inspected indices identify the mask at plan
+  start so an earlier `removeMask` does not renumber surviving masks; removed
+  targets refuse `PROPERTY_NOT_FOUND`. Masks copied by `duplicate` are not
+  addressable in the same plan, while new `addMask` refs on the duplicate still
+  resolve to their native indices.
+- `setMask` writes a nonempty subset of `MaskSpec` fields statically; a keyed
+  target property (`shape`/`feather`/`opacity`/`expansion`) refuses
+  `INVALID_VALUE` ("Remove keys before setting a static value.") and an
+  expression-driven target property refuses `UNSUPPORTED`. Only patched
+  properties are checked, and unrequested fields stay untouched. A mask's
+  `locked` flag (`atom.locked === true`) is not carried in inspection and is
+  checked only by the host, refusing `LAYER_LOCKED` in preflight before any
+  change.
+- `setMaskKeys` replaces all existing keys of one keyable child property
+  (`ADBE Mask Shape`, `ADBE Mask Feather`, `ADBE Mask Opacity`, `ADBE Mask
+Offset`) with 1–60 strictly ascending keys (`ease` defaults to `linear`;
+  named eases `linear`/`hold`/`ease`/`easeIn`/`easeOut`). `path` key values use
+  the `MaskShape` forms and all `path` keys in one call must share the same
+  vertex count and `closed` flag (`INVALID_VALUE`). Expression-driven targets refuse `UNSUPPORTED`.
+  `setMaskKeys` and `removeMask` cannot share a layer with `offsetKeys`/
+  `scaleKeyTiming` in one batch (`VALIDATION_FAILED`).
+- Native enum mapping (`MaskMode`: `none` 6812, `add` 6813, `subtract` 6814,
+  `intersect` 6815, `lighten` 6816, `darken` 6817, `difference` 6818) and
+  `ellipseKappa: 0.5523` live in `BATCH_CONTRACT.masks`; the ES3 host reads
+  them from `contract.batch` and reacquires indexed wrappers from the layer
+  after every addition/removal.
+- Inspection: `ae_explain_comp` keeps the per-layer `masks` count (and no longer
+  lists masks as read-only); `ae_inspect_layers` adds per-layer `maskItems`
+  (`null` for camera/light; `{complete, items}` bounded to 32 for AV layers,
+  with `complete: false, items: []` beyond 32, refusing mask edits
+  `LIMIT_EXCEEDED`). Each item carries `{index, name, mode, inverted, path:
+{vertices, closed, keyed, expressionEnabled, keys?}, feather, opacity,
+expansion}` (validated in `packages/contracts/src/inspection.ts`). `maskItems`
+  is selectable via `ae_inspect_layers` `fields`.
 
 ### Layer switch operations
 

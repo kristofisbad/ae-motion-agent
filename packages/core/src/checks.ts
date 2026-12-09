@@ -34,7 +34,11 @@ const VISUAL = new Set<string>([
   "copyAnimation",
   "copyEffects",
   "setExpression",
-  "fitFont"
+  "fitFont",
+  "addMask",
+  "setMask",
+  "setMaskKeys",
+  "removeMask"
 ]);
 // Evenly samples sorted distinct frames down to the render/check frame limit.
 export function sampleFrames(frames: Iterable<number>): number[] {
@@ -88,7 +92,10 @@ export function checkTargets(
       }
       continue;
     }
-    const id = "ref" in op && op.op !== "createComp" ? createdRefs[op.ref] : undefined;
+    const id =
+      "ref" in op && op.op !== "createComp" && op.op !== "addMask"
+        ? createdRefs[op.ref]
+        : undefined;
     if (id !== undefined) ids.push(id);
     else if ("layer" in op) {
       const target = resolve(op.layer);
@@ -118,6 +125,7 @@ export function checkFrames(
         if (frame !== undefined) frames.push(frame);
     if (op.op === "fitFont") frames.push(op.frame);
     if (op.op === "placeComp") frames.push(op.startFrame);
+    if (op.op === "setMaskKeys") for (const key of op.keys) frames.push(key.frame);
   }
   const inside = frames.filter((frame) => frame >= 0 && frame < durationFrames);
   return inside.length > 0

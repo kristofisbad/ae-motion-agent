@@ -583,7 +583,211 @@ function batchField(value, type) {
   if (type === "optionalRecolorLayers") return validOptionalRecolorLayers(value);
   if (type === "fitFontLayers") return validFitFontLayers(value);
   if (type === "fitFontKeep") return value === "width" || value === "size";
+  if (
+    type === "maskTarget" ||
+    type === "maskSpec" ||
+    type === "maskPatch" ||
+    type === "maskKeyProperty" ||
+    type === "maskKeys"
+  )
+    return maskField(value, type);
   return false;
+}
+function printableText(value, max) {
+  return (
+    typeof value === "string" &&
+    value.length >= 1 &&
+    value.length <= max &&
+    !/[\x00-\x1f\x7f-\x9f]/.test(value)
+  );
+}
+function validMaskBox(value) {
+  var g = contract.batch.geometryCoordinate;
+  return (
+    exactFields(value, ["x", "y", "width", "height"]) &&
+    boundedNumber(value.x, -g, g) &&
+    boundedNumber(value.y, -g, g) &&
+    typeof value.width === "number" &&
+    isFinite(value.width) &&
+    value.width > 0 &&
+    value.width <= g * 2 &&
+    value.x + value.width <= g &&
+    typeof value.height === "number" &&
+    isFinite(value.height) &&
+    value.height > 0 &&
+    value.height <= g * 2 &&
+    value.y + value.height <= g
+  );
+}
+function validMaskPoints(points, expectedLength) {
+  var g = contract.batch.geometryCoordinate,
+    i;
+  if (!(points instanceof Array) || points.length !== expectedLength) return false;
+  for (i = 0; i < points.length; i += 1) if (!vectorMatches(points[i], 2, -g, g)) return false;
+  return true;
+}
+function validMaskPath(value) {
+  var masks = contract.batch.masks,
+    key,
+    count;
+  if (!record(value) || !own(value, "vertices") || !own(value, "closed")) return false;
+  for (key in value)
+    if (
+      own(value, key) &&
+      key !== "vertices" &&
+      key !== "closed" &&
+      key !== "inTangents" &&
+      key !== "outTangents"
+    )
+      return false;
+  if (typeof value.closed !== "boolean") return false;
+  if (
+    !(value.vertices instanceof Array) ||
+    value.vertices.length < masks.minVertices ||
+    value.vertices.length > masks.maxVertices
+  )
+    return false;
+  count = value.vertices.length;
+  if (!validMaskPoints(value.vertices, count)) return false;
+  if (own(value, "inTangents") && !validMaskPoints(value.inTangents, count)) return false;
+  if (own(value, "outTangents") && !validMaskPoints(value.outTangents, count)) return false;
+  return true;
+}
+function validMaskShape(value) {
+  var key,
+    count = 0;
+  if (!record(value)) return false;
+  for (key in value) if (own(value, key)) count += 1;
+  if (count !== 1) return false;
+  if (own(value, "rect")) return validMaskBox(value.rect);
+  if (own(value, "ellipse")) return validMaskBox(value.ellipse);
+  if (own(value, "path")) return validMaskPath(value.path);
+  return false;
+}
+function maskShapeVertexCount(shape) {
+  if (own(shape, "path")) return shape.path.vertices.length;
+  return 4;
+}
+function maskShapeClosed(shape) {
+  if (own(shape, "path")) return !!shape.path.closed;
+  return true;
+}
+function validMaskKeyValue(property, value) {
+  var masks = contract.batch.masks;
+  if (property === "path") return validMaskShape(value);
+  if (property === "feather") return vectorMatches(value, 2, 0, masks.featherMax);
+  if (property === "opacity") return boundedNumber(value, 0, masks.opacityMax);
+  if (property === "expansion")
+    return boundedNumber(value, -masks.expansionBound, masks.expansionBound);
+  return false;
+}
+function validMaskFields(value, requireShape) {
+  var masks = contract.batch.masks,
+    allowed = ["shape", "mode", "inverted", "feather", "expansion", "opacity", "name"],
+    key,
+    count = 0;
+  if (!record(value)) return false;
+  for (key in value) {
+    if (!own(value, key)) continue;
+    if (!listed(allowed, key)) return false;
+    count += 1;
+  }
+  if (requireShape && !own(value, "shape")) return false;
+  if (!requireShape && count === 0) return false;
+  if (own(value, "shape") && !validMaskShape(value.shape)) return false;
+  if (own(value, "mode") && !(typeof value.mode === "string" && own(masks.modes, value.mode)))
+    return false;
+  if (own(value, "inverted") && typeof value.inverted !== "boolean") return false;
+  if (own(value, "feather") && !vectorMatches(value.feather, 2, 0, masks.featherMax)) return false;
+  if (
+    own(value, "expansion") &&
+    !boundedNumber(value.expansion, -masks.expansionBound, masks.expansionBound)
+  )
+    return false;
+  if (own(value, "opacity") && !boundedNumber(value.opacity, 0, masks.opacityMax)) return false;
+  if (own(value, "name") && !printableText(value.name, masks.nameMax)) return false;
+  return true;
+}
+function maskField(value, type) {
+  var i, key;
+  if (type === "maskTarget")
+    return (
+      record(value) &&
+      ((exactFields(value, ["ref"]) && batchRef(value.ref)) ||
+        (exactFields(value, ["index"]) &&
+          integer(value.index, 1) &&
+          value.index <= contract.batch.limits.inspectMasks))
+    );
+  if (type === "maskSpec") return validMaskFields(value, true);
+  if (type === "maskPatch") return validMaskFields(value, false);
+  if (type === "maskKeyProperty")
+    return typeof value === "string" && listed(contract.batch.masks.keyProperties, value);
+  if (type === "maskKeys") {
+    if (!(value instanceof Array) || value.length < 1 || value.length > contract.batch.limits.keys)
+      return false;
+    for (i = 0; i < value.length; i += 1) {
+      key = value[i];
+      if (
+        !exactFields(key, ["frame", "value", "ease"]) ||
+        !integer(key.frame, 0) ||
+        !effectEase(key.ease) ||
+        (i > 0 && key.frame <= value[i - 1].frame)
+      )
+        return false;
+    }
+    return true;
+  }
+  return false;
+}
+function validateMaskOperation(op, maskRefs, index) {
+  var identity = "$ref:" + op.layer.ref,
+    i,
+    expectedVertices,
+    expectedClosed,
+    count,
+    closed;
+  if (own(op.layer, "id")) identity = "$id:" + op.layer.id;
+  if (op.op === "addMask") {
+    if (op.ref === null) return;
+    if (own(maskRefs, "$" + op.ref))
+      batchFail("VALIDATION_FAILED", "Duplicate mask reference.", index);
+    maskRefs["$" + op.ref] = identity;
+    return;
+  }
+  if (own(op.mask, "ref")) {
+    if (maskRefs["$" + op.mask.ref] !== identity)
+      batchFail(
+        "VALIDATION_FAILED",
+        "Mask references must name an earlier addMask on the same layer.",
+        index
+      );
+  } else if (!own(op.layer, "id"))
+    batchFail(
+      "VALIDATION_FAILED",
+      "Inspected mask indices address inspected layer IDs; use mask refs on created layers.",
+      index
+    );
+  if (op.op === "setMaskKeys") {
+    expectedVertices = -1;
+    expectedClosed = false;
+    for (i = 0; i < op.keys.length; i += 1) {
+      if (!validMaskKeyValue(op.property, op.keys[i].value))
+        batchFail("INVALID_VALUE", "Invalid " + op.property + " key value for setMaskKeys.", index);
+      if (op.property === "path") {
+        count = maskShapeVertexCount(op.keys[i].value);
+        closed = maskShapeClosed(op.keys[i].value);
+        if (expectedVertices < 0) {
+          expectedVertices = count;
+          expectedClosed = closed;
+        } else if (count !== expectedVertices || closed !== expectedClosed)
+          batchFail(
+            "INVALID_VALUE",
+            "All path keys in one setMaskKeys call must have the same vertex count and closed flag.",
+            index
+          );
+      }
+    }
+  }
 }
 function validRecolorMap(value) {
   var seen = {},
@@ -1621,7 +1825,9 @@ function validateOwnerAction(op, refs, index) {
 function validateBatch(batch) {
   var refs = {},
     effectRefs = {},
+    maskRefs = {},
     effectOperations = 0,
+    masksAdded = 0,
     budgets = {},
     created = 0,
     i,
@@ -1838,6 +2044,15 @@ function validateBatch(batch) {
         effectOperations += 1;
         if (effectOperations > contract.batch.limits.effectOperations)
           batchFail("LIMIT_EXCEEDED", "Too many effect operations in one batch.", i);
+        continue;
+      }
+      if (listed(contract.batch.maskOperations, op.op)) {
+        validateMaskOperation(op, maskRefs, i);
+        if (op.op === "addMask") {
+          masksAdded += 1;
+          if (masksAdded > contract.batch.limits.masksAdded)
+            batchFail("LIMIT_EXCEEDED", "Too many masks added in one batch.", i);
+        }
         continue;
       }
       if (op.op === "offsetKeys" || op.op === "scaleKeyTiming") {
@@ -4208,6 +4423,7 @@ function preflightBatch(batch) {
     timingModels = {},
     vectorModels = {},
     effectModels = {},
+    maskModels = {},
     expressionModels = {},
     markerModels = {},
     compSelections = {},
@@ -4379,6 +4595,7 @@ function preflightBatch(batch) {
         createdTypes["$ref:" + op.ref] = op.op;
         vectorModels["$ref:" + op.ref] = createdVectorNodes(op);
         effectModels["$ref:" + op.ref] = [];
+        maskModels["$ref:" + op.ref] = [];
         timingModels["$ref:" + op.ref] =
           op.op === "placeComp"
             ? {
@@ -4412,6 +4629,7 @@ function preflightBatch(batch) {
           createdTypes["$ref:" + op.ref] = "ownerAction";
           vectorModels["$ref:" + op.ref] = null;
           effectModels["$ref:" + op.ref] = "incomplete";
+          maskModels["$ref:" + op.ref] = "incomplete";
           timingModels["$ref:" + op.ref] = {
             startTime: 0,
             inPoint: 0,
@@ -4464,6 +4682,7 @@ function preflightBatch(batch) {
         createdTypes["$ref:" + op.ref] = "precompose";
         vectorModels["$ref:" + op.ref] = null;
         effectModels["$ref:" + op.ref] = [];
+        maskModels["$ref:" + op.ref] = [];
         timingModels["$ref:" + op.ref] = {
           startTime: 0,
           inPoint: 0,
@@ -4705,6 +4924,11 @@ function preflightBatch(batch) {
         );
         continue;
       }
+      if (listed(contract.batch.maskOperations, op.op)) {
+        maskModels[identity] = ensureMaskModel(maskModels, identity, op, layer, origins);
+        preflightMask(op, maskModels[identity], layer, comp);
+        continue;
+      }
       if (op.op === "duplicate") {
         if (layer && typeof layer.duplicate !== "function")
           fail("UNSUPPORTED", "Native layer duplication is unavailable.");
@@ -4738,6 +4962,12 @@ function preflightBatch(batch) {
               matchName: effectModels[identity][j].matchName,
               nativeIndex: 0
             };
+        }
+        // Copied masks are addressable by later addMask refs only.
+        if (own(maskModels, identity)) {
+          if (typeof maskModels[identity] === "string" || maskModels[identity] === null)
+            maskModels[cloneIdentity] = maskModels[identity];
+          else maskModels[cloneIdentity] = copyMaskSlotsForClone(maskModels[identity]);
         }
         timing = timingModels[identity];
         if (!timing)
@@ -6218,6 +6448,322 @@ function applyEffect(op, layer, tokens, comp, context) {
       )
         linearSpatialKey(property, key);
     }
+  }
+}
+// ---- Stage 17 item 2 masks ----
+function maskParade(layer) {
+  var parade = layer.property(contract.batch.masks.parade);
+  if (!parade || typeof parade.addProperty !== "function")
+    fail("UNSUPPORTED", "This layer type cannot hold masks.");
+  return parade;
+}
+function maskToken(target) {
+  if (own(target, "ref")) return "r:" + target.ref;
+  return "i:" + target.index;
+}
+function maskPropState(atom, matchName) {
+  var prop = atom.property(matchName);
+  return {
+    keyed: prop ? prop.numKeys > 0 : false,
+    expressionEnabled: prop ? !!prop.expressionEnabled : false
+  };
+}
+function nativeMaskSlots(layer) {
+  var M = contract.batch.masks,
+    parade = maskParade(layer),
+    slots = [],
+    i,
+    atom;
+  if (parade.numProperties > contract.batch.limits.inspectMasks) return "incomplete";
+  for (i = 1; i <= parade.numProperties; i += 1) {
+    atom = parade.property(i);
+    slots[slots.length] = {
+      token: "i:" + i,
+      nativeIndex: i,
+      locked: !!atom.locked,
+      path: maskPropState(atom, M.shape),
+      feather: maskPropState(atom, M.feather),
+      opacity: maskPropState(atom, M.opacity),
+      expansion: maskPropState(atom, M.expansion)
+    };
+  }
+  return slots;
+}
+function copyMaskSlotsForClone(slots) {
+  var out = [],
+    i,
+    s;
+  for (i = 0; i < slots.length; i += 1) {
+    s = slots[i];
+    out[out.length] = {
+      token: "-",
+      nativeIndex: 0,
+      locked: s.locked,
+      path: { keyed: s.path.keyed, expressionEnabled: s.path.expressionEnabled },
+      feather: { keyed: s.feather.keyed, expressionEnabled: s.feather.expressionEnabled },
+      opacity: { keyed: s.opacity.keyed, expressionEnabled: s.opacity.expressionEnabled },
+      expansion: { keyed: s.expansion.keyed, expressionEnabled: s.expansion.expressionEnabled }
+    };
+  }
+  return out;
+}
+function ensureMaskModel(maskModels, identity, op, layer, origins) {
+  var sourceSlots;
+  if (own(maskModels, identity)) return maskModels[identity];
+  if (!layer) {
+    if (own(origins, identity) && origins[identity]) {
+      sourceSlots = nativeMaskSlots(origins[identity]);
+      if (typeof sourceSlots === "string") maskModels[identity] = sourceSlots;
+      else maskModels[identity] = copyMaskSlotsForClone(sourceSlots);
+      return maskModels[identity];
+    }
+    fail("UNSUPPORTED", "This layer type cannot hold masks.");
+  }
+  maskModels[identity] = nativeMaskSlots(layer);
+  if (own(op.layer, "ref") && typeof maskModels[identity] !== "string")
+    maskModels[identity] = copyMaskSlotsForClone(maskModels[identity]);
+  return maskModels[identity];
+}
+function maskSlotIndex(slots, op) {
+  var token = maskToken(op.mask),
+    i;
+  for (i = 0; i < slots.length; i += 1) if (slots[i].token === token) return i;
+  fail("PROPERTY_NOT_FOUND", "The mask does not exist or was removed earlier in this batch.");
+}
+function maskKeyMatchName(property) {
+  var M = contract.batch.masks;
+  if (property === "path") return M.shape;
+  if (property === "feather") return M.feather;
+  if (property === "opacity") return M.opacity;
+  return M.expansion;
+}
+function preflightMask(op, slots, layer, comp) {
+  var i, index, slot, prop, checkKeyed;
+  if (slots === null) fail("UNSUPPORTED", "This layer type cannot hold masks.");
+  if (typeof slots === "string")
+    fail("LIMIT_EXCEEDED", "The layer has more masks than the inspected bound.");
+  if (op.op === "addMask") {
+    if (typeof Shape !== "function")
+      fail("UNSUPPORTED", "Native Shape constructor is unavailable.");
+    if (layer && !maskParade(layer).canAddProperty(contract.batch.masks.atom))
+      fail("UNSUPPORTED", "This layer cannot hold masks.");
+    if (slots.length >= contract.batch.limits.inspectMasks)
+      fail("LIMIT_EXCEEDED", "Resulting layer would exceed the mask inspection limit.");
+    slot = {
+      token: "-",
+      nativeIndex: 0,
+      locked: false,
+      path: { keyed: false, expressionEnabled: false },
+      feather: { keyed: false, expressionEnabled: false },
+      opacity: { keyed: false, expressionEnabled: false },
+      expansion: { keyed: false, expressionEnabled: false }
+    };
+    if (op.ref !== null) slot.token = "r:" + op.ref;
+    slots[slots.length] = slot;
+    return;
+  }
+  index = maskSlotIndex(slots, op);
+  slot = slots[index];
+  if (slot.locked) fail("LAYER_LOCKED", "The mask is locked.");
+  if (op.op === "removeMask") {
+    slots.splice(index, 1);
+    return;
+  }
+  if (op.op === "setMask") {
+    if (own(op.patch, "shape") && typeof Shape !== "function")
+      fail("UNSUPPORTED", "Native Shape constructor is unavailable.");
+    checkKeyed = function (name) {
+      if (slot[name].expressionEnabled)
+        fail("UNSUPPORTED", "Expression-driven mask properties are not writable.");
+      if (slot[name].keyed) fail("INVALID_VALUE", "Remove keys before setting a static value.");
+    };
+    if (own(op.patch, "shape")) checkKeyed("path");
+    if (own(op.patch, "feather")) checkKeyed("feather");
+    if (own(op.patch, "opacity")) checkKeyed("opacity");
+    if (own(op.patch, "expansion")) checkKeyed("expansion");
+    return;
+  }
+  if (op.property === "path" && typeof Shape !== "function")
+    fail("UNSUPPORTED", "Native Shape constructor is unavailable.");
+  if (slot[op.property].expressionEnabled)
+    fail("UNSUPPORTED", "Expression-driven mask properties are not writable.");
+  if (slot.nativeIndex > 0 && layer) {
+    prop = maskParade(layer).property(slot.nativeIndex).property(maskKeyMatchName(op.property));
+    if (!prop) fail("PROPERTY_NOT_FOUND", "The mask property is unavailable.");
+    if (!prop.canVaryOverTime)
+      fail("PROPERTY_NOT_ANIMATABLE", "The mask property cannot be animated.");
+  }
+  for (i = 0; i < op.keys.length; i += 1) frameTime(comp, op.keys[i].frame);
+  slot[op.property].keyed = true;
+}
+function buildMaskShape(spec) {
+  var shape = new Shape(),
+    b,
+    cx,
+    cy,
+    rx,
+    ry,
+    kx,
+    ky,
+    k,
+    i,
+    zeros;
+  if (own(spec, "rect")) {
+    b = spec.rect;
+    shape.vertices = [
+      [b.x, b.y],
+      [b.x + b.width, b.y],
+      [b.x + b.width, b.y + b.height],
+      [b.x, b.y + b.height]
+    ];
+    shape.inTangents = [
+      [0, 0],
+      [0, 0],
+      [0, 0],
+      [0, 0]
+    ];
+    shape.outTangents = [
+      [0, 0],
+      [0, 0],
+      [0, 0],
+      [0, 0]
+    ];
+    shape.closed = true;
+    return shape;
+  }
+  if (own(spec, "ellipse")) {
+    b = spec.ellipse;
+    k = contract.batch.masks.ellipseKappa;
+    rx = b.width / 2;
+    ry = b.height / 2;
+    cx = b.x + rx;
+    cy = b.y + ry;
+    kx = rx * k;
+    ky = ry * k;
+    shape.vertices = [
+      [cx, b.y],
+      [b.x + b.width, cy],
+      [cx, b.y + b.height],
+      [b.x, cy]
+    ];
+    shape.inTangents = [
+      [-kx, 0],
+      [0, -ky],
+      [kx, 0],
+      [0, ky]
+    ];
+    shape.outTangents = [
+      [kx, 0],
+      [0, ky],
+      [-kx, 0],
+      [0, -ky]
+    ];
+    shape.closed = true;
+    return shape;
+  }
+  b = spec.path;
+  shape.vertices = b.vertices;
+  zeros = [];
+  if (!own(b, "inTangents") || !own(b, "outTangents"))
+    for (i = 0; i < b.vertices.length; i += 1) zeros[zeros.length] = [0, 0];
+  shape.inTangents = own(b, "inTangents") ? b.inTangents : zeros;
+  shape.outTangents = own(b, "outTangents") ? b.outTangents : zeros;
+  shape.closed = b.closed;
+  return shape;
+}
+function maskTokensFor(maskTokens, op, layer) {
+  var identity = targetIdentity(op.layer),
+    j;
+  if (!own(maskTokens, identity)) {
+    maskTokens[identity] = [];
+    for (j = 1; j <= maskParade(layer).numProperties; j += 1)
+      maskTokens[identity][j - 1] = own(op.layer, "id") ? "i:" + j : "-";
+  }
+  return maskTokens[identity];
+}
+function applyMask(op, layer, tokens, comp) {
+  var M = contract.batch.masks,
+    parade = maskParade(layer),
+    added,
+    index,
+    atom,
+    prop,
+    key,
+    i,
+    time,
+    kIdx,
+    modeName,
+    invVal,
+    featherVal,
+    opacityVal,
+    expansionVal,
+    val;
+  if (op.op === "addMask") {
+    added = parade.addProperty(M.atom);
+    parade = maskParade(layer);
+    if (
+      !added ||
+      typeof added.propertyIndex !== "number" ||
+      added.propertyIndex !== parade.numProperties
+    )
+      fail("HOST_EXCEPTION", "Added mask did not bind to the end of ADBE Mask Parade.");
+    index = added.propertyIndex;
+    atom = parade.property(index);
+    if (!atom) fail("HOST_EXCEPTION", "Added mask could not be reacquired from ADBE Mask Parade.");
+    atom.property(M.shape).setValue(buildMaskShape(op.mask.shape));
+    modeName = "add";
+    if (own(op.mask, "mode")) modeName = op.mask.mode;
+    atom.maskMode = M.modes[modeName];
+    invVal = false;
+    if (own(op.mask, "inverted")) invVal = !!op.mask.inverted;
+    atom.inverted = invVal;
+    featherVal = [0, 0];
+    if (own(op.mask, "feather")) featherVal = op.mask.feather;
+    atom.property(M.feather).setValue(featherVal);
+    opacityVal = 100;
+    if (own(op.mask, "opacity")) opacityVal = op.mask.opacity;
+    atom.property(M.opacity).setValue(opacityVal);
+    expansionVal = 0;
+    if (own(op.mask, "expansion")) expansionVal = op.mask.expansion;
+    atom.property(M.expansion).setValue(expansionVal);
+    if (own(op.mask, "name")) atom.name = op.mask.name;
+    tokens[tokens.length] = "-";
+    if (op.ref !== null) tokens[tokens.length - 1] = "r:" + op.ref;
+    return;
+  }
+  key = maskToken(op.mask);
+  index = -1;
+  for (i = 0; i < tokens.length; i += 1) if (tokens[i] === key) index = i;
+  if (index < 0) fail("PROPERTY_NOT_FOUND", "The mask changed after preflight.");
+  atom = maskParade(layer).property(index + 1);
+  if (!atom) fail("PROPERTY_NOT_FOUND", "The mask changed after preflight.");
+  if (op.op === "removeMask") {
+    atom.remove();
+    tokens.splice(index, 1);
+    return;
+  }
+  if (op.op === "setMask") {
+    if (own(op.patch, "shape")) atom.property(M.shape).setValue(buildMaskShape(op.patch.shape));
+    if (own(op.patch, "mode")) atom.maskMode = M.modes[op.patch.mode];
+    if (own(op.patch, "inverted")) atom.inverted = !!op.patch.inverted;
+    if (own(op.patch, "feather")) atom.property(M.feather).setValue(op.patch.feather);
+    if (own(op.patch, "opacity")) atom.property(M.opacity).setValue(op.patch.opacity);
+    if (own(op.patch, "expansion")) atom.property(M.expansion).setValue(op.patch.expansion);
+    if (own(op.patch, "name")) atom.name = op.patch.name;
+    return;
+  }
+  prop = atom.property(maskKeyMatchName(op.property));
+  if (!prop) fail("PROPERTY_NOT_FOUND", "The mask property is unavailable.");
+  clearEffectKeys(prop);
+  for (i = 0; i < op.keys.length; i += 1) {
+    val = op.keys[i].value;
+    if (op.property === "path") val = buildMaskShape(val);
+    prop.setValueAtTime(frameTime(comp, op.keys[i].frame), val);
+  }
+  for (i = 0; i < op.keys.length; i += 1) {
+    time = frameTime(comp, op.keys[i].frame);
+    kIdx = prop.nearestKeyIndex(time);
+    easeEffectKey(prop, kIdx, op.keys[i].ease);
   }
 }
 // ---- D15 expressions and D16 presets ----
@@ -7749,6 +8295,7 @@ function applyBatch(batch, result) {
     unchangedAtFailure = false,
     revisionAtStart = -1,
     effectTokens = {},
+    maskTokens = {},
     completed = 0;
   if (batch.compId === null) context = preflightProject(batch);
   else context = preflightBatch(batch);
@@ -8013,7 +8560,9 @@ function applyBatch(batch, result) {
             property.operationIndex = i;
             presets[presets.length] = property;
           }
-        } else if (
+        } else if (listed(contract.batch.maskOperations, op.op))
+          applyMask(op, layer, maskTokensFor(maskTokens, op, layer), comp);
+        else if (
           op.op === "setFill" ||
           op.op === "addFill" ||
           op.op === "setStroke" ||

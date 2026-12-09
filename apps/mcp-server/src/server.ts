@@ -90,6 +90,7 @@ Workflow: find the comp with ae_list_comps when the user names one, call ae_insp
 - Properties: anchorPoint, position, scale, rotation, opacity. Remove keys before setting a static value. Ease: linear, hold, ease, easeIn, easeOut, custom.
 - Fill/stroke address shape contents by the vectors paths from ae_inspect_layers; a setStroke patch may also set lineCap, lineJoin, miterLimit and dashes (null clears them). precompose returns movedLayerIds (old -> new ids).
 - Effects: addEffect with a matchName from ae_list_effects and params checked with ae_describe_effect (native units and ranges); later operations name it by effectRef, or an inspected effect by {"index", "matchName"}. setEffectParams writes static values (replacing keys); setEffectKeys replaces a parameter's keys.
+- Masks: addMask/setMask/setMaskKeys/removeMask (only when asked) on AV layers; inspect maskItems, see ae_apply_plan.
 - Every applied plan is one undo step: tell the user one Ctrl+Z in After Effects reverts it. If a result says partialChanges or the outcome is unknown, inspect again and never repeat the same plan blindly.
 - Markers: addMarkers / removeOwnedMarkers on {"comp": true} or {"layer": ...}; frames are comp frames. Only markers this tool created are replaced or removed; inspections report marker counts (compMarkers, markers, ownedMarkers).
 - Stagger: one stagger operation (layers, stepFrames, order). Only delete layers this tool created unless the user explicitly asked.`;
@@ -121,8 +122,19 @@ const PLAN_NAMES = {
   "CopyLayer[] | {comps: int[], match: string}": "CopyTo",
   "{id: int} | {ref: string}": "Layer",
   "{ref: string} | {index: int 1..32, matchName: string}": "Effect",
+  "{ref: string} | {index: int 1..32}": "Mask",
+  "none|add|subtract|intersect|lighten|darken|difference": "MaskMode",
+  "{x: number -16000..16000, y: number -16000..16000, width: number, height: number}": "MaskBox",
+  "{rect: MaskBox} | {ellipse: MaskBox} | {path: {vertices: [n,n][], inTangents?: [n,n][], outTangents?: [n,n][], closed: bool}}":
+    "MaskShape",
+  "{shape: MaskShape, mode?: MaskMode, inverted?: bool, feather?: [n,n], expansion?: number -16000..16000, opacity?: number 0..100, name?: string}":
+    "MaskSpec",
+  "{shape?: MaskShape, mode?: MaskMode, inverted?: bool, feather?: [n,n], expansion?: number -16000..16000, opacity?: number 0..100, name?: string}":
+    "Partial<MaskSpec>",
   "anchorPoint|position|scale|rotation|opacity": "Prop",
   "linear|hold|ease|easeIn|easeOut": "Ease",
+  "{frame: int, value: MaskShape | [n,n] | number -16000..16000, ease?: Ease}[]":
+    "{frame,value,ease?}[]",
   "{[name]: number | bool | string}": "Params",
   "{frame: int, value: #RRGGBB, ease: Ease}[]": "ColorKeys",
   "{frame: int, value: number 0..100, ease: Ease}[]": "PctKeys",
@@ -145,7 +157,7 @@ const planDescription = (expressions: boolean) =>
   "Validate, compile and apply one EditPlan in AE as one undo step. Refuses stale/unsafe plans before mutating; errors name failing operationIndex and hint. dryRun compiles only.\n" +
   "Revisions: applied plan returns `revision` (comp's new expectRevision) and invalidates all other comps' revisions.\n" +
   "plan = {schemaVersion: 1, target: {compId, expectRevision} | {project: true, expectRevision}, intent: string (≤200 chars), assumptions: string[], operations: Op[] (≤300)}. Project targets take createComp, copyAnimation, copyEffects, recolor, createImage (with like: {compId, id}).\n" +
-  "Names: Layer = {id} inspected | {ref} created earlier. CopyLayer = Layer | {compId, id}. CopyTo = CopyLayer[] | {comps: int[], match: string} (* wildcard). Effect = {ref} from addEffect | {index, matchName} inspected. Prop = anchorPoint|position|scale|rotation|opacity. Ease = linear|hold|ease|easeIn|easeOut. Justify = left|center|right. ColorKeys = {frame, value: #RRGGBB, ease}[]; PctKeys = {frame, value: 0..100, ease}[]; DegKeys = {frame, value: -360000..360000, ease}[].\n" +
+  "Names: Layer = {id} inspected | {ref} created earlier. CopyLayer = Layer | {compId, id}. CopyTo = CopyLayer[] | {comps: int[], match: string} (* wildcard). Effect = {ref} from addEffect | {index, matchName} inspected. Mask = {ref}|{index}. MaskSpec = {shape: {rect|ellipse:{x,y,width,height}}|{path:{vertices,inTangents?,outTangents?,closed}}, mode?: none|add|subtract|intersect|lighten|darken|difference, inverted?, feather?: [x,y] 0-1000, expansion?: ±16000, opacity?: 0-100, name?} (layer px; path keys match vertex count & closed). Prop = anchorPoint|position|scale|rotation|opacity. Ease = linear|hold|ease|easeIn|easeOut. Justify = left|center|right. ColorKeys = {frame, value: #RRGGBB, ease}[]; PctKeys = {frame, value: 0..100, ease}[]; DegKeys = {frame, value: -360000..360000, ease}[].\n" +
   "Units: position/anchorPoint [x,y] px; scale [x,y] %; rotation deg; opacity/trim 0-100; frames integers at comp fps; colors #RRGGBB; fonts exact PostScript. Custom ease: incoming/outgoing hold 1 {speed, influence}/side (3 for scale); first incoming/last outgoing speed 0. Remove keys before static writes. Effect params: matchName/exact name -> value (check ae_describe_effect). setFill/setStroke/setTrimPaths with vector patch an inspected path; group+index add one. setStroke also takes lineCap butt|round|projecting, lineJoin miter|round|bevel, miterLimit 1-100 and dashes null|{pattern: 1-3 {dash, gap} px + offset?}.\n" +
   "Markers: target {comp: true} or {layer}; comp frames, label 0-16. Replaces/removes only owned markers; frame collision refuses.\n" +
   "Switches: setLayerSwitches; AV switches refuse cameras/lights; unlock (locked: false) before editing a locked layer; locked: true must be its last op.\n" +
@@ -179,6 +191,7 @@ export const LAYER_DETAIL_SECTIONS = [
   "text",
   "vectors",
   "effects",
+  "maskItems",
   "styles",
   "sourceRect",
   "world"
@@ -425,7 +438,6 @@ function capabilities(): JsonValue {
     unsupported: [
       "expressions",
       "third-party effects (remove, enable or reorder only) and mask, custom or button effect parameters",
-      "masks",
       "3D layers",
       "cameras and lights",
       "saving the project"

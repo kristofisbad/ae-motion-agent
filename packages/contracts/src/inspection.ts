@@ -1,6 +1,12 @@
 import { LIMITS, type AgentError, type JsonValue } from "./index";
 import { PLAN_LIMITS, isPlainJson } from "./plan";
-import { BATCH_CONTRACT, type MatteType, type StrokeLineCap, type StrokeLineJoin } from "./batch";
+import {
+  BATCH_CONTRACT,
+  type MaskMode,
+  type MatteType,
+  type StrokeLineCap,
+  type StrokeLineJoin
+} from "./batch";
 
 export interface PropertyState {
   path: string[];
@@ -68,6 +74,29 @@ export interface EffectsState {
   complete: boolean;
   items: EffectState[];
 }
+// Stage 17 item 2: inspected masks in native 1-based order. Beyond inspectMasks,
+// complete is false with no items and mask edits on that layer refuse.
+export interface MaskPathState {
+  vertices: number;
+  closed: boolean;
+  keyed: boolean;
+  keys?: number;
+  expressionEnabled: boolean;
+}
+export interface MaskItemState {
+  index: number;
+  name: string;
+  mode: MaskMode;
+  inverted: boolean;
+  path: MaskPathState;
+  feather: VectorValueState<[number, number]>;
+  opacity: VectorValueState<number>;
+  expansion: VectorValueState<number>;
+}
+export interface MaskItemsState {
+  complete: boolean;
+  items: MaskItemState[];
+}
 export interface LayerState {
   id: number;
   parentId: number | null;
@@ -81,6 +110,8 @@ export interface LayerState {
   vectors: VectorState | null;
   // Every 2D-capable layer; null for cameras and lights. Older builds omit it and fail.
   effects: EffectsState | null;
+  // Stage 17 item 2: AV layers; null for cameras and lights. Older builds omit it and fail.
+  maskItems: MaskItemsState | null;
   // Stage 9b-4: this layer's track matte (a layer of the same comp). Older builds omit it and fail.
   trackMatte: { layerId: number; type: MatteType } | null;
   // Marker counts (all, and those the agent created); absent from older hosts.
@@ -196,6 +227,64 @@ function finiteValue(value: unknown): boolean {
 }
 function nullableFiniteValue(value: unknown): boolean {
   return value === null || finiteValue(value);
+}
+function pairValue(value: unknown): boolean {
+  return Array.isArray(value) && value.length === 2 && value.every(finiteValue);
+}
+function maskPathState(value: unknown): boolean {
+  if (!object(value)) return false;
+  const keysCount = Object.keys(value).length;
+  if (
+    keysCount !== 4 &&
+    !(
+      keysCount === 5 &&
+      typeof value.keys === "number" &&
+      Number.isSafeInteger(value.keys) &&
+      value.keys >= 0 &&
+      value.keys > 0 === value.keyed
+    )
+  )
+    return false;
+  return (
+    typeof value.vertices === "number" &&
+    Number.isSafeInteger(value.vertices) &&
+    value.vertices >= 0 &&
+    typeof value.closed === "boolean" &&
+    typeof value.keyed === "boolean" &&
+    typeof value.expressionEnabled === "boolean"
+  );
+}
+export function masksProblem(type: unknown, value: unknown): boolean {
+  if (type === "camera" || type === "light") return value !== null;
+  const { limits, masks } = BATCH_CONTRACT;
+  if (
+    !object(value) ||
+    Object.keys(value).length !== 2 ||
+    typeof value.complete !== "boolean" ||
+    !Array.isArray(value.items) ||
+    value.items.length > limits.inspectMasks ||
+    (!value.complete && value.items.length > 0)
+  )
+    return true;
+  for (let i = 0; i < value.items.length; i += 1) {
+    const item = value.items[i];
+    if (
+      !object(item) ||
+      Object.keys(item).length !== 8 ||
+      item.index !== i + 1 ||
+      typeof item.name !== "string" ||
+      item.name.length > 256 ||
+      typeof item.mode !== "string" ||
+      !Object.prototype.hasOwnProperty.call(masks.modes, item.mode) ||
+      typeof item.inverted !== "boolean" ||
+      !maskPathState(item.path) ||
+      !paintState(item.feather, pairValue) ||
+      !paintState(item.opacity, finiteValue) ||
+      !paintState(item.expansion, finiteValue)
+    )
+      return true;
+  }
+  return false;
 }
 // The dashes group reports as one set: 1-3 pairs (each with at least one active
 // dash or gap; inactive members read null) plus the offset (0 when inactive),
@@ -393,6 +482,7 @@ export function contextProblem(value: unknown): AgentError | undefined {
       !Array.isArray(layer.properties) ||
       vectorsProblem(layer.type, layer.vectors) ||
       effectsProblem(layer.type, layer.effects) ||
+      masksProblem(layer.type, layer.maskItems) ||
       !(
         layer.trackMatte === null ||
         (object(layer.trackMatte) &&

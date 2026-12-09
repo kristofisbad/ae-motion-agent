@@ -166,6 +166,17 @@ switches}` patches any nonempty subset of `motionBlur`, `shy`, `locked`,
   and lights; unlock a locked layer with `locked: false` before editing it, and
   put `locked: true` last on that layer. A hidden layer still works
   as a matte or as an effect layer input such as Displacement Map Layer.
+- Masks on any AV layer: `addMask {layer, ref?, mask}` adds a mask (`shape`:
+  `{rect: {x, y, width, height}}`, `{ellipse: {x, y, width, height}}`, or
+  `{path: {vertices, inTangents?, outTangents?, closed}}` in layer-space px;
+  optional `mode` `add|subtract|intersect|lighten|darken|difference|none`,
+  `inverted`, `feather: [x, y]` 0–1000, `expansion` ±16000, `opacity` 0–100,
+  `name` 1–64 printable chars). `setMask {layer, mask, patch}` patches static
+  fields (address by `{ref}` or 1-based inspected `{index}` from `maskItems`);
+  `setMaskKeys {layer, mask, property: "path"|"feather"|"opacity"|"expansion",
+keys: [{frame, value, ease?}]}` replaces keys (all `path` keys in one call
+  must share a vertex count). `removeMask {layer, mask}` removes one mask — use
+  it only when the user asked.
 - Track matte: `{"op": "setTrackMatte", "layer": {"ref": "art"}, "matte":
 {"ref": "map"}, "type": "alpha"}` (`alpha`, `alphaInverted`, `luma`,
   `lumaInverted`; the matte can sit anywhere in the stack). Linking turns the
@@ -298,4 +309,4 @@ they added (`data.presets[].added` lists their indices).
 - Never claim the project was saved; this tool never saves, closes or replaces
   the user's project.
 - If a request needs something not in `ae_capabilities` (expressions,
-  third-party effects, masks, 3D), say so instead of approximating it.
+  third-party effects, 3D), say so instead of approximating it.

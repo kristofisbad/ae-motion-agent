@@ -106,7 +106,25 @@ test("lists exactly the Stage 3-4 tools with the contracts' EditPlan schema and 
       )
     );
   // fix list 2026-11-24: about 15 new operations; each adds a one-line signature only
-  assert.ok(JSON.stringify(tools).length < 19500, "tool definitions stay compact");
+  assert.ok(JSON.stringify(tools).length < 19900, "tool definitions stay compact");
+  // MaskSpec and the path-key rule live once in ae_apply_plan (not duplicated in instructions or Units).
+  assert.equal(apply.description!.match(/MaskSpec =/g)?.length, 1);
+  assert.equal(apply.description!.match(/vertex count/g)?.length, 1);
+  assert.ok(!client.getInstructions()!.includes("vertex count"));
+  assert.ok(
+    apply.description!.includes('{op: "addMask", layer: Layer, ref?: string, mask: MaskSpec}')
+  );
+  assert.ok(
+    apply.description!.includes(
+      '{op: "setMask", layer: Layer, mask: Mask, patch: Partial<MaskSpec>}'
+    )
+  );
+  assert.ok(
+    apply.description!.includes(
+      '{op: "setMaskKeys", layer: Layer, mask: Mask, property: path|feather|opacity|expansion, keys: {frame,value,ease?}[]}'
+    )
+  );
+  assert.ok(apply.description!.includes('{op: "removeMask", layer: Layer, mask: Mask}'));
   assert.ok(TOOLS.every((tool) => tool.inputSchema.type === "object"));
   assert.ok(!tools.some((tool) => /raw/.test(tool.name)));
   assert.match(client.getInstructions()!, /never send scripts/);
@@ -120,7 +138,7 @@ test("tool definitions stay compact when expressions are enabled", async () => {
     assert.ok(apply.description!.includes('{op: "setExpression"'));
     // 19,500 base budget + ~140-char setExpression signature
     assert.ok(
-      JSON.stringify(tools).length < 19650,
+      JSON.stringify(tools).length < 20050,
       `tool definitions with expressions ON stay compact (${JSON.stringify(tools).length} chars)`
     );
   } finally {
@@ -363,8 +381,13 @@ test("capabilities come from the contracts and need no AE call", async () => {
   const { call } = await connect(ae);
   const capabilities = await call("ae_capabilities");
   assert.equal(capabilities.isError, false);
-  assert.equal(capabilities.data.operations.length, 48);
+  assert.equal(capabilities.data.operations.length, 52);
   assert.ok(capabilities.data.operations.includes("setLayerSwitches"));
+  assert.ok(capabilities.data.operations.includes("addMask"));
+  assert.ok(capabilities.data.operations.includes("setMask"));
+  assert.ok(capabilities.data.operations.includes("setMaskKeys"));
+  assert.ok(capabilities.data.operations.includes("removeMask"));
+  assert.ok(!capabilities.data.unsupported.includes("masks"));
   assert.ok(capabilities.data.operations.includes("placeComp"));
   assert.ok(capabilities.data.operations.includes("applyPreset"));
   assert.ok(!capabilities.data.operations.includes("setExpression"));

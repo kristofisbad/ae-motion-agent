@@ -34,7 +34,9 @@ import {
   type PropertyValue,
   type BlendMode,
   type MatteType,
-  type LayerQuality
+  type LayerQuality,
+  type MaskMode,
+  type MaskShape
 } from "@ae-motion-agent/contracts";
 import { EFFECT_CATALOG } from "@ae-motion-agent/contracts/effects";
 import {
@@ -151,6 +153,285 @@ type EffectOperation = Extract<
 >;
 function isEffectOp(op: BatchOperation): op is EffectOperation {
   return (BATCH_CONTRACT.effectOperations as readonly string[]).includes(op.op);
+}
+export interface FakeMaskProp<T> {
+  value: T;
+  keys: { time: number; value: T; ease: string }[];
+  expressionEnabled: boolean;
+}
+export interface FakeMaskPath {
+  vertices: Pair[];
+  inTangents: Pair[];
+  outTangents: Pair[];
+  closed: boolean;
+  keys: {
+    time: number;
+    value: { vertices: Pair[]; inTangents: Pair[]; outTangents: Pair[]; closed: boolean };
+    ease: string;
+  }[];
+  expressionEnabled: boolean;
+}
+export interface FakeMask {
+  name: string;
+  mode: MaskMode;
+  inverted: boolean;
+  locked?: boolean;
+  path: FakeMaskPath;
+  feather: FakeMaskProp<Pair>;
+  opacity: FakeMaskProp<number>;
+  expansion: FakeMaskProp<number>;
+}
+type MaskOperation = Extract<
+  BatchOperation,
+  { op: (typeof BATCH_CONTRACT.maskOperations)[number] }
+>;
+function isMaskOp(op: BatchOperation): op is MaskOperation {
+  return (BATCH_CONTRACT.maskOperations as readonly string[]).includes(op.op);
+}
+type MaskTokens = WeakMap<FakeMask, string>;
+function tokenMasks(layers: FakeLayer[], tokens: MaskTokens) {
+  for (const layer of layers)
+    (layer.maskList ?? []).forEach((mask, index) => tokens.set(mask, "i:" + (index + 1)));
+}
+function fakeMaskShape(spec: MaskShape): {
+  vertices: Pair[];
+  inTangents: Pair[];
+  outTangents: Pair[];
+  closed: boolean;
+} {
+  if ("rect" in spec) {
+    const b = spec.rect;
+    return {
+      vertices: [
+        [b.x, b.y],
+        [b.x + b.width, b.y],
+        [b.x + b.width, b.y + b.height],
+        [b.x, b.y + b.height]
+      ],
+      inTangents: [
+        [0, 0],
+        [0, 0],
+        [0, 0],
+        [0, 0]
+      ],
+      outTangents: [
+        [0, 0],
+        [0, 0],
+        [0, 0],
+        [0, 0]
+      ],
+      closed: true
+    };
+  }
+  if ("ellipse" in spec) {
+    const b = spec.ellipse;
+    const k = BATCH_CONTRACT.masks.ellipseKappa;
+    const rx = b.width / 2;
+    const ry = b.height / 2;
+    const cx = b.x + rx;
+    const cy = b.y + ry;
+    const kx = rx * k;
+    const ky = ry * k;
+    return {
+      vertices: [
+        [cx, b.y],
+        [b.x + b.width, cy],
+        [cx, b.y + b.height],
+        [b.x, cy]
+      ],
+      inTangents: [
+        [-kx, 0],
+        [0, -ky],
+        [kx, 0],
+        [0, ky]
+      ],
+      outTangents: [
+        [kx, 0],
+        [0, ky],
+        [-kx, 0],
+        [0, -ky]
+      ],
+      closed: true
+    };
+  }
+  const b = spec.path;
+  const zeros: Pair[] = b.vertices.map(() => [0, 0]);
+  return {
+    vertices: structuredClone(b.vertices),
+    inTangents: b.inTangents ? structuredClone(b.inTangents) : structuredClone(zeros),
+    outTangents: b.outTangents ? structuredClone(b.outTangents) : structuredClone(zeros),
+    closed: b.closed
+  };
+}
+export function fakeMask(
+  shape: MaskShape,
+  options: {
+    name?: string;
+    mode?: MaskMode;
+    inverted?: boolean;
+    locked?: boolean;
+    feather?: Pair;
+    opacity?: number;
+    expansion?: number;
+  } = {}
+): FakeMask {
+  const geom = fakeMaskShape(shape);
+  return {
+    name: options.name ?? "Mask 1",
+    mode: options.mode ?? "add",
+    inverted: options.inverted ?? false,
+    ...(options.locked ? { locked: true } : {}),
+    path: { ...geom, keys: [], expressionEnabled: false },
+    feather: {
+      value: [...(options.feather ?? [0, 0])] as Pair,
+      keys: [],
+      expressionEnabled: false
+    },
+    opacity: { value: options.opacity ?? 100, keys: [], expressionEnabled: false },
+    expansion: { value: options.expansion ?? 0, keys: [], expressionEnabled: false }
+  };
+}
+function maskItemsData(layer: FakeLayer): JsonValue {
+  if (layer.type === "camera" || layer.type === "light") return null;
+  const list = layer.maskList ?? [];
+  if (list.length > BATCH_CONTRACT.limits.inspectMasks) return { complete: false, items: [] };
+  return {
+    complete: true,
+    items: list.map((mask, index) => ({
+      index: index + 1,
+      name: mask.name,
+      mode: mask.mode,
+      inverted: mask.inverted,
+      path: {
+        vertices: mask.path.vertices.length,
+        closed: mask.path.closed,
+        keyed: mask.path.keys.length > 0,
+        ...(mask.path.keys.length > 0 ? { keys: mask.path.keys.length } : {}),
+        expressionEnabled: mask.path.expressionEnabled
+      },
+      feather: {
+        value: [...mask.feather.value],
+        keyed: mask.feather.keys.length > 0,
+        ...(mask.feather.keys.length > 0 ? { keys: mask.feather.keys.length } : {}),
+        expressionEnabled: mask.feather.expressionEnabled
+      },
+      opacity: {
+        value: mask.opacity.value,
+        keyed: mask.opacity.keys.length > 0,
+        ...(mask.opacity.keys.length > 0 ? { keys: mask.opacity.keys.length } : {}),
+        expressionEnabled: mask.opacity.expressionEnabled
+      },
+      expansion: {
+        value: mask.expansion.value,
+        keyed: mask.expansion.keys.length > 0,
+        ...(mask.expansion.keys.length > 0 ? { keys: mask.expansion.keys.length } : {}),
+        expressionEnabled: mask.expansion.expressionEnabled
+      }
+    }))
+  };
+}
+function editMask(
+  layer: FakeLayer,
+  op: MaskOperation,
+  tokens: MaskTokens,
+  time?: (frame: number) => number
+) {
+  if (layer.type === "camera" || layer.type === "light")
+    reject("UNSUPPORTED", "This layer type cannot hold masks.");
+  const list = (layer.maskList ??= []);
+  if (list.length > BATCH_CONTRACT.limits.inspectMasks)
+    reject("LIMIT_EXCEEDED", "The layer has more masks than the inspected bound.");
+  if (op.op === "addMask") {
+    if (list.length >= BATCH_CONTRACT.limits.inspectMasks)
+      reject("LIMIT_EXCEEDED", "Resulting layer would exceed the mask inspection limit.");
+    const created = fakeMask(op.mask.shape, {
+      name: op.mask.name ?? "Mask " + (list.length + 1),
+      mode: op.mask.mode ?? "add",
+      inverted: op.mask.inverted ?? false,
+      feather: op.mask.feather ?? [0, 0],
+      opacity: op.mask.opacity ?? 100,
+      expansion: op.mask.expansion ?? 0
+    });
+    list.push(created);
+    if (op.ref !== null) tokens.set(created, "r:" + op.ref);
+    return;
+  }
+  const wanted = "ref" in op.mask ? "r:" + op.mask.ref : "i:" + op.mask.index;
+  const idx = list.findIndex((entry) => tokens.get(entry) === wanted);
+  if (idx < 0)
+    reject("PROPERTY_NOT_FOUND", "The mask does not exist or was removed earlier in this batch.");
+  const atom = list[idx]!;
+  if (atom.locked) reject("LAYER_LOCKED", "The mask is locked.");
+  if (op.op === "removeMask") {
+    list.splice(idx, 1);
+    return;
+  }
+  if (op.op === "setMask") {
+    if (op.patch.shape !== undefined) {
+      if (atom.path.expressionEnabled)
+        reject("UNSUPPORTED", "Expression-driven mask properties are not writable.");
+      if (atom.path.keys.length > 0)
+        reject("INVALID_VALUE", "Remove keys before setting a static value.");
+      const geom = fakeMaskShape(op.patch.shape);
+      atom.path.vertices = geom.vertices;
+      atom.path.inTangents = geom.inTangents;
+      atom.path.outTangents = geom.outTangents;
+      atom.path.closed = geom.closed;
+    }
+    if (op.patch.mode !== undefined) atom.mode = op.patch.mode;
+    if (op.patch.inverted !== undefined) atom.inverted = op.patch.inverted;
+    if (op.patch.feather !== undefined) {
+      if (atom.feather.expressionEnabled)
+        reject("UNSUPPORTED", "Expression-driven mask properties are not writable.");
+      if (atom.feather.keys.length > 0)
+        reject("INVALID_VALUE", "Remove keys before setting a static value.");
+      atom.feather.value = [...op.patch.feather] as Pair;
+    }
+    if (op.patch.opacity !== undefined) {
+      if (atom.opacity.expressionEnabled)
+        reject("UNSUPPORTED", "Expression-driven mask properties are not writable.");
+      if (atom.opacity.keys.length > 0)
+        reject("INVALID_VALUE", "Remove keys before setting a static value.");
+      atom.opacity.value = op.patch.opacity;
+    }
+    if (op.patch.expansion !== undefined) {
+      if (atom.expansion.expressionEnabled)
+        reject("UNSUPPORTED", "Expression-driven mask properties are not writable.");
+      if (atom.expansion.keys.length > 0)
+        reject("INVALID_VALUE", "Remove keys before setting a static value.");
+      atom.expansion.value = op.patch.expansion;
+    }
+    if (op.patch.name !== undefined) atom.name = op.patch.name;
+    return;
+  }
+  const prop = atom[op.property];
+  if (prop.expressionEnabled)
+    reject("UNSUPPORTED", "Expression-driven mask properties are not writable.");
+  if (op.property === "path") {
+    atom.path.keys = op.keys.map((key) => ({
+      time: time ? time(key.frame) : key.frame,
+      value: fakeMaskShape(key.value as MaskShape),
+      ease: key.ease
+    }));
+  } else if (op.property === "feather") {
+    atom.feather.keys = op.keys.map((key) => ({
+      time: time ? time(key.frame) : key.frame,
+      value: [...(key.value as Pair)] as Pair,
+      ease: key.ease
+    }));
+  } else if (op.property === "opacity") {
+    atom.opacity.keys = op.keys.map((key) => ({
+      time: time ? time(key.frame) : key.frame,
+      value: key.value as number,
+      ease: key.ease
+    }));
+  } else {
+    atom.expansion.keys = op.keys.map((key) => ({
+      time: time ? time(key.frame) : key.frame,
+      value: key.value as number,
+      ease: key.ease
+    }));
+  }
 }
 /** A catalog effect as AE adds it: default values, no keys. */
 export function fakeEffect(matchName: string, name?: string): FakeEffect {
@@ -579,6 +860,8 @@ export interface FakeLayer {
   effects?: FakeEffect[];
   // Layer markers in time order; absent means none.
   markers?: FakeMarker[];
+  // Masks in native 1-based order (Stage 17 item 2).
+  maskList?: FakeMask[];
   // Read-only structure only explainLayers reports (masks, expressions).
   masks?: number;
   expressions?: Record<string, string>;
@@ -1325,7 +1608,7 @@ export class FakeAe implements PlanHost {
         name: effect.name,
         enabled: effect.enabled
       })),
-      masks: layer.masks ?? 0,
+      masks: layer.maskList ? layer.maskList.length : (layer.masks ?? 0),
       markers: (layer.markers ?? []).length,
       ownedMarkers: ownedMarkerCount(layer.markers),
       keyed: layer.properties
@@ -1459,6 +1742,7 @@ export class FakeAe implements PlanHost {
                 }
               : {}),
             effects: effectsData(layer, comp.frameDuration),
+            maskItems: maskItemsData(layer),
             ...(layer.styles
               ? (() => {
                   const enabled = Object.fromEntries(
@@ -1525,6 +1809,11 @@ export class FakeAe implements PlanHost {
     tokenEffects(
       [...models.values()].map((model) => model.layer),
       tokens
+    );
+    const maskTokens: MaskTokens = new WeakMap();
+    tokenMasks(
+      [...models.values()].map((model) => model.layer),
+      maskTokens
     );
     function target(target: LayerTarget): Shadow {
       const model = models.get(identity(target));
@@ -1659,7 +1948,7 @@ export class FakeAe implements PlanHost {
           }
           continue;
         }
-        if ("ref" in op && op.op !== "duplicate") {
+        if ("ref" in op && op.op !== "duplicate" && op.op !== "addMask") {
           if (
             (op.op === "createNull" || op.op === "createSolid" || op.op === "createAdjustment") &&
             (!Number.isFinite(comp.pixelAspect) ||
@@ -1807,6 +2096,10 @@ export class FakeAe implements PlanHost {
         }
         if (op.op === "setTrimPaths" || op.op === "addTrimPaths") {
           trimLayer(model.layer, op, time);
+          continue;
+        }
+        if (isMaskOp(op)) {
+          editMask(model.layer, op, maskTokens, time);
           continue;
         }
         if (op.op === "duplicate") {
@@ -3483,6 +3776,8 @@ export class FakeAe implements PlanHost {
     let completed = 0;
     const tokens: EffectTokens = new WeakMap();
     tokenEffects(comp.layers, tokens);
+    const maskTokens: MaskTokens = new WeakMap();
+    tokenMasks(comp.layers, maskTokens);
     const layer = (target: LayerTarget): FakeLayer => {
       const id = "id" in target ? target.id : refs[target.ref];
       const layer = comp.layers.find((layer) => layer.id === id);
@@ -3701,7 +3996,7 @@ export class FakeAe implements PlanHost {
             changed
           );
           if (report) createdImages.push(report);
-        } else if ("ref" in op) {
+        } else if ("ref" in op && op.op !== "addMask") {
           const createdLayer = newLayer(
             this.nextId++,
             BATCH_CONTRACT.layerTypes[op.op],
@@ -3995,6 +4290,8 @@ export class FakeAe implements PlanHost {
             paintLayer(target, op);
           else if (op.op === "setRoundness") roundnessLayer(target, op);
           else if (op.op === "setTrimPaths" || op.op === "addTrimPaths") trimLayer(target, op);
+          else if (isMaskOp(op))
+            editMask(target, op, maskTokens, (frame) => frame * comp.frameDuration);
           else if (op.op === "setOrder") {
             comp.layers.splice(comp.layers.indexOf(target), 1);
             comp.layers.splice(op.index - 1, 0, target);

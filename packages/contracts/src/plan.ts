@@ -2,6 +2,10 @@ import {
   BATCH_CONTRACT,
   TEXT_JUSTIFICATIONS,
   batchProblem,
+  maskFieldsValid,
+  maskKeyValueValid,
+  maskShapeClosed,
+  maskShapeVertexCount,
   presetFile,
   propertySpec,
   temporalArray,
@@ -34,7 +38,13 @@ import {
   type ParentKeepMode,
   type CopyLayerTarget,
   type CopyDestinations,
-  type FitFontKeepMode
+  type FitFontKeepMode,
+  type MaskKeyProperty,
+  type MaskTarget,
+  type MaskShape,
+  type MaskSpec,
+  type MaskPatch,
+  type MaskKeyValue
 } from "./batch";
 import { LIMITS, type AgentError } from "./index";
 import {
@@ -120,6 +130,11 @@ export interface PlanEffectKey {
   frame: number;
   value: EffectValue;
   ease: NamedEaseClass;
+}
+export interface PlanMaskKey {
+  frame: number;
+  value: MaskKeyValue;
+  ease?: NamedEaseClass;
 }
 export interface PlanTextStylePatch {
   font?: string;
@@ -349,7 +364,18 @@ export type PlanOperation =
       keep?: FitFontKeepMode;
       respace?: boolean;
       frame?: number;
-    };
+    }
+  // Stage 17 item 2: masks on any AV layer.
+  | { op: "addMask"; layer: LayerTarget; ref?: string; mask: MaskSpec }
+  | { op: "setMask"; layer: LayerTarget; mask: MaskTarget; patch: MaskPatch }
+  | {
+      op: "setMaskKeys";
+      layer: LayerTarget;
+      mask: MaskTarget;
+      property: MaskKeyProperty;
+      keys: PlanMaskKey[];
+    }
+  | { op: "removeMask"; layer: LayerTarget; mask: MaskTarget };
 // frame: integer comp frame; comment "", duration 0 frames and label 0 by default.
 export interface PlanMarker {
   frame: number;
@@ -795,6 +821,34 @@ export function planOperations(
         respace: op.respace ?? false,
         frame: op.frame ?? 0
       };
+    if (op.op === "addMask")
+      return {
+        op: "addMask",
+        layer: op.layer,
+        ref: op.ref ?? null,
+        mask: {
+          shape: op.mask.shape,
+          mode: op.mask.mode ?? "add",
+          inverted: op.mask.inverted ?? false,
+          feather: op.mask.feather ?? [0, 0],
+          expansion: op.mask.expansion ?? 0,
+          opacity: op.mask.opacity ?? 100,
+          ...(op.mask.name === undefined ? {} : { name: op.mask.name })
+        }
+      };
+    if (op.op === "setMask" || op.op === "removeMask") return { ...op } as BatchOperation;
+    if (op.op === "setMaskKeys")
+      return {
+        op: "setMaskKeys",
+        layer: op.layer,
+        mask: op.mask,
+        property: op.property,
+        keys: op.keys.map((key) => ({
+          frame: key.frame,
+          value: key.value,
+          ease: key.ease ?? "linear"
+        }))
+      };
     if (
       op.op === "delete" ||
       op.op === "setText" ||
@@ -937,7 +991,11 @@ export function planProblem(
       copyAnimation: ["from", "to"],
       copyEffects: ["from", "to"],
       recolor: ["map"],
-      fitFont: ["layers", "font"]
+      fitFont: ["layers", "font"],
+      addMask: ["layer", "mask"],
+      setMask: ["layer", "mask", "patch"],
+      setMaskKeys: ["layer", "mask", "property", "keys"],
+      removeMask: ["layer", "mask"]
     };
     if (op.op === "createShape") {
       if (typeof op.shape !== "string" || !own(BATCH_CONTRACT.shapeFields, op.shape))
@@ -989,7 +1047,9 @@ export function planProblem(
                                   ? ["comps", "skipComps", "layers"]
                                   : op.op === "fitFont"
                                     ? ["keep", "respace", "frame"]
-                                    : ["name"];
+                                    : op.op === "addMask"
+                                      ? ["ref"]
+                                      : ["name"];
     if (
       !own(fields, op.op) ||
       !exact(
@@ -1006,7 +1066,8 @@ export function planProblem(
           op.op === "copyAnimation" ||
           op.op === "copyEffects" ||
           op.op === "recolor" ||
-          op.op === "fitFont"
+          op.op === "fitFont" ||
+          op.op === "addMask"
           ? optional
           : []
       )
@@ -1428,6 +1489,67 @@ export function planProblem(
       if (typeof op.order !== "string" || !(STAGGER_ORDERS as readonly string[]).includes(op.order))
         return issue("INVALID_VALUE", "Unknown stagger order.", index);
     }
+    if (op.op === "addMask" && !maskFieldsValid(op.mask, true))
+      return issue(
+        "INVALID_VALUE",
+        "Invalid mask spec: requires shape (rect, ellipse or path) and optional mode, inverted, feather, expansion, opacity, name.",
+        index
+      );
+    if (op.op === "setMask" && !maskFieldsValid(op.patch, false))
+      return issue(
+        "INVALID_VALUE",
+        "Expected a nonempty mask patch (shape, mode, inverted, feather, expansion, opacity or name).",
+        index
+      );
+    if (op.op === "setMaskKeys") {
+      if (
+        typeof op.property !== "string" ||
+        !(BATCH_CONTRACT.masks.keyProperties as readonly string[]).includes(op.property)
+      )
+        return issue(
+          "INVALID_VALUE",
+          'setMaskKeys property must be "path", "feather", "opacity" or "expansion".',
+          index
+        );
+      if (!Array.isArray(op.keys) || op.keys.length === 0)
+        return issue("INVALID_VALUE", "Expected nonempty mask keys.", index);
+      let expectedVertices = -1;
+      let expectedClosed: boolean | undefined;
+      for (const [keyIndex, key] of op.keys.entries()) {
+        if (!record(key) || !exact(key, ["frame", "value"], ["ease"]))
+          return issue(
+            "INVALID_VALUE",
+            "keys[" + keyIndex + "] needs frame, value and optional ease.",
+            index
+          );
+        if (
+          own(key, "ease") &&
+          (typeof key.ease !== "string" ||
+            !(NAMED_EASE_CLASSES as readonly string[]).includes(key.ease))
+        )
+          return issue("INVALID_VALUE", "Unknown mask key ease class.", index);
+        if (!maskKeyValueValid(op.property, key.value))
+          return issue(
+            "INVALID_VALUE",
+            "Invalid " + op.property + " value at keys[" + keyIndex + "].",
+            index
+          );
+        if (op.property === "path") {
+          const shape = key.value as MaskShape;
+          const count = maskShapeVertexCount(shape);
+          const closed = maskShapeClosed(shape);
+          if (expectedVertices < 0) {
+            expectedVertices = count;
+            expectedClosed = closed;
+          } else if (count !== expectedVertices || closed !== expectedClosed)
+            return issue(
+              "INVALID_VALUE",
+              "All path keys in one setMaskKeys call must have the same vertex count and closed flag.",
+              index
+            );
+        }
+      }
+    }
     if (op.op === "setKeyframes") {
       if (!Array.isArray(op.keys) || op.keys.length === 0)
         return issue("INVALID_VALUE", "Expected nonempty keys.", index);
@@ -1739,6 +1861,85 @@ const effectParamsSchema = {
   maxProperties: BATCH_CONTRACT.limits.effectParams,
   additionalProperties: effectValueSchema,
   description: "Parameter matchName or exact name -> value, written in this order."
+};
+const maskTargetSchema = {
+  oneOf: [
+    objectSchema({ ref: refSchema }),
+    objectSchema({
+      index: { type: "integer", minimum: 1, maximum: BATCH_CONTRACT.limits.inspectMasks }
+    })
+  ],
+  description: "{ref} from an earlier addMask on this layer, or 1-based {index} from inspection."
+};
+const maskCoord = BATCH_CONTRACT.geometryCoordinate;
+const maskBoxSchema = objectSchema({
+  x: { type: "number", minimum: -maskCoord, maximum: maskCoord },
+  y: { type: "number", minimum: -maskCoord, maximum: maskCoord },
+  width: { type: "number", exclusiveMinimum: 0, maximum: maskCoord * 2 },
+  height: { type: "number", exclusiveMinimum: 0, maximum: maskCoord * 2 }
+});
+const maskPointArraySchema = {
+  type: "array",
+  minItems: BATCH_CONTRACT.masks.minVertices,
+  maxItems: BATCH_CONTRACT.masks.maxVertices,
+  items: vectorSchema(2, -maskCoord, maskCoord)
+};
+const maskShapeSchema = {
+  oneOf: [
+    objectSchema({ rect: maskBoxSchema }),
+    objectSchema({ ellipse: maskBoxSchema }),
+    objectSchema({
+      path: objectSchema(
+        {
+          vertices: maskPointArraySchema,
+          inTangents: maskPointArraySchema,
+          outTangents: maskPointArraySchema,
+          closed: { type: "boolean" }
+        },
+        ["inTangents", "outTangents"]
+      )
+    })
+  ]
+};
+const maskModeSchema = {
+  type: "string",
+  enum: Object.keys(BATCH_CONTRACT.masks.modes)
+};
+const maskFeatherSchema = vectorSchema(2, 0, BATCH_CONTRACT.masks.featherMax);
+const maskExpansionSchema = {
+  type: "number",
+  minimum: -BATCH_CONTRACT.masks.expansionBound,
+  maximum: BATCH_CONTRACT.masks.expansionBound
+};
+const maskOpacitySchema = { type: "number", minimum: 0, maximum: BATCH_CONTRACT.masks.opacityMax };
+const maskSpecFields = {
+  shape: maskShapeSchema,
+  mode: maskModeSchema,
+  inverted: { type: "boolean" },
+  feather: maskFeatherSchema,
+  expansion: maskExpansionSchema,
+  opacity: maskOpacitySchema,
+  name: stringSchema(BATCH_CONTRACT.masks.nameMax)
+};
+const maskSpecSchema = objectSchema(maskSpecFields, [
+  "mode",
+  "inverted",
+  "feather",
+  "expansion",
+  "opacity",
+  "name"
+]);
+const maskPatchSchema = {
+  ...objectSchema(maskSpecFields, [
+    "shape",
+    "mode",
+    "inverted",
+    "feather",
+    "expansion",
+    "opacity",
+    "name"
+  ]),
+  minProperties: 1
 };
 const operationSchemas = [
   objectSchema(
@@ -2398,6 +2599,47 @@ const operationSchemas = [
     },
     ["keep", "respace", "frame"]
   ),
+  objectSchema(
+    {
+      op: { const: "addMask" },
+      layer: targetSchema,
+      ref: refSchema,
+      mask: maskSpecSchema
+    },
+    ["ref"]
+  ),
+  objectSchema({
+    op: { const: "setMask" },
+    layer: targetSchema,
+    mask: maskTargetSchema,
+    patch: maskPatchSchema
+  }),
+  objectSchema({
+    op: { const: "setMaskKeys" },
+    layer: targetSchema,
+    mask: maskTargetSchema,
+    property: { type: "string", enum: [...BATCH_CONTRACT.masks.keyProperties] },
+    keys: {
+      type: "array",
+      minItems: 1,
+      maxItems: PLAN_LIMITS.keys,
+      items: objectSchema(
+        {
+          frame: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+          value: {
+            oneOf: [maskShapeSchema, maskFeatherSchema, maskExpansionSchema]
+          },
+          ease: { enum: NAMED_EASE_CLASSES }
+        },
+        ["ease"]
+      )
+    }
+  }),
+  objectSchema({
+    op: { const: "removeMask" },
+    layer: targetSchema,
+    mask: maskTargetSchema
+  }),
   objectSchema({
     op: { const: "stagger" },
     layers: {

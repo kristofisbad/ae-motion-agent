@@ -291,6 +291,47 @@ export async function capturePlanContext(host: PlanHost, compId: number): Promis
                 })
               : entry.effects.items
           },
+      // Masks keep identity, mode/inverted and per-property writability/values.
+      maskItems: !isRecord(entry.maskItems)
+        ? entry.maskItems === undefined
+          ? fail("PROTOCOL_MISMATCH", "Missing mask inspection.")
+          : entry.maskItems
+        : {
+            complete: entry.maskItems.complete,
+            items: Array.isArray(entry.maskItems.items)
+              ? entry.maskItems.items.map((value) => {
+                  const item = record(value);
+                  const path = isRecord(item.path) ? item.path : null;
+                  const propState = (raw: JsonValue | undefined) => {
+                    if (!isRecord(raw)) return raw;
+                    return {
+                      value: raw.value,
+                      keyed: raw.keyed,
+                      expressionEnabled: raw.expressionEnabled,
+                      ...(raw.keys !== undefined ? { keys: raw.keys } : {})
+                    };
+                  };
+                  return {
+                    index: item.index,
+                    name: item.name,
+                    mode: item.mode,
+                    inverted: item.inverted,
+                    path: path
+                      ? {
+                          vertices: path.vertices,
+                          closed: path.closed,
+                          keyed: path.keyed,
+                          expressionEnabled: path.expressionEnabled,
+                          ...(path.keys !== undefined ? { keys: path.keys } : {})
+                        }
+                      : item.path,
+                    feather: propState(item.feather),
+                    opacity: propState(item.opacity),
+                    expansion: propState(item.expansion)
+                  };
+                })
+              : entry.maskItems.items
+          },
       properties: entry.properties.map((item) => {
         const property = record(item);
         if (!Array.isArray(property.keys)) fail("PROTOCOL_MISMATCH", "Missing key inspection.");
@@ -463,7 +504,9 @@ export async function applyPlan(
       )
         fail("PROTOCOL_MISMATCH", "Host success was incomplete.", true);
       const refs = compiled.batch.operations
-        .filter((op) => "ref" in op && op.op !== "createComp" && op.ref !== null)
+        .filter(
+          (op) => "ref" in op && op.op !== "createComp" && op.op !== "addMask" && op.ref !== null
+        )
         .map((op) => (op as { ref: string }).ref);
       const createdRefs = data.createdRefs;
       const ownerActionOps = compiled.batch.operations

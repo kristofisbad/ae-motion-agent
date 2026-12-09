@@ -14,6 +14,7 @@ import {
   retimePlans,
   vectorStylePlans,
   effectPlans,
+  maskPlans,
   layerSwitchPlans,
   layerSwitchesItemPlans,
   shapeTextPlans,
@@ -1020,6 +1021,19 @@ writeFileSync(
   layerSwitchesSource
     .replace(layerSwitchesMarker, () => JSON.stringify(layerSwitchesItem))
     .replace(layerQualitiesMarker, () => JSON.stringify(BATCH_CONTRACT.layerQualities)),
+  "utf8"
+);
+const maskFixtures = Object.entries(maskPlans(context)).map(([name, plan]) => ({
+  name,
+  batch: compilePlan(plan, context).batch
+}));
+const maskSource = readFileSync("tests/host/Masks-SelfTest.jsx", "utf8"),
+  maskMarker = "/* @MASK_PLANS@ */ []";
+if (maskSource.split(maskMarker).length !== 2)
+  throw new Error("Expected one Masks fixture marker.");
+writeFileSync(
+  ".local/stage-2/CompiledMasks-SelfTest.jsx",
+  maskSource.replace(maskMarker, () => JSON.stringify(maskFixtures)),
   "utf8"
 );
 process.stdout.write(

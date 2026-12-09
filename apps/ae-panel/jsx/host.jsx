@@ -897,6 +897,66 @@
     }
     return { complete: true, items: items };
   }
+  function maskModeName(value) {
+    var modes = contract.batch.masks.modes,
+      key;
+    for (key in modes) if (own(modes, key) && modes[key] === value) return key;
+    return null;
+  }
+  function maskPathSnapshot(atom, comp) {
+    var masks = contract.batch.masks,
+      property = atom.property(masks.shape),
+      shape,
+      verts,
+      snap;
+    if (!property) return null;
+    try {
+      shape = property.value;
+    } catch (shapeError) {
+      shape = null;
+    }
+    verts = 0;
+    if (shape && shape.vertices && typeof shape.vertices.length === "number")
+      verts = shape.vertices.length;
+    snap = {
+      vertices: verts,
+      closed: !!(shape && shape.closed),
+      keyed: property.numKeys > 0,
+      expressionEnabled: !!property.expressionEnabled
+    };
+    if (property.numKeys > 0) snap.keys = property.numKeys;
+    expressionMeta(property, comp, snap, function (v) {
+      return shapePropertyValue(property, v);
+    });
+    return snap;
+  }
+  // Masks in native 1-based order; beyond inspectMasks, complete is false.
+  function maskSnapshot(layer, comp) {
+    var masks = contract.batch.masks,
+      parade,
+      items = [],
+      i,
+      atom;
+    if (layer instanceof CameraLayer || layer instanceof LightLayer) return null;
+    parade = layer.property(masks.parade);
+    if (!parade) return { complete: true, items: [] };
+    if (parade.numProperties > contract.batch.limits.inspectMasks)
+      return { complete: false, items: [] };
+    for (i = 1; i <= parade.numProperties; i += 1) {
+      atom = parade.property(i);
+      items[items.length] = {
+        index: i,
+        name: atom.name,
+        mode: maskModeName(atom.maskMode),
+        inverted: !!atom.inverted,
+        path: maskPathSnapshot(atom, comp),
+        feather: paintSnapshot(atom, masks.feather, 2, comp),
+        opacity: paintSnapshot(atom, masks.opacity, 0, comp),
+        expansion: paintSnapshot(atom, masks.expansion, 0, comp)
+      };
+    }
+    return { complete: true, items: items };
+  }
   function textJustification(value) {
     if (typeof ParagraphJustification === "undefined") return null;
     if (value === ParagraphJustification.LEFT_JUSTIFY) return "left";
@@ -1045,6 +1105,7 @@
     result.vectors = null;
     if (layer instanceof ShapeLayer) result.vectors = vectorSnapshot(layer, comp);
     result.effects = effectSnapshot(layer, comp);
+    result.maskItems = maskSnapshot(layer, comp);
     styles = layerStylesSnapshot(layer);
     if (styles) result.styles = styles;
     if (isAvLayer(layer) && typeof layer.canSetCollapseTransformation === "boolean")

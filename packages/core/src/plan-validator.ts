@@ -22,6 +22,8 @@ import {
   type VectorState,
   type EffectsState,
   type EffectTarget,
+  type MaskItemsState,
+  type MaskTarget,
   type CopyLayerTarget
 } from "@ae-motion-agent/contracts";
 import { EFFECT_CATALOG } from "@ae-motion-agent/contracts/effects";
@@ -47,8 +49,18 @@ interface Model {
   vectors: VectorNode[] | "incomplete" | null;
   // Effects in native order; "incomplete" refuses effect edits, null: none possible.
   effects: EffectSlot[] | "incomplete" | null;
+  // Masks in native order; "incomplete" refuses mask edits, null: cameras/lights.
+  masks: MaskSlot[] | "incomplete" | null;
   // A precomp layer created in this plan whose comp received non-owned layers.
   userContent?: boolean;
+}
+// token: "i:<n>" for the n-th inspected mask, "r:<ref>" for addMask refs.
+interface MaskSlot {
+  token: string;
+  path: { keyed: boolean; expressionEnabled: boolean };
+  feather: { keyed: boolean; expressionEnabled: boolean };
+  opacity: { keyed: boolean; expressionEnabled: boolean };
+  expansion: { keyed: boolean; expressionEnabled: boolean };
 }
 // token: "i:<n>" for the n-th inspected effect, "r:<ref>" for addEffect refs.
 // params: settable params by matchName, null outside the catalog.
@@ -112,6 +124,29 @@ function addedEffect(matchName: string, token: string): EffectSlot {
   };
 }
 function effectToken(target: EffectTarget): string {
+  return "ref" in target ? "r:" + target.ref : "i:" + target.index;
+}
+export function maskSlots(state: MaskItemsState | null): Model["masks"] {
+  if (state === null) return null;
+  if (!state.complete) return "incomplete";
+  return state.items.map((item) => ({
+    token: "i:" + item.index,
+    path: { keyed: item.path.keyed, expressionEnabled: item.path.expressionEnabled },
+    feather: { keyed: item.feather.keyed, expressionEnabled: item.feather.expressionEnabled },
+    opacity: { keyed: item.opacity.keyed, expressionEnabled: item.opacity.expressionEnabled },
+    expansion: { keyed: item.expansion.keyed, expressionEnabled: item.expansion.expressionEnabled }
+  }));
+}
+function addedMaskSlot(token: string): MaskSlot {
+  return {
+    token,
+    path: { keyed: false, expressionEnabled: false },
+    feather: { keyed: false, expressionEnabled: false },
+    opacity: { keyed: false, expressionEnabled: false },
+    expansion: { keyed: false, expressionEnabled: false }
+  };
+}
+function maskToken(target: MaskTarget): string {
   return "ref" in target ? "r:" + target.ref : "i:" + target.index;
 }
 type PaintField =
@@ -297,7 +332,8 @@ export function validatePlan(
         matte: state.trackMatte === null ? null : "id:" + state.trackMatte.layerId,
         alive: true,
         vectors: vectorTree(state.vectors),
-        effects: effectSlots(state.effects)
+        effects: effectSlots(state.effects),
+        masks: maskSlots(state.maskItems)
       }
     ])
   );
@@ -388,6 +424,7 @@ export function validatePlan(
           matte: null,
           vectors: null,
           effects: [],
+          masks: [],
           userContent,
           state: {
             id: 0,
@@ -401,7 +438,8 @@ export function validatePlan(
             timing: { startSeconds: 0, inSeconds: 0, outSeconds: context.comp.durationSeconds },
             properties: defaultProperties(center, center),
             vectors: null,
-            effects: { complete: true, items: [] }
+            effects: { complete: true, items: [] },
+            maskItems: { complete: true, items: [] }
           }
         });
         continue;
@@ -423,6 +461,7 @@ export function validatePlan(
             matte: null,
             vectors: null,
             effects: "incomplete",
+            masks: "incomplete",
             state: {
               id: 0,
               parentId: null,
@@ -434,13 +473,14 @@ export function validatePlan(
               timing: { startSeconds: 0, inSeconds: 0, outSeconds: context.comp.durationSeconds },
               properties: defaultProperties(center, [0, 0]),
               vectors: null,
-              effects: { complete: false, items: [] }
+              effects: { complete: false, items: [] },
+              maskItems: { complete: false, items: [] }
             }
           });
         }
         continue;
       }
-      if ("ref" in op && op.op !== "duplicate") {
+      if ("ref" in op && op.op !== "duplicate" && op.op !== "addMask") {
         if (
           (op.op === "createNull" || op.op === "createSolid" || op.op === "createAdjustment") &&
           (context.comp.durationSeconds < 0.000001 || context.comp.durationSeconds > 10800)
@@ -471,6 +511,7 @@ export function validatePlan(
             parent: null,
             matte: null,
             effects: [],
+            masks: [],
             vectors: null,
             state: {
               id: 0,
@@ -491,7 +532,8 @@ export function validatePlan(
               },
               properties: defaultProperties(op.position ?? center, [0, 0], 100),
               vectors: null,
-              effects: { complete: true, items: [] }
+              effects: { complete: true, items: [] },
+              maskItems: { complete: true, items: [] }
             }
           });
           continue;
@@ -535,6 +577,7 @@ export function validatePlan(
             parent: likeModel.parent,
             matte: likeModel.matte,
             effects: [],
+            masks: [],
             vectors: null,
             state: {
               id: 0,
@@ -548,7 +591,8 @@ export function validatePlan(
               timing: structuredClone(likeModel.state.timing),
               properties: copiedProps,
               vectors: null,
-              effects: { complete: true, items: [] }
+              effects: { complete: true, items: [] },
+              maskItems: { complete: true, items: [] }
             }
           });
           continue;
@@ -558,6 +602,7 @@ export function validatePlan(
           parent: null,
           matte: null,
           effects: [],
+          masks: [],
           // Created shapes: one root group holding geometry, then its solid fill.
           vectors:
             op.op === "createShape"
@@ -622,7 +667,8 @@ export function validatePlan(
                 : [])
             ],
             vectors: null,
-            effects: { complete: true, items: [] }
+            effects: { complete: true, items: [] },
+            maskItems: { complete: true, items: [] }
           }
         });
         continue;
@@ -927,6 +973,13 @@ export function validatePlan(
                   ...slot,
                   token: "copy",
                   params: structuredClone(slot.params)
+                })),
+          masks:
+            model.masks === null || model.masks === "incomplete"
+              ? model.masks
+              : model.masks.map((slot) => ({
+                  ...structuredClone(slot),
+                  token: "copy"
                 }))
         });
         continue;
@@ -1322,6 +1375,50 @@ export function validatePlan(
             param.keyed = op.op === "setEffectKeys";
           }
           if (op.op === "setEffectKeys") for (const key of op.keys) time(key.frame);
+        }
+        continue;
+      }
+      if (
+        op.op === "addMask" ||
+        op.op === "setMask" ||
+        op.op === "setMaskKeys" ||
+        op.op === "removeMask"
+      ) {
+        if (model.masks === null) reject("UNSUPPORTED", "This layer type cannot hold masks.");
+        if (model.masks === "incomplete")
+          reject("LIMIT_EXCEEDED", "The layer has more masks than the inspected bound.");
+        const slots = model.masks;
+        if (op.op === "addMask") {
+          if (slots.length >= BATCH_CONTRACT.limits.inspectMasks)
+            reject("LIMIT_EXCEEDED", "Resulting layer would exceed the mask inspection limit.");
+          slots.push(addedMaskSlot(op.ref === undefined ? "added" : "r:" + op.ref));
+          continue;
+        }
+        const position = slots.findIndex((slot) => slot.token === maskToken(op.mask));
+        if (position < 0)
+          reject(
+            "PROPERTY_NOT_FOUND",
+            "The mask does not exist or was removed earlier in the plan."
+          );
+        const slot = slots[position]!;
+        if (op.op === "removeMask") {
+          slots.splice(position, 1);
+        } else if (op.op === "setMask") {
+          const checkProp = (prop: "path" | "feather" | "opacity" | "expansion") => {
+            if (slot[prop].expressionEnabled)
+              reject("UNSUPPORTED", "Expression-driven mask properties are not writable.");
+            if (slot[prop].keyed)
+              reject("INVALID_VALUE", "Remove keys before setting a static value.");
+          };
+          if (op.patch.shape !== undefined) checkProp("path");
+          if (op.patch.feather !== undefined) checkProp("feather");
+          if (op.patch.opacity !== undefined) checkProp("opacity");
+          if (op.patch.expansion !== undefined) checkProp("expansion");
+        } else {
+          if (slot[op.property].expressionEnabled)
+            reject("UNSUPPORTED", "Expression-driven mask properties are not writable.");
+          for (const key of op.keys) time(key.frame);
+          slot[op.property].keyed = true;
         }
         continue;
       }

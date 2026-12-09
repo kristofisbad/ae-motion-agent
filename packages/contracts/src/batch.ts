@@ -33,7 +33,37 @@ export const BATCH_CONTRACT = {
     effectsPerLayer: 16,
     effectOperations: 64,
     inspectEffects: 32,
-    effectParams: 128
+    effectParams: 128,
+    // Stage 17 item 2 masks: max added per batch, max inspected per layer.
+    masksAdded: 32,
+    inspectMasks: 32
+  },
+  // Stage 17 item 2: masks on any AV layer (probed AE 26.5, mask-facts.md).
+  masks: {
+    parade: "ADBE Mask Parade",
+    atom: "ADBE Mask Atom",
+    shape: "ADBE Mask Shape",
+    feather: "ADBE Mask Feather",
+    opacity: "ADBE Mask Opacity",
+    expansion: "ADBE Mask Offset",
+    // Native MaskMode enum numbers; the host reads these from contract.batch.
+    modes: {
+      none: 6812,
+      add: 6813,
+      subtract: 6814,
+      intersect: 6815,
+      lighten: 6816,
+      darken: 6817,
+      difference: 6818
+    },
+    ellipseKappa: 0.5523,
+    featherMax: 1000,
+    expansionBound: 16000,
+    opacityMax: 100,
+    nameMax: 64,
+    minVertices: 3,
+    maxVertices: 1000,
+    keyProperties: ["path", "feather", "opacity", "expansion"]
   },
   // Stage 9b: the only effect matchNames the host ever adds, generated with the
   // catalog captured in real AE (effect-names.json, §6.12). Third-party plugins
@@ -418,7 +448,17 @@ export const BATCH_CONTRACT = {
       keep: "fitFontKeep",
       respace: "boolean",
       frame: "frame"
-    }
+    },
+    // Stage 17 item 2: masks on any AV layer.
+    addMask: { layer: "layer", ref: "optionalRef", mask: "maskSpec" },
+    setMask: { layer: "layer", mask: "maskTarget", patch: "maskPatch" },
+    setMaskKeys: {
+      layer: "layer",
+      mask: "maskTarget",
+      property: "maskKeyProperty",
+      keys: "maskKeys"
+    },
+    removeMask: { layer: "layer", mask: "maskTarget" }
   },
   projectOperations: ["createComp", "copyAnimation", "copyEffects", "recolor", "createImage"],
   recolorLimits: {
@@ -451,6 +491,7 @@ export const BATCH_CONTRACT = {
     "setEffectOrder",
     "applyPreset"
   ],
+  maskOperations: ["addMask", "setMask", "setMaskKeys", "removeMask"],
   // A retimed layer is exclusive to its key operation within one batch (trim-only
   // setTiming excepted), so neither preflight models key/timing interactions.
   keyRetimeOperations: ["offsetKeys", "scaleKeyTiming"],
@@ -471,6 +512,8 @@ export const BATCH_CONTRACT = {
     "setStroke",
     "setTrimPaths",
     "addTrimPaths",
+    "setMaskKeys",
+    "removeMask",
     "copyAnimation",
     "copyEffects",
     "fitFont"
@@ -897,7 +940,49 @@ export type BatchOperation =
       keep: FitFontKeepMode;
       respace: boolean;
       frame: number;
-    };
+    }
+  | { op: "addMask"; layer: LayerTarget; ref: string | null; mask: MaskSpec }
+  | { op: "setMask"; layer: LayerTarget; mask: MaskTarget; patch: MaskPatch }
+  | {
+      op: "setMaskKeys";
+      layer: LayerTarget;
+      mask: MaskTarget;
+      property: MaskKeyProperty;
+      keys: BatchMaskKey[];
+    }
+  | { op: "removeMask"; layer: LayerTarget; mask: MaskTarget };
+export type MaskMode = keyof typeof BATCH_CONTRACT.masks.modes;
+export type MaskKeyProperty = "path" | "feather" | "opacity" | "expansion";
+export type MaskTarget = { index: number } | { ref: string };
+export interface MaskBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+export interface MaskPath {
+  vertices: Pair[];
+  inTangents?: Pair[];
+  outTangents?: Pair[];
+  closed: boolean;
+}
+export type MaskShape = { rect: MaskBox } | { ellipse: MaskBox } | { path: MaskPath };
+export interface MaskSpec {
+  shape: MaskShape;
+  mode?: MaskMode;
+  inverted?: boolean;
+  feather?: Pair;
+  expansion?: number;
+  opacity?: number;
+  name?: string;
+}
+export type MaskPatch = Partial<MaskSpec>;
+export type MaskKeyValue = MaskShape | Pair | number;
+export interface BatchMaskKey {
+  frame: number;
+  value: MaskKeyValue;
+  ease: NamedEase;
+}
 export type BlendMode = keyof typeof BATCH_CONTRACT.blendModes;
 export type MatteType = keyof typeof BATCH_CONTRACT.matteTypes;
 export type LayerQuality = keyof typeof BATCH_CONTRACT.layerQualities;
@@ -1392,9 +1477,139 @@ function field(value: unknown, kind: string): boolean {
       );
     case "fitFontKeep":
       return value === "width" || value === "size";
+    case "maskTarget":
+      return (
+        record(value) &&
+        ((exact(value, ["ref"]) && ref(value.ref)) ||
+          (exact(value, ["index"]) &&
+            integer(value.index, 1) &&
+            value.index <= BATCH_CONTRACT.limits.inspectMasks))
+      );
+    case "maskSpec":
+      return maskFieldsValid(value, true);
+    case "maskPatch":
+      return maskFieldsValid(value, false);
+    case "maskKeyProperty":
+      return (
+        typeof value === "string" &&
+        (BATCH_CONTRACT.masks.keyProperties as readonly string[]).includes(value)
+      );
+    case "maskKeys":
+      return (
+        Array.isArray(value) &&
+        value.length >= 1 &&
+        value.length <= BATCH_CONTRACT.limits.keys &&
+        Array.from(value).every(
+          (key, i) =>
+            record(key) &&
+            exact(key, ["frame", "value", "ease"]) &&
+            integer(key.frame, 0) &&
+            ["linear", "hold", "ease", "easeIn", "easeOut"].includes(key.ease as string) &&
+            (i === 0 || key.frame > value[i - 1].frame)
+        )
+      );
     default:
       return false;
   }
+}
+function printableText(value: unknown, max: number): value is string {
+  return (
+    typeof value === "string" &&
+    value.length >= 1 &&
+    value.length <= max &&
+    !/[\x00-\x1f\x7f-\x9f]/.test(value)
+  );
+}
+function maskBox(value: unknown): boolean {
+  const G = BATCH_CONTRACT.geometryCoordinate;
+  return (
+    record(value) &&
+    exact(value, ["x", "y", "width", "height"]) &&
+    number(value.x, -G, G) &&
+    number(value.y, -G, G) &&
+    typeof value.width === "number" &&
+    Number.isFinite(value.width) &&
+    value.width > 0 &&
+    value.width <= G * 2 &&
+    (value.x as number) + value.width <= G &&
+    typeof value.height === "number" &&
+    Number.isFinite(value.height) &&
+    value.height > 0 &&
+    value.height <= G * 2 &&
+    (value.y as number) + value.height <= G
+  );
+}
+function maskPath(value: unknown): boolean {
+  const G = BATCH_CONTRACT.geometryCoordinate;
+  const { minVertices, maxVertices } = BATCH_CONTRACT.masks;
+  if (
+    !record(value) ||
+    !exact(value, ["vertices", "closed"], ["inTangents", "outTangents"]) ||
+    typeof value.closed !== "boolean" ||
+    !Array.isArray(value.vertices) ||
+    value.vertices.length < minVertices ||
+    value.vertices.length > maxVertices ||
+    !Array.from(value.vertices).every((point) => vector(point, 2, -G, G))
+  )
+    return false;
+  const count = value.vertices.length;
+  if (
+    own(value, "inTangents") &&
+    (!Array.isArray(value.inTangents) ||
+      value.inTangents.length !== count ||
+      !Array.from(value.inTangents).every((point) => vector(point, 2, -G, G)))
+  )
+    return false;
+  if (
+    own(value, "outTangents") &&
+    (!Array.isArray(value.outTangents) ||
+      value.outTangents.length !== count ||
+      !Array.from(value.outTangents).every((point) => vector(point, 2, -G, G)))
+  )
+    return false;
+  return true;
+}
+export function maskShapeValid(value: unknown): value is MaskShape {
+  if (!record(value) || Object.keys(value).length !== 1) return false;
+  if (own(value, "rect")) return maskBox(value.rect);
+  if (own(value, "ellipse")) return maskBox(value.ellipse);
+  if (own(value, "path")) return maskPath(value.path);
+  return false;
+}
+export function maskShapeVertexCount(shape: MaskShape): number {
+  return "path" in shape ? shape.path.vertices.length : 4;
+}
+export function maskShapeClosed(shape: MaskShape): boolean {
+  return "path" in shape ? shape.path.closed : true;
+}
+export function maskKeyValueValid(property: string, value: unknown): boolean {
+  const masks = BATCH_CONTRACT.masks;
+  if (property === "path") return maskShapeValid(value);
+  if (property === "feather") return vector(value, 2, 0, masks.featherMax);
+  if (property === "opacity") return number(value, 0, masks.opacityMax);
+  if (property === "expansion") return number(value, -masks.expansionBound, masks.expansionBound);
+  return false;
+}
+export function maskFieldsValid(value: unknown, requireShape: boolean): boolean {
+  const masks = BATCH_CONTRACT.masks;
+  const fields = ["shape", "mode", "inverted", "feather", "expansion", "opacity", "name"];
+  if (!record(value)) return false;
+  const keys = Object.keys(value);
+  if (requireShape ? !own(value, "shape") : keys.length === 0) return false;
+  if (!keys.every((key) => fields.includes(key))) return false;
+  if (own(value, "shape") && !maskShapeValid(value.shape)) return false;
+  if (own(value, "mode") && !(typeof value.mode === "string" && own(masks.modes, value.mode)))
+    return false;
+  if (own(value, "inverted") && typeof value.inverted !== "boolean") return false;
+  if (own(value, "feather") && !vector(value.feather, 2, 0, masks.featherMax)) return false;
+  if (
+    own(value, "expansion") &&
+    !number(value.expansion, -masks.expansionBound, masks.expansionBound)
+  )
+    return false;
+  if (own(value, "opacity") && !number(value.opacity, 0, masks.opacityMax)) return false;
+  if (own(value, "name") && !printableText(value.name, masks.nameMax)) return false;
+  return true;
 }
 // Linear-time wildcard matcher (* matches 0+ chars; all other chars are literal).
 export function wildcardMatches(pattern: string, name: string): boolean {
@@ -1725,8 +1940,11 @@ export function batchProblem(
   const budgets = new Map<string, number>();
   // Effect ref -> owning layer identity; effect refs have their own namespace.
   const effectRefs = new Map<string, string>();
+  // Mask ref -> owning layer identity; mask refs have their own namespace.
+  const maskRefs = new Map<string, string>();
   let created = 0,
-    effectOperations = 0;
+    effectOperations = 0,
+    masksAdded = 0;
   for (const [index, op] of batch.operations.entries()) {
     if (!record(op) || typeof op.op !== "string" || !own(BATCH_CONTRACT.operations, op.op))
       return problem("VALIDATION_FAILED", "Unwhitelisted batch operation.", index);
@@ -2004,6 +2222,13 @@ export function batchProblem(
           return problem("LIMIT_EXCEEDED", "Too many effect operations in one batch.", index);
         continue;
       }
+      if ((BATCH_CONTRACT.maskOperations as readonly string[]).includes(op.op)) {
+        const issue = maskOperationProblem(op, layer, maskRefs, index);
+        if (issue) return issue;
+        if (op.op === "addMask" && ++masksAdded > BATCH_CONTRACT.limits.masksAdded)
+          return problem("LIMIT_EXCEEDED", "Too many masks added in one batch.", index);
+        continue;
+      }
       if ((BATCH_CONTRACT.keyRetimeOperations as readonly string[]).includes(op.op)) {
         if (!("id" in layer))
           return problem("VALIDATION_FAILED", "Key retiming targets an inspected layer ID.", index);
@@ -2114,6 +2339,64 @@ function effectProblem(
       "Inspected effect indices address inspected layer IDs; use effect refs on created layers.",
       index
     );
+  return undefined;
+}
+function maskOperationProblem(
+  op: Record<string, unknown>,
+  layer: LayerTarget,
+  maskRefs: Map<string, string>,
+  index: number
+): AgentError | undefined {
+  const identity = "id" in layer ? "id:" + layer.id : "ref:" + layer.ref;
+  if (op.op === "addMask") {
+    if (op.ref === null) return undefined;
+    if (maskRefs.has(op.ref as string))
+      return problem("VALIDATION_FAILED", "Duplicate mask reference.", index);
+    maskRefs.set(op.ref as string, identity);
+    return undefined;
+  }
+  const target = op.mask as MaskTarget;
+  if ("ref" in target) {
+    if (maskRefs.get(target.ref) !== identity)
+      return problem(
+        "VALIDATION_FAILED",
+        "Mask references must name an earlier addMask on the same layer.",
+        index
+      );
+  } else if (!("id" in layer))
+    return problem(
+      "VALIDATION_FAILED",
+      "Inspected mask indices address inspected layer IDs; use mask refs on created layers.",
+      index
+    );
+  if (op.op === "setMaskKeys") {
+    const property = op.property as MaskKeyProperty;
+    const keys = op.keys as BatchMaskKey[];
+    let expectedVertices = -1;
+    let expectedClosed: boolean | undefined;
+    for (const key of keys) {
+      if (!maskKeyValueValid(property, key.value))
+        return problem(
+          "INVALID_VALUE",
+          "Invalid " + property + " key value for setMaskKeys.",
+          index
+        );
+      if (property === "path") {
+        const shape = key.value as MaskShape;
+        const count = maskShapeVertexCount(shape);
+        const closed = maskShapeClosed(shape);
+        if (expectedVertices < 0) {
+          expectedVertices = count;
+          expectedClosed = closed;
+        } else if (count !== expectedVertices || closed !== expectedClosed)
+          return problem(
+            "INVALID_VALUE",
+            "All path keys in one setMaskKeys call must have the same vertex count and closed flag.",
+            index
+          );
+      }
+    }
+  }
   return undefined;
 }
 function copyOperationProblem(

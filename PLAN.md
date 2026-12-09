@@ -404,8 +404,8 @@ gap list in this order:
 
 1. Stroke details on `setStroke` — shipped as static values (contract D20 in
    `ae-motion-contracts`). Open: dash/gap/offset keys (keyable dashes).
-2. Masks on any layer: rect/ellipse/path, mode (add/subtract/intersect/none),
-   inverted, feather, expansion, opacity, mask path keys.
+2. Masks on any layer — shipped as `addMask`/`setMask`/`setMaskKeys`/
+   `removeMask` (contract D22 in `ae-motion-contracts`).
 3. `setCompSettings` on existing comps: duration, size, fps, background,
    work area, motion-blur switch.
 4. Transform control: separate dimensions (X/Y), spatial interpolation (motion
@@ -485,8 +485,8 @@ that includes the measurement tool), park, or drop.
 
 ### Backlog (fix when a stage touches the area)
 
-- MCP tool text grows with every Stage 17 operation (the masks branch raises
-  the budget to 19,900 characters). Before the next wave, move long-tail
+- MCP tool text grows with every Stage 17 operation (masks raised the
+  budget to 19,900 characters, 20,050 with expressions). Before the next wave, move long-tail
   operation details into an on-demand guide resource so tool definitions stay
   small.
 

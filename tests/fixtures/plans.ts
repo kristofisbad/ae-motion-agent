@@ -54,7 +54,8 @@ export function planContext(fps = 30): PlanContext {
           }
         ],
         vectors: null,
-        effects: { complete: true, items: [] }
+        effects: { complete: true, items: [] },
+        maskItems: { complete: true, items: [] }
       }
     ]
   };
@@ -952,6 +953,200 @@ export function layerSwitchesItemPlans(context: PlanContext): Record<string, Edi
           locked: true
         }
       }
+    ])
+  };
+}
+// Stage 17 item 2: mask creation, patching, keyframing and removal on created layers.
+export function maskPlans(context: PlanContext): Record<string, EditPlan> {
+  const plate = { ref: "plate" } as const;
+  const label = { ref: "label" } as const;
+  const card = { ref: "card" } as const;
+  return {
+    maskShapesAndModes: editPlan(context, [
+      {
+        op: "createSolid",
+        ref: "plate",
+        name: "Masked plate",
+        size: [600, 400],
+        fill: "#2266CC",
+        position: [960, 540]
+      },
+      {
+        op: "createShape",
+        ref: "card",
+        name: "Masked shape",
+        shape: "rect",
+        size: [400, 300],
+        fill: "#FF5A36",
+        position: [500, 540]
+      },
+      {
+        op: "createText",
+        ref: "label",
+        name: "Masked text",
+        text: "MASK",
+        style: { font: context.fonts[0]!, size: 96, fill: "#FFFFFF" },
+        position: [960, 540]
+      },
+      {
+        op: "addMask",
+        layer: plate,
+        ref: "mRect",
+        mask: {
+          shape: { rect: { x: 40, y: 30, width: 320, height: 200 } },
+          mode: "add",
+          inverted: false,
+          feather: [12, 8],
+          expansion: 6,
+          opacity: 85,
+          name: "Rect Mask"
+        }
+      },
+      {
+        op: "addMask",
+        layer: plate,
+        ref: "mEllipse",
+        mask: {
+          shape: { ellipse: { x: 100, y: 50, width: 200, height: 100 } },
+          mode: "subtract",
+          inverted: true,
+          feather: [0, 0],
+          expansion: -4,
+          opacity: 60,
+          name: "Hole"
+        }
+      },
+      {
+        op: "addMask",
+        layer: plate,
+        ref: "mPath",
+        mask: {
+          shape: {
+            path: {
+              vertices: [
+                [0, 0],
+                [200, 0],
+                [100, 150]
+              ],
+              inTangents: [
+                [-10, 0],
+                [0, -10],
+                [10, 0]
+              ],
+              outTangents: [
+                [10, 0],
+                [0, 10],
+                [-10, 0]
+              ],
+              closed: true
+            }
+          },
+          mode: "intersect"
+        }
+      },
+      {
+        op: "addMask",
+        layer: card,
+        ref: "mOpen",
+        mask: {
+          shape: {
+            path: {
+              vertices: [
+                [-100, -50],
+                [0, 50],
+                [100, -50]
+              ],
+              closed: false
+            }
+          },
+          mode: "none",
+          name: "Open Guide"
+        }
+      },
+      {
+        op: "addMask",
+        layer: label,
+        ref: "mText",
+        mask: {
+          shape: { rect: { x: -200, y: -120, width: 400, height: 180 } },
+          mode: "add"
+        }
+      },
+      {
+        op: "setMask",
+        layer: plate,
+        mask: { ref: "mRect" },
+        patch: { mode: "lighten", opacity: 70, name: "Rect Patched" }
+      }
+    ]),
+    maskWipeKeysAndRemove: editPlan(context, [
+      {
+        op: "createSolid",
+        ref: "plate",
+        name: "Wipe plate",
+        size: [800, 400],
+        fill: "#33AA77",
+        position: [960, 540]
+      },
+      {
+        op: "addMask",
+        layer: plate,
+        ref: "wipe",
+        mask: {
+          shape: { rect: { x: 0, y: 0, width: 10, height: 400 } },
+          name: "Wipe"
+        }
+      },
+      {
+        op: "addMask",
+        layer: plate,
+        ref: "temp",
+        mask: {
+          shape: { rect: { x: 0, y: 0, width: 50, height: 50 } },
+          name: "Temporary"
+        }
+      },
+      {
+        op: "setMaskKeys",
+        layer: plate,
+        mask: { ref: "wipe" },
+        property: "path",
+        keys: [
+          { frame: 0, value: { rect: { x: 0, y: 0, width: 10, height: 400 } }, ease: "easeOut" },
+          { frame: 15, value: { ellipse: { x: 0, y: 0, width: 800, height: 400 } }, ease: "easeIn" }
+        ]
+      },
+      {
+        op: "setMaskKeys",
+        layer: plate,
+        mask: { ref: "wipe" },
+        property: "feather",
+        keys: [
+          { frame: 0, value: [0, 0] },
+          { frame: 15, value: [40, 20], ease: "ease" }
+        ]
+      },
+      {
+        op: "setMaskKeys",
+        layer: plate,
+        mask: { ref: "wipe" },
+        property: "opacity",
+        keys: [
+          { frame: 0, value: 0, ease: "hold" },
+          { frame: 10, value: 100, ease: "linear" }
+        ]
+      },
+      {
+        op: "setMaskKeys",
+        layer: plate,
+        mask: { ref: "wipe" },
+        property: "expansion",
+        keys: [
+          { frame: 0, value: -20, ease: "easeOut" },
+          { frame: 15, value: 12, ease: "easeIn" }
+        ]
+      },
+      { op: "removeMask", layer: plate, mask: { ref: "temp" } }
     ])
   };
 }
