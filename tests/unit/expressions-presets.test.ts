@@ -451,9 +451,11 @@ test("the plan description lists setExpression only while expressions are enable
   const on = await withExpressionsAsync(true, async () =>
     apply((await (await connect(ae)).client.listTools()).tools)
   );
-  assert.ok(!off.includes('{op: "setExpression"'));
-  assert.ok(on.includes('{op: "setExpression"'));
-  assert.ok(off.includes('{op: "applyPreset"'));
+  assert.ok(!off.includes("setExpression"));
+  assert.ok(on.includes("setExpression"));
+  assert.ok(!on.includes('{op: "setExpression"'));
+  assert.ok(off.includes("applyPreset"));
+  assert.ok(!off.includes('{op: "applyPreset"'));
   assert.equal(apply([...TOOLS] as never), off);
   assert.ok(on.length - off.length < 250, "the enabled signature stays one short line");
 });

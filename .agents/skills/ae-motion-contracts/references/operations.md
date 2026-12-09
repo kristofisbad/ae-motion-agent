@@ -505,8 +505,9 @@ background?}`. Integer 4–30000 px sizes, 1–999 fps (fractional rates allowed
   when off (which forces the override false so a Windows-side settings file
   cannot enable expressions). While
   off, the core refuses `setExpression` and `copyAnimation expressions: true`
-  `UNSUPPORTED` with that hint, and `ae_apply_plan`'s description omits the
-  `setExpression` signature and the operation name from `ae_capabilities`.
+  `UNSUPPORTED` with that hint, and `ae_apply_plan`'s description omits
+  `setExpression` while `ae_capabilities` omits it from its list and refuses it
+  in `ops`.
 - Guards (Node `expressionTextProblem`, mirrored by ES3 `expressionTextProblem`
   and run again in the host): at most 4000 characters; token matches outside
   string literals and comments for `system callSystem eval Function File Folder

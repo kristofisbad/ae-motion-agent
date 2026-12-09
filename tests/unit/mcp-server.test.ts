@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
+  DETAIL_OPERATIONS,
   listCoveredOwnerActions,
   BUILD_ID,
   EDIT_PLAN_SCHEMA,
@@ -90,41 +91,26 @@ test("lists exactly the Stage 3-4 tools with the contracts' EditPlan schema and 
     ]
   );
   const apply = tools.find((tool) => tool.name === "ae_apply_plan")!;
-  // Compact definitions (Stage 10): every operation is listed with its signature
-  // from the contracts; full validation stays in core.
+  // Compact definitions (Stage 10, D23): core operations carry full signatures
+  // inline; detail operations are listed by name and fetched via ae_capabilities {ops}.
+  const detailSet = new Set<string>(DETAIL_OPERATIONS);
   const operations = (EDIT_PLAN_SCHEMA.properties.operations as { items: { oneOf: unknown[] } })
     .items.oneOf;
   // setExpression is listed only while expressions are enabled (D15).
-  assert.ok(!apply.description!.includes('{op: "setExpression"'));
-  for (const schema of operations.filter(
-    (item) =>
-      (item as { properties: { op: { const: string } } }).properties.op.const !== "setExpression"
-  ))
-    assert.ok(
-      apply.description!.includes(
-        '{op: "' + (schema as { properties: { op: { const: string } } }).properties.op.const + '"'
-      )
-    );
-  // fix list 2026-11-24: about 15 new operations; each adds a one-line signature only
-  assert.ok(JSON.stringify(tools).length < 19900, "tool definitions stay compact");
-  // MaskSpec and the path-key rule live once in ae_apply_plan (not duplicated in instructions or Units).
-  assert.equal(apply.description!.match(/MaskSpec =/g)?.length, 1);
-  assert.equal(apply.description!.match(/vertex count/g)?.length, 1);
+  assert.ok(!apply.description!.includes("setExpression"));
+  for (const schema of operations) {
+    const name = (schema as { properties: { op: { const: string } } }).properties.op.const;
+    if (detailSet.has(name)) {
+      assert.ok(!apply.description!.includes('{op: "' + name + '"'));
+      if (name !== "setExpression") assert.ok(apply.description!.includes(name));
+    } else {
+      assert.ok(apply.description!.includes('{op: "' + name + '"'));
+    }
+  }
+  // Stage 17 D23: 16,323 chars rounded up to 16,400 + 600 headroom.
+  assert.ok(JSON.stringify(tools).length < 17000, "tool definitions stay compact");
+  assert.ok(!apply.description!.includes("MaskSpec ="));
   assert.ok(!client.getInstructions()!.includes("vertex count"));
-  assert.ok(
-    apply.description!.includes('{op: "addMask", layer: Layer, ref?: string, mask: MaskSpec}')
-  );
-  assert.ok(
-    apply.description!.includes(
-      '{op: "setMask", layer: Layer, mask: Mask, patch: Partial<MaskSpec>}'
-    )
-  );
-  assert.ok(
-    apply.description!.includes(
-      '{op: "setMaskKeys", layer: Layer, mask: Mask, property: path|feather|opacity|expansion, keys: {frame,value,ease?}[]}'
-    )
-  );
-  assert.ok(apply.description!.includes('{op: "removeMask", layer: Layer, mask: Mask}'));
   assert.ok(TOOLS.every((tool) => tool.inputSchema.type === "object"));
   assert.ok(!tools.some((tool) => /raw/.test(tool.name)));
   assert.match(client.getInstructions()!, /never send scripts/);
@@ -135,10 +121,11 @@ test("tool definitions stay compact when expressions are enabled", async () => {
     const { client } = await connect(new FakeAe());
     const { tools } = await client.listTools();
     const apply = tools.find((tool) => tool.name === "ae_apply_plan")!;
-    assert.ok(apply.description!.includes('{op: "setExpression"'));
-    // 19,500 base budget + ~140-char setExpression signature
+    assert.ok(!apply.description!.includes('{op: "setExpression"'));
+    assert.ok(apply.description!.includes("setExpression"));
+    // Stage 17 D23: 16,354 chars rounded up to 16,400 + 600 headroom.
     assert.ok(
-      JSON.stringify(tools).length < 20050,
+      JSON.stringify(tools).length < 17000,
       `tool definitions with expressions ON stay compact (${JSON.stringify(tools).length} chars)`
     );
   } finally {

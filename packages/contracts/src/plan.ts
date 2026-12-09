@@ -2683,3 +2683,37 @@ export const EDIT_PLAN_SCHEMA = objectSchema({
     items: { oneOf: operationSchemas }
   }
 });
+// Operations whose full signatures and rules are fetched on demand via
+// ae_capabilities {ops} instead of inline in ae_apply_plan (D23).
+// Every other operation in EDIT_PLAN_SCHEMA is core.
+export const DETAIL_OPERATIONS = [
+  "setBlendMode",
+  "setLayerStyle",
+  "addMask",
+  "setMask",
+  "setMaskKeys",
+  "removeMask",
+  "addMarkers",
+  "removeOwnedMarkers",
+  "setLayerSwitches",
+  "setTrackMatte",
+  "setTrimPaths",
+  "setRoundness",
+  "copyAnimation",
+  "copyEffects",
+  "recolor",
+  "fitFont",
+  "applyPreset",
+  "setGuideLayer",
+  "setLayerEnabled",
+  "offsetKeys",
+  "scaleKeyTiming",
+  "setEffectOrder",
+  "setEffectEnabled",
+  "removeEffect",
+  "placeComp",
+  "centerAnchor",
+  "createImage",
+  "setExpression"
+] as const;
+export type DetailOperation = (typeof DETAIL_OPERATIONS)[number];

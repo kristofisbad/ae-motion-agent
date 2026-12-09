@@ -23,9 +23,13 @@ it as one undo step, and refuses anything stale, unsupported or unsafe.
    `ae_undo_last` repeats those instructions; it never undoes anything itself.
 
 `ae_capabilities` lists every supported operation, property, ease class and
-limit. `ae_list_fonts` returns exact PostScript font names. `ae_list_effects`
-and `ae_describe_effect` describe built-in effects and their parameters
-(matchName, type, native range, dropdown items, keyable).
+limit. `ae_apply_plan` carries full signatures for core operations and lists
+less common detail operations by name only. Call `ae_capabilities` with
+`{"ops": ["addMask", ...]}` (1–20 names) to fetch exact signatures and rules for
+any operation on demand without touching After Effects. `ae_list_fonts` returns
+exact PostScript font names. `ae_list_effects` and `ae_describe_effect` describe
+built-in effects and their parameters (matchName, type, native range, dropdown
+items, keyable).
 
 ## Plan shape
 

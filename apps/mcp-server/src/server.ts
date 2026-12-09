@@ -16,6 +16,7 @@ import {
 import {
   BATCH_CONTRACT,
   BUILD_ID,
+  DETAIL_OPERATIONS,
   EASE_CLASSES,
   EDIT_PLAN_SCHEMA,
   LIMITS,
@@ -90,9 +91,8 @@ Workflow: find the comp with ae_list_comps when the user names one, call ae_insp
 - Properties: anchorPoint, position, scale, rotation, opacity. Remove keys before setting a static value. Ease: linear, hold, ease, easeIn, easeOut, custom.
 - Fill/stroke address shape contents by the vectors paths from ae_inspect_layers; a setStroke patch may also set lineCap, lineJoin, miterLimit and dashes (null clears them). precompose returns movedLayerIds (old -> new ids).
 - Effects: addEffect with a matchName from ae_list_effects and params checked with ae_describe_effect (native units and ranges); later operations name it by effectRef, or an inspected effect by {"index", "matchName"}. setEffectParams writes static values (replacing keys); setEffectKeys replaces a parameter's keys.
-- Masks: addMask/setMask/setMaskKeys/removeMask (only when asked) on AV layers; inspect maskItems, see ae_apply_plan.
+- Detail operations are listed by name in ae_apply_plan; call ae_capabilities {ops: [names]} for their exact signatures and rules.
 - Every applied plan is one undo step: tell the user one Ctrl+Z in After Effects reverts it. If a result says partialChanges or the outcome is unknown, inspect again and never repeat the same plan blindly.
-- Markers: addMarkers / removeOwnedMarkers on {"comp": true} or {"layer": ...}; frames are comp frames. Only markers this tool created are replaced or removed; inspections report marker counts (compMarkers, markers, ownedMarkers).
 - Stagger: one stagger operation (layers, stepFrames, order). Only delete layers this tool created unless the user explicitly asked.`;
 
 // The compare reference path is the owner's private file: never logged.
@@ -147,24 +147,53 @@ const opName = (item: unknown) =>
   (item as { properties: { op: { const: string } } }).properties.op.const;
 // setExpression is listed only while the owner has expressions enabled (D15).
 const EXPRESSION_OPERATIONS = ["setExpression"];
+const DETAIL_OP_SET = new Set<string>(DETAIL_OPERATIONS);
+const MASK_NOTES =
+  "Mask = {ref}|{index}. MaskSpec = {shape: {rect|ellipse:{x,y,width,height}}|{path:{vertices,inTangents?,outTangents?,closed}}, mode?: none|add|subtract|intersect|lighten|darken|difference, inverted?, feather?: [x,y] 0-1000, expansion?: ±16000, opacity?: 0-100, name?} (layer px; path keys match vertex count & closed).";
+const MARKER_NOTES =
+  "Markers: target {comp: true} or {layer}; comp frames, label 0-16. Replaces/removes only owned markers; frame collision refuses.";
+const COPY_NOTES =
+  "CopyLayer = Layer | {compId, id}. CopyTo = CopyLayer[] | {comps: int[], match: string} (* wildcard).";
+const OP_NOTES: Record<string, string> = {
+  addMask: MASK_NOTES,
+  setMask: MASK_NOTES,
+  setMaskKeys: MASK_NOTES,
+  removeMask: MASK_NOTES,
+  addMarkers: MARKER_NOTES,
+  removeOwnedMarkers: MARKER_NOTES,
+  setLayerSwitches:
+    "Switches: AV switches refuse cameras/lights; unlock (locked: false) before editing a locked layer; locked: true must be its last op.",
+  setTrimPaths:
+    "Trim 0-100; with vector patches an inspected path, group+index adds one. PctKeys = {frame, value: 0..100, ease}[]; DegKeys = {frame, value: -360000..360000, ease}[].",
+  copyAnimation: COPY_NOTES,
+  copyEffects: COPY_NOTES
+};
 export function operationNames(expressions: boolean): string[] {
   return [...new Set(PLAN_OPERATIONS.map(opName))].filter(
     (name) => expressions || !EXPRESSION_OPERATIONS.includes(name)
   );
 }
 export const OPERATION_NAMES = operationNames(false);
+function opSignature(name: string): string {
+  return PLAN_OPERATIONS.filter((item) => opName(item) === name)
+    .map((item) => abbreviate(schemaSignature(item), PLAN_NAMES))
+    .join("\n");
+}
+const CORE_OP_LINES = PLAN_OPERATIONS.filter((item) => !DETAIL_OP_SET.has(opName(item)))
+  .map((item) => abbreviate(schemaSignature(item), PLAN_NAMES))
+  .join("\n");
 const planDescription = (expressions: boolean) =>
   "Validate, compile and apply one EditPlan in AE as one undo step. Refuses stale/unsafe plans before mutating; errors name failing operationIndex and hint. dryRun compiles only.\n" +
   "Revisions: applied plan returns `revision` (comp's new expectRevision) and invalidates all other comps' revisions.\n" +
   "plan = {schemaVersion: 1, target: {compId, expectRevision} | {project: true, expectRevision}, intent: string (≤200 chars), assumptions: string[], operations: Op[] (≤300)}. Project targets take createComp, copyAnimation, copyEffects, recolor, createImage (with like: {compId, id}).\n" +
-  "Names: Layer = {id} inspected | {ref} created earlier. CopyLayer = Layer | {compId, id}. CopyTo = CopyLayer[] | {comps: int[], match: string} (* wildcard). Effect = {ref} from addEffect | {index, matchName} inspected. Mask = {ref}|{index}. MaskSpec = {shape: {rect|ellipse:{x,y,width,height}}|{path:{vertices,inTangents?,outTangents?,closed}}, mode?: none|add|subtract|intersect|lighten|darken|difference, inverted?, feather?: [x,y] 0-1000, expansion?: ±16000, opacity?: 0-100, name?} (layer px; path keys match vertex count & closed). Prop = anchorPoint|position|scale|rotation|opacity. Ease = linear|hold|ease|easeIn|easeOut. Justify = left|center|right. ColorKeys = {frame, value: #RRGGBB, ease}[]; PctKeys = {frame, value: 0..100, ease}[]; DegKeys = {frame, value: -360000..360000, ease}[].\n" +
-  "Units: position/anchorPoint [x,y] px; scale [x,y] %; rotation deg; opacity/trim 0-100; frames integers at comp fps; colors #RRGGBB; fonts exact PostScript. Custom ease: incoming/outgoing hold 1 {speed, influence}/side (3 for scale); first incoming/last outgoing speed 0. Remove keys before static writes. Effect params: matchName/exact name -> value (check ae_describe_effect). setFill/setStroke/setTrimPaths with vector patch an inspected path; group+index add one. setStroke also takes lineCap butt|round|projecting, lineJoin miter|round|bevel, miterLimit 1-100 and dashes null|{pattern: 1-3 {dash, gap} px + offset?}.\n" +
-  "Markers: target {comp: true} or {layer}; comp frames, label 0-16. Replaces/removes only owned markers; frame collision refuses.\n" +
-  "Switches: setLayerSwitches; AV switches refuse cameras/lights; unlock (locked: false) before editing a locked layer; locked: true must be its last op.\n" +
+  "Names: Layer = {id} inspected | {ref} created earlier. Effect = {ref} from addEffect | {index, matchName} inspected. Prop = anchorPoint|position|scale|rotation|opacity. Ease = linear|hold|ease|easeIn|easeOut. Justify = left|center|right. ColorKeys = {frame, value: #RRGGBB, ease}[]. Params = {[name]: number|bool|string}.\n" +
+  "Units: position/anchorPoint [x,y] px; scale [x,y] %; rotation deg; opacity 0-100; frames integers at comp fps; colors #RRGGBB; fonts exact PostScript. Custom ease: incoming/outgoing hold 1 {speed, influence}/side (3 for scale); first incoming/last outgoing speed 0. Remove keys before static writes. Effect params: matchName/exact name -> value (check ae_describe_effect). setFill/setStroke with vector patch an inspected path; group+index add one. setStroke also takes lineCap butt|round|projecting, lineJoin miter|round|bevel, miterLimit 1-100 and dashes null|{pattern: 1-3 {dash, gap} px + offset?}.\n" +
   "Op is one of:\n" +
-  PLAN_OPERATIONS.filter((item) => expressions || !EXPRESSION_OPERATIONS.includes(opName(item)))
-    .map((item) => abbreviate(schemaSignature(item), PLAN_NAMES))
-    .join("\n");
+  CORE_OP_LINES +
+  "\nMore ops (get exact signatures and rules with ae_capabilities {ops: [names]}): " +
+  DETAIL_OPERATIONS.filter((name) => expressions || !EXPRESSION_OPERATIONS.includes(name)).join(
+    ", "
+  );
 const PLAN_DESCRIPTION = planDescription(false);
 const SCENE_DESCRIPTION =
   "Build a whole new comp from a SceneSpec: text, shapes, solids, nulls, groups, images and rigs with palette roles (style presets midnight, daylight, bold, pastel, mono), safe-area alignment, element effects and keyframe tracks. Creates the comp, the layers and animation, then measures text and fits it. Read the scene-building guide first. dryRun compiles without changing AE.\n" +
@@ -207,8 +236,20 @@ export const TOOLS = [
   {
     name: "ae_capabilities",
     description:
-      "List EditPlan operations, properties, ease classes, limits, template count. Read-only; no AE call.",
-    inputSchema: emptySchema
+      "List EditPlan operations, properties, ease classes, limits, template count; pass ops ([names]) for exact operation signatures and notes. Read-only; no AE call.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ops: {
+          type: "array",
+          minItems: 1,
+          maxItems: 20,
+          uniqueItems: true,
+          items: { type: "string" }
+        }
+      },
+      additionalProperties: false
+    }
   },
   {
     name: "ae_inspect_comp",
@@ -444,6 +485,15 @@ function capabilities(): JsonValue {
     ]
   };
 }
+function capabilitiesOps(ops: string[]): JsonValue {
+  return {
+    ops: ops.map((op) => ({
+      op,
+      signature: opSignature(op),
+      notes: OP_NOTES[op] ?? ""
+    }))
+  };
+}
 // Default ae_inspect_comp page; larger comps also get a type summary.
 const INSPECT_PAGE = 200;
 const aliasByPath = new Map<string, string>(
@@ -492,6 +542,21 @@ function withHint(error: AgentError): AgentError {
   return hint !== undefined && error.hint === "Inspect AE before trying again."
     ? { ...error, hint }
     : error;
+}
+function withPlanHint(error: AgentError, plan: unknown): AgentError {
+  const base = withHint(error);
+  if (base.operationIndex === undefined || !isRecord(plan) || !Array.isArray(plan.operations))
+    return base;
+  const op = plan.operations[base.operationIndex];
+  const name = isRecord(op) && typeof op.op === "string" ? op.op : undefined;
+  if (
+    name === undefined ||
+    !DETAIL_OP_SET.has(name) ||
+    (!expressionsEnabled() && EXPRESSION_OPERATIONS.includes(name))
+  )
+    return base;
+  const suffix = `Get its signature with ae_capabilities {ops: ["${name}"]}.`;
+  return base.hint.includes(suffix) ? base : { ...base, hint: base.hint + " " + suffix };
 }
 function refusal(error: AgentError): CallToolResult {
   return text({ status: "error", error: withHint(error) }, true);
@@ -1292,7 +1357,7 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
     planHost: PlanHost
   ): Promise<CallToolResult> {
     const issue = resolvedPlanProblem(plan);
-    if (issue) return refusal(issue);
+    if (issue) return refusal(withPlanHint(issue, plan));
     const target = (plan as EditPlan).target;
     const context =
       "project" in target
@@ -1312,7 +1377,7 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
       };
     if (result.status === "ok" && dryRun !== true)
       result.warnings = [...result.warnings, "One Ctrl+Z in After Effects reverts this plan."];
-    if (result.error) result.error = withHint(result.error);
+    if (result.error) result.error = withPlanHint(result.error, plan);
     return text(result, result.status !== "ok");
   }
   server.setRequestHandler(ListToolsRequestSchema, () => ({
@@ -1485,8 +1550,27 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
         return await status();
       }
       if (name === "ae_capabilities") {
-        args(raw, []);
-        return text(capabilities());
+        const input = args(raw, ["ops"]);
+        if (input.ops === undefined) return text(capabilities());
+        const valid = operationNames(expressionsEnabled());
+        if (
+          !Array.isArray(input.ops) ||
+          input.ops.length < 1 ||
+          input.ops.length > 20 ||
+          !input.ops.every((op) => typeof op === "string") ||
+          new Set(input.ops).size !== input.ops.length
+        )
+          throw new McpError(
+            ErrorCode.InvalidParams,
+            "ops must be 1-20 unique operation names from: " + valid.join(", ") + "."
+          );
+        const unknown = (input.ops as string[]).filter((op) => !valid.includes(op));
+        if (unknown.length > 0)
+          throw new McpError(
+            ErrorCode.InvalidParams,
+            "Unknown operation(s): " + unknown.join(", ") + ". Valid: " + valid.join(", ") + "."
+          );
+        return text(capabilitiesOps(input.ops as string[]));
       }
       if (name === "ae_undo_last") {
         args(raw, []);

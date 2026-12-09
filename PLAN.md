@@ -485,10 +485,7 @@ that includes the measurement tool), park, or drop.
 
 ### Backlog (fix when a stage touches the area)
 
-- MCP tool text grows with every Stage 17 operation (masks raised the
-  budget to 19,900 characters, 20,050 with expressions). Before the next wave, move long-tail
-  operation details into an on-demand guide resource so tool definitions stay
-  small.
+- New Stage 17 operations go into `DETAIL_OPERATIONS` (fetched on demand via `ae_capabilities {ops}`, D23) unless they are core.
 
 - Scene text estimates run about 25% large; `createText` positions the
   baseline, so "centered" text needs an anchor from the inspected `sourceRect`.
