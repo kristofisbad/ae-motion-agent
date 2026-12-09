@@ -894,7 +894,7 @@ changedLayerIds}`.
   inside `host.jsx`'s private closure, with a build-time top-level name
   collision check against `host.jsx` and `batch.jsx`) and binary `.ffx` presets
   under `apps/ae-panel/ffx/` (copied to `dist/ae-panel/ffx/`).
-- `autocarousel.create` (pinned to `autocarousel@379b62945381861acfd4c38660cfd8187e6225a9`):
+- `autocarousel.create` (pinned to `autocarousel@c413883cecbbb4a41d581723a8769d786d17ea10`):
   wraps `acCreateCarouselCore(comp, cards, options)` on 4–50 targets, setting
   `AC_FFX_ROOT` in `host.jsx` to the first folder that holds `Carousel 3D
 Ellipse.ffx`: beside `$.fileName` (hosts loaded with `$.evalFile`, as the

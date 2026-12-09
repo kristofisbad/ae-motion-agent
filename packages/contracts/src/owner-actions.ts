@@ -45,7 +45,7 @@ export const OWNER_ACTION_BUNDLES: readonly OwnerActionBundle[] = [
   {
     id: "autocarousel",
     repo: "autocarousel",
-    commit: "379b62945381861acfd4c38660cfd8187e6225a9",
+    commit: "c413883cecbbb4a41d581723a8769d786d17ea10",
     files: [
       "AutoCarousel-CEP/js/carouselMath.js",
       "AutoCarousel-CEP/js/carouselSchema.js",
@@ -84,7 +84,7 @@ export const OWNER_ACTIONS: readonly OwnerAction[] = [
     version: 1,
     source: {
       repo: "autocarousel",
-      commit: "379b62945381861acfd4c38660cfd8187e6225a9",
+      commit: "c413883cecbbb4a41d581723a8769d786d17ea10",
       files: [
         "AutoCarousel-CEP/js/carouselMath.js",
         "AutoCarousel-CEP/js/carouselSchema.js",

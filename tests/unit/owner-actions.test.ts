@@ -457,7 +457,7 @@ test("pinned AutoCarousel core bundle matches git show at pinned commit and is i
   const root = process.cwd();
   const bundled = await loadOwnerActionBundles(root, OWNER_ACTION_BUNDLES);
   assert.match(bundled, /function acCreateCarouselCore\(comp, cards, options\)/);
-  assert.match(bundled, /379b62945381861acfd4c38660cfd8187e6225a9/);
+  assert.match(bundled, /c413883cecbbb4a41d581723a8769d786d17ea10/);
   assert.match(bundled, /CASCADE_LIBRARY\.createRigCore = createRigCore/);
   assert.match(bundled, /afaef47f6696c31c2a078ee84653ccfc498c129e/);
   assert.match(bundled, /PROXRIG_LIBRARY\.createRigCore = createRigCore/);
