@@ -947,6 +947,30 @@ export function validatePlan(
         }
         continue;
       }
+      if (op.op === "align" || op.op === "distribute") {
+        time(op.frame ?? 0);
+        const seen = new Set<string>();
+        for (const target of op.layers) {
+          const key = layerIdentity(target);
+          if (seen.has(key)) reject("INVALID_VALUE", `${op.op} layers must be unique.`);
+          seen.add(key);
+          const targetModel = resolve(target);
+          if (targetModel.parent !== null)
+            reject("UNSUPPORTED", `${op.op} refuses parented layers (v1); unparent them first.`);
+          if (targetModel.state.type === "null")
+            reject("UNSUPPORTED", `${op.op} refuses layers without a measurable box (null).`);
+          const positionPath = PROPERTY_ALIASES.position.join("/");
+          const position = targetModel.state.properties.find(
+            (entry) => entry.path.join("/") === positionPath
+          );
+          if (!position) reject("PROPERTY_NOT_FOUND", "The inspected property is unavailable.");
+          if (position.dimensionsSeparated)
+            reject("UNSUPPORTED", `${op.op} refuses separated Position dimensions.`);
+          if (position.expressionEnabled)
+            reject("UNSUPPORTED", `${op.op} refuses expression-driven Position.`);
+        }
+        continue;
+      }
       const model = resolve(op.layer);
       const identity = layerIdentity(op.layer);
       if (op.op === "duplicate") {

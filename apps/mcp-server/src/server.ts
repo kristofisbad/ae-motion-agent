@@ -166,7 +166,11 @@ const OP_NOTES: Record<string, string> = {
   setTrimPaths:
     "Trim 0-100; with vector patches an inspected path, group+index adds one. PctKeys = {frame, value: 0..100, ease}[]; DegKeys = {frame, value: -360000..360000, ease}[].",
   copyAnimation: COPY_NOTES,
-  copyEffects: COPY_NOTES
+  copyEffects: COPY_NOTES,
+  align:
+    "Moves each layer's world box (at frame, default 0) to the comp frame or, with to: selection (2+ layers), to the union box of the listed layers; give x, y or both. Refuses parented, 3D and null layers, separated or expression-driven Position; keyed Position moves every key.",
+  distribute:
+    "3+ layers: the two outermost by box centre on the axis stay, the rest are spaced evenly between them by equal centre steps (by: centers, default) or equal gaps. Same refusals as align."
 };
 export function operationNames(expressions: boolean): string[] {
   return [...new Set(PLAN_OPERATIONS.map(opName))].filter(

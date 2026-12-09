@@ -429,8 +429,9 @@ gap list in this order:
 11. Layer styles: outer/inner glow, inner shadow, bevel, gradient overlay.
 12. Import and assets: SVG; video, audio, image-sequence footage; replace
     footage/source; UI-layer stack import.
-13. Align and distribute to comp or selection — one operation, reused by
-    layout templates.
+13. Align and distribute to comp or selection — shipped as `align` and
+    `distribute` (contract D26 in `ae-motion-contracts`); layout templates
+    reuse their math.
 14. Project housekeeping: folders, move and rename items and comps.
 15. Convert text/vector layers to shapes (whitelisted menu command after a
     probe).
@@ -568,9 +569,9 @@ that includes the measurement tool), park, or drop.
 
 ## 12. Next action
 
-Stage 17, shipped: items 1 (stroke details, D20), 2 (masks, D22) and 9 (layer
-switches, D21), plus the tool-text refactor (D23). Building in parallel, one
+Stage 17, shipped: items 1 (stroke details, D20), 2 (masks, D22), 9 (layer
+switches, D21) and 13 (align and distribute, D26), plus the tool-text refactor
+(D23). Building in parallel, one
 git worktree per item, each reviewed and verified in real AE 2026 before
-merging one at a time: item 3 `setCompSettings` (D24), item 14 project
-housekeeping with `ae_list_items` (D25) and item 13 align and distribute
-(D26). Then the remaining items (4–8, 10–12, 15) in waves, and Checkpoint 17.
+merging one at a time: item 3 `setCompSettings` (D24) and item 14 project
+housekeeping with `ae_list_items` (D25). Then the remaining items (4–8, 10–12, 15) in waves, and Checkpoint 17.

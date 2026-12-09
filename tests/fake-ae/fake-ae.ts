@@ -42,7 +42,9 @@ import { EFFECT_CATALOG } from "@ae-motion-agent/contracts/effects";
 import {
   IDENTITY_AFFINE,
   applyAffine,
+  alignDeltas,
   centerAnchorDelta,
+  distributeDeltas,
   invertAffine,
   localMatrix2D,
   measureWorld2D,
@@ -1878,6 +1880,22 @@ export class FakeAe implements PlanHost {
           }
           continue;
         }
+        if (op.op === "align" || op.op === "distribute") {
+          time(op.frame);
+          for (const item of op.layers) {
+            const m = target(item);
+            if (m.parent !== null) reject("UNSUPPORTED", op.op + " refuses parented layers (v1).");
+            const pos = m.layer.properties.find((entry) => entry.path[1] === "ADBE Position");
+            if (!pos) reject("PROPERTY_NOT_FOUND", "Missing 2D transform property.");
+            if (pos!.dimensionsSeparated)
+              reject("UNSUPPORTED", op.op + " refuses separated Position dimensions.");
+            if (pos!.expressionEnabled)
+              reject("UNSUPPORTED", op.op + " refuses expression-driven Position.");
+            if (this.layerInkRect(m.layer) === null)
+              reject("UNSUPPORTED", op.op + " refuses layers without a measurable box.");
+          }
+          continue;
+        }
         if (op.op === "setLayerSwitches") {
           const id = identity(op.layer);
           const m = models.get(id);
@@ -3291,6 +3309,34 @@ export class FakeAe implements PlanHost {
       ...(skippedTruncated ? { skippedTruncated: true } : {})
     };
   }
+  // Align/distribute (D26): the same alignDeltas/distributeDeltas math as the ES3 host.
+  private runFakeLayout(
+    op: Extract<BatchOperation, { op: "align" | "distribute" }>,
+    comp: FakeComp,
+    resolveLayer: (t: LayerTarget) => FakeLayer,
+    changed: number[]
+  ): void {
+    const time = op.frame * comp.frameDuration;
+    const layers = op.layers.map(resolveLayer);
+    const boxes = layers.map((item) => this.measureWorld(item, comp, time)!.box);
+    const deltas =
+      op.op === "align"
+        ? alignDeltas(boxes, { to: op.to, x: op.x, y: op.y }, comp)
+        : distributeDeltas(boxes, op.axis, op.by);
+    for (const [index, item] of layers.entries()) {
+      if (!changed.includes(item.id)) changed.push(item.id);
+      const [dx, dy] = deltas[index]!;
+      if (dx === 0 && dy === 0) continue;
+      const posProp = item.properties.find((p) => p.path[1] === "ADBE Position")!;
+      for (const key of posProp.keys) {
+        const v = key.value as [number, number];
+        key.value = [v[0] + dx, v[1] + dy];
+        key.key.value = [v[0] + dx, v[1] + dy];
+      }
+      const v0 = posProp.value as [number, number];
+      posProp.value = [v0[0] + dx, v0[1] + dy];
+    }
+  }
   private runFakeFitFont(
     op: Extract<BatchOperation, { op: "fitFont" }>,
     comp: FakeComp,
@@ -3945,6 +3991,8 @@ export class FakeAe implements PlanHost {
           };
           const report = this.runFakeRecolor(resolvedOp, comp, null, changed, true);
           recolored.push({ operationIndex: index, ...report });
+        } else if (op.op === "align" || op.op === "distribute") {
+          this.runFakeLayout(op, comp, layer, changed);
         } else if (op.op === "fitFont") {
           const report = this.runFakeFitFont(op, comp, layer, changed);
           fitFonts.push({ operationIndex: index, ...report });

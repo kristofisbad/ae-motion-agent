@@ -279,9 +279,20 @@ they added (`data.presets[].added` lists their indices).
   layers. Refuses multi-style text documents and keyed/expression Scale or
   Rotation.
 
+- `align {layers, to: "comp"|"selection", x?: left|center|right, y?:
+top|center|bottom, frame?: int}` and `distribute {layers (3+), axis: "x"|"y",
+by?: "centers"|"gaps", frame?: int}` line layers up by their on-screen boxes
+  (measured at `frame`, default 0). `to: "selection"` aligns to the union box
+  of the listed layers (2+); `distribute` keeps the two outermost layers and
+  spaces the rest evenly. Keyed Position keeps its animation (every key
+  moves). Refuses parented, 3D and null layers and expression or separated
+  Position; created layers (`{ref}`) are fine.
+
 ```json
 {"op": "recolor", "map": {"#DA3743": "#1E6BFF"}, "comps": [12, 14], "skipComps": [19]}
 {"op": "fitFont", "layers": [{"id": 10}, {"id": 11}], "font": "Inter-Bold", "keep": "width", "respace": true}
+{"op": "align", "layers": [{"id": 10}, {"id": 11}, {"id": 12}], "to": "comp", "y": "center"}
+{"op": "distribute", "layers": [{"id": 10}, {"id": 11}, {"id": 12}], "axis": "x", "by": "gaps"}
 ```
 
 ## Results and failures

@@ -15,6 +15,7 @@ import {
   vectorStylePlans,
   effectPlans,
   maskPlans,
+  alignPlans,
   layerSwitchPlans,
   layerSwitchesItemPlans,
   shapeTextPlans,
@@ -1034,6 +1035,19 @@ if (maskSource.split(maskMarker).length !== 2)
 writeFileSync(
   ".local/stage-2/CompiledMasks-SelfTest.jsx",
   maskSource.replace(maskMarker, () => JSON.stringify(maskFixtures)),
+  "utf8"
+);
+const alignFixtures = Object.entries(alignPlans(context)).map(([name, plan]) => ({
+  name,
+  batch: compilePlan(plan, context).batch
+}));
+const alignSource = readFileSync("tests/host/Align-SelfTest.jsx", "utf8"),
+  alignMarker = "/* @ALIGN_PLANS@ */ []";
+if (alignSource.split(alignMarker).length !== 2)
+  throw new Error("Expected one Align fixture marker.");
+writeFileSync(
+  ".local/stage-2/CompiledAlign-SelfTest.jsx",
+  alignSource.replace(alignMarker, () => JSON.stringify(alignFixtures)),
   "utf8"
 );
 process.stdout.write(

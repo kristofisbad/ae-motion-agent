@@ -876,7 +876,12 @@ export async function applyPlan(
       for (const op of compiled.batch.operations) {
         if ("layer" in op && op.op !== "duplicate" && "id" in op.layer)
           allowedChanges.add(op.layer.id);
-        if (op.op === "precompose" || op.op === "fitFont")
+        if (
+          op.op === "precompose" ||
+          op.op === "fitFont" ||
+          op.op === "align" ||
+          op.op === "distribute"
+        )
           for (const target of op.layers) if ("id" in target) allowedChanges.add(target.id);
         if (
           (op.op === "addMarkers" || op.op === "removeOwnedMarkers") &&

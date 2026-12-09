@@ -119,6 +119,7 @@ test("fixture preparation uses the real compiler and writes only ignored trusted
       resolve(directory, "tests/host/LayerSwitches-SelfTest.jsx")
     );
     await cp("tests/host/Masks-SelfTest.jsx", resolve(directory, "tests/host/Masks-SelfTest.jsx"));
+    await cp("tests/host/Align-SelfTest.jsx", resolve(directory, "tests/host/Align-SelfTest.jsx"));
     await mkdir(resolve(directory, "dist/ae-panel/jsx"), { recursive: true });
     await writeFile(resolve(directory, "dist/ae-panel/jsx/host.jsx"), hostSource());
     await build({

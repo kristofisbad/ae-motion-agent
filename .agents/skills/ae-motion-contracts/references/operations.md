@@ -630,6 +630,42 @@ Offset`) with 1–60 strictly ascending keys (`ease` defaults to `linear`;
 expansion}` (validated in `packages/contracts/src/inspection.ts`). `maskItems`
   is selectable via `ae_inspect_layers` `fields`.
 
+### Align and distribute (D26)
+
+- `align {layers: Layer[] (1-100 unique), to: "comp" | "selection", x?:
+"left" | "center" | "right", y?: "top" | "center" | "bottom", frame?: int}`
+  (comp-target plans; at least one of `x`/`y`, `INVALID_VALUE` otherwise).
+  `to: "comp"` moves each layer's world bounding box onto the comp frame
+  (`[0, 0, width, height]`); `to: "selection"` aligns to the union box of the
+  listed layers and needs 2 or more (`INVALID_VALUE`). `x`/`y` left out leaves
+  that axis alone.
+- `distribute {layers: Layer[] (3-100 unique), axis: "x" | "y", by?:
+"centers" | "gaps", frame?: int}` (default `by: "centers"`): the two
+  outermost layers by box centre on the axis (ties by the given order) stay;
+  the rest are spaced evenly between them, by equal centre steps or by equal
+  gaps between boxes (a negative gap overlaps boxes, never refused). The
+  other axis is untouched.
+- Both default `frame: 0` (like `centerAnchor`, never comp current time; the
+  compiled batch carries `x`/`y` as `null` and integer `frame`). The box is the
+  one `ae_inspect_layers` reports as `world` at that frame (`sourceRectAtTime`
+  corners through the layer matrix, axis-aligned bounds). The comp-space delta
+  is added to `ADBE Position`; a keyed Position moves every key by the same
+  delta (the animation shape is kept), so the box moves by the delta at every
+  frame only when the layer is unparented (which v1 requires).
+- Refusals, all in preflight before any change: `LAYER_LOCKED`;
+  `LAYER_NOT_FOUND`; `UNSUPPORTED` for 3D, camera and light layers, **parented**
+  layers (v1), separated Position dimensions, expression-driven Position
+  (including one set earlier in the same plan), layers written by
+  `copyAnimation` earlier in the same plan, and layers with no box (null
+  layers, also a `createNull`/ownerAction ref); `INVALID_VALUE` for a frame
+  outside the comp, duplicate layers or bad counts. Layers created earlier in
+  the same plan (`{ref}`) are allowed. Zero deltas write nothing; every listed
+  layer is still reported in `changedLayerIds`. Conflicts with `offsetKeys`/
+  `scaleKeyTiming` on the same layer in one plan, like `fitFont`.
+- Math lives in `layoutDeltas` (ES3, `batch.jsx`) and `alignDeltas` /
+  `distributeDeltas` (`packages/core/src/geometry.ts`, used by the fake AE);
+  reuse them for layout templates (Stage 13 grid, row, column).
+
 ### Layer switch operations
 
 - `createAdjustment {ref, name?}` adds a comp-size white solid with Adjustment

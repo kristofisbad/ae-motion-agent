@@ -1150,3 +1150,25 @@ export function maskPlans(context: PlanContext): Record<string, EditPlan> {
     ])
   };
 }
+// Stage 17 item 13: distribute (equal gaps) then align (comp centre) on created layers (D26).
+export function alignPlans(context: PlanContext): Record<string, EditPlan> {
+  const rect = (ref: string, size: [number, number], position: [number, number]) =>
+    ({
+      op: "createShape",
+      ref,
+      shape: "rect",
+      size,
+      fill: "#0080FF",
+      position
+    }) satisfies PlanOperation;
+  const row = [{ ref: "a" }, { ref: "b" }, { ref: "c" }];
+  return {
+    align: editPlan(context, [
+      rect("a", [100, 100], [200, 300]),
+      rect("b", [200, 50], [700, 600]),
+      rect("c", [60, 160], [1500, 200]),
+      { op: "distribute", layers: row, axis: "x", by: "gaps" },
+      { op: "align", layers: row, to: "comp", y: "center" }
+    ])
+  };
+}

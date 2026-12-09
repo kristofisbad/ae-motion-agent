@@ -39,6 +39,11 @@ import {
   type CopyLayerTarget,
   type CopyDestinations,
   type FitFontKeepMode,
+  type AlignTarget,
+  type AlignX,
+  type AlignY,
+  type LayoutAxis,
+  type DistributeBy,
   type MaskKeyProperty,
   type MaskTarget,
   type MaskShape,
@@ -365,6 +370,16 @@ export type PlanOperation =
       respace?: boolean;
       frame?: number;
     }
+  // Stage 17 item 13: align/distribute world boxes (D26); frame defaults to 0.
+  | {
+      op: "align";
+      layers: LayerTarget[];
+      to: AlignTarget;
+      x?: AlignX;
+      y?: AlignY;
+      frame?: number;
+    }
+  | { op: "distribute"; layers: LayerTarget[]; axis: LayoutAxis; by?: DistributeBy; frame?: number }
   // Stage 17 item 2: masks on any AV layer.
   | { op: "addMask"; layer: LayerTarget; ref?: string; mask: MaskSpec }
   | { op: "setMask"; layer: LayerTarget; mask: MaskTarget; patch: MaskPatch }
@@ -821,6 +836,23 @@ export function planOperations(
         respace: op.respace ?? false,
         frame: op.frame ?? 0
       };
+    if (op.op === "align")
+      return {
+        op: "align",
+        layers: op.layers,
+        to: op.to,
+        x: op.x ?? null,
+        y: op.y ?? null,
+        frame: op.frame ?? 0
+      };
+    if (op.op === "distribute")
+      return {
+        op: "distribute",
+        layers: op.layers,
+        axis: op.axis,
+        by: op.by ?? "centers",
+        frame: op.frame ?? 0
+      };
     if (op.op === "addMask")
       return {
         op: "addMask",
@@ -992,6 +1024,8 @@ export function planProblem(
       copyEffects: ["from", "to"],
       recolor: ["map"],
       fitFont: ["layers", "font"],
+      align: ["layers", "to"],
+      distribute: ["layers", "axis"],
       addMask: ["layer", "mask"],
       setMask: ["layer", "mask", "patch"],
       setMaskKeys: ["layer", "mask", "property", "keys"],
@@ -1015,41 +1049,48 @@ export function planProblem(
         );
     }
     const optional =
-      op.op === "createComp"
-        ? ["name", "pixelAspect", "background"]
-        : op.op === "createImage"
-          ? own(op, "like")
-            ? ["name", "position", "size"]
-            : ["name", "size"]
-          : op.op === "placeComp"
-            ? ["name", "position", "startFrame", "above"]
-            : op.op === "createShape" && op.shape === "rect"
-              ? ["name", "roundness"]
-              : op.op === "addEffect"
-                ? ["effectRef", "name", "params", "outputCycle"]
-                : op.op === "addMarkers"
-                  ? ["replaceOwned"]
-                  : op.op === "ownerAction"
-                    ? ["ref", "name", "params"]
-                    : op.op === "setLayerStyle"
-                      ? [...BATCH_CONTRACT.layerStyles.writable[op.style as LayerStyleName].fields]
-                      : op.op === "setExpression"
-                        ? ["effect"]
-                        : op.op === "setParent"
-                          ? ["keep"]
-                          : op.op === "centerAnchor"
-                            ? ["frame"]
-                            : op.op === "copyAnimation"
-                              ? ["properties", "timing", "expressions"]
-                              : op.op === "copyEffects"
-                                ? ["effects", "keys", "replace"]
-                                : op.op === "recolor"
-                                  ? ["comps", "skipComps", "layers"]
-                                  : op.op === "fitFont"
-                                    ? ["keep", "respace", "frame"]
-                                    : op.op === "addMask"
-                                      ? ["ref"]
-                                      : ["name"];
+      op.op === "align"
+        ? ["x", "y", "frame"]
+        : op.op === "distribute"
+          ? ["by", "frame"]
+          : op.op === "createComp"
+            ? ["name", "pixelAspect", "background"]
+            : op.op === "createImage"
+              ? own(op, "like")
+                ? ["name", "position", "size"]
+                : ["name", "size"]
+              : op.op === "placeComp"
+                ? ["name", "position", "startFrame", "above"]
+                : op.op === "createShape" && op.shape === "rect"
+                  ? ["name", "roundness"]
+                  : op.op === "addEffect"
+                    ? ["effectRef", "name", "params", "outputCycle"]
+                    : op.op === "addMarkers"
+                      ? ["replaceOwned"]
+                      : op.op === "ownerAction"
+                        ? ["ref", "name", "params"]
+                        : op.op === "setLayerStyle"
+                          ? [
+                              ...BATCH_CONTRACT.layerStyles.writable[op.style as LayerStyleName]
+                                .fields
+                            ]
+                          : op.op === "setExpression"
+                            ? ["effect"]
+                            : op.op === "setParent"
+                              ? ["keep"]
+                              : op.op === "centerAnchor"
+                                ? ["frame"]
+                                : op.op === "copyAnimation"
+                                  ? ["properties", "timing", "expressions"]
+                                  : op.op === "copyEffects"
+                                    ? ["effects", "keys", "replace"]
+                                    : op.op === "recolor"
+                                      ? ["comps", "skipComps", "layers"]
+                                      : op.op === "fitFont"
+                                        ? ["keep", "respace", "frame"]
+                                        : op.op === "addMask"
+                                          ? ["ref"]
+                                          : ["name"];
     if (
       !own(fields, op.op) ||
       !exact(
@@ -1067,6 +1108,8 @@ export function planProblem(
           op.op === "copyEffects" ||
           op.op === "recolor" ||
           op.op === "fitFont" ||
+          op.op === "align" ||
+          op.op === "distribute" ||
           op.op === "addMask"
           ? optional
           : []
@@ -1397,6 +1440,60 @@ export function planProblem(
         !(typeof op.frame === "number" && Number.isSafeInteger(op.frame) && op.frame >= 0)
       )
         return issue("INVALID_VALUE", "fitFont frame must be a non-negative integer.", index);
+    }
+    if (op.op === "align" || op.op === "distribute") {
+      const name = op.op;
+      if (record(value.target) && "project" in value.target)
+        return issue("VALIDATION_FAILED", "Project plans may contain only createComp.", index);
+      const layout = BATCH_CONTRACT.layout;
+      const targets = op.layers;
+      if (
+        !Array.isArray(targets) ||
+        targets.length < 1 ||
+        targets.length > layout.maxLayers ||
+        !targets.every(
+          (target) =>
+            record(target) &&
+            (exact(target, ["id"]) || exact(target, ["ref"])) &&
+            (typeof target.id === "number"
+              ? Number.isSafeInteger(target.id) && target.id >= 1
+              : typeof target.ref === "string" && target.ref.length >= 1)
+        ) ||
+        new Set(
+          targets.map((target) =>
+            typeof target.id === "number" ? "id:" + target.id : "ref:" + String(target.ref)
+          )
+        ).size !== targets.length
+      )
+        return issue(
+          "INVALID_VALUE",
+          `${name} layers must be 1-${layout.maxLayers} unique layer targets.`,
+          index
+        );
+      if (
+        own(op, "frame") &&
+        !(typeof op.frame === "number" && Number.isSafeInteger(op.frame) && op.frame >= 0)
+      )
+        return issue("INVALID_VALUE", `${name} frame must be a non-negative integer.`, index);
+      if (op.op === "align") {
+        if (!(layout.alignTargets as readonly unknown[]).includes(op.to))
+          return issue("INVALID_VALUE", 'align to must be "comp" or "selection".', index);
+        if (own(op, "x") && !(layout.alignX as readonly unknown[]).includes(op.x))
+          return issue("INVALID_VALUE", "align x must be left, center or right.", index);
+        if (own(op, "y") && !(layout.alignY as readonly unknown[]).includes(op.y))
+          return issue("INVALID_VALUE", "align y must be top, center or bottom.", index);
+        if (!own(op, "x") && !own(op, "y"))
+          return issue("INVALID_VALUE", "align needs x, y or both.", index);
+        if (op.to === "selection" && targets.length < layout.minSelection)
+          return issue("INVALID_VALUE", "align to selection requires at least 2 layers.", index);
+      } else {
+        if (!(layout.axes as readonly unknown[]).includes(op.axis))
+          return issue("INVALID_VALUE", 'distribute axis must be "x" or "y".', index);
+        if (own(op, "by") && !(layout.distributeBy as readonly unknown[]).includes(op.by))
+          return issue("INVALID_VALUE", 'distribute by must be "centers" or "gaps".', index);
+        if (targets.length < layout.minDistribute)
+          return issue("INVALID_VALUE", "distribute requires at least 3 layers.", index);
+      }
     }
     if (op.op === "setLayerStyle") {
       const styleFields = BATCH_CONTRACT.layerStyles.writable[op.style as LayerStyleName].fields;
@@ -2640,6 +2737,37 @@ const operationSchemas = [
     layer: targetSchema,
     mask: maskTargetSchema
   }),
+  objectSchema(
+    {
+      op: { const: "align" },
+      layers: {
+        type: "array",
+        minItems: 1,
+        maxItems: BATCH_CONTRACT.layout.maxLayers,
+        items: targetSchema
+      },
+      to: { enum: [...BATCH_CONTRACT.layout.alignTargets] },
+      x: { enum: [...BATCH_CONTRACT.layout.alignX] },
+      y: { enum: [...BATCH_CONTRACT.layout.alignY] },
+      frame: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER }
+    },
+    ["x", "y", "frame"]
+  ),
+  objectSchema(
+    {
+      op: { const: "distribute" },
+      layers: {
+        type: "array",
+        minItems: BATCH_CONTRACT.layout.minDistribute,
+        maxItems: BATCH_CONTRACT.layout.maxLayers,
+        items: targetSchema
+      },
+      axis: { enum: [...BATCH_CONTRACT.layout.axes] },
+      by: { enum: [...BATCH_CONTRACT.layout.distributeBy] },
+      frame: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER }
+    },
+    ["by", "frame"]
+  ),
   objectSchema({
     op: { const: "stagger" },
     layers: {
@@ -2703,6 +2831,8 @@ export const DETAIL_OPERATIONS = [
   "copyEffects",
   "recolor",
   "fitFont",
+  "align",
+  "distribute",
   "applyPreset",
   "setGuideLayer",
   "setLayerEnabled",

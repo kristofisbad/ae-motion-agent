@@ -39,14 +39,19 @@ export {
 export { checkFrames, checkTargets, opacityKeys, sampleFrames, structuralWarnings } from "./checks";
 export {
   IDENTITY_AFFINE,
+  LAYOUT_EPSILON,
+  alignDeltas,
   applyAffine,
   centerAnchorDelta,
   chainMatrix2D,
+  distributeDeltas,
   invertAffine,
   localMatrix2D,
   measureWorld2D,
   multiplyAffine,
   type Affine2D,
+  type AlignSpec,
+  type LayoutBox,
   type Rect2D,
   type Transform2D,
   type WorldMeasure

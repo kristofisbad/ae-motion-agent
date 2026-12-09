@@ -583,6 +583,12 @@ function batchField(value, type) {
   if (type === "optionalRecolorLayers") return validOptionalRecolorLayers(value);
   if (type === "fitFontLayers") return validFitFontLayers(value);
   if (type === "fitFontKeep") return value === "width" || value === "size";
+  if (type === "layoutLayers") return validLayoutLayers(value);
+  if (type === "alignTarget") return listed(contract.batch.layout.alignTargets, value);
+  if (type === "alignX") return value === null || listed(contract.batch.layout.alignX, value);
+  if (type === "alignY") return value === null || listed(contract.batch.layout.alignY, value);
+  if (type === "layoutAxis") return listed(contract.batch.layout.axes, value);
+  if (type === "distributeBy") return listed(contract.batch.layout.distributeBy, value);
   if (
     type === "maskTarget" ||
     type === "maskSpec" ||
@@ -846,6 +852,25 @@ function validOptionalRecolorLayers(value) {
   for (i = 0; i < value.length; i += 1) {
     if (!validCopyLayer(value[i])) return false;
     key = copyLayerKey(value[i]);
+    if (own(seen, key)) return false;
+    seen[key] = true;
+  }
+  return true;
+}
+function validLayoutLayers(value) {
+  var seen = {},
+    i,
+    key;
+  if (
+    !(value instanceof Array) ||
+    value.length < 1 ||
+    value.length > contract.batch.layout.maxLayers
+  )
+    return false;
+  for (i = 0; i < value.length; i += 1) {
+    if (!batchField(value[i], "layer")) return false;
+    key = "$ref:" + value[i].ref;
+    if (own(value[i], "id")) key = "$id:" + value[i].id;
     if (own(seen, key)) return false;
     seen[key] = true;
   }
@@ -2009,6 +2034,22 @@ function validateBatch(batch) {
         validateRecolorOperation(op, batch.compId, refs, i);
         continue;
       }
+      if (op.op === "align" || op.op === "distribute") {
+        for (j = 0; j < op.layers.length; j += 1)
+          if (own(op.layers[j], "ref") && !own(refs, "$" + op.layers[j].ref))
+            batchFail("VALIDATION_FAILED", "Layer reference must be created before use.", i);
+        if (op.op === "align" && op.x === null && op.y === null)
+          batchFail("INVALID_VALUE", "align needs x, y or both.", i);
+        if (
+          op.op === "align" &&
+          op.to === "selection" &&
+          op.layers.length < contract.batch.layout.minSelection
+        )
+          batchFail("INVALID_VALUE", "align to selection requires at least 2 layers.", i);
+        if (op.op === "distribute" && op.layers.length < contract.batch.layout.minDistribute)
+          batchFail("INVALID_VALUE", "distribute requires at least 3 layers.", i);
+        continue;
+      }
       if (op.op === "fitFont") {
         for (j = 0; j < op.layers.length; j += 1)
           if (own(op.layers[j], "ref") && !own(refs, "$" + op.layers[j].ref))
@@ -2155,7 +2196,13 @@ function validateKeyRetimeConflicts(operations) {
         i
       );
     targets = [op.layer];
-    if (op.op === "precompose" || op.op === "fitFont") targets = op.layers;
+    if (
+      op.op === "precompose" ||
+      op.op === "fitFont" ||
+      op.op === "align" ||
+      op.op === "distribute"
+    )
+      targets = op.layers;
     if (op.op === "copyAnimation" || op.op === "copyEffects") targets = op.to;
     for (j = 0; j < targets.length; j += 1) {
       if (!own(targets[j], "id")) continue;
@@ -4826,6 +4873,21 @@ function preflightBatch(batch) {
         runRecolor(op, comp, targets, deleted, compSelections, null, false, lockedState);
         continue;
       }
+      if (op.op === "align" || op.op === "distribute") {
+        if (op.frame * comp.frameDuration >= comp.duration - 0.0000001)
+          fail("INVALID_VALUE", op.op + " frame must be inside the comp duration.");
+        for (j = 0; j < op.layers.length; j += 1) {
+          if (hasCopiedPlacement(copiedProps, targetIdentity(op.layers[j])))
+            fail(
+              "VALIDATION_FAILED",
+              "Cannot run " +
+                op.op +
+                " on a layer written by copyAnimation in the same plan; split into a later plan."
+            );
+        }
+        preflightLayout(op, comp, resolve, graph, createdTypes, origins, expressionModels);
+        continue;
+      }
       if (op.op === "fitFont") {
         if (op.frame * comp.frameDuration >= comp.duration - 0.0000001)
           fail("INVALID_VALUE", "fitFont frame must be inside the comp duration.");
@@ -7307,6 +7369,171 @@ function shiftLayerPosition(layer, dx, dy) {
     else posProp.setValue([val[0] + dx, val[1] + dy]);
   }
 }
+// Align and distribute (D26). layoutDeltas is the one copy of the math in the
+// host; packages/core/src/geometry.ts (alignDeltas, distributeDeltas) mirrors it.
+// boxes are comp-space [left, top, width, height]; the result is [dx, dy] per box.
+function layoutSnap(value) {
+  return Math.abs(value) < 0.000000001 ? 0 : value;
+}
+function layoutDeltas(op, boxes, comp) {
+  var deltas = [],
+    i,
+    box,
+    ref,
+    left,
+    top,
+    right,
+    bottom,
+    dx,
+    dy,
+    order,
+    pos,
+    lo,
+    size,
+    first,
+    last,
+    widths,
+    gap,
+    step,
+    edge,
+    rank,
+    move,
+    firstCentre;
+  function centre(b) {
+    return b[lo] + b[size] / 2;
+  }
+  if (op.op === "align") {
+    ref = [0, 0, comp.width, comp.height];
+    if (op.to === "selection") {
+      left = boxes[0][0];
+      top = boxes[0][1];
+      right = left + boxes[0][2];
+      bottom = top + boxes[0][3];
+      for (i = 1; i < boxes.length; i += 1) {
+        left = Math.min(left, boxes[i][0]);
+        top = Math.min(top, boxes[i][1]);
+        right = Math.max(right, boxes[i][0] + boxes[i][2]);
+        bottom = Math.max(bottom, boxes[i][1] + boxes[i][3]);
+      }
+      ref = [left, top, right - left, bottom - top];
+    }
+    for (i = 0; i < boxes.length; i += 1) {
+      box = boxes[i];
+      dx = 0;
+      dy = 0;
+      if (op.x === "left") dx = ref[0] - box[0];
+      else if (op.x === "center") dx = ref[0] + ref[2] / 2 - (box[0] + box[2] / 2);
+      else if (op.x === "right") dx = ref[0] + ref[2] - (box[0] + box[2]);
+      if (op.y === "top") dy = ref[1] - box[1];
+      else if (op.y === "center") dy = ref[1] + ref[3] / 2 - (box[1] + box[3] / 2);
+      else if (op.y === "bottom") dy = ref[1] + ref[3] - (box[1] + box[3]);
+      deltas[i] = [layoutSnap(dx), layoutSnap(dy)];
+    }
+    return deltas;
+  }
+  lo = op.axis === "x" ? 0 : 1;
+  size = lo + 2;
+  order = [];
+  for (i = 0; i < boxes.length; i += 1) {
+    // Insertion sort by centre; equal centres keep the given order.
+    pos = order.length;
+    while (pos > 0 && centre(boxes[order[pos - 1]]) > centre(boxes[i])) {
+      order[pos] = order[pos - 1];
+      pos -= 1;
+    }
+    order[pos] = i;
+    deltas[i] = [0, 0];
+  }
+  if (order.length < 3) return deltas;
+  first = boxes[order[0]];
+  last = boxes[order[order.length - 1]];
+  widths = 0;
+  for (i = 0; i < order.length; i += 1) widths += boxes[order[i]][size];
+  gap = (last[lo] + last[size] - first[lo] - widths) / (order.length - 1);
+  step = (centre(last) - centre(first)) / (order.length - 1);
+  firstCentre = centre(first);
+  edge = first[lo];
+  for (rank = 1; rank < order.length - 1; rank += 1) {
+    box = boxes[order[rank]];
+    if (op.by === "centers") move = firstCentre + step * rank - centre(box);
+    else {
+      edge += boxes[order[rank - 1]][size] + gap;
+      move = edge - box[lo];
+    }
+    deltas[order[rank]][lo] = layoutSnap(move);
+  }
+  return deltas;
+}
+function preflightLayout(op, comp, resolve, graph, createdTypes, origins, expressionModels) {
+  var time = op.frame * comp.frameDuration,
+    positionPaths = [
+      "ADBE Transform Group/ADBE Position",
+      "ADBE Transform Group/ADBE Position_0",
+      "ADBE Transform Group/ADBE Position_1"
+    ],
+    i,
+    k,
+    target,
+    ident,
+    layer,
+    existing,
+    group,
+    posProp;
+  for (i = 0; i < op.layers.length; i += 1) {
+    target = op.layers[i];
+    ident = targetIdentity(target);
+    layer = resolve(target);
+    if (own(graph, ident) && graph[ident] !== null)
+      fail("UNSUPPORTED", op.op + " refuses parented layers (v1); unparent them first.");
+    for (k = 0; k < positionPaths.length; k += 1)
+      if (own(expressionModels, ident + "/" + positionPaths[k]))
+        fail(
+          "UNSUPPORTED",
+          op.op + " refuses layers whose Position expression changed earlier in this plan."
+        );
+    existing = layer || (own(origins, ident) ? origins[ident] : null);
+    if (!existing) {
+      if (createdTypes[ident] === "createNull" || createdTypes[ident] === "ownerAction")
+        fail("UNSUPPORTED", op.op + " refuses layers without a measurable box (null).");
+      continue;
+    }
+    if (existing.nullLayer)
+      fail("UNSUPPORTED", op.op + " refuses layers without a measurable box (null).");
+    if (existing.parent) fail("UNSUPPORTED", op.op + " refuses parented layers (v1).");
+    group = existing.property("ADBE Transform Group");
+    posProp = group ? group.property("ADBE Position") : null;
+    if (!posProp) fail("PROPERTY_NOT_FOUND", "Required 2D transform property is unavailable.");
+    if (posProp.dimensionsSeparated)
+      fail("UNSUPPORTED", op.op + " refuses separated Position dimensions.");
+    if (posProp.expressionEnabled)
+      fail("UNSUPPORTED", op.op + " refuses expression-driven Position.");
+    if (layer && measureLayerWorld(layer, time) === null)
+      fail("UNSUPPORTED", op.op + " refuses layers without a measurable 2D box.");
+  }
+}
+function applyLayout(op, comp, targetsMap, changedLayerIds) {
+  var time = op.frame * comp.frameDuration,
+    layers = [],
+    boxes = [],
+    i,
+    layer,
+    world,
+    deltas;
+  for (i = 0; i < op.layers.length; i += 1) {
+    layer = targetsMap[targetIdentity(op.layers[i])];
+    if (!layer) fail("LAYER_NOT_FOUND", "A layout target is missing.");
+    world = measureLayerWorld(layer, time);
+    if (!world) fail("UNSUPPORTED", op.op + " refuses layers without a measurable 2D box.");
+    layers[i] = layer;
+    boxes[i] = world.box;
+  }
+  deltas = layoutDeltas(op, boxes, comp);
+  for (i = 0; i < layers.length; i += 1) {
+    uniqueId(changedLayerIds, layers[i].id);
+    if (deltas[i][0] !== 0 || deltas[i][1] !== 0)
+      shiftLayerPosition(layers[i], deltas[i][0], deltas[i][1]);
+  }
+}
 function applyCenterAnchor(layer, op, comp) {
   var time = op.frame * comp.frameDuration,
     group = layer.property("ADBE Transform Group"),
@@ -8374,6 +8601,11 @@ function applyBatch(batch, result) {
         );
         copyTargetsReport.operationIndex = i;
         recolored[recolored.length] = copyTargetsReport;
+        completed += 1;
+        continue;
+      }
+      if (op.op === "align" || op.op === "distribute") {
+        applyLayout(op, comp, context.targets, result.changedLayerIds);
         completed += 1;
         continue;
       }

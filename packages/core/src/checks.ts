@@ -35,6 +35,8 @@ const VISUAL = new Set<string>([
   "copyEffects",
   "setExpression",
   "fitFont",
+  "align",
+  "distribute",
   "addMask",
   "setMask",
   "setMaskKeys",
@@ -85,7 +87,7 @@ export function checkTargets(
       }
       continue;
     }
-    if (op.op === "fitFont") {
+    if (op.op === "fitFont" || op.op === "align" || op.op === "distribute") {
       for (const target of op.layers) {
         const resolved = resolve(target);
         if (resolved !== undefined) ids.push(resolved);
@@ -123,7 +125,7 @@ export function checkFrames(
     if (op.op === "setTiming")
       for (const frame of [op.timing.startFrame, op.timing.inFrame])
         if (frame !== undefined) frames.push(frame);
-    if (op.op === "fitFont") frames.push(op.frame);
+    if (op.op === "fitFont" || op.op === "align" || op.op === "distribute") frames.push(op.frame);
     if (op.op === "placeComp") frames.push(op.startFrame);
     if (op.op === "setMaskKeys") for (const key of op.keys) frames.push(key.frame);
   }

@@ -458,7 +458,10 @@ export const BATCH_CONTRACT = {
       property: "maskKeyProperty",
       keys: "maskKeys"
     },
-    removeMask: { layer: "layer", mask: "maskTarget" }
+    removeMask: { layer: "layer", mask: "maskTarget" },
+    // Stage 17 item 13: align and distribute world boxes (D26). x/y are null when unused.
+    align: { layers: "layoutLayers", to: "alignTarget", x: "alignX", y: "alignY", frame: "frame" },
+    distribute: { layers: "layoutLayers", axis: "layoutAxis", by: "distributeBy", frame: "frame" }
   },
   projectOperations: ["createComp", "copyAnimation", "copyEffects", "recolor", "createImage"],
   recolorLimits: {
@@ -472,6 +475,18 @@ export const BATCH_CONTRACT = {
     maxLayers: 100,
     minSize: 1,
     maxSize: 1296
+  },
+  // align/distribute (D26): the horizontal/vertical edge or centre to line up on,
+  // what to align to, the distribution axis and spacing rule.
+  layout: {
+    maxLayers: 100,
+    minDistribute: 3,
+    minSelection: 2,
+    alignTargets: ["comp", "selection"],
+    alignX: ["left", "center", "right"],
+    alignY: ["top", "center", "bottom"],
+    axes: ["x", "y"],
+    distributeBy: ["centers", "gaps"]
   },
   copyLimits: {
     maxTargets: 50,
@@ -516,7 +531,9 @@ export const BATCH_CONTRACT = {
     "removeMask",
     "copyAnimation",
     "copyEffects",
-    "fitFont"
+    "fitFont",
+    "align",
+    "distribute"
   ],
   timeFactor: { min: 0.01, max: 100 },
   // Marker operations: markers per operation, comment length, AE label colours
@@ -950,7 +967,27 @@ export type BatchOperation =
       property: MaskKeyProperty;
       keys: BatchMaskKey[];
     }
-  | { op: "removeMask"; layer: LayerTarget; mask: MaskTarget };
+  | { op: "removeMask"; layer: LayerTarget; mask: MaskTarget }
+  | {
+      op: "align";
+      layers: LayerTarget[];
+      to: AlignTarget;
+      x: AlignX | null;
+      y: AlignY | null;
+      frame: number;
+    }
+  | {
+      op: "distribute";
+      layers: LayerTarget[];
+      axis: LayoutAxis;
+      by: DistributeBy;
+      frame: number;
+    };
+export type AlignTarget = (typeof BATCH_CONTRACT.layout.alignTargets)[number];
+export type AlignX = (typeof BATCH_CONTRACT.layout.alignX)[number];
+export type AlignY = (typeof BATCH_CONTRACT.layout.alignY)[number];
+export type LayoutAxis = (typeof BATCH_CONTRACT.layout.axes)[number];
+export type DistributeBy = (typeof BATCH_CONTRACT.layout.distributeBy)[number];
 export type MaskMode = keyof typeof BATCH_CONTRACT.masks.modes;
 export type MaskKeyProperty = "path" | "feather" | "opacity" | "expansion";
 export type MaskTarget = { index: number } | { ref: string };
@@ -1477,6 +1514,28 @@ function field(value: unknown, kind: string): boolean {
       );
     case "fitFontKeep":
       return value === "width" || value === "size";
+    case "layoutLayers":
+      return (
+        Array.isArray(value) &&
+        value.length >= 1 &&
+        value.length <= BATCH_CONTRACT.layout.maxLayers &&
+        Array.from(value).every((target) => field(target, "layer")) &&
+        new Set(
+          Array.from(value).map((target) =>
+            "id" in target ? "id:" + target.id : "ref:" + target.ref
+          )
+        ).size === value.length
+      );
+    case "alignTarget":
+      return (BATCH_CONTRACT.layout.alignTargets as readonly unknown[]).includes(value);
+    case "alignX":
+      return value === null || (BATCH_CONTRACT.layout.alignX as readonly unknown[]).includes(value);
+    case "alignY":
+      return value === null || (BATCH_CONTRACT.layout.alignY as readonly unknown[]).includes(value);
+    case "layoutAxis":
+      return (BATCH_CONTRACT.layout.axes as readonly unknown[]).includes(value);
+    case "distributeBy":
+      return (BATCH_CONTRACT.layout.distributeBy as readonly unknown[]).includes(value);
     case "maskTarget":
       return (
         record(value) &&
@@ -2184,6 +2243,23 @@ export function batchProblem(
           );
         continue;
       }
+      if (op.op === "align" || op.op === "distribute") {
+        const layers = op.layers as LayerTarget[];
+        for (const target of layers)
+          if ("ref" in target && !refs.has(target.ref))
+            return problem(
+              "VALIDATION_FAILED",
+              "Layer reference must be created before use.",
+              index
+            );
+        if (op.op === "align" && op.x === null && op.y === null)
+          return problem("INVALID_VALUE", "align needs x, y or both.", index);
+        if (op.op === "align" && op.to === "selection" && layers.length < 2)
+          return problem("INVALID_VALUE", "align to selection requires at least 2 layers.", index);
+        if (op.op === "distribute" && layers.length < BATCH_CONTRACT.layout.minDistribute)
+          return problem("INVALID_VALUE", "distribute requires at least 3 layers.", index);
+        continue;
+      }
       const layer = op.layer as LayerTarget;
       if ("ref" in layer && !refs.has(layer.ref))
         return problem("VALIDATION_FAILED", "Layer reference must be created before use.", index);
@@ -2602,7 +2678,7 @@ function keyRetimeConflict(operations: BatchOperation[]): AgentError | undefined
         index
       );
     const targets: (LayerTarget | CopyLayerTarget)[] =
-      op.op === "precompose" || op.op === "fitFont"
+      op.op === "precompose" || op.op === "fitFont" || op.op === "align" || op.op === "distribute"
         ? op.layers
         : op.op === "copyAnimation" || op.op === "copyEffects"
           ? (op.to as CopyLayerTarget[])
