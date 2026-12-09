@@ -158,7 +158,7 @@ Codex (`~/.codex/config.toml`):
 ```toml
 [mcp_servers.ae-motion-agent]
 command = "node"
-args = ["~/after-effects/ae-motion-agent/scripts/mcp-server.mjs"]
+args = ["/absolute/path/to/ae-motion-agent/scripts/mcp-server.mjs"]
 ```
 
 Gemini CLI (`~/.gemini/settings.json`):
@@ -168,7 +168,7 @@ Gemini CLI (`~/.gemini/settings.json`):
   "mcpServers": {
     "ae-motion-agent": {
       "command": "node",
-      "args": ["~/after-effects/ae-motion-agent/scripts/mcp-server.mjs"]
+      "args": ["/absolute/path/to/ae-motion-agent/scripts/mcp-server.mjs"]
     }
   }
 }
