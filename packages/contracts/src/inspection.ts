@@ -135,6 +135,12 @@ export interface PlanContext {
     // Comp marker counts (all, and those the agent created); absent from older hosts.
     compMarkers?: number;
     ownedMarkers?: number;
+    // Stage 17 item 3 (D24) comp settings; absent from older hosts.
+    background?: string;
+    workArea?: { startFrame: number; endFrame: number };
+    motionBlur?: boolean;
+    shutterAngle?: number;
+    shutterPhase?: number;
   };
   layers: LayerState[];
   fonts: string[];
@@ -194,6 +200,31 @@ function markerCounts(value: Record<string, unknown>, total: string): boolean {
     owned >= 0 &&
     all >= owned
   );
+}
+// Optional Stage 17 item 3 comp settings: absent from older hosts, present
+// with these exact shapes from current ones.
+function compSettingsProblem(comp: Record<string, unknown>): boolean {
+  if (
+    comp.background !== undefined &&
+    (typeof comp.background !== "string" || !/^#[0-9a-fA-F]{6}$/.test(comp.background))
+  )
+    return false;
+  if (comp.workArea !== undefined) {
+    const area = comp.workArea;
+    if (
+      !object(area) ||
+      Object.keys(area).length !== 2 ||
+      !Number.isSafeInteger(area.startFrame) ||
+      (area.startFrame as number) < 0 ||
+      !Number.isSafeInteger(area.endFrame) ||
+      (area.endFrame as number) <= (area.startFrame as number)
+    )
+      return false;
+  }
+  if (comp.motionBlur !== undefined && typeof comp.motionBlur !== "boolean") return false;
+  if (comp.shutterAngle !== undefined && !finiteValue(comp.shutterAngle)) return false;
+  if (comp.shutterPhase !== undefined && !finiteValue(comp.shutterPhase)) return false;
+  return true;
 }
 function paintState(value: unknown, checkValue: (item: unknown) => boolean): boolean {
   if (!object(value)) return false;
@@ -451,6 +482,7 @@ export function contextProblem(value: unknown): AgentError | undefined {
     value.comp.durationSeconds > 10000000 ||
     !Number.isSafeInteger(value.comp.layerCount) ||
     !markerCounts(value.comp, "compMarkers") ||
+    !compSettingsProblem(value.comp) ||
     !Array.isArray(value.layers) ||
     value.layers.length > LIMITS.inspectLayers ||
     value.layers.length !== value.comp.layerCount ||

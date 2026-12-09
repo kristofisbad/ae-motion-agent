@@ -976,6 +976,32 @@ export function validatePlan(
         }
         continue;
       }
+      if (op.op === "setCompSettings") {
+        // At most one per plan and the alone-in-plan rule for frameRate /
+        // durationFrames are structural and already refused in planProblem.
+        // Here: preflight the patch against the inspected comp state.
+        const cs = BATCH_CONTRACT.compSettings;
+        const patch = op.patch;
+        const fps = patch.frameRate ?? context.comp.frameRate;
+        const durationFrames =
+          patch.durationFrames ??
+          Math.round(context.comp.durationSeconds / context.comp.frameDuration);
+        if (patch.durationFrames !== undefined && patch.durationFrames / fps > cs.durationSeconds)
+          reject(
+            "LIMIT_EXCEEDED",
+            "setCompSettings duration is limited to " +
+              cs.durationSeconds +
+              " seconds of frames at the resulting frame rate."
+          );
+        if (patch.workArea !== undefined && patch.workArea.endFrame > durationFrames)
+          reject(
+            "INVALID_VALUE",
+            "workArea endFrame must be at most the comp duration in frames (" +
+              durationFrames +
+              " at the resulting frame rate)."
+          );
+        continue;
+      }
       const model = resolve(op.layer);
       const identity = layerIdentity(op.layer);
       if (op.op === "duplicate") {

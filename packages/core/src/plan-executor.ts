@@ -364,7 +364,13 @@ export async function capturePlanContext(host: PlanHost, compId: number): Promis
       layerCount: comp.layerCount,
       ...(comp.compMarkers === undefined
         ? {}
-        : { compMarkers: comp.compMarkers, ownedMarkers: comp.ownedMarkers })
+        : { compMarkers: comp.compMarkers, ownedMarkers: comp.ownedMarkers }),
+      // Stage 17 item 3 (D24): comp settings, absent from older hosts.
+      ...(typeof comp.background === "string" ? { background: comp.background } : {}),
+      ...(comp.workArea !== undefined ? { workArea: comp.workArea } : {}),
+      ...(typeof comp.motionBlur === "boolean" ? { motionBlur: comp.motionBlur } : {}),
+      ...(typeof comp.shutterAngle === "number" ? { shutterAngle: comp.shutterAngle } : {}),
+      ...(typeof comp.shutterPhase === "number" ? { shutterPhase: comp.shutterPhase } : {})
     },
     layers,
     fonts

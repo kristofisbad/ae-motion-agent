@@ -102,7 +102,8 @@ test("ae_capabilities {ops} returns exact signatures and moved notes without cal
       "setTrimPaths",
       "copyAnimation",
       "setTrackMatte",
-      "setBlendMode"
+      "setBlendMode",
+      "setCompSettings"
     ]
   });
   assert.equal(others.isError, false);
@@ -118,6 +119,10 @@ test("ae_capabilities {ops} returns exact signatures and moved notes without cal
   assert.ok(byOp.copyAnimation!.notes.includes("CopyLayer ="));
   assert.equal(byOp.setTrackMatte!.signature.split("\n").length, 2);
   assert.equal(byOp.setBlendMode!.notes, "");
+  assert.ok(byOp.setCompSettings!.signature.includes('{op: "setCompSettings"'));
+  assert.ok(byOp.setCompSettings!.signature.includes("workArea"));
+  assert.ok(byOp.setCompSettings!.notes.includes("Comp settings:"));
+  assert.ok(byOp.setCompSettings!.notes.includes("only operation"));
 
   // Core ops are also queryable.
   const core = await call("ae_capabilities", { ops: ["createText"] });

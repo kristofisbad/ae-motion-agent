@@ -18,6 +18,7 @@ import {
   alignPlans,
   layerSwitchPlans,
   layerSwitchesItemPlans,
+  compSettingsPlans,
   shapeTextPlans,
   compositionPlans,
   projectContext,
@@ -1069,6 +1070,19 @@ writeFileSync(
   projectHousekeepingSource.replace(projectHousekeepingMarker, () =>
     JSON.stringify(projectHousekeepingFixtures)
   ),
+  "utf8"
+);
+const compSettingsFixtures = Object.entries(compSettingsPlans(context)).map(([name, plan]) => ({
+  name,
+  batch: compilePlan(plan, context).batch
+}));
+const compSettingsSource = readFileSync("tests/host/CompSettings-SelfTest.jsx", "utf8"),
+  compSettingsMarker = "/* @COMP_SETTINGS_PLANS@ */ []";
+if (compSettingsSource.split(compSettingsMarker).length !== 2)
+  throw new Error("Expected one CompSettings fixture marker.");
+writeFileSync(
+  ".local/stage-2/CompiledCompSettings-SelfTest.jsx",
+  compSettingsSource.replace(compSettingsMarker, () => JSON.stringify(compSettingsFixtures)),
   "utf8"
 );
 process.stdout.write(

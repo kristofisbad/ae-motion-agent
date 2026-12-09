@@ -28,6 +28,7 @@ import {
   type MarkerTarget,
   type BlendMode,
   type MatteType,
+  type CompWorkArea,
   type LayerSwitchesPatch,
   type StrokeDashes,
   type StrokeLineCap,
@@ -150,6 +151,20 @@ export interface PlanTextStylePatch {
   tracking?: number;
   justify?: TextJustification;
 }
+// Stage 17 item 3 (D24): patch of the plan's target comp settings. background
+// is #RRGGBB here and Rgb in the batch; workArea frames are at the post-patch
+// frame rate with endFrame <= the (patched) durationFrames.
+export interface CompPatch {
+  size?: Pair;
+  pixelAspect?: number;
+  frameRate?: number;
+  durationFrames?: number;
+  background?: string;
+  workArea?: CompWorkArea;
+  motionBlur?: boolean;
+  shutterAngle?: number;
+  shutterPhase?: number;
+}
 export type PlanOperation =
   | {
       op: "createText";
@@ -251,6 +266,8 @@ export type PlanOperation =
   | { op: "createFolder"; ref: string; name: string; parent?: FolderTarget }
   | { op: "moveItems"; items: ProjectItemTarget[]; to: FolderTarget }
   | { op: "renameItem"; item: ProjectItemTarget; name: string }
+  // Comp-target plans only (D24): patch the plan's target comp settings.
+  | { op: "setCompSettings"; patch: CompPatch }
   // Moves all attributes of the listed layers into a new comp. Their native IDs
   // are replaced; ref names the new comp and the precomp layer replacing them.
   | { op: "precompose"; layers: LayerTarget[]; ref: string; name?: string }
@@ -725,6 +742,30 @@ export function planOperations(
         parent: op.parent ?? { root: true }
       };
     if (op.op === "moveItems" || op.op === "renameItem") return { ...op };
+    if (op.op === "setCompSettings") {
+      const patch = op.patch;
+      return {
+        op: "setCompSettings",
+        patch: {
+          ...(patch.size === undefined ? {} : { size: [...patch.size] }),
+          ...(patch.pixelAspect === undefined ? {} : { pixelAspect: patch.pixelAspect }),
+          ...(patch.frameRate === undefined ? {} : { frameRate: patch.frameRate }),
+          ...(patch.durationFrames === undefined ? {} : { durationFrames: patch.durationFrames }),
+          ...(patch.background === undefined ? {} : { background: colorRgb(patch.background) }),
+          ...(patch.workArea === undefined
+            ? {}
+            : {
+                workArea: {
+                  startFrame: patch.workArea.startFrame,
+                  endFrame: patch.workArea.endFrame
+                }
+              }),
+          ...(patch.motionBlur === undefined ? {} : { motionBlur: patch.motionBlur }),
+          ...(patch.shutterAngle === undefined ? {} : { shutterAngle: patch.shutterAngle }),
+          ...(patch.shutterPhase === undefined ? {} : { shutterPhase: patch.shutterPhase })
+        }
+      };
+    }
     if (op.op === "setTextStyle")
       return {
         ...op,
@@ -1008,6 +1049,7 @@ export function planProblem(
       createFolder: ["ref", "name"],
       moveItems: ["items", "to"],
       renameItem: ["item", "name"],
+      setCompSettings: ["patch"],
       precompose: ["layers", "ref"],
       stagger: ["layers", "stepFrames", "order"],
       offsetKeys: ["layer", "frames"],
@@ -1109,7 +1151,9 @@ export function planProblem(
                                           ? ["ref"]
                                           : op.op === "createFolder"
                                             ? ["parent"]
-                                            : ["name"];
+                                            : op.op === "setCompSettings"
+                                              ? []
+                                              : ["name"];
     if (
       !own(fields, op.op) ||
       !exact(
@@ -1359,6 +1403,102 @@ export function planProblem(
         return issue(
           "INVALID_VALUE",
           "setLayerSwitches switches must be a nonempty patch of motionBlur, shy, locked, solo, collapseTransformation, adjustmentLayer, quality (best|draft|wireframe) or label (0-16).",
+          index
+        );
+    }
+    if (op.op === "setCompSettings") {
+      const cs = BATCH_CONTRACT.compSettings;
+      const patch = op.patch;
+      if (
+        !record(patch) ||
+        Object.keys(patch).length === 0 ||
+        !Object.keys(patch).every((key) => (cs.fields as readonly string[]).includes(key)) ||
+        (own(patch, "size") &&
+          !(
+            Array.isArray(patch.size) &&
+            patch.size.length === 2 &&
+            patch.size.every(
+              (part) =>
+                typeof part === "number" &&
+                Number.isSafeInteger(part) &&
+                part >= cs.sizeMin &&
+                part <= cs.sizeMax
+            )
+          )) ||
+        (own(patch, "pixelAspect") &&
+          !(
+            typeof patch.pixelAspect === "number" &&
+            Number.isFinite(patch.pixelAspect) &&
+            patch.pixelAspect >= cs.pixelAspectMin &&
+            patch.pixelAspect <= cs.pixelAspectMax
+          )) ||
+        (own(patch, "frameRate") &&
+          !(
+            typeof patch.frameRate === "number" &&
+            Number.isFinite(patch.frameRate) &&
+            patch.frameRate >= cs.frameRateMin &&
+            patch.frameRate <= cs.frameRateMax
+          )) ||
+        (own(patch, "durationFrames") &&
+          !(
+            typeof patch.durationFrames === "number" &&
+            Number.isSafeInteger(patch.durationFrames) &&
+            patch.durationFrames >= 1
+          )) ||
+        (own(patch, "background") &&
+          (typeof patch.background !== "string" || !/^#[0-9a-fA-F]{6}$/.test(patch.background))) ||
+        (own(patch, "workArea") &&
+          !(
+            record(patch.workArea) &&
+            exact(patch.workArea, ["startFrame", "endFrame"]) &&
+            typeof patch.workArea.startFrame === "number" &&
+            Number.isSafeInteger(patch.workArea.startFrame) &&
+            patch.workArea.startFrame >= 0 &&
+            typeof patch.workArea.endFrame === "number" &&
+            Number.isSafeInteger(patch.workArea.endFrame) &&
+            patch.workArea.endFrame > patch.workArea.startFrame &&
+            (!own(patch, "durationFrames") ||
+              patch.workArea.endFrame <= (patch.durationFrames as number))
+          )) ||
+        (own(patch, "motionBlur") && typeof patch.motionBlur !== "boolean") ||
+        (own(patch, "shutterAngle") &&
+          !(
+            typeof patch.shutterAngle === "number" &&
+            Number.isFinite(patch.shutterAngle) &&
+            patch.shutterAngle >= cs.shutterAngleMin &&
+            patch.shutterAngle <= cs.shutterAngleMax
+          )) ||
+        (own(patch, "shutterPhase") &&
+          !(
+            typeof patch.shutterPhase === "number" &&
+            Number.isFinite(patch.shutterPhase) &&
+            patch.shutterPhase >= cs.shutterPhaseMin &&
+            patch.shutterPhase <= cs.shutterPhaseMax
+          ))
+      )
+        return issue(
+          "INVALID_VALUE",
+          "setCompSettings patch must be a nonempty subset of size ([int, int] " +
+            cs.sizeMin +
+            "-" +
+            cs.sizeMax +
+            "), pixelAspect (" +
+            cs.pixelAspectMin +
+            "-" +
+            cs.pixelAspectMax +
+            "), frameRate (" +
+            cs.frameRateMin +
+            "-" +
+            cs.frameRateMax +
+            "), durationFrames (int >= 1), background (#RRGGBB), workArea ({startFrame >= 0, endFrame > startFrame, endFrame <= durationFrames}), motionBlur (bool), shutterAngle (" +
+            cs.shutterAngleMin +
+            "-" +
+            cs.shutterAngleMax +
+            "), shutterPhase (" +
+            cs.shutterPhaseMin +
+            "-" +
+            cs.shutterPhaseMax +
+            ").",
           index
         );
     }
@@ -1692,6 +1832,29 @@ export function planProblem(
         if (key.ease === "custom" && (!temporalArray(key.incoming) || !temporalArray(key.outgoing)))
           return issue("INVALID_VALUE", "Invalid custom temporal easing.", index);
       }
+    }
+  }
+  // Stage 17 item 3 (D24): at most one setCompSettings per plan, and a patch
+  // changing frameRate or durationFrames must be the plan's only operation
+  // because every other operation's frames depend on them.
+  let compSettingsIndex = -1;
+  for (const [index, op] of value.operations.entries()) {
+    if (!record(op) || op.op !== "setCompSettings") continue;
+    if (compSettingsIndex >= 0)
+      return issue("VALIDATION_FAILED", "At most one setCompSettings operation per plan.", index);
+    compSettingsIndex = index;
+  }
+  if (compSettingsIndex >= 0) {
+    const patch = (value.operations[compSettingsIndex]! as { patch: Record<string, unknown> })
+      .patch;
+    if ((own(patch, "frameRate") || own(patch, "durationFrames")) && value.operations.length > 1) {
+      const alone = issue(
+        "VALIDATION_FAILED",
+        "setCompSettings that changes frameRate or durationFrames must be the only operation in the plan.",
+        compSettingsIndex
+      );
+      alone.hint = "Change frame rate or duration in its own plan, then inspect again.";
+      return alone;
     }
   }
   const plan = value as unknown as EditPlan;
@@ -2364,6 +2527,67 @@ const operationSchemas = [
     },
     ["name", "pixelAspect", "background"]
   ),
+  objectSchema({
+    op: { const: "setCompSettings" },
+    patch: {
+      ...objectSchema(
+        {
+          size: {
+            ...vectorSchema(
+              2,
+              BATCH_CONTRACT.compSettings.sizeMin,
+              BATCH_CONTRACT.compSettings.sizeMax
+            ),
+            items: {
+              type: "integer",
+              minimum: BATCH_CONTRACT.compSettings.sizeMin,
+              maximum: BATCH_CONTRACT.compSettings.sizeMax
+            }
+          },
+          pixelAspect: {
+            type: "number",
+            minimum: BATCH_CONTRACT.compSettings.pixelAspectMin,
+            maximum: BATCH_CONTRACT.compSettings.pixelAspectMax
+          },
+          frameRate: {
+            type: "number",
+            minimum: BATCH_CONTRACT.compSettings.frameRateMin,
+            maximum: BATCH_CONTRACT.compSettings.frameRateMax
+          },
+          // Runtime also requires durationFrames / frameRate <= 10800 seconds.
+          durationFrames: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+          background: colorSchema,
+          workArea: objectSchema({
+            startFrame: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+            endFrame: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER }
+          }),
+          motionBlur: { type: "boolean" },
+          shutterAngle: {
+            type: "number",
+            minimum: BATCH_CONTRACT.compSettings.shutterAngleMin,
+            maximum: BATCH_CONTRACT.compSettings.shutterAngleMax
+          },
+          shutterPhase: {
+            type: "number",
+            minimum: BATCH_CONTRACT.compSettings.shutterPhaseMin,
+            maximum: BATCH_CONTRACT.compSettings.shutterPhaseMax
+          }
+        },
+        [
+          "size",
+          "pixelAspect",
+          "frameRate",
+          "durationFrames",
+          "background",
+          "workArea",
+          "motionBlur",
+          "shutterAngle",
+          "shutterPhase"
+        ]
+      ),
+      minProperties: 1
+    }
+  }),
   objectSchema(
     {
       op: { const: "precompose" },
@@ -2900,6 +3124,7 @@ export const DETAIL_OPERATIONS = [
   "createFolder",
   "moveItems",
   "renameItem",
-  "setExpression"
+  "setExpression",
+  "setCompSettings"
 ] as const;
 export type DetailOperation = (typeof DETAIL_OPERATIONS)[number];

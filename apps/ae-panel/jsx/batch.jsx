@@ -487,6 +487,7 @@ function batchField(value, type) {
   }
   if (type === "compSize")
     return vectorMatches(value, 2, 4, 30000) && integer(value[0], 4) && integer(value[1], 4);
+  if (type === "compPatch") return validCompPatch(value);
   if (type === "frameRate") return boundedNumber(value, 1, 999);
   if (type === "pixelAspect") return boundedNumber(value, 0.01, 100);
   if (type === "actionId")
@@ -1240,6 +1241,60 @@ function validLayerSwitches(value) {
   if (own(value, "label") && !integer(value.label, 0, cfg.labelMax)) return false;
   return true;
 }
+// Stage 17 item 3 (D24): nonempty comp settings patch. The workArea <=
+// durationFrames cross-check runs here when the patch carries its own
+// durationFrames, and in the native preflight otherwise.
+function validCompPatch(value) {
+  var cs = contract.batch.compSettings,
+    key,
+    count = 0,
+    area;
+  if (!record(value)) return false;
+  for (key in value) {
+    if (!own(value, key)) continue;
+    if (!listed(cs.fields, key)) return false;
+    count += 1;
+  }
+  if (count === 0) return false;
+  if (own(value, "size")) {
+    if (!vectorMatches(value.size, 2, cs.sizeMin, cs.sizeMax)) return false;
+    if (!integer(value.size[0], cs.sizeMin) || !integer(value.size[1], cs.sizeMin)) return false;
+    if (value.size[0] > cs.sizeMax || value.size[1] > cs.sizeMax) return false;
+  }
+  if (
+    own(value, "pixelAspect") &&
+    !boundedNumber(value.pixelAspect, cs.pixelAspectMin, cs.pixelAspectMax)
+  )
+    return false;
+  if (own(value, "frameRate") && !boundedNumber(value.frameRate, cs.frameRateMin, cs.frameRateMax))
+    return false;
+  if (own(value, "durationFrames") && !integer(value.durationFrames, 1)) return false;
+  if (own(value, "background") && !vectorMatches(value.background, 3, 0, 1)) return false;
+  if (own(value, "workArea")) {
+    area = value.workArea;
+    if (
+      !record(area) ||
+      !exactFields(area, ["startFrame", "endFrame"]) ||
+      !integer(area.startFrame, 0) ||
+      !integer(area.endFrame, 0) ||
+      area.endFrame <= area.startFrame ||
+      (own(value, "durationFrames") && area.endFrame > value.durationFrames)
+    )
+      return false;
+  }
+  if (own(value, "motionBlur") && typeof value.motionBlur !== "boolean") return false;
+  if (
+    own(value, "shutterAngle") &&
+    !boundedNumber(value.shutterAngle, cs.shutterAngleMin, cs.shutterAngleMax)
+  )
+    return false;
+  if (
+    own(value, "shutterPhase") &&
+    !boundedNumber(value.shutterPhase, cs.shutterPhaseMin, cs.shutterPhaseMax)
+  )
+    return false;
+  return true;
+}
 function validLayerStyleParams(style, params) {
   var ls = contract.batch.layerStyles,
     spec = ls.writable[style],
@@ -1879,6 +1934,7 @@ function validateBatch(batch) {
     effectOperations = 0,
     masksAdded = 0,
     createdFolders = 0,
+    compSettingsSeen = false,
     budgets = {},
     created = 0,
     i,
@@ -2161,6 +2217,23 @@ function validateBatch(batch) {
             batchFail("VALIDATION_FAILED", "Layer reference must be created before use.", i);
         if (op.respace === true && op.layers.length < 2)
           batchFail("INVALID_VALUE", "fitFont with respace: true requires at least 2 layers.", i);
+        continue;
+      }
+      if (op.op === "setCompSettings") {
+        // Comp-target batches only: project batches refuse it above. At most
+        // one per batch, and a frameRate/durationFrames change must be alone.
+        if (compSettingsSeen)
+          batchFail("VALIDATION_FAILED", "At most one setCompSettings per batch.", i);
+        compSettingsSeen = true;
+        if (
+          (own(op.patch, "frameRate") || own(op.patch, "durationFrames")) &&
+          batch.operations.length > 1
+        )
+          batchFail(
+            "VALIDATION_FAILED",
+            "setCompSettings that changes frameRate or durationFrames must be the only operation in the batch.",
+            i
+          );
         continue;
       }
       if (own(op.layer, "ref") && !own(refs, "$" + op.layer.ref))
@@ -4911,6 +4984,10 @@ function preflightBatch(batch) {
             lockedInPlan[identity] = true;
           }
         }
+        continue;
+      }
+      if (op.op === "setCompSettings") {
+        preflightCompSettings(comp, op);
         continue;
       }
       if (op.op === "addMarkers" || op.op === "removeOwnedMarkers") {
@@ -8686,6 +8763,138 @@ function applyFitFont(op, comp, targetsMap, fontObj, changedLayerIds) {
     layers: reportLayers
   };
 }
+// Stage 17 item 3 (D24): validate the patch against the live comp before any
+// write. Structural rules (at most one per batch, alone for frameRate /
+// durationFrames) already ran in validateBatch.
+function preflightCompSettings(comp, op) {
+  var cs = contract.batch.compSettings,
+    patch = op.patch,
+    fps = comp.frameRate,
+    durationFrames;
+  if (own(patch, "frameRate")) fps = patch.frameRate;
+  if (own(patch, "durationFrames")) durationFrames = patch.durationFrames;
+  else durationFrames = Math.round(comp.duration * comp.frameRate);
+  if (own(patch, "durationFrames") && patch.durationFrames / fps > cs.durationSeconds)
+    fail(
+      "LIMIT_EXCEEDED",
+      "setCompSettings duration is limited to " +
+        cs.durationSeconds +
+        " seconds of frames at the resulting frame rate."
+    );
+  if (own(patch, "workArea") && patch.workArea.endFrame > durationFrames)
+    fail(
+      "INVALID_VALUE",
+      "workArea endFrame must be at most the comp duration in frames (" +
+        durationFrames +
+        " at the resulting frame rate)."
+    );
+}
+// Stage 17 item 3 (D24): write the comp settings in the fixed order, then
+// verify natively. AE throwing on an out-of-range value or clamping one fails
+// the plan with INVALID_VALUE and the AE value. Size changes do not move or
+// scale layers (native AE behaviour).
+function applyCompSettings(comp, op) {
+  var patch = op.patch,
+    beforeDuration = comp.duration,
+    fps,
+    expectedFrames,
+    writeError,
+    message,
+    i;
+  try {
+    if (own(patch, "frameRate")) comp.frameRate = patch.frameRate;
+    fps = comp.frameRate;
+    if (own(patch, "durationFrames")) comp.duration = patch.durationFrames / fps;
+    if (own(patch, "size")) {
+      comp.width = patch.size[0];
+      comp.height = patch.size[1];
+    }
+    if (own(patch, "pixelAspect")) comp.pixelAspect = patch.pixelAspect;
+    if (own(patch, "background")) comp.bgColor = patch.background;
+    if (own(patch, "workArea")) {
+      comp.workAreaStart = patch.workArea.startFrame / fps;
+      comp.workAreaDuration = (patch.workArea.endFrame - patch.workArea.startFrame) / fps;
+    }
+    if (own(patch, "motionBlur")) comp.motionBlur = patch.motionBlur;
+    if (own(patch, "shutterAngle")) comp.shutterAngle = patch.shutterAngle;
+    if (own(patch, "shutterPhase")) comp.shutterPhase = patch.shutterPhase;
+  } catch (writeError) {
+    if (writeError && typeof writeError.description === "string") message = writeError.description;
+    else if (writeError && typeof writeError.message === "string") message = writeError.message;
+    else message = "AE refused the write.";
+    fail(
+      "INVALID_VALUE",
+      "AE refused a comp setting (" +
+        message +
+        "). AE values: " +
+        comp.width +
+        "x" +
+        comp.height +
+        ", " +
+        comp.frameRate +
+        " fps, " +
+        comp.duration +
+        " s, PAR " +
+        comp.pixelAspect +
+        "."
+    );
+  }
+  fps = comp.frameRate;
+  expectedFrames = own(patch, "durationFrames")
+    ? patch.durationFrames
+    : Math.round(beforeDuration * fps);
+  if (Math.round(comp.duration * fps) !== expectedFrames)
+    fail(
+      "INVALID_VALUE",
+      "AE clamped the comp duration: AE value " +
+        Math.round(comp.duration * fps) +
+        " frames, requested " +
+        expectedFrames +
+        "."
+    );
+  if (own(patch, "size") && (comp.width !== patch.size[0] || comp.height !== patch.size[1]))
+    fail(
+      "INVALID_VALUE",
+      "AE clamped the comp size: AE value " + comp.width + "x" + comp.height + "."
+    );
+  if (own(patch, "frameRate") && Math.abs(comp.frameRate - patch.frameRate) > 0.000001)
+    fail("INVALID_VALUE", "AE clamped the frame rate: AE value " + comp.frameRate + ".");
+  if (
+    own(patch, "workArea") &&
+    (Math.round(comp.workAreaStart * fps) !== patch.workArea.startFrame ||
+      Math.round((comp.workAreaStart + comp.workAreaDuration) * fps) !== patch.workArea.endFrame)
+  )
+    fail(
+      "INVALID_VALUE",
+      "AE clamped the work area: AE value frames " +
+        Math.round(comp.workAreaStart * fps) +
+        ".." +
+        Math.round((comp.workAreaStart + comp.workAreaDuration) * fps) +
+        "."
+    );
+  if (own(patch, "pixelAspect") && Math.abs(comp.pixelAspect - patch.pixelAspect) > 0.000001)
+    fail("INVALID_VALUE", "AE clamped the pixel aspect ratio: AE value " + comp.pixelAspect + ".");
+  if (own(patch, "background")) {
+    for (i = 0; i < 3; i += 1)
+      if (Math.abs(comp.bgColor[i] - patch.background[i]) > 0.004)
+        fail(
+          "INVALID_VALUE",
+          "AE clamped the background color: AE value [" +
+            comp.bgColor[0] +
+            ", " +
+            comp.bgColor[1] +
+            ", " +
+            comp.bgColor[2] +
+            "]."
+        );
+  }
+  if (own(patch, "motionBlur") && !!comp.motionBlur !== patch.motionBlur)
+    fail("INVALID_VALUE", "AE clamped the motion blur switch: AE value " + !!comp.motionBlur + ".");
+  if (own(patch, "shutterAngle") && Math.abs(comp.shutterAngle - patch.shutterAngle) > 0.000001)
+    fail("INVALID_VALUE", "AE clamped the shutter angle: AE value " + comp.shutterAngle + ".");
+  if (own(patch, "shutterPhase") && Math.abs(comp.shutterPhase - patch.shutterPhase) > 0.000001)
+    fail("INVALID_VALUE", "AE clamped the shutter phase: AE value " + comp.shutterPhase + ".");
+}
 function applyLayerSwitches(layer, op) {
   var sw = op.switches;
   // Refuse before any write so an unsupported collapse never leaves a partial op.
@@ -8788,6 +8997,11 @@ function applyBatch(batch, result) {
       }
       if (op.op === "renameItem") {
         resolveBatchProjectItem(op.item, projectItemRefs).name = op.name;
+        completed += 1;
+        continue;
+      }
+      if (op.op === "setCompSettings") {
+        applyCompSettings(comp, op);
         completed += 1;
         continue;
       }

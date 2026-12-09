@@ -43,6 +43,28 @@ comp.id = 12; comp.name = "Test comp"; comp.width = 3840; comp.height = 2160;
 comp.frameRate = 30; comp.frameDuration = 1 / 30; comp.duration = 2; comp.time = 0; comp.pixelAspect = 1; comp.usedIn = [];
 comp.bgColor = [0.1, 0.2, 0.3]; comp.saveFrameToPng = function (time, file) { renders.push({ time: time, path: file.fsName }); };
 comp.markerProperty = null;
+// Stage 17 item 3 (D24): comp settings with write tracking like AE's CompItem.
+(function () {
+  var widthVal = comp.width, heightVal = comp.height, parVal = comp.pixelAspect,
+    fpsVal = comp.frameRate, frameDurationVal = comp.frameDuration, durationVal = comp.duration,
+    bgVal = comp.bgColor, waStartVal = 0, waDurationVal = 2, mbVal = false, shutterAngleVal = 180, shutterPhaseVal = 0;
+  function track(obj, name, get, set, label) {
+    Object.defineProperty(obj, name, { get: get, set: function (value) { if (groupDepth > 0) write(label); set(value); } });
+  }
+  track(comp, "width", function () { return widthVal; }, function (v) { widthVal = v; }, "comp:width");
+  track(comp, "height", function () { return heightVal; }, function (v) { heightVal = v; }, "comp:height");
+  track(comp, "pixelAspect", function () { return parVal; }, function (v) { parVal = v; }, "comp:pixelAspect");
+  track(comp, "frameRate", function () { return fpsVal; }, function (v) { fpsVal = v; frameDurationVal = 1 / v; }, "comp:frameRate");
+  // Derived in AE, but tests poke it directly to simulate a comp.
+  Object.defineProperty(comp, "frameDuration", { get: function () { return frameDurationVal; }, set: function (v) { frameDurationVal = v; } });
+  track(comp, "duration", function () { return durationVal; }, function (v) { durationVal = v; }, "comp:duration");
+  track(comp, "bgColor", function () { return bgVal; }, function (v) { bgVal = v; }, "comp:bgColor");
+  track(comp, "workAreaStart", function () { return waStartVal; }, function (v) { waStartVal = v; }, "comp:workAreaStart");
+  track(comp, "workAreaDuration", function () { return waDurationVal; }, function (v) { waDurationVal = v; }, "comp:workAreaDuration");
+  track(comp, "motionBlur", function () { return mbVal; }, function (v) { mbVal = !!v; }, "comp:motionBlur");
+  track(comp, "shutterAngle", function () { return shutterAngleVal; }, function (v) { shutterAngleVal = v; }, "comp:shutterAngle");
+  track(comp, "shutterPhase", function () { return shutterPhaseVal; }, function (v) { shutterPhaseVal = v; }, "comp:shutterPhase");
+})();
 var nativeItems = [comp], nextItemId = 1000, solidFolder = null;
 var rootFolder = new FolderItem(); rootFolder.id = 1; rootFolder.comment = 'Owner root';
 comp.parentFolder = rootFolder;

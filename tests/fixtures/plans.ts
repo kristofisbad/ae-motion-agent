@@ -1191,3 +1191,34 @@ export function projectHousekeepingPlans(context: ProjectContext): Record<string
     ])
   };
 }
+// Stage 17 item 3 (D24): setCompSettings patches the plan's target comp. The
+// first plan mixes the patch with layer ops (no frameRate/durationFrames); the
+// second changes timing and must stand alone in its plan.
+export function compSettingsPlans(context: PlanContext): Record<string, EditPlan> {
+  return {
+    compSettingsMixed: editPlan(context, [
+      {
+        op: "createSolid",
+        ref: "plate",
+        name: "Settings plate",
+        size: [640, 360],
+        fill: "#224466",
+        position: [960, 540]
+      },
+      {
+        op: "setCompSettings",
+        patch: {
+          background: "#101820",
+          motionBlur: true,
+          shutterAngle: 270,
+          shutterPhase: -45,
+          workArea: { startFrame: 6, endFrame: 48 }
+        }
+      },
+      { op: "rename", layer: { ref: "plate" }, name: "Renamed plate" }
+    ]),
+    compSettingsTimingAlone: editPlan(context, [
+      { op: "setCompSettings", patch: { frameRate: 24, durationFrames: 48, size: [1280, 720] } }
+    ])
+  };
+}

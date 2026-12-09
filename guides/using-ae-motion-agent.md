@@ -189,8 +189,20 @@ keys: [{frame, value, ease?}]}` replaces keys (all `path` keys in one call
   removed; inspected layers show `adjustment`, `blendMode` and `trackMatte`.
 - Background: `createSolid` at comp size centered in the comp, then
   `setOrder` with `index` equal to the comp's layer count after the creation
-  (one-based, bottom of the stack). The comp background color itself is not
-  editable by this tool; say which one you changed.
+  (one-based, bottom of the stack) — or change the comp background color with
+  `setCompSettings` (see below); say which one you changed.
+- Comp settings: `{"op": "setCompSettings", "patch": {"background": "#101820",
+"motionBlur": true, "shutterAngle": 270, "workArea": {"startFrame": 6,
+"endFrame": 48}}}` patches the target comp (comp plans only, at most one per
+  plan). `patch` is a nonempty subset of `size` ([w, h] 4–30000 px each; layers
+  are not moved or scaled), `pixelAspect` (0.01–100), `frameRate` (1–999),
+  `durationFrames` (int ≥ 1, ≤ 10800 s at the resulting fps), `background`
+  (#RRGGBB), `workArea` ({startFrame ≥ 0, endFrame > startFrame, endFrame ≤
+  durationFrames; frames at the post-patch fps), `motionBlur` (bool),
+  `shutterAngle` (0–720) and `shutterPhase` (-360–360). A patch changing
+  `frameRate` or `durationFrames` must be the plan's only operation — change
+  them in their own plan, then inspect again. `ae_inspect_comp` reports the
+  current `background`, `workArea`, `motionBlur`, `shutterAngle`, `shutterPhase`.
 - Parent layers: `setParent {layer, parent, keep?}` defaults to `keep: "values"`
   (values stay as given, in parent space; the layer may move on screen, and a
   `Check:` warning fires if it moves by >50 px at frame 0). Pass

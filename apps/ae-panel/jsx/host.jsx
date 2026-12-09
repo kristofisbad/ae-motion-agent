@@ -400,7 +400,7 @@
     return summary;
   }
   function compSummary(comp) {
-    return {
+    var summary = {
       id: comp.id,
       name: comp.name,
       width: comp.width,
@@ -412,6 +412,18 @@
       timeSeconds: comp.time,
       layerCount: comp.numLayers
     };
+    // Stage 17 item 3 (D24): comp settings, fenced into the revision when the
+    // native comp reports them (minimal stubs omit them).
+    if (comp.bgColor) summary.background = hexColor(comp.bgColor);
+    if (typeof comp.workAreaStart === "number" && typeof comp.workAreaDuration === "number")
+      summary.workArea = {
+        startFrame: Math.round(comp.workAreaStart / comp.frameDuration),
+        endFrame: Math.round((comp.workAreaStart + comp.workAreaDuration) / comp.frameDuration)
+      };
+    if (typeof comp.motionBlur === "boolean") summary.motionBlur = comp.motionBlur;
+    if (typeof comp.shutterAngle === "number") summary.shutterAngle = comp.shutterAngle;
+    if (typeof comp.shutterPhase === "number") summary.shutterPhase = comp.shutterPhase;
+    return summary;
   }
   function propertyValue(value, dimensions) {
     var result, i;

@@ -893,6 +893,12 @@ export interface FakeComp {
   frameRate: number;
   frameDuration: number;
   durationSeconds: number;
+  // Stage 17 item 3 (D24): native comp settings in seconds / frames.
+  workAreaStart?: number;
+  workAreaDuration?: number;
+  motionBlur?: boolean;
+  shutterAngle?: number;
+  shutterPhase?: number;
   // Comp time indicator in seconds (panelContext); 0 when unset.
   time?: number;
   // Comp markers in time order; absent means none.
@@ -908,6 +914,20 @@ interface Shadow {
 const ownership = /(^|\r?\n)AEMotionAgent:v1 task=[A-Za-z0-9_-]+( tpl=[A-Za-z0-9_-]+)?(\r?\n|$)/;
 function identity(target: LayerTarget) {
   return "id" in target ? "id:" + target.id : "ref:" + target.ref;
+}
+function rgbHex(rgb: number[]): string {
+  return (
+    "#" +
+    rgb
+      .slice(0, 3)
+      .map((value) =>
+        Math.max(0, Math.min(255, Math.round(value * 255)))
+          .toString(16)
+          .toUpperCase()
+          .padStart(2, "0")
+      )
+      .join("")
+  );
 }
 function properties(position: Pair): FakeProperty[] {
   return BATCH_CONTRACT.properties.map((spec) => ({
@@ -1351,6 +1371,11 @@ export class FakeAe implements PlanHost {
       frameRate: fps,
       frameDuration: 1 / fps,
       durationSeconds: 2,
+      workAreaStart: 0,
+      workAreaDuration: 2,
+      motionBlur: false,
+      shutterAngle: 180,
+      shutterPhase: 0,
       layers: []
     });
   }
@@ -1410,6 +1435,11 @@ export class FakeAe implements PlanHost {
       frameRate: fps,
       frameDuration: 1 / fps,
       durationSeconds,
+      workAreaStart: 0,
+      workAreaDuration: durationSeconds,
+      motionBlur: false,
+      shutterAngle: 180,
+      shutterPhase: 0,
       layers: []
     };
     this.comps.set(id, created);
@@ -1465,7 +1495,19 @@ export class FakeAe implements PlanHost {
       durationSeconds: comp.durationSeconds,
       durationFrames: Math.round(comp.durationSeconds / comp.frameDuration),
       timeSeconds: 0,
-      layerCount: comp.layers.length
+      layerCount: comp.layers.length,
+      // Stage 17 item 3 (D24): comp settings like the host's compSummary.
+      background: rgbHex(comp.background ?? [0, 0, 0]),
+      workArea: {
+        startFrame: Math.round((comp.workAreaStart ?? 0) / comp.frameDuration),
+        endFrame: Math.round(
+          ((comp.workAreaStart ?? 0) + (comp.workAreaDuration ?? comp.durationSeconds)) /
+            comp.frameDuration
+        )
+      },
+      motionBlur: comp.motionBlur ?? false,
+      shutterAngle: comp.shutterAngle ?? 180,
+      shutterPhase: comp.shutterPhase ?? 0
     };
   }
   private evalProp(layer: FakeLayer, matchName: string, time: number): number | number[] {
@@ -1824,6 +1866,55 @@ export class FakeAe implements PlanHost {
     };
     return walk(rootComp, 0);
   }
+  // Stage 17 item 3 (D24): write the comp settings in the host's order, then
+  // verify natively like the ES3 host (exact frame count, size, fps, work area).
+  private applyFakeCompSettings(
+    comp: FakeComp,
+    op: Extract<BatchOperation, { op: "setCompSettings" }>
+  ): void {
+    const patch = op.patch;
+    const beforeDuration = comp.durationSeconds;
+    if (patch.frameRate !== undefined) {
+      comp.frameRate = patch.frameRate;
+      comp.frameDuration = 1 / patch.frameRate;
+    }
+    if (patch.durationFrames !== undefined)
+      comp.durationSeconds = patch.durationFrames / comp.frameRate;
+    if (patch.size !== undefined) {
+      comp.width = patch.size[0];
+      comp.height = patch.size[1];
+    }
+    if (patch.pixelAspect !== undefined) comp.pixelAspect = patch.pixelAspect;
+    if (patch.background !== undefined) comp.background = [...patch.background];
+    if (patch.workArea !== undefined) {
+      comp.workAreaStart = patch.workArea.startFrame / comp.frameRate;
+      comp.workAreaDuration =
+        (patch.workArea.endFrame - patch.workArea.startFrame) / comp.frameRate;
+    }
+    if (patch.motionBlur !== undefined) comp.motionBlur = patch.motionBlur;
+    if (patch.shutterAngle !== undefined) comp.shutterAngle = patch.shutterAngle;
+    if (patch.shutterPhase !== undefined) comp.shutterPhase = patch.shutterPhase;
+    const expectedFrames = patch.durationFrames ?? Math.round(beforeDuration * comp.frameRate);
+    if (Math.round(comp.durationSeconds * comp.frameRate) !== expectedFrames)
+      reject(
+        "INVALID_VALUE",
+        "AE refused or clamped the comp duration: AE value " + comp.durationSeconds + " s."
+      );
+    if (patch.size !== undefined && (comp.width !== patch.size[0] || comp.height !== patch.size[1]))
+      reject(
+        "INVALID_VALUE",
+        "AE refused or clamped the comp size: " + comp.width + "x" + comp.height + "."
+      );
+    if (patch.frameRate !== undefined && Math.abs(comp.frameRate - patch.frameRate) > 1e-6)
+      reject("INVALID_VALUE", "AE refused or clamped the frame rate: " + comp.frameRate + ".");
+    if (
+      patch.workArea !== undefined &&
+      (Math.round((comp.workAreaStart ?? 0) * comp.frameRate) !== patch.workArea.startFrame ||
+        Math.round(((comp.workAreaStart ?? 0) + (comp.workAreaDuration ?? 0)) * comp.frameRate) !==
+          patch.workArea.endFrame)
+    )
+      reject("INVALID_VALUE", "AE refused or clamped the work area.");
+  }
   private preflight(batch: HostBatch, comp: FakeComp): void {
     if (batch.expectRevision !== this.revision(comp.id))
       reject("STALE_STATE", "The comp changed since inspection.");
@@ -1926,6 +2017,30 @@ export class FakeAe implements PlanHost {
             if (this.layerInkRect(m.layer) === null)
               reject("UNSUPPORTED", op.op + " refuses layers without a measurable box.");
           }
+          continue;
+        }
+        if (op.op === "setCompSettings") {
+          // Structural rules (at most one, alone for frameRate/durationFrames)
+          // ran in batchProblem; here preflight against the native comp state.
+          const cs = BATCH_CONTRACT.compSettings;
+          const patch = op.patch;
+          const fps = patch.frameRate ?? comp.frameRate;
+          const durationFrames =
+            patch.durationFrames ?? Math.round(comp.durationSeconds * comp.frameRate);
+          if (patch.durationFrames !== undefined && patch.durationFrames / fps > cs.durationSeconds)
+            reject(
+              "LIMIT_EXCEEDED",
+              "setCompSettings duration is limited to " +
+                cs.durationSeconds +
+                " seconds of frames at the resulting frame rate."
+            );
+          if (patch.workArea !== undefined && patch.workArea.endFrame > durationFrames)
+            reject(
+              "INVALID_VALUE",
+              "workArea endFrame must be at most the comp duration in frames (" +
+                durationFrames +
+                ")."
+            );
           continue;
         }
         if (op.op === "setLayerSwitches") {
@@ -3693,6 +3808,11 @@ export class FakeAe implements PlanHost {
             frameRate: op.frameRate,
             frameDuration: 1 / op.frameRate,
             durationSeconds: op.durationFrames / op.frameRate,
+            workAreaStart: 0,
+            workAreaDuration: op.durationFrames / op.frameRate,
+            motionBlur: false,
+            shutterAngle: 180,
+            shutterPhase: 0,
             layers: []
           });
           compRefs[op.ref] = id;
@@ -4085,6 +4205,8 @@ export class FakeAe implements PlanHost {
           created.push(clone.id);
           changed.push(clone.id);
           comp.layers.splice(comp.layers.indexOf(source), 0, clone);
+        } else if (op.op === "setCompSettings") {
+          this.applyFakeCompSettings(comp, op);
         } else if (op.op === "createComp") {
           reject("VALIDATION_FAILED", "Comp batches cannot create comps.");
         } else if (op.op === "createFolder" || op.op === "moveItems" || op.op === "renameItem") {

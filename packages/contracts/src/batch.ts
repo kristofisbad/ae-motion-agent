@@ -161,6 +161,34 @@ export const BATCH_CONTRACT = {
     avOnly: ["motionBlur", "collapseTransformation", "adjustmentLayer", "quality", "solo"],
     labelMax: 16
   },
+  // Stage 17 item 3 (D24): setCompSettings patches the plan's target comp.
+  // Product bounds mirror createComp (AE 26.5 itself accepts 4-30000 px,
+  // PAR 0.01-100, 1-999 fps and up to 10800 s).
+  compSettings: {
+    fields: [
+      "size",
+      "pixelAspect",
+      "frameRate",
+      "durationFrames",
+      "background",
+      "workArea",
+      "motionBlur",
+      "shutterAngle",
+      "shutterPhase"
+    ],
+    sizeMin: 4,
+    sizeMax: 30000,
+    pixelAspectMin: 0.01,
+    pixelAspectMax: 100,
+    frameRateMin: 1,
+    frameRateMax: 999,
+    // At most 10800 seconds of frames at the comp's frame rate after the patch.
+    durationSeconds: 10800,
+    shutterAngleMin: 0,
+    shutterAngleMax: 720,
+    shutterPhaseMin: -360,
+    shutterPhaseMax: 360
+  },
   // createImage: an absolute local drive path the user gave (no UNC or device
   // paths, no "..", PNG/JPEG only); the host also checks existence and size.
   imageFile: {
@@ -366,6 +394,8 @@ export const BATCH_CONTRACT = {
       pixelAspect: "pixelAspect",
       background: "rgb"
     },
+    // Stage 17 item 3 (D24): patch the batch's target comp settings.
+    setCompSettings: { patch: "compPatch" },
     // Moves all attributes; ref names the replacing precomp layer and new comp.
     precompose: { layers: "layers", ref: "ref", name: "name" },
     // Retime every keyed property of one inspected layer in place (Stage 4).
@@ -887,6 +917,8 @@ export type BatchOperation =
       pixelAspect: number;
       background: Rgb;
     }
+  // Stage 17 item 3 (D24): nonempty comp settings patch on the batch's comp.
+  | { op: "setCompSettings"; patch: BatchCompPatch }
   | { op: "precompose"; layers: LayerTarget[]; ref: string; name: string }
   | { op: "offsetKeys"; layer: { id: number }; frames: number }
   | { op: "scaleKeyTiming"; layer: { id: number }; factor: number; anchorFrame: number }
@@ -1049,6 +1081,22 @@ export interface BatchMaskKey {
 }
 export type BlendMode = keyof typeof BATCH_CONTRACT.blendModes;
 export type MatteType = keyof typeof BATCH_CONTRACT.matteTypes;
+// Stage 17 item 3 (D24): comp work area in comp frames at the post-patch fps.
+export interface CompWorkArea {
+  startFrame: number;
+  endFrame: number;
+}
+export interface BatchCompPatch {
+  size?: Pair;
+  pixelAspect?: number;
+  frameRate?: number;
+  durationFrames?: number;
+  background?: Rgb;
+  workArea?: CompWorkArea;
+  motionBlur?: boolean;
+  shutterAngle?: number;
+  shutterPhase?: number;
+}
 export type LayerQuality = keyof typeof BATCH_CONTRACT.layerQualities;
 export interface LayerSwitchesPatch {
   motionBlur?: boolean;
@@ -1260,6 +1308,8 @@ function field(value: unknown, kind: string): boolean {
       );
     case "compSize":
       return vector(value, 2, 4, 30000) && (value as number[]).every(Number.isInteger);
+    case "compPatch":
+      return compPatchValid(value);
     case "frameRate":
       return number(value, 1, 999);
     case "pixelAspect":
@@ -2008,6 +2058,53 @@ export function temporalArray(value: unknown): value is TemporalEase[] {
     )
   );
 }
+// Stage 17 item 3 (D24): a nonempty subset of the comp settings fields. The
+// workArea <= durationFrames cross-check runs here when the patch carries its
+// own durationFrames, and in the plan validator / native preflight otherwise.
+export function compPatchValid(value: unknown): boolean {
+  const cs = BATCH_CONTRACT.compSettings;
+  if (!record(value) || Object.keys(value).length === 0) return false;
+  if (!Object.keys(value).every((key) => (cs.fields as readonly string[]).includes(key)))
+    return false;
+  if (
+    own(value, "size") &&
+    !(
+      vector(value.size, 2, cs.sizeMin, cs.sizeMax) &&
+      (value.size as number[]).every(Number.isInteger)
+    )
+  )
+    return false;
+  if (own(value, "pixelAspect") && !number(value.pixelAspect, cs.pixelAspectMin, cs.pixelAspectMax))
+    return false;
+  if (own(value, "frameRate") && !number(value.frameRate, cs.frameRateMin, cs.frameRateMax))
+    return false;
+  if (own(value, "durationFrames") && !integer(value.durationFrames, 1)) return false;
+  if (own(value, "background") && !vector(value.background, 3, 0, 1)) return false;
+  if (own(value, "workArea")) {
+    const area = value.workArea;
+    if (
+      !record(area) ||
+      !exact(area, ["startFrame", "endFrame"]) ||
+      !integer(area.startFrame, 0) ||
+      !integer(area.endFrame, 0) ||
+      area.endFrame <= area.startFrame ||
+      (own(value, "durationFrames") && area.endFrame > (value.durationFrames as number))
+    )
+      return false;
+  }
+  if (own(value, "motionBlur") && typeof value.motionBlur !== "boolean") return false;
+  if (
+    own(value, "shutterAngle") &&
+    !number(value.shutterAngle, cs.shutterAngleMin, cs.shutterAngleMax)
+  )
+    return false;
+  if (
+    own(value, "shutterPhase") &&
+    !number(value.shutterPhase, cs.shutterPhaseMin, cs.shutterPhaseMax)
+  )
+    return false;
+  return true;
+}
 function problem(code: AgentError["code"], message: string, operationIndex?: number): AgentError {
   return {
     code,
@@ -2061,7 +2158,8 @@ export function batchProblem(
   let created = 0,
     createdFolders = 0,
     effectOperations = 0,
-    masksAdded = 0;
+    masksAdded = 0,
+    compSettingsSeen = false;
   for (const [index, op] of batch.operations.entries()) {
     if (!record(op) || typeof op.op !== "string" || !own(BATCH_CONTRACT.operations, op.op))
       return problem("VALIDATION_FAILED", "Unwhitelisted batch operation.", index);
@@ -2399,6 +2497,27 @@ export function batchProblem(
           return problem("INVALID_VALUE", "align to selection requires at least 2 layers.", index);
         if (op.op === "distribute" && layers.length < BATCH_CONTRACT.layout.minDistribute)
           return problem("INVALID_VALUE", "distribute requires at least 3 layers.", index);
+        continue;
+      }
+      if (op.op === "setCompSettings") {
+        // Comp-target batches only: project batches refuse it above. At most
+        // one per batch, and a frameRate/durationFrames change must be alone.
+        if (compSettingsSeen)
+          return problem("VALIDATION_FAILED", "At most one setCompSettings per batch.", index);
+        compSettingsSeen = true;
+        const patch = op.patch as BatchCompPatch;
+        if (
+          (patch.frameRate !== undefined || patch.durationFrames !== undefined) &&
+          batch.operations.length > 1
+        ) {
+          const alone = problem(
+            "VALIDATION_FAILED",
+            "setCompSettings that changes frameRate or durationFrames must be the only operation in the batch.",
+            index
+          );
+          alone.hint = "Change frame rate or duration in its own plan, then inspect again.";
+          return alone;
+        }
         continue;
       }
       const layer = op.layer as LayerTarget;

@@ -88,7 +88,7 @@ The unit the AI submits for create/edit work.
   `delete` (owned layers only unless the user explicitly asked), `createComp`,
   `placeComp`, `precompose`.
 - Macro: `stagger`. Key retiming: `offsetKeys`, `scaleKeyTiming`. Effects,
-  masks and layer switches: see their sections below.
+  masks, layer switches and comp settings: see their sections below.
 - Ease classes: `linear`, `hold`, `ease`, `easeIn`, `easeOut`, plus
   `custom` (speed/influence).
 
@@ -771,6 +771,47 @@ Shadow` 9000) with only the target layer selected, inside the plan's undo
   layer that another live layer uses as its matte refuses `INVALID_VALUE`;
   precompose refuses either end of a link (`UNSUPPORTED`), now in core as well
   as the native preflight. `duplicate` copies keep the source's matte link.
+
+### Comp settings (D24)
+
+- `setCompSettings {patch}` edits the plan's target comp — comp-target plans
+  only (project plans refuse it, `VALIDATION_FAILED`). At most one
+  `setCompSettings` per plan (`VALIDATION_FAILED`). The patch is a nonempty
+  subset of:
+  - `size: [int, int]`, each 4–30000 (the `createComp` bounds). Layers are
+    **not** moved or scaled — that is native AE behaviour.
+  - `pixelAspect`: number 0.01–100.
+  - `frameRate`: number 1–999, fractional allowed (like `createComp`).
+  - `durationFrames`: integer ≥ 1, at most 10800 seconds of frames at the
+    comp's frame rate after the patch (`LIMIT_EXCEEDED`).
+  - `background`: `#RRGGBB` (the comp's `bgColor`).
+  - `workArea: {startFrame: int ≥ 0, endFrame: int}` with `endFrame >
+startFrame` and `endFrame <= durationFrames` (the patched duration if
+    present, else the inspected one); frames are at the post-patch frame rate.
+  - `motionBlur`: boolean (the comp's "Enable Motion Blur" switch,
+    `comp.motionBlur`).
+  - `shutterAngle`: number 0–720; `shutterPhase`: number -360–360.
+- Ordering rule: when the patch changes `frameRate` or `durationFrames`, the
+  `setCompSettings` operation must be the **only** operation in the plan
+  (`VALIDATION_FAILED`, hint "Change frame rate or duration in its own plan,
+  then inspect again."), because every other op's frames depend on them.
+  Otherwise it may be mixed with other ops anywhere in the plan.
+- The host writes in this order: `frameRate`, `durationFrames`
+  (`comp.duration = frames / frameRate`), `size` (`width`/`height`),
+  `pixelAspect`, `background` (`bgColor` as 0–1 floats), `workArea`
+  (`workAreaStart = start/fps`, `workAreaDuration = (end-start)/fps`),
+  `motionBlur`, `shutterAngle`, `shutterPhase`. After writing it verifies
+  natively — exact frame count via `Math.round(duration*fps)`, size, fps
+  within 1e-6, work-area frames — and fails the plan with `INVALID_VALUE` plus
+  the AE value when AE clamped a value; AE throwing on an out-of-range value
+  is caught and mapped to `INVALID_VALUE`. Node validation and the ES3 host
+  validate the same bounds; preflight checks the patch against the inspected /
+  native comp state before any write. The result is the normal plan result
+  (new revision).
+- `ae_inspect_comp` reports `background` (`#RRGGBB`), `workArea`
+  (`{startFrame, endFrame}` in frames), `motionBlur`, `shutterAngle` and
+  `shutterPhase` in the comp settings (absent from older hosts), alongside
+  the existing size/fps/duration.
 
 ### Marker operations
 

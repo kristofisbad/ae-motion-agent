@@ -124,6 +124,10 @@ test("fixture preparation uses the real compiler and writes only ignored trusted
       "tests/host/ProjectHousekeeping-SelfTest.jsx",
       resolve(directory, "tests/host/ProjectHousekeeping-SelfTest.jsx")
     );
+    await cp(
+      "tests/host/CompSettings-SelfTest.jsx",
+      resolve(directory, "tests/host/CompSettings-SelfTest.jsx")
+    );
     await mkdir(resolve(directory, "dist/ae-panel/jsx"), { recursive: true });
     await writeFile(resolve(directory, "dist/ae-panel/jsx/host.jsx"), hostSource());
     await build({
@@ -317,6 +321,14 @@ test("fixture preparation uses the real compiler and writes only ignored trusted
     );
     assert.ok(!imgLike.includes("/* @CREATE_IMAGE_LIKE_PLANS@ */ []"));
     assert.match(imgLike, /"op":"createImage"/);
+    const compSettings = await readFile(
+      resolve(directory, ".local/stage-2/CompiledCompSettings-SelfTest.jsx"),
+      "utf8"
+    );
+    assert.ok(!compSettings.includes("/* @COMP_SETTINGS_PLANS@ */ []"));
+    assert.match(compSettings, /"name":"compSettingsMixed"/);
+    assert.match(compSettings, /"name":"compSettingsTimingAlone"/);
+    assert.match(compSettings, /"op":"setCompSettings"/);
     assert.match(imgLike, /"like":\{"compId":12/);
     const projectHousekeeping = await readFile(
       resolve(directory, ".local/stage-2/CompiledProjectHousekeeping-SelfTest.jsx"),

@@ -407,8 +407,9 @@ gap list in this order:
    `ae-motion-contracts`). Open: dash/gap/offset keys (keyable dashes).
 2. Masks on any layer — shipped as `addMask`/`setMask`/`setMaskKeys`/
    `removeMask` (contract D22 in `ae-motion-contracts`).
-3. `setCompSettings` on existing comps: duration, size, fps, background,
-   work area, motion-blur switch.
+3. `setCompSettings` on existing comps — shipped as `setCompSettings`
+   (contract D24 in `ae-motion-contracts`): duration, size, fps, background,
+   work area, motion-blur switch, shutter angle/phase.
 4. Transform control: separate dimensions (X/Y), spatial interpolation (motion
    path, auto-orient), `setKeyframes {replace: true}`, re-ease keys in place,
    custom eases on `setEffectKeys`.
@@ -571,7 +572,9 @@ that includes the measurement tool), park, or drop.
 
 ## 12. Next action
 
-Stage 17, shipped: items 1 (stroke details, D20), 2 (masks, D22), 9 (layer
-switches, D21), 13 (align and distribute, D26) and 14 (project housekeeping
-with `ae_list_items`, D25), plus the tool-text refactor (D23). Building: item 3
-`setCompSettings` (D24), verified in real AE 2026 before merging. Then the remaining items (4–8, 10–12, 15) in waves, and Checkpoint 17.
+Stage 17, shipped: items 1 (stroke details, D20), 2 (masks, D22), 3
+(`setCompSettings`, D24), 9 (layer switches, D21), 13 (align and distribute,
+D26) and 14 (project housekeeping with `ae_list_items`, D25), plus the
+tool-text refactor (D23). Next: the remaining items (4–8, 10–12, 15) in
+parallel waves, one git worktree per item, each verified in real AE 2026 and
+merged one at a time; then Checkpoint 17.

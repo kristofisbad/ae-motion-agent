@@ -369,8 +369,9 @@ test("capabilities come from the contracts and need no AE call", async () => {
   const { call } = await connect(ae);
   const capabilities = await call("ae_capabilities");
   assert.equal(capabilities.isError, false);
-  assert.equal(capabilities.data.operations.length, 57);
+  assert.equal(capabilities.data.operations.length, 58);
   assert.ok(capabilities.data.operations.includes("setLayerSwitches"));
+  assert.ok(capabilities.data.operations.includes("setCompSettings"));
   assert.ok(capabilities.data.operations.includes("addMask"));
   assert.ok(capabilities.data.operations.includes("setMask"));
   assert.ok(capabilities.data.operations.includes("setMaskKeys"));

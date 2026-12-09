@@ -161,6 +161,8 @@ const PROJECT_ITEM_NAMES = {
   "{id: int} | {ref: string} | {root: true}": "Folder",
   "{id: int} | {ref: string}": "Item"
 };
+const COMP_SETTINGS_NOTES =
+  "Comp settings: comp-target plans only, at most one setCompSettings per plan. A patch changing frameRate or durationFrames must be the plan's only operation (every other op's frames depend on them). size does not move or scale layers. workArea frames are at the post-patch frame rate, endFrame <= durationFrames; durationFrames <= 10800 s at the resulting fps. Inspection reports background (#RRGGBB), workArea {startFrame, endFrame}, motionBlur, shutterAngle, shutterPhase.";
 const OP_NOTES: Record<string, string> = {
   addMask: MASK_NOTES,
   setMask: MASK_NOTES,
@@ -170,6 +172,7 @@ const OP_NOTES: Record<string, string> = {
   removeOwnedMarkers: MARKER_NOTES,
   setLayerSwitches:
     "Switches: AV switches refuse cameras/lights; unlock (locked: false) before editing a locked layer; locked: true must be its last op.",
+  setCompSettings: COMP_SETTINGS_NOTES,
   setTrimPaths:
     "Trim 0-100; with vector patches an inspected path, group+index adds one. PctKeys = {frame, value: 0..100, ease}[]; DegKeys = {frame, value: -360000..360000, ease}[].",
   copyAnimation: COPY_NOTES,
