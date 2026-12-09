@@ -894,7 +894,7 @@ changedLayerIds}`.
   inside `host.jsx`'s private closure, with a build-time top-level name
   collision check against `host.jsx` and `batch.jsx`) and binary `.ffx` presets
   under `apps/ae-panel/ffx/` (copied to `dist/ae-panel/ffx/`).
-- `autocarousel.create` (pinned to `autocarousel@70b88e950ee6ede5ba2d83189340718520e26e6b`):
+- `autocarousel.create` (pinned to `autocarousel@379b62945381861acfd4c38660cfd8187e6225a9`):
   wraps `acCreateCarouselCore(comp, cards, options)` on 4–50 targets, setting
   `AC_FFX_ROOT` in `host.jsx` to the first folder that holds `Carousel 3D
 Ellipse.ffx`: beside `$.fileName` (hosts loaded with `$.evalFile`, as the
@@ -915,7 +915,7 @@ changedLayers: cardLayers}`. Shapes are `linear`, `ellipse`, `sphere`;
   `path` is not offered (it needs a path layer). The 2D combination rules are
   checked in contracts before anything runs (the host keeps the same refusal).
   Covered since its native suite passed (`test:ae:autocarousel`, AE 27.0x78).
-- `cascade.create` (pinned to `cascade@cf554d6564b4defe5c3fcd98f3a10eff0166a9cd`):
+- `cascade.create` (pinned to `cascade@afaef47f6696c31c2a078ee84653ccfc498c129e`):
   wraps `CASCADE_LIBRARY.createRigCore(comp, layers, orderId, loopId)` on 2–50
   targets (Cascade chooses the leader from the animated layer in `targets`),
   forwarding `order` (`left`, `right`, `center`, `edges`, `top`, `bottom`,
@@ -923,7 +923,7 @@ changedLayers: cardLayers}`. Shapes are `linear`, `ellipse`, `sphere`;
   (0–1000, default 4) to the controller's `Delay` slider in the same plan,
   returning `{controlLayer, changedLayers: memberLayers}`. Covered since
   `test:ae:cascade` passed (AE 27.0x78).
-- `proxrig.create` (pinned to `proxrig@f4e44fa05631a23fca9cbba355f46d9a08b9c956`):
+- `proxrig.create` (pinned to `proxrig@b808d16ed822fa74177e89069571981c717dda2f`):
   wraps `PROXRIG_LIBRARY.createRigCore(comp, drivers, targets, propertyIds, null)`
   on 2–50 targets where the first `driverCount` (1–49, default 1, must be
   `< targets.length`) layers are drivers and the rest are reacting targets,
