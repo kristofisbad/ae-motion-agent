@@ -73,7 +73,7 @@ export const OWNER_ACTION_BUNDLES: readonly OwnerActionBundle[] = [
   {
     id: "proxrig",
     repo: "proxrig",
-    commit: "e0ae572bb4630b15341005a4385195dcc1cf6113",
+    commit: "a87383731f7f697d063b7f0fa4b72c4cee2385fe",
     files: ["ProxRig.jsx"]
   }
 ];
@@ -266,7 +266,7 @@ export const OWNER_ACTIONS: readonly OwnerAction[] = [
     version: 1,
     source: {
       repo: "proxrig",
-      commit: "e0ae572bb4630b15341005a4385195dcc1cf6113",
+      commit: "a87383731f7f697d063b7f0fa4b72c4cee2385fe",
       files: ["ProxRig.jsx"]
     },
     description:

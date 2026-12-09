@@ -1,4 +1,4 @@
-// Desktop coordination adapted from verified figma-to-ae 747a56d.
+// Desktop coordination adapted from verified figma-to-ae 1e6e178.
 // Keep the legacy shared lease filename for cross-repository exclusion.
 // Never expire/adopt a lease or kill AE.
 import { randomUUID } from "node:crypto";

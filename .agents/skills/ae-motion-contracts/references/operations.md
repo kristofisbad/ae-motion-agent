@@ -923,7 +923,7 @@ changedLayers: cardLayers}`. Shapes are `linear`, `ellipse`, `sphere`;
   (0–1000, default 4) to the controller's `Delay` slider in the same plan,
   returning `{controlLayer, changedLayers: memberLayers}`. Covered since
   `test:ae:cascade` passed (AE 27.0x78).
-- `proxrig.create` (pinned to `proxrig@e0ae572bb4630b15341005a4385195dcc1cf6113`):
+- `proxrig.create` (pinned to `proxrig@a87383731f7f697d063b7f0fa4b72c4cee2385fe`):
   wraps `PROXRIG_LIBRARY.createRigCore(comp, drivers, targets, propertyIds, null)`
   on 2–50 targets where the first `driverCount` (1–49, default 1, must be
   `< targets.length`) layers are drivers and the rest are reacting targets,

@@ -1,4 +1,4 @@
-// Startup/reuse pattern adapted from verified figma-to-ae 747a56d.
+// Startup/reuse pattern adapted from verified figma-to-ae 1e6e178.
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

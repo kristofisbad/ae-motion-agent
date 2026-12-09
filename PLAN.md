@@ -393,7 +393,7 @@ Sizes: S (an evening), M (a few sessions), L (a week+ of spare time).
 | —      | —          | OpenTable fix list (2026-11-24/25): cross-comp copies, measure, recolor, fitFont, expressions, presets (D11–D17)        |
 | —      | —          | `placeComp`: place an existing comp as a layer in another comp (owner request 2026-11-25)                               |
 | —      | —          | video-scripts fix list (2026-12-07): stale project, named effect/carousel errors, inspect `fields` + cap                |
-| 16     | —          | Tried and dropped (owner, 2026-12-08): user-installed action packs and Scripts-folder calling — reverted (524a9f5, D19) |
+| 16     | —          | Tried and dropped (owner, 2026-12-08): user-installed action packs and Scripts-folder calling — reverted (9d695dc, D19) |
 
 Rules for all shipped stages are in `ae-motion-contracts`. Stage 6 was never
 used.

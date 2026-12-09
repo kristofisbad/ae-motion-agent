@@ -1,4 +1,4 @@
-// Bundling/copy pattern adapted from verified figma-to-ae 747a56d.
+// Bundling/copy pattern adapted from verified figma-to-ae 1e6e178.
 import { build } from "esbuild";
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";

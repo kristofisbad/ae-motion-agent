@@ -1,4 +1,4 @@
-// Routing/authentication pattern adapted from verified figma-to-ae 747a56d.
+// Routing/authentication pattern adapted from verified figma-to-ae 1e6e178.
 // No scene transfers, asset channels, plan interpretation, or mutation retries.
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { WebSocket, WebSocketServer } from "ws";
