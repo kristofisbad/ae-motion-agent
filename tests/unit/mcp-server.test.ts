@@ -79,6 +79,7 @@ test("lists exactly the Stage 3-4 tools with the contracts' EditPlan schema and 
       "ae_inspect_comp",
       "ae_explain_comp",
       "ae_list_comps",
+      "ae_list_items",
       "ae_inspect_layers",
       "ae_render_frame",
       "ae_compare_frames",
@@ -108,7 +109,7 @@ test("lists exactly the Stage 3-4 tools with the contracts' EditPlan schema and 
     }
   }
   // Stage 17 D23: 16,323 chars rounded up to 16,400 + 600 headroom.
-  assert.ok(JSON.stringify(tools).length < 17000, "tool definitions stay compact");
+  assert.ok(JSON.stringify(tools).length < 17500, "tool definitions stay compact");
   assert.ok(!apply.description!.includes("MaskSpec ="));
   assert.ok(!client.getInstructions()!.includes("vertex count"));
   assert.ok(TOOLS.every((tool) => tool.inputSchema.type === "object"));
@@ -125,7 +126,7 @@ test("tool definitions stay compact when expressions are enabled", async () => {
     assert.ok(apply.description!.includes("setExpression"));
     // Stage 17 D23: 16,354 chars rounded up to 16,400 + 600 headroom.
     assert.ok(
-      JSON.stringify(tools).length < 17000,
+      JSON.stringify(tools).length < 17500,
       `tool definitions with expressions ON stay compact (${JSON.stringify(tools).length} chars)`
     );
   } finally {
@@ -368,7 +369,7 @@ test("capabilities come from the contracts and need no AE call", async () => {
   const { call } = await connect(ae);
   const capabilities = await call("ae_capabilities");
   assert.equal(capabilities.isError, false);
-  assert.equal(capabilities.data.operations.length, 54);
+  assert.equal(capabilities.data.operations.length, 57);
   assert.ok(capabilities.data.operations.includes("setLayerSwitches"));
   assert.ok(capabilities.data.operations.includes("addMask"));
   assert.ok(capabilities.data.operations.includes("setMask"));

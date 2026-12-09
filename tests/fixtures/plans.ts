@@ -1172,3 +1172,22 @@ export function alignPlans(context: PlanContext): Record<string, EditPlan> {
     ])
   };
 }
+export function projectHousekeepingPlans(context: ProjectContext): Record<string, EditPlan> {
+  return {
+    createAndOrganize: projectPlan(context, [
+      { op: "createFolder", ref: "rootA", name: "01 Comps" },
+      { op: "createFolder", ref: "subB", name: "Nested", parent: { ref: "rootA" } },
+      {
+        op: "createComp",
+        ref: "hero",
+        name: "Hero Temp",
+        size: [640, 360],
+        frameRate: 30,
+        durationFrames: 30
+      },
+      { op: "moveItems", items: [{ ref: "hero" }], to: { ref: "subB" } },
+      { op: "renameItem", item: { ref: "hero" }, name: "Hero Final" },
+      { op: "renameItem", item: { ref: "subB" }, name: "Sub Comps" }
+    ])
+  };
+}

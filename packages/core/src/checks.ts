@@ -95,7 +95,7 @@ export function checkTargets(
       continue;
     }
     const id =
-      "ref" in op && op.op !== "createComp" && op.op !== "addMask"
+      "ref" in op && op.op !== "createComp" && op.op !== "createFolder" && op.op !== "addMask"
         ? createdRefs[op.ref]
         : undefined;
     if (id !== undefined) ids.push(id);

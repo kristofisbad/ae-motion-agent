@@ -36,7 +36,15 @@ export const BATCH_CONTRACT = {
     effectParams: 128,
     // Stage 17 item 2 masks: max added per batch, max inspected per layer.
     masksAdded: 32,
-    inspectMasks: 32
+    inspectMasks: 32,
+    // Stage 17 item 14 project housekeeping: max folders per plan, max items per moveItems.
+    createdFolders: 50,
+    moveItems: 200
+  },
+  // Stage 17 item 14: project housekeeping (folders, move, rename items).
+  projectHousekeeping: {
+    nameMax: 255,
+    itemTypes: ["comp", "footage", "folder", "solid"]
   },
   // Stage 17 item 2: masks on any AV layer (probed AE 26.5, mask-facts.md).
   masks: {
@@ -461,9 +469,22 @@ export const BATCH_CONTRACT = {
     removeMask: { layer: "layer", mask: "maskTarget" },
     // Stage 17 item 13: align and distribute world boxes (D26). x/y are null when unused.
     align: { layers: "layoutLayers", to: "alignTarget", x: "alignX", y: "alignY", frame: "frame" },
-    distribute: { layers: "layoutLayers", axis: "layoutAxis", by: "distributeBy", frame: "frame" }
+    distribute: { layers: "layoutLayers", axis: "layoutAxis", by: "distributeBy", frame: "frame" },
+    // Stage 17 item 14: project housekeeping (project-target plans only).
+    createFolder: { ref: "ref", name: "itemName", parent: "folderTarget" },
+    moveItems: { items: "projectItems", to: "folderTarget" },
+    renameItem: { item: "projectItem", name: "itemName" }
   },
-  projectOperations: ["createComp", "copyAnimation", "copyEffects", "recolor", "createImage"],
+  projectOperations: [
+    "createComp",
+    "createFolder",
+    "moveItems",
+    "renameItem",
+    "copyAnimation",
+    "copyEffects",
+    "recolor",
+    "createImage"
+  ],
   recolorLimits: {
     maxPairs: 32,
     maxWrites: 5000,
@@ -982,12 +1003,18 @@ export type BatchOperation =
       axis: LayoutAxis;
       by: DistributeBy;
       frame: number;
-    };
+    }
+  | { op: "createFolder"; ref: string; name: string; parent: FolderTarget }
+  | { op: "moveItems"; items: ProjectItemTarget[]; to: FolderTarget }
+  | { op: "renameItem"; item: ProjectItemTarget; name: string };
 export type AlignTarget = (typeof BATCH_CONTRACT.layout.alignTargets)[number];
 export type AlignX = (typeof BATCH_CONTRACT.layout.alignX)[number];
 export type AlignY = (typeof BATCH_CONTRACT.layout.alignY)[number];
 export type LayoutAxis = (typeof BATCH_CONTRACT.layout.axes)[number];
 export type DistributeBy = (typeof BATCH_CONTRACT.layout.distributeBy)[number];
+export type ProjectItemType = (typeof BATCH_CONTRACT.projectHousekeeping.itemTypes)[number];
+export type ProjectItemTarget = { id: number } | { ref: string };
+export type FolderTarget = ProjectItemTarget | { root: true };
 export type MaskMode = keyof typeof BATCH_CONTRACT.masks.modes;
 export type MaskKeyProperty = "path" | "feather" | "opacity" | "expansion";
 export type MaskTarget = { index: number } | { ref: string };
@@ -1085,6 +1112,14 @@ function text(value: unknown, max: number): value is string {
     typeof value === "string" && value.length >= 1 && value.length <= max && !/[\x00]/.test(value)
   );
 }
+export function itemNameValid(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length >= 1 &&
+    value.length <= BATCH_CONTRACT.projectHousekeeping.nameMax &&
+    !/[\x00-\x1f\x7f]/.test(value)
+  );
+}
 function ref(value: unknown): value is string {
   return (
     typeof value === "string" &&
@@ -1132,6 +1167,8 @@ function field(value: unknown, kind: string): boolean {
       return ref(value);
     case "name":
       return text(value, 256);
+    case "itemName":
+      return itemNameValid(value);
     case "optionalName":
       return value === null || text(value, 256);
     case "text":
@@ -1269,10 +1306,23 @@ function field(value: unknown, kind: string): boolean {
             (TEXT_JUSTIFICATIONS as readonly string[]).includes(value.justify)))
       );
     case "layer":
+    case "projectItem":
       return (
         record(value) &&
         ((exact(value, ["id"]) && integer(value.id, 1)) ||
           (exact(value, ["ref"]) && ref(value.ref)))
+      );
+    case "folderTarget":
+      return (
+        field(value, "projectItem") ||
+        (record(value) && exact(value, ["root"]) && value.root === true)
+      );
+    case "projectItems":
+      return (
+        Array.isArray(value) &&
+        value.length >= 1 &&
+        value.length <= BATCH_CONTRACT.limits.moveItems &&
+        Array.from(value).every((item) => field(item, "projectItem"))
       );
     case "parent":
     case "optionalLayer":
@@ -2001,7 +2051,15 @@ export function batchProblem(
   const effectRefs = new Map<string, string>();
   // Mask ref -> owning layer identity; mask refs have their own namespace.
   const maskRefs = new Map<string, string>();
+  // Project item refs created in this batch (comps and folders) and simulated parent keys.
+  const itemRefKinds = new Map<string, "comp" | "folder">();
+  const folderParents = new Map<string, string>();
+  const projectItemKey = (target: ProjectItemTarget): string =>
+    "id" in target ? "id:" + target.id : "ref:" + target.ref;
+  const folderTargetKey = (target: FolderTarget): string =>
+    "root" in target ? "root" : projectItemKey(target);
   let created = 0,
+    createdFolders = 0,
     effectOperations = 0,
     masksAdded = 0;
   for (const [index, op] of batch.operations.entries()) {
@@ -2022,12 +2080,21 @@ export function batchProblem(
     if (op.op === "createComp" && batch.compId !== null)
       return problem("VALIDATION_FAILED", "Comp batches cannot create comps.", index);
     if (
+      (op.op === "createFolder" || op.op === "moveItems" || op.op === "renameItem") &&
+      batch.compId !== null
+    )
+      return problem(
+        "VALIDATION_FAILED",
+        "Project housekeeping operations require a project-targeted plan ({project: true, expectRevision}).",
+        index
+      );
+    if (
       batch.compId === null &&
       !(BATCH_CONTRACT.projectOperations as readonly string[]).includes(op.op)
     )
       return problem(
         "VALIDATION_FAILED",
-        "Project-scoped batches contain only createComp, copyAnimation, copyEffects, recolor or createImage (with like).",
+        "Project-scoped batches contain only createComp, createFolder, moveItems, renameItem, copyAnimation, copyEffects, recolor or createImage (with like).",
         index
       );
     const optionalFields = op.op === "createShape" && op.shape === "rect" ? ["roundness"] : [];
@@ -2199,9 +2266,83 @@ export function batchProblem(
       if (refs.has(op.ref as string))
         return problem("VALIDATION_FAILED", "Duplicate created-layer reference.", index);
       refs.add(op.ref as string);
+      if (op.op === "createComp") itemRefKinds.set(op.ref as string, "comp");
       if (++created > BATCH_CONTRACT.limits.createdLayers)
         return problem("LIMIT_EXCEEDED", "Too many layers or comps created by one batch.", index);
     } else {
+      if (op.op === "createFolder") {
+        const parent = op.parent as FolderTarget;
+        if ("ref" in parent) {
+          if (!itemRefKinds.has(parent.ref))
+            return problem(
+              "VALIDATION_FAILED",
+              "Folder reference must be created before use.",
+              index
+            );
+          if (itemRefKinds.get(parent.ref) !== "folder")
+            return problem("INVALID_VALUE", "Parent folder must be a folder, not a comp.", index);
+        }
+        if (refs.has(op.ref as string))
+          return problem("VALIDATION_FAILED", "Duplicate created-item reference.", index);
+        if (++createdFolders > BATCH_CONTRACT.limits.createdFolders)
+          return problem(
+            "LIMIT_EXCEEDED",
+            "At most " + BATCH_CONTRACT.limits.createdFolders + " folders may be created per plan.",
+            index
+          );
+        refs.add(op.ref as string);
+        itemRefKinds.set(op.ref as string, "folder");
+        folderParents.set("ref:" + (op.ref as string), folderTargetKey(parent));
+        continue;
+      }
+      if (op.op === "moveItems") {
+        const to = op.to as FolderTarget;
+        if ("ref" in to) {
+          if (!itemRefKinds.has(to.ref))
+            return problem(
+              "VALIDATION_FAILED",
+              "Destination folder reference must be created before use.",
+              index
+            );
+          if (itemRefKinds.get(to.ref) !== "folder")
+            return problem("INVALID_VALUE", "Destination must be a folder, not a comp.", index);
+        }
+        const destKey = folderTargetKey(to);
+        const seen = new Set<string>();
+        for (const entry of op.items as ProjectItemTarget[]) {
+          if ("ref" in entry && !itemRefKinds.has(entry.ref))
+            return problem(
+              "VALIDATION_FAILED",
+              "Item reference must be created before use.",
+              index
+            );
+          const key = projectItemKey(entry);
+          if (seen.has(key)) return problem("INVALID_VALUE", "Duplicate item in moveItems.", index);
+          seen.add(key);
+          if (key === destKey)
+            return problem("INVALID_VALUE", "Cannot move a folder into itself.", index);
+          let cursor: string | undefined = destKey;
+          let depth = 0;
+          while (cursor !== undefined && cursor !== "root" && depth < 256) {
+            if (cursor === key)
+              return problem(
+                "INVALID_VALUE",
+                "Cannot move a folder into one of its descendants.",
+                index
+              );
+            cursor = folderParents.get(cursor);
+            depth += 1;
+          }
+        }
+        for (const key of seen) folderParents.set(key, destKey);
+        continue;
+      }
+      if (op.op === "renameItem") {
+        const target = op.item as ProjectItemTarget;
+        if ("ref" in target && !itemRefKinds.has(target.ref))
+          return problem("VALIDATION_FAILED", "Item reference must be created before use.", index);
+        continue;
+      }
       if (op.op === "addMarkers" || op.op === "removeOwnedMarkers") {
         const target = op.target as { layer?: LayerTarget };
         if (target.layer !== undefined && "ref" in target.layer && !refs.has(target.layer.ref))

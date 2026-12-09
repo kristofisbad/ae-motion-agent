@@ -432,7 +432,9 @@ gap list in this order:
 13. Align and distribute to comp or selection — shipped as `align` and
     `distribute` (contract D26 in `ae-motion-contracts`); layout templates
     reuse their math.
-14. Project housekeeping: folders, move and rename items and comps.
+14. Project housekeeping: folders, move and rename items and comps — shipped as
+    `createFolder`/`moveItems`/`renameItem` plus `ae_list_items` (contract D25
+    in `ae-motion-contracts`).
 15. Convert text/vector layers to shapes (whitelisted menu command after a
     probe).
 
@@ -440,7 +442,7 @@ Every new operation: a guarded real-AE matchName probe first, fake-AE/ES3
 parity tests, a native harness on AE 2026, and guide text. New operations go
 into `DETAIL_OPERATIONS` (signature fetched on demand with
 `ae_capabilities {ops}`, D23) unless they are core, so MCP tool text stays
-under its 17,000-character budget.
+under its 17,500-character budget.
 
 **Checkpoint 17:** the owner prompt suite — "buttcap the lines", "dash this
 stroke", "mask a wipe reveal", "put these in a grid" — each done in one plan on
@@ -570,8 +572,6 @@ that includes the measurement tool), park, or drop.
 ## 12. Next action
 
 Stage 17, shipped: items 1 (stroke details, D20), 2 (masks, D22), 9 (layer
-switches, D21) and 13 (align and distribute, D26), plus the tool-text refactor
-(D23). Building in parallel, one
-git worktree per item, each reviewed and verified in real AE 2026 before
-merging one at a time: item 3 `setCompSettings` (D24) and item 14 project
-housekeeping with `ae_list_items` (D25). Then the remaining items (4–8, 10–12, 15) in waves, and Checkpoint 17.
+switches, D21), 13 (align and distribute, D26) and 14 (project housekeeping
+with `ae_list_items`, D25), plus the tool-text refactor (D23). Building: item 3
+`setCompSettings` (D24), verified in real AE 2026 before merging. Then the remaining items (4–8, 10–12, 15) in waves, and Checkpoint 17.

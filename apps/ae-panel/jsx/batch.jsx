@@ -113,6 +113,14 @@ function boundedText(value, max) {
     typeof value === "string" && value.length >= 1 && value.length <= max && !/[\x00]/.test(value)
   );
 }
+function validItemName(value) {
+  return (
+    typeof value === "string" &&
+    value.length >= 1 &&
+    value.length <= contract.batch.projectHousekeeping.nameMax &&
+    !/[\x00-\x1f\x7f]/.test(value)
+  );
+}
 function batchRef(value) {
   return (
     typeof value === "string" &&
@@ -536,11 +544,26 @@ function batchField(value, type) {
   )
     return validPaint(value, type);
   if (type === "stylePatch") return validTextStyle(value, false);
-  if (type === "layer")
+  if (type === "layer" || type === "projectItem")
     return (
       (exactFields(value, ["id"]) && integer(value.id, 1)) ||
       (exactFields(value, ["ref"]) && batchRef(value.ref))
     );
+  if (type === "itemName") return validItemName(value);
+  if (type === "folderTarget")
+    return (
+      batchField(value, "projectItem") || (exactFields(value, ["root"]) && value.root === true)
+    );
+  if (type === "projectItems") {
+    if (
+      !(value instanceof Array) ||
+      value.length < 1 ||
+      value.length > contract.batch.limits.moveItems
+    )
+      return false;
+    for (i = 0; i < value.length; i += 1) if (!batchField(value[i], "projectItem")) return false;
+    return true;
+  }
   if (type === "parent") return value === null || batchField(value, "layer");
   if (type === "path") return !!writeSpec(value);
   if (type === "value")
@@ -1849,10 +1872,13 @@ function validateOwnerAction(op, refs, index) {
 }
 function validateBatch(batch) {
   var refs = {},
+    itemRefKinds = {},
+    folderParents = {},
     effectRefs = {},
     maskRefs = {},
     effectOperations = 0,
     masksAdded = 0,
+    createdFolders = 0,
     budgets = {},
     created = 0,
     i,
@@ -1864,7 +1890,12 @@ function validateBatch(batch) {
     spec,
     identity,
     easeDimensions,
-    count;
+    count,
+    destKey,
+    seenItems,
+    itemKey,
+    cursor,
+    depth;
   if (
     !exactFields(batch, [
       "schemaVersion",
@@ -1904,10 +1935,19 @@ function validateBatch(batch) {
           fields[key] = contract.batch.shapeFields[op.shape][key];
     if (op.op === "createComp" && batch.compId !== null)
       batchFail("VALIDATION_FAILED", "Comp batches cannot create comps.", i);
+    if (
+      (op.op === "createFolder" || op.op === "moveItems" || op.op === "renameItem") &&
+      batch.compId !== null
+    )
+      batchFail(
+        "VALIDATION_FAILED",
+        "Project housekeeping operations require a project-targeted plan ({project: true, expectRevision}).",
+        i
+      );
     if (batch.compId === null && !listed(contract.batch.projectOperations, op.op))
       batchFail(
         "VALIDATION_FAILED",
-        "Project-scoped batches contain only createComp, copyAnimation, copyEffects, recolor or createImage (with like).",
+        "Project-scoped batches contain only createComp, createFolder, moveItems, renameItem, copyAnimation, copyEffects, recolor or createImage (with like).",
         i
       );
     names = ["op"];
@@ -2005,10 +2045,75 @@ function validateBatch(batch) {
       if (own(refs, "$" + op.ref))
         batchFail("VALIDATION_FAILED", "Duplicate created-layer reference.", i);
       refs["$" + op.ref] = true;
+      if (op.op === "createComp") itemRefKinds["$" + op.ref] = "comp";
       created += 1;
       if (created > contract.batch.limits.createdLayers)
         batchFail("LIMIT_EXCEEDED", "Too many layers or comps created by one batch.", i);
     } else {
+      if (op.op === "createFolder") {
+        if (own(op.parent, "ref")) {
+          if (!own(itemRefKinds, "$" + op.parent.ref))
+            batchFail("VALIDATION_FAILED", "Folder reference must be created before use.", i);
+          if (itemRefKinds["$" + op.parent.ref] !== "folder")
+            batchFail("INVALID_VALUE", "Parent folder must be a folder, not a comp.", i);
+        }
+        if (own(refs, "$" + op.ref))
+          batchFail("VALIDATION_FAILED", "Duplicate created-item reference.", i);
+        createdFolders += 1;
+        if (createdFolders > contract.batch.limits.createdFolders)
+          batchFail(
+            "LIMIT_EXCEEDED",
+            "At most " + contract.batch.limits.createdFolders + " folders may be created per plan.",
+            i
+          );
+        refs["$" + op.ref] = true;
+        itemRefKinds["$" + op.ref] = "folder";
+        if (own(op.parent, "root")) folderParents["$ref:" + op.ref] = "$root";
+        else if (own(op.parent, "ref")) folderParents["$ref:" + op.ref] = "$ref:" + op.parent.ref;
+        else folderParents["$ref:" + op.ref] = "$id:" + op.parent.id;
+        continue;
+      }
+      if (op.op === "moveItems") {
+        if (own(op.to, "ref")) {
+          if (!own(itemRefKinds, "$" + op.to.ref))
+            batchFail(
+              "VALIDATION_FAILED",
+              "Destination folder reference must be created before use.",
+              i
+            );
+          if (itemRefKinds["$" + op.to.ref] !== "folder")
+            batchFail("INVALID_VALUE", "Destination must be a folder, not a comp.", i);
+        }
+        if (own(op.to, "root")) destKey = "$root";
+        else if (own(op.to, "ref")) destKey = "$ref:" + op.to.ref;
+        else destKey = "$id:" + op.to.id;
+        seenItems = {};
+        for (j = 0; j < op.items.length; j += 1) {
+          if (own(op.items[j], "ref") && !own(itemRefKinds, "$" + op.items[j].ref))
+            batchFail("VALIDATION_FAILED", "Item reference must be created before use.", i);
+          itemKey = own(op.items[j], "ref") ? "$ref:" + op.items[j].ref : "$id:" + op.items[j].id;
+          if (own(seenItems, itemKey))
+            batchFail("INVALID_VALUE", "Duplicate item in moveItems.", i);
+          seenItems[itemKey] = true;
+          if (itemKey === destKey)
+            batchFail("INVALID_VALUE", "Cannot move a folder into itself.", i);
+          cursor = destKey;
+          depth = 0;
+          while (cursor && cursor !== "$root" && depth < 256) {
+            if (cursor === itemKey)
+              batchFail("INVALID_VALUE", "Cannot move a folder into one of its descendants.", i);
+            cursor = own(folderParents, cursor) ? folderParents[cursor] : "";
+            depth += 1;
+          }
+        }
+        for (itemKey in seenItems) if (own(seenItems, itemKey)) folderParents[itemKey] = destKey;
+        continue;
+      }
+      if (op.op === "renameItem") {
+        if (own(op.item, "ref") && !own(itemRefKinds, "$" + op.item.ref))
+          batchFail("VALIDATION_FAILED", "Item reference must be created before use.", i);
+        continue;
+      }
       if (op.op === "addMarkers" || op.op === "removeOwnedMarkers") {
         if (
           own(op.target, "layer") &&
@@ -5303,11 +5408,47 @@ function preflightProject(batch) {
     installed = null,
     originalItems = null,
     compLayerCounts = {},
+    simParent = {},
+    simFolderRefs = {},
+    p = project(),
     likeInfo,
     compKey,
+    destKey,
+    movedKeys,
+    entry,
+    found,
+    itemKey,
+    isFolder,
+    cursor,
+    depth,
     i,
     j,
     op;
+  function resolveSimFolder(target) {
+    var folder;
+    if (own(target, "root")) return "$root";
+    if (own(target, "ref")) {
+      if (!own(simFolderRefs, "$" + target.ref))
+        fail("INVALID_VALUE", "Destination must be a folder, not a comp.");
+      return "$ref:" + target.ref;
+    }
+    folder = findProjectItem(target.id);
+    if (!folder) fail("COMP_NOT_FOUND", "Folder " + target.id + " does not exist.");
+    if (!(folder instanceof FolderItem))
+      fail("INVALID_VALUE", "Item " + target.id + " is not a folder.");
+    if (folder === p.rootFolder) return "$root";
+    return "$id:" + folder.id;
+  }
+  function simParentOf(key) {
+    var item;
+    if (own(simParent, key)) return simParent[key];
+    if (key.substr(0, 4) === "$id:") {
+      item = findProjectItem(Number(key.substr(4)));
+      if (!item || !item.parentFolder || item.parentFolder === p.rootFolder) return "$root";
+      return "$id:" + item.parentFolder.id;
+    }
+    return "$root";
+  }
   if (projectRevision() !== batch.expectRevision)
     fail("STALE_STATE", "The project changed since inspection. Inspect again.");
   for (i = 0; i < batch.operations.length; i += 1) {
@@ -5316,6 +5457,52 @@ function preflightProject(batch) {
       if (op.op === "createComp") {
         if (typeof project().items.addComp !== "function")
           fail("UNSUPPORTED", "Native comp creation is unavailable.");
+        simParent["$ref:" + op.ref] = "$root";
+      } else if (op.op === "createFolder") {
+        if (typeof p.items.addFolder !== "function")
+          fail("UNSUPPORTED", "Native folder creation is unavailable.");
+        destKey = resolveSimFolder(op.parent);
+        simFolderRefs["$" + op.ref] = true;
+        simParent["$ref:" + op.ref] = destKey;
+      } else if (op.op === "moveItems") {
+        destKey = resolveSimFolder(op.to);
+        movedKeys = [];
+        for (j = 0; j < op.items.length; j += 1) {
+          entry = op.items[j];
+          if (own(entry, "ref")) {
+            itemKey = "$ref:" + entry.ref;
+            isFolder = own(simFolderRefs, "$" + entry.ref);
+          } else {
+            found = findProjectItem(entry.id);
+            if (!found) fail("COMP_NOT_FOUND", "Project item " + entry.id + " does not exist.");
+            if (found === p.rootFolder) fail("INVALID_VALUE", "Cannot move the root folder.");
+            itemKey = "$id:" + found.id;
+            isFolder = found instanceof FolderItem;
+          }
+          if (isFolder) {
+            cursor = destKey;
+            depth = 0;
+            while (cursor && cursor !== "$root" && depth < 256) {
+              if (cursor === itemKey)
+                fail(
+                  "INVALID_VALUE",
+                  "Cannot move a folder into itself or one of its descendants."
+                );
+              cursor = simParentOf(cursor);
+              depth += 1;
+            }
+            if (depth >= 256)
+              fail("LIMIT_EXCEEDED", "Folder hierarchy exceeds maximum safe depth.");
+          }
+          movedKeys[movedKeys.length] = itemKey;
+        }
+        for (j = 0; j < movedKeys.length; j += 1) simParent[movedKeys[j]] = destKey;
+      } else if (op.op === "renameItem") {
+        if (own(op.item, "id")) {
+          found = findProjectItem(op.item.id);
+          if (!found) fail("COMP_NOT_FOUND", "Project item " + op.item.id + " does not exist.");
+          if (found === p.rootFolder) fail("INVALID_VALUE", "Cannot rename the root folder.");
+        }
       } else if (op.op === "createImage") {
         preflightImage(op);
         likeInfo = preflightImageLike(op, null, targets, null, {}, compSelections);
@@ -5411,6 +5598,45 @@ function createBatchComp(op, batch, compRefs, itemIds) {
     Math.abs(comp.duration / comp.frameDuration - op.durationFrames) > 0.001
   )
     fail("HOST_EXCEPTION", "Native comp settings did not match the requested comp.");
+  return comp;
+}
+function resolveBatchProjectItem(target, projectItemRefs) {
+  var found;
+  if (own(target, "ref")) {
+    if (!own(projectItemRefs, "$" + target.ref))
+      fail("HOST_EXCEPTION", "Project item reference is missing.");
+    return projectItemRefs["$" + target.ref];
+  }
+  found = findProjectItem(target.id);
+  if (!found) fail("COMP_NOT_FOUND", "Project item " + target.id + " does not exist.");
+  return found;
+}
+function resolveBatchFolder(target, projectItemRefs) {
+  if (own(target, "root")) return project().rootFolder;
+  return resolveBatchProjectItem(target, projectItemRefs);
+}
+function createBatchFolder(op, batch, folderRefs, itemIds, projectItemRefs) {
+  var p = project(),
+    parentFolder = resolveBatchFolder(op.parent, projectItemRefs),
+    folder = p.items.addFolder(op.name);
+  if (!(folder instanceof FolderItem) || !integer(folder.id, 1))
+    fail("HOST_EXCEPTION", "Native folder creation did not return a folder.");
+  // Record the identity before metadata/parent writes can fail.
+  folderRefs[op.ref] = folder.id;
+  uniqueId(itemIds, folder.id);
+  markCreated(folder, batch.taskId);
+  if (parentFolder && (!folder.parentFolder || folder.parentFolder.id !== parentFolder.id))
+    folder.parentFolder = parentFolder;
+  return folder;
+}
+function applyBatchMoveItems(op, projectItemRefs) {
+  var dest = resolveBatchFolder(op.to, projectItemRefs),
+    j,
+    item;
+  for (j = 0; j < op.items.length; j += 1) {
+    item = resolveBatchProjectItem(op.items[j], projectItemRefs);
+    if (!item.parentFolder || item.parentFolder.id !== dest.id) item.parentFolder = dest;
+  }
 }
 function precomposeBatchLayers(op, batch, context, result, refs, compRefs, movedIds, itemIds) {
   var comp = context.comp,
@@ -8486,6 +8712,8 @@ function applyBatch(batch, result) {
     comp,
     refs = {},
     compRefs = {},
+    folderRefs = {},
+    projectItemRefs = {},
     movedIds = {},
     sourceRefs = {},
     itemIds = [],
@@ -8538,7 +8766,28 @@ function applyBatch(batch, result) {
       attempted = true;
       /* @HOST_TEST_OPERATION_BOUNDARY@ */
       if (op.op === "createComp") {
-        createBatchComp(op, batch, compRefs, itemIds);
+        projectItemRefs["$" + op.ref] = createBatchComp(op, batch, compRefs, itemIds);
+        completed += 1;
+        continue;
+      }
+      if (op.op === "createFolder") {
+        projectItemRefs["$" + op.ref] = createBatchFolder(
+          op,
+          batch,
+          folderRefs,
+          itemIds,
+          projectItemRefs
+        );
+        completed += 1;
+        continue;
+      }
+      if (op.op === "moveItems") {
+        applyBatchMoveItems(op, projectItemRefs);
+        completed += 1;
+        continue;
+      }
+      if (op.op === "renameItem") {
+        resolveBatchProjectItem(op.item, projectItemRefs).name = op.name;
         completed += 1;
         continue;
       }
@@ -8883,6 +9132,7 @@ function applyBatch(batch, result) {
         completed === 0 &&
         result.createdLayerIds.length === 0 &&
         result.changedLayerIds.length === 0 &&
+        itemIds.length === 0 &&
         project().revision === revisionAtStart;
     } catch (revisionReadError) {
       unchangedAtFailure = false;
@@ -8924,6 +9174,7 @@ function applyBatch(batch, result) {
     createdItemIds: itemIds,
     createdFolderIds: folderIds,
     createdCompRefs: compRefs,
+    createdFolderRefs: folderRefs,
     movedLayerIds: movedIds,
     ownerActions: ownerActions
   };

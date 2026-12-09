@@ -21,7 +21,8 @@ import {
   shapeTextPlans,
   compositionPlans,
   projectContext,
-  projectPlans
+  projectPlans,
+  projectHousekeepingPlans
 } from "../tests/fixtures/plans";
 const context = planContext();
 context.layers = [];
@@ -1048,6 +1049,26 @@ if (alignSource.split(alignMarker).length !== 2)
 writeFileSync(
   ".local/stage-2/CompiledAlign-SelfTest.jsx",
   alignSource.replace(alignMarker, () => JSON.stringify(alignFixtures)),
+  "utf8"
+);
+const projectHousekeepingFixtures = Object.entries(projectHousekeepingPlans(projectContext())).map(
+  ([name, plan]) => ({
+    name,
+    batch: compilePlan(plan, projectContext()).batch
+  })
+);
+const projectHousekeepingSource = readFileSync(
+    "tests/host/ProjectHousekeeping-SelfTest.jsx",
+    "utf8"
+  ),
+  projectHousekeepingMarker = "/* @PROJECT_HOUSEKEEPING_PLANS@ */ []";
+if (projectHousekeepingSource.split(projectHousekeepingMarker).length !== 2)
+  throw new Error("Expected one ProjectHousekeeping fixture marker.");
+writeFileSync(
+  ".local/stage-2/CompiledProjectHousekeeping-SelfTest.jsx",
+  projectHousekeepingSource.replace(projectHousekeepingMarker, () =>
+    JSON.stringify(projectHousekeepingFixtures)
+  ),
   "utf8"
 );
 process.stdout.write(

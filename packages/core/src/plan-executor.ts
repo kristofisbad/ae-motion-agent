@@ -505,7 +505,12 @@ export async function applyPlan(
         fail("PROTOCOL_MISMATCH", "Host success was incomplete.", true);
       const refs = compiled.batch.operations
         .filter(
-          (op) => "ref" in op && op.op !== "createComp" && op.op !== "addMask" && op.ref !== null
+          (op) =>
+            "ref" in op &&
+            op.op !== "createComp" &&
+            op.op !== "createFolder" &&
+            op.op !== "addMask" &&
+            op.ref !== null
         )
         .map((op) => (op as { ref: string }).ref);
       const createdRefs = data.createdRefs;
@@ -579,16 +584,21 @@ export async function applyPlan(
       if (
         !isRecord(data.createdSourceRefs) ||
         !isRecord(data.createdCompRefs) ||
+        !isRecord(data.createdFolderRefs) ||
         !isRecord(data.movedLayerIds) ||
         !Array.isArray(data.createdItemIds) ||
         !Array.isArray(data.createdFolderIds)
       )
         fail("PROTOCOL_MISMATCH", "Host omitted created project-item identities.", true);
-      // New comps (createComp and each precompose) and the moved-layer ID map.
+      // New comps (createComp and each precompose), folders (createFolder) and the moved-layer ID map.
       const compRefs = compiled.batch.operations
         .filter((op) => op.op === "createComp" || op.op === "precompose")
         .map((op) => (op as { ref: string }).ref);
       const compIds = Object.values(data.createdCompRefs);
+      const createdFolderRefNames = compiled.batch.operations
+        .filter((op) => op.op === "createFolder")
+        .map((op) => (op as { ref: string }).ref);
+      const explicitFolderIds = Object.values(data.createdFolderRefs);
       const movedTargets = compiled.batch.operations.flatMap((op) =>
         op.op === "precompose" ? op.layers : []
       );
@@ -597,6 +607,11 @@ export async function applyPlan(
         Object.keys(data.createdCompRefs).length !== compRefs.length ||
         compRefs.some((ref) => !Object.prototype.hasOwnProperty.call(data.createdCompRefs, ref)) ||
         new Set(compIds).size !== compIds.length ||
+        Object.keys(data.createdFolderRefs).length !== createdFolderRefNames.length ||
+        createdFolderRefNames.some(
+          (ref) => !Object.prototype.hasOwnProperty.call(data.createdFolderRefs, ref)
+        ) ||
+        new Set(explicitFolderIds).size !== explicitFolderIds.length ||
         moved.length !== movedTargets.length ||
         movedTargets.some(
           (target) =>
@@ -615,8 +630,16 @@ export async function applyPlan(
         ) ||
         new Set(moved.map(([, id]) => id)).size !== moved.length
       )
-        fail("PROTOCOL_MISMATCH", "Created comps or moved layers did not match the plan.", true);
-      const sourceIds = [...Object.values(data.createdSourceRefs), ...compIds];
+        fail(
+          "PROTOCOL_MISMATCH",
+          "Created comps, folders or moved layers did not match the plan.",
+          true
+        );
+      const sourceIds = [
+        ...Object.values(data.createdSourceRefs),
+        ...compIds,
+        ...explicitFolderIds
+      ];
       const itemIds = data.createdItemIds;
       const folderIds = data.createdFolderIds;
       if (
@@ -627,10 +650,14 @@ export async function applyPlan(
         ![...sourceIds, ...itemIds, ...folderIds].every(
           (id) => typeof id === "number" && Number.isSafeInteger(id) && id > 0
         ) ||
-        new Set(sourceIds).size !== sourceRefs.length + compRefs.length ||
+        new Set(sourceIds).size !==
+          sourceRefs.length + compRefs.length + createdFolderRefNames.length ||
         new Set([...sourceIds, ...folderIds]).size !== sourceIds.length + folderIds.length ||
         folderIds.length > sourceRefs.length ||
         !compIds.every((id) => typeof id === "number" && Number.isSafeInteger(id) && id > 0) ||
+        !explicitFolderIds.every(
+          (id) => typeof id === "number" && Number.isSafeInteger(id) && id > 0
+        ) ||
         itemIds.length !== sourceIds.length + folderIds.length ||
         new Set(itemIds).size !== itemIds.length ||
         [...sourceIds, ...folderIds].some((id) => !itemIds.includes(id))

@@ -49,7 +49,9 @@ import {
   type MaskShape,
   type MaskSpec,
   type MaskPatch,
-  type MaskKeyValue
+  type MaskKeyValue,
+  type ProjectItemTarget,
+  type FolderTarget
 } from "./batch";
 import { LIMITS, type AgentError } from "./index";
 import {
@@ -245,6 +247,10 @@ export type PlanOperation =
       pixelAspect?: number;
       background?: string;
     }
+  // Stage 17 item 14: project housekeeping (project-target plans only).
+  | { op: "createFolder"; ref: string; name: string; parent?: FolderTarget }
+  | { op: "moveItems"; items: ProjectItemTarget[]; to: FolderTarget }
+  | { op: "renameItem"; item: ProjectItemTarget; name: string }
   // Moves all attributes of the listed layers into a new comp. Their native IDs
   // are replaced; ref names the new comp and the precomp layer replacing them.
   | { op: "precompose"; layers: LayerTarget[]; ref: string; name?: string }
@@ -711,6 +717,14 @@ export function planOperations(
         pixelAspect: op.pixelAspect ?? 1,
         background: colorRgb(op.background ?? "#000000")
       };
+    if (op.op === "createFolder")
+      return {
+        op: "createFolder",
+        ref: op.ref,
+        name: op.name,
+        parent: op.parent ?? { root: true }
+      };
+    if (op.op === "moveItems" || op.op === "renameItem") return { ...op };
     if (op.op === "setTextStyle")
       return {
         ...op,
@@ -991,6 +1005,9 @@ export function planProblem(
       setTiming: ["layer", "timing"],
       duplicate: ["layer", "ref"],
       createComp: ["ref", "size", "frameRate", "durationFrames"],
+      createFolder: ["ref", "name"],
+      moveItems: ["items", "to"],
+      renameItem: ["item", "name"],
       precompose: ["layers", "ref"],
       stagger: ["layers", "stepFrames", "order"],
       offsetKeys: ["layer", "frames"],
@@ -1090,7 +1107,9 @@ export function planProblem(
                                         ? ["keep", "respace", "frame"]
                                         : op.op === "addMask"
                                           ? ["ref"]
-                                          : ["name"];
+                                          : op.op === "createFolder"
+                                            ? ["parent"]
+                                            : ["name"];
     if (
       !own(fields, op.op) ||
       !exact(
@@ -1110,7 +1129,8 @@ export function planProblem(
           op.op === "fitFont" ||
           op.op === "align" ||
           op.op === "distribute" ||
-          op.op === "addMask"
+          op.op === "addMask" ||
+          op.op === "createFolder"
           ? optional
           : []
       )
@@ -1901,6 +1921,15 @@ const valueSchema = {
 };
 const propertySchema = { type: "string", enum: Object.keys(PROPERTY_ALIASES) };
 const nameSchema = stringSchema(256);
+const itemNameSchema = {
+  type: "string",
+  minLength: 1,
+  maxLength: BATCH_CONTRACT.projectHousekeeping.nameMax,
+  pattern: "^[^\\u0000-\\u001f\\u007f]+$"
+};
+const folderTargetSchema = {
+  oneOf: [targetSchema.oneOf[0], targetSchema.oneOf[1], objectSchema({ root: { const: true } })]
+};
 const refSchema = (targetSchema.oneOf[1]!.properties as Record<string, unknown>).ref;
 const temporalSchema = {
   type: "array",
@@ -2768,6 +2797,30 @@ const operationSchemas = [
     },
     ["by", "frame"]
   ),
+  objectSchema(
+    {
+      op: { const: "createFolder" },
+      ref: refSchema,
+      name: itemNameSchema,
+      parent: folderTargetSchema
+    },
+    ["parent"]
+  ),
+  objectSchema({
+    op: { const: "moveItems" },
+    items: {
+      type: "array",
+      minItems: 1,
+      maxItems: BATCH_CONTRACT.limits.moveItems,
+      items: targetSchema
+    },
+    to: folderTargetSchema
+  }),
+  objectSchema({
+    op: { const: "renameItem" },
+    item: targetSchema,
+    name: itemNameSchema
+  }),
   objectSchema({
     op: { const: "stagger" },
     layers: {
@@ -2844,6 +2897,9 @@ export const DETAIL_OPERATIONS = [
   "placeComp",
   "centerAnchor",
   "createImage",
+  "createFolder",
+  "moveItems",
+  "renameItem",
   "setExpression"
 ] as const;
 export type DetailOperation = (typeof DETAIL_OPERATIONS)[number];

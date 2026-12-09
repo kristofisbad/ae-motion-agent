@@ -446,6 +446,11 @@ export function validatePlan(
       }
       if (op.op === "createComp")
         reject("VALIDATION_FAILED", "Comps are created only by project-targeted plans.");
+      if (op.op === "createFolder" || op.op === "moveItems" || op.op === "renameItem")
+        reject(
+          "VALIDATION_FAILED",
+          "Project housekeeping operations run only in project-targeted plans."
+        );
       if (op.op === "ownerAction") {
         const action = findOwnerAction(op.action, ownerActions);
         if (!action || !action.covered)

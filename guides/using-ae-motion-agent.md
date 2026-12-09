@@ -219,6 +219,16 @@ comp with a plan targeting that comp.
 { "op": "placeComp", "ref": "screen", "comp": 42, "startFrame": 15, "above": { "id": 10 } }
 ```
 
+### Project housekeeping (folders, move, rename)
+
+Discover project item IDs and `projectRevision` with `ae_list_items` (filter by `query`, `type: comp|footage|folder|solid`, `folderId`, `offset`, `limit ≤ 200`). In a project-targeted plan (`target: {project: true, expectRevision}`), organize items with `createFolder`, `moveItems` (1–200 unique items, `to: Folder`), and `renameItem` (`Item = {id} | {ref}` from earlier `createComp`/`createFolder`; `Folder = Item | {root: true}`; names 1–255 printable; no delete). Moving a folder into itself/descendants or moving/renaming root refuses before mutating; moving an item already in the destination is a no-op.
+
+```json
+{"op": "createFolder", "ref": "comps", "name": "01 Comps"}
+{"op": "moveItems", "items": [{"id": 12}], "to": {"ref": "comps"}}
+{"op": "renameItem", "item": {"id": 12}, "name": "Main Comp"}
+```
+
 ### Copy animation and effects across comps
 
 Use a project plan (`target: {project: true, expectRevision}` from

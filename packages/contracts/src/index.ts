@@ -32,6 +32,7 @@ export const LIMITS = {
   inspectVectorKeyed: 100,
   fontPage: 500,
   compPage: 500,
+  itemPage: 200,
   // ae_render_frame: frames per call and the PNG wait budget (PLAN.md §4.2 render timeout).
   renderFrames: 6,
   renderTimeoutMs: 120_000,
@@ -143,6 +144,15 @@ export const HOST_CONTRACT = {
       mutates: false,
       params: { offset: { type: "offset" }, limit: { type: "limit", max: LIMITS.compPage } }
     },
+    listItems: {
+      mutates: false,
+      params: {
+        type: { type: "itemType" },
+        folderId: { type: "folderId" },
+        offset: { type: "offset" },
+        limit: { type: "limit", max: LIMITS.itemPage }
+      }
+    },
     listEffects: { mutates: false, params: {} },
     // Stage 10c: the chat panel's + menu (current frame, selected layers).
     panelContext: { mutates: false, params: { compId: { type: "id" } } },
@@ -190,6 +200,12 @@ export interface HostParams {
   listFonts: { offset?: number; limit?: number };
   explainLayers: { compId?: number; offset?: number; limit?: number };
   listComps: { offset?: number; limit?: number };
+  listItems: {
+    type?: "comp" | "footage" | "folder" | "solid";
+    folderId?: number;
+    offset?: number;
+    limit?: number;
+  };
   listEffects: Record<string, never>;
   panelContext: { compId?: number };
   selectLayers: { compId: number; layerIds: number[] };
@@ -416,6 +432,13 @@ export function validateHostRequest(
     const spec = schema[key];
     if (spec === undefined) return false;
     if (spec.type === "id" && !integer(item, 1)) return false;
+    if (spec.type === "folderId" && !integer(item, 0)) return false;
+    if (
+      spec.type === "itemType" &&
+      (typeof item !== "string" ||
+        !(BATCH_CONTRACT.projectHousekeeping.itemTypes as readonly string[]).includes(item))
+    )
+      return false;
     if (spec.type === "ids" && !ids(item, spec.max)) return false;
     if (spec.type === "offset" && !integer(item, 0)) return false;
     if (spec.type === "frame" && !integer(item, 0)) return false;

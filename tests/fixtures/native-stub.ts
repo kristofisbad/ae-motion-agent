@@ -45,7 +45,8 @@ comp.bgColor = [0.1, 0.2, 0.3]; comp.saveFrameToPng = function (time, file) { re
 comp.markerProperty = null;
 var nativeItems = [comp], nextItemId = 1000, solidFolder = null;
 var rootFolder = new FolderItem(); rootFolder.id = 1; rootFolder.comment = 'Owner root';
-var app = { version: "27.0-stub", project: { revision: 1, numItems: 1, rootFolder: rootFolder, dirty: false, file: null, activeItem: comp, renderQueue: { numItems: 0 }, item: function (i) { return nativeItems[i-1]; }, layerByID: function (id) { var every = allLayers.concat(otherLayers); for (var i = 0; i < every.length; i++) if (every[i].id === id) return every[i]; return null; } },
+comp.parentFolder = rootFolder;
+var app = { version: "27.0-stub", project: { revision: 1, numItems: 1, rootFolder: rootFolder, dirty: false, file: null, activeItem: comp, renderQueue: { numItems: 0 }, item: function (i) { return nativeItems[i-1]; }, itemByID: function (id) { for (var i = 0; i < nativeItems.length; i++) if (nativeItems[i].id === id) return nativeItems[i]; return null; }, layerByID: function (id) { var every = allLayers.concat(otherLayers); for (var i = 0; i < every.length; i++) if (every[i].id === id) return every[i]; return null; } },
   fonts: { allFonts: [[{ postScriptName: "ArialMT", isSubstitute: false }]] },
   effects: [{ matchName: "ADBE Gaussian Blur 2", displayName: "Gaussian Blur", category: "Blur & Sharpen" }, { matchName: "ADBE Ramp", displayName: "Gradient Ramp", category: "Generate" }, { matchName: "ADBE Displacement Map", displayName: "Displacement Map", category: "Distort" }],
   beginUndoGroup: function () { if (failAt === "begin") throw { description: "Begin failed" }; events.push("begin"); groupDepth++; },
@@ -53,7 +54,7 @@ var app = { version: "27.0-stub", project: { revision: 1, numItems: 1, rootFolde
 };
 function nativeSource(name, size, fill, pixelAspect) {
   if (!solidFolder) {
-    solidFolder = new FolderItem(); solidFolder.id = nextItemId++; solidFolder.name = 'Solids';
+    solidFolder = new FolderItem(); solidFolder.id = nextItemId++; solidFolder.name = 'Solids'; solidFolder.parentFolder = rootFolder;
     var folderComment = 'Native folder comment';
     Object.defineProperty(solidFolder, 'comment', {get: function() {return folderComment;}, set: function(value) {write('folder:comment'); folderComment = value;}});
     nativeItems.push(solidFolder);

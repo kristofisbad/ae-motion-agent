@@ -251,6 +251,15 @@
         if (spec.type === "batch") validateBatch(value);
         if (spec.type === "id" && !integer(value, 1))
           fail("VALIDATION_FAILED", "Expected a positive native ID.");
+        if (spec.type === "folderId" && !integer(value, 0))
+          fail("VALIDATION_FAILED", "Expected a non-negative folder ID.");
+        if (spec.type === "itemType") {
+          seen = false;
+          for (i = 0; i < contract.batch.projectHousekeeping.itemTypes.length; i += 1)
+            if (value === contract.batch.projectHousekeeping.itemTypes[i]) seen = true;
+          if (!seen)
+            fail("VALIDATION_FAILED", "Expected item type comp, footage, folder or solid.");
+        }
         if (spec.type === "offset" && !integer(value, 0))
           fail("VALIDATION_FAILED", "Expected a non-negative integer offset.");
         if (spec.type === "frame" && !integer(value, 0))
@@ -1710,6 +1719,84 @@
     }
     return names.join("/");
   }
+  function findProjectItem(targetId) {
+    var p = project(),
+      i,
+      item,
+      found;
+    if (p.rootFolder && p.rootFolder.id === targetId) return p.rootFolder;
+    if (typeof p.itemByID === "function") {
+      // AE 26.5 throws "Item Not Found" for a missing id instead of returning null.
+      try {
+        found = p.itemByID(targetId);
+      } catch (missing) {
+        return null;
+      }
+      return found ? found : null;
+    }
+    for (i = 1; i <= p.numItems; i += 1) {
+      item = p.item(i);
+      if (item.id === targetId) return item;
+    }
+    return null;
+  }
+  function projectItemType(item) {
+    if (item instanceof CompItem) return "comp";
+    if (item instanceof FolderItem) return "folder";
+    if (item instanceof FootageItem && item.mainSource instanceof SolidSource) return "solid";
+    return "footage";
+  }
+  // Read-only project item inventory in project order (comps, footage, folders, solids).
+  function listItems(params) {
+    var p = project(),
+      rootId = p.rootFolder ? p.rootFolder.id : 0,
+      offset = params.offset || 0,
+      limit = params.limit || contract.limits.itemPage,
+      filterType = own(params, "type") ? params.type : null,
+      filterFolder = own(params, "folderId") ? params.folderId : null,
+      folderObj,
+      maxScan = contract.batch.limits.sourceInventory,
+      scanCount = p.numItems,
+      truncated = false,
+      items = [],
+      total = 0,
+      i,
+      item,
+      itemType,
+      parentId;
+    if (filterFolder !== null) {
+      folderObj = findProjectItem(filterFolder);
+      if (!folderObj) fail("COMP_NOT_FOUND", "Folder " + filterFolder + " does not exist.");
+      if (!(folderObj instanceof FolderItem))
+        fail("INVALID_VALUE", "Item " + filterFolder + " is not a folder.");
+    }
+    if (scanCount > maxScan) {
+      scanCount = maxScan;
+      truncated = true;
+    }
+    for (i = 1; i <= scanCount; i += 1) {
+      item = p.item(i);
+      itemType = projectItemType(item);
+      parentId = item.parentFolder ? item.parentFolder.id : rootId;
+      if (filterType !== null && itemType !== filterType) continue;
+      if (filterFolder !== null && parentId !== filterFolder) continue;
+      if (total >= offset && items.length < limit)
+        items[items.length] = {
+          id: item.id,
+          name: item.name,
+          type: itemType,
+          folderId: parentId
+        };
+      total += 1;
+    }
+    return {
+      rootFolderId: rootId,
+      total: total,
+      offset: offset,
+      complete: !truncated && offset + items.length >= total,
+      items: items
+    };
+  }
   // Read-only comp inventory in project order; usedIn 0 marks top-level comps.
   function listComps(params) {
     var p = project(),
@@ -1898,6 +1985,7 @@
       else if (request.method === "listFonts") data = listFonts(request.params);
       else if (request.method === "explainLayers") data = explainLayers(request.params);
       else if (request.method === "listComps") data = listComps(request.params);
+      else if (request.method === "listItems") data = listItems(request.params);
       else if (request.method === "listEffects") data = listEffects();
       else if (request.method === "panelContext") data = panelContext(request.params);
       else if (request.method === "selectLayers") data = selectLayers(request.params);
@@ -1910,7 +1998,11 @@
       else if (request.method === "applyBatch") data = applyBatch(request.params.batch, result);
       else fail("VALIDATION_FAILED", "Unwhitelisted host method.");
       result.data = data;
-      if (request.method === "inspectProject" || request.method === "listComps")
+      if (
+        request.method === "inspectProject" ||
+        request.method === "listComps" ||
+        request.method === "listItems"
+      )
         result.revision = projectRevision();
       if (request.method === "inspectComp") result.revision = stateRevision(getComp(data.comp.id));
       if (

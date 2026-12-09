@@ -86,7 +86,7 @@ import effectsGuide from "../../../guides/effects.md";
 export const SERVER_INSTRUCTIONS = `AE Motion Agent controls the user's open After Effects project through validated plans. You never send scripts.
 Workflow: find the comp with ae_list_comps when the user names one, call ae_inspect_comp (or ae_status for new comps) and ae_inspect_layers for the layers you edit, then write ONE EditPlan and call ae_apply_plan. Use dryRun to check a plan without changing AE. Read the guide resource ${"`"}ae-motion-agent://guides/using-ae-motion-agent${"`"} for plan examples. When layers should follow a leader's animation, react to a moving layer, or move as a carousel, use the owner action from ${"`"}ae-motion-agent://guides/owner-tools${"`"}; never key it by hand. For effect recipes (glow, drop shadow, gradients, displacement, Colorama, motion blur, light sweep), read ${"`"}ae-motion-agent://guides/effects${"`"}. After visual changes follow ${"`"}ae-motion-agent://guides/self-check${"`"}: read Check warnings, ae_render_frame, fix at most twice, then stop. To recreate a reference image or video, follow ${"`"}ae-motion-agent://guides/recreation-workflow${"`"} (video: every frame).
 - Address existing layers by their numeric id from the inspection ({"id": 431}); layers created in the same plan by {"ref": "name"}. Never guess ids or use names as identity.
-- target: {"compId", "expectRevision"} from ae_inspect_comp; after an applied plan, the result's revision is that comp's new expectRevision. Any applied plan changes every other comp's revision, so inspect another comp again before planning there. Project targets {"project": true, "expectRevision": projectRevision from ae_status or ae_list_comps} run createComp, or cross-comp copyAnimation / copyEffects / recolor / createImage (with like) (addressing layers as {"compId", "id"} or {"comps", "match"}).
+- target: {"compId", "expectRevision"} from ae_inspect_comp; after an applied plan, the result's revision is that comp's new expectRevision. Any applied plan changes every other comp's revision, so inspect another comp again before planning there. Project targets {"project": true, "expectRevision": projectRevision from ae_status, ae_list_comps or ae_list_items} run createComp, createFolder, moveItems, renameItem, or cross-comp copyAnimation / copyEffects / recolor / createImage (with like) (addressing layers as {"compId", "id"} or {"comps", "match"}).
 - Frames are integers at the comp's real frame rate; colors are "#RRGGBB"; text fonts must be exact PostScript names from ae_list_fonts.
 - Properties: anchorPoint, position, scale, rotation, opacity. Remove keys before setting a static value. Ease: linear, hold, ease, easeIn, easeOut, custom.
 - Fill/stroke address shape contents by the vectors paths from ae_inspect_layers; a setStroke patch may also set lineCap, lineJoin, miterLimit and dashes (null clears them). precompose returns movedLayerIds (old -> new ids).
@@ -154,6 +154,13 @@ const MARKER_NOTES =
   "Markers: target {comp: true} or {layer}; comp frames, label 0-16. Replaces/removes only owned markers; frame collision refuses.";
 const COPY_NOTES =
   "CopyLayer = Layer | {compId, id}. CopyTo = CopyLayer[] | {comps: int[], match: string} (* wildcard).";
+const PROJECT_HOUSEKEEPING_NOTES =
+  "Project targets only ({project: true, expectRevision} from ae_status/ae_list_items). Item = {id} (from ae_list_items) | {ref} (earlier createComp/createFolder). Folder = Item | {root: true}. Names 1-255 printable. No delete.";
+const PROJECT_ITEM_OPS = new Set(["createFolder", "moveItems", "renameItem"]);
+const PROJECT_ITEM_NAMES = {
+  "{id: int} | {ref: string} | {root: true}": "Folder",
+  "{id: int} | {ref: string}": "Item"
+};
 const OP_NOTES: Record<string, string> = {
   addMask: MASK_NOTES,
   setMask: MASK_NOTES,
@@ -170,7 +177,15 @@ const OP_NOTES: Record<string, string> = {
   align:
     "Moves each layer's world box (at frame, default 0) to the comp frame or, with to: selection (2+ layers), to the union box of the listed layers; give x, y or both. Refuses parented, 3D and null layers, separated or expression-driven Position; keyed Position moves every key.",
   distribute:
-    "3+ layers: the two outermost by box centre on the axis stay, the rest are spaced evenly between them by equal centre steps (by: centers, default) or equal gaps. Same refusals as align."
+    "3+ layers: the two outermost by box centre on the axis stay, the rest are spaced evenly between them by equal centre steps (by: centers, default) or equal gaps. Same refusals as align.",
+  createFolder:
+    PROJECT_HOUSEKEEPING_NOTES +
+    " Parent defaults to root; max 50 createFolder/plan; returned in createdFolderRefs and createdItemIds.",
+  moveItems:
+    PROJECT_HOUSEKEEPING_NOTES +
+    " 1-200 unique items; refuses moving root or a folder into itself/descendants; already-in-dest is a no-op.",
+  renameItem:
+    PROJECT_HOUSEKEEPING_NOTES + " Renames any comp, footage, solid or folder; refuses root."
 };
 export function operationNames(expressions: boolean): string[] {
   return [...new Set(PLAN_OPERATIONS.map(opName))].filter(
@@ -179,8 +194,9 @@ export function operationNames(expressions: boolean): string[] {
 }
 export const OPERATION_NAMES = operationNames(false);
 function opSignature(name: string): string {
+  const names = PROJECT_ITEM_OPS.has(name) ? PROJECT_ITEM_NAMES : PLAN_NAMES;
   return PLAN_OPERATIONS.filter((item) => opName(item) === name)
-    .map((item) => abbreviate(schemaSignature(item), PLAN_NAMES))
+    .map((item) => abbreviate(schemaSignature(item), names))
     .join("\n");
 }
 const CORE_OP_LINES = PLAN_OPERATIONS.filter((item) => !DETAIL_OP_SET.has(opName(item)))
@@ -189,7 +205,7 @@ const CORE_OP_LINES = PLAN_OPERATIONS.filter((item) => !DETAIL_OP_SET.has(opName
 const planDescription = (expressions: boolean) =>
   "Validate, compile and apply one EditPlan in AE as one undo step. Refuses stale/unsafe plans before mutating; errors name failing operationIndex and hint. dryRun compiles only.\n" +
   "Revisions: applied plan returns `revision` (comp's new expectRevision) and invalidates all other comps' revisions.\n" +
-  "plan = {schemaVersion: 1, target: {compId, expectRevision} | {project: true, expectRevision}, intent: string (≤200 chars), assumptions: string[], operations: Op[] (≤300)}. Project targets take createComp, copyAnimation, copyEffects, recolor, createImage (with like: {compId, id}).\n" +
+  "plan = {schemaVersion: 1, target: {compId, expectRevision} | {project: true, expectRevision}, intent: string (≤200 chars), assumptions: string[], operations: Op[] (≤300)}. Project targets: createComp, createFolder, moveItems, renameItem, copyAnimation, copyEffects, recolor, createImage (like).\n" +
   "Names: Layer = {id} inspected | {ref} created earlier. Effect = {ref} from addEffect | {index, matchName} inspected. Prop = anchorPoint|position|scale|rotation|opacity. Ease = linear|hold|ease|easeIn|easeOut. Justify = left|center|right. ColorKeys = {frame, value: #RRGGBB, ease}[]. Params = {[name]: number|bool|string}.\n" +
   "Units: position/anchorPoint [x,y] px; scale [x,y] %; rotation deg; opacity 0-100; frames integers at comp fps; colors #RRGGBB; fonts exact PostScript. Custom ease: incoming/outgoing hold 1 {speed, influence}/side (3 for scale); first incoming/last outgoing speed 0. Remove keys before static writes. Effect params: matchName/exact name -> value (check ae_describe_effect). setFill/setStroke with vector patch an inspected path; group+index add one. setStroke also takes lineCap butt|round|projecting, lineJoin miter|round|bevel, miterLimit 1-100 and dashes null|{pattern: 1-3 {dash, gap} px + offset?}.\n" +
   "Op is one of:\n" +
@@ -292,6 +308,22 @@ export const TOOLS = [
       properties: {
         query: { type: "string", minLength: 1, maxLength: 100 },
         limit: { type: "integer", minimum: 1, maximum: LIMITS.compPage }
+      },
+      additionalProperties: false
+    }
+  },
+  {
+    name: "ae_list_items",
+    description:
+      "List project items: id, name, type, folderId, rootFolderId, projectRevision. Optional query (| for OR), type, folderId, offset, limit. Read-only.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", minLength: 1, maxLength: 100 },
+        type: { enum: ["comp", "footage", "folder", "solid"] },
+        folderId: { type: "integer", minimum: 0 },
+        offset: { type: "integer", minimum: 0 },
+        limit: { type: "integer", minimum: 1, maximum: LIMITS.itemPage }
       },
       additionalProperties: false
     }
@@ -944,6 +976,93 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
       matched: found.length,
       projectRevision: revision ?? null,
       comps: found.slice(0, max)
+    });
+  }
+  async function listProjectItems(
+    query: unknown,
+    type: unknown,
+    folderId: unknown,
+    offset: unknown,
+    limit: unknown
+  ): Promise<CallToolResult> {
+    const reqOffset = (offset as number | undefined) ?? 0;
+    const reqLimit = (limit as number | undefined) ?? LIMITS.itemPage;
+    const baseParams: {
+      type?: "comp" | "footage" | "folder" | "solid";
+      folderId?: number;
+    } = {
+      ...(type === undefined ? {} : { type: type as "comp" | "footage" | "folder" | "solid" }),
+      ...(folderId === undefined ? {} : { folderId: folderId as number })
+    };
+    if (query === undefined) {
+      const reply = await read("listItems", {
+        ...baseParams,
+        offset: reqOffset,
+        limit: reqLimit
+      });
+      const page = reply.result.data as {
+        rootFolderId: number;
+        total: number;
+        complete: boolean;
+        items: { id: number; name: string; type: string; folderId: number }[];
+      };
+      return text({
+        rootFolderId: page.rootFolderId,
+        projectRevision: reply.result.revision ?? null,
+        total: page.total,
+        complete: page.complete,
+        items: page.items as unknown as JsonValue
+      });
+    }
+    const wanted = (query as string)
+      .split("|")
+      .map((part) => part.trim().toLowerCase())
+      .filter((part) => part.length > 0);
+    const matched: JsonValue[] = [];
+    let scanOffset = 0,
+      scanTotal = 0,
+      rootFolderId = 0,
+      truncated = false,
+      pin: string | undefined,
+      revision: string | undefined;
+    for (;;) {
+      const reply = await read(
+        "listItems",
+        { ...baseParams, offset: scanOffset, limit: LIMITS.itemPage },
+        pin
+      );
+      pin ??= reply.hostSessionId;
+      if (revision !== undefined && reply.result.revision !== revision)
+        throw new MotionAgentError(
+          agentError("STALE_STATE", "The project changed while listing items; list again.")
+        );
+      revision = reply.result.revision;
+      const page = reply.result.data as {
+        rootFolderId: number;
+        total: number;
+        complete: boolean;
+        items: { id: number; name: string; type: string; folderId: number }[];
+      };
+      rootFolderId = page.rootFolderId;
+      scanTotal = page.total;
+      for (const item of page.items) {
+        const haystack = item.name.toLowerCase();
+        if (wanted.length === 0 || wanted.some((part) => haystack.includes(part)))
+          matched.push(item as unknown as JsonValue);
+      }
+      scanOffset += page.items.length;
+      if (page.items.length === 0 || scanOffset >= scanTotal) {
+        if (!page.complete) truncated = true;
+        break;
+      }
+    }
+    const slice = matched.slice(reqOffset, reqOffset + reqLimit);
+    return text({
+      rootFolderId,
+      projectRevision: revision ?? null,
+      total: matched.length,
+      complete: !truncated && reqOffset + slice.length >= matched.length,
+      items: slice
     });
   }
   interface RenderRequest {
@@ -1645,6 +1764,41 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
         )
           throw new McpError(ErrorCode.InvalidParams, "Invalid comp query or limit.");
         return await comps(input.query, input.limit);
+      }
+      if (name === "ae_list_items") {
+        const input = args(raw, ["query", "type", "folderId", "offset", "limit"]);
+        const validTypes = BATCH_CONTRACT.projectHousekeeping.itemTypes as readonly string[];
+        if (
+          (input.query !== undefined &&
+            (typeof input.query !== "string" ||
+              input.query.length === 0 ||
+              input.query.length > 100)) ||
+          (input.type !== undefined &&
+            (typeof input.type !== "string" || !validTypes.includes(input.type))) ||
+          (input.folderId !== undefined &&
+            (typeof input.folderId !== "number" ||
+              !Number.isSafeInteger(input.folderId) ||
+              input.folderId < 0)) ||
+          (input.offset !== undefined &&
+            (typeof input.offset !== "number" ||
+              !Number.isSafeInteger(input.offset) ||
+              input.offset < 0)) ||
+          (input.limit !== undefined &&
+            (!isPositiveId(input.limit) || (input.limit as number) > LIMITS.itemPage))
+        )
+          throw new McpError(
+            ErrorCode.InvalidParams,
+            "Invalid list_items parameters (query 1-100 chars, type comp|footage|folder|solid, folderId >= 0, offset >= 0, limit 1-" +
+              LIMITS.itemPage +
+              ")."
+          );
+        return await listProjectItems(
+          input.query,
+          input.type,
+          input.folderId,
+          input.offset,
+          input.limit
+        );
       }
       if (name === "ae_render_frame") {
         const input = args(raw, [

@@ -74,10 +74,12 @@ The unit the AI submits for create/edit work.
 - `expectRevision` (from the last inspect) lets the host reject a plan built
   against stale state (`STALE_STATE`).
 - `target` is either `{compId, expectRevision}` (edit layers in that comp) or
-  `{project: true, expectRevision}` from the read-only `inspectProject`. Project
-  plans contain only `createComp`, `copyAnimation`, `copyEffects`, `recolor` and
-  `createImage` (only together with `like: {compId, id}`) (D11);
-  comp plans can never create comps. The AI
+  `{project: true, expectRevision}` from the read-only `inspectProject` (also
+  returned as `projectRevision` by `ae_status`, `ae_list_comps`, and
+  `ae_list_items`). Project plans contain only `createComp`, `createFolder`,
+  `moveItems`, `renameItem`, `copyAnimation`, `copyEffects`, `recolor` and
+  `createImage` (only together with `like: {compId, id}`) (D11, D25);
+  comp plans can never create comps or run project housekeeping ops. The AI
   inspects a new comp and fills it with a following comp plan (two undo steps).
 - Operation set v1: `createText`, `createShape` (rect/ellipse/polygon/path),
   `createNull`, `createSolid`, `createImage` (absolute PNG/JPEG path; see runtime.md "Scenes"), `setProperty`, `setKeyframes`, `removeKeyframes`,
@@ -301,6 +303,26 @@ background?}`. Integer 4–30000 px sizes, 1–999 fps (fractional rates allowed
   its ID before metadata writes and verifies native size/PAR/fps/exact frame count.
   Results carry `createdCompRefs` (ref → comp ID); comp IDs are `createdItemIds`.
   Verified in a genuinely empty owner project (zero items).
+- Project housekeeping (project-target plans only, D25; no delete operation):
+  `Item = {id: int}` (project item ID from `ae_list_items`) or `{ref: string}`
+  (a comp or folder created earlier in the same plan); `Folder = Item | {root: true}`;
+  names are 1–255 printable characters (no ASCII control characters `\x00–\x1f`
+  or `\x7f`). Unknown item/folder IDs refuse `COMP_NOT_FOUND`; non-folder
+  `parent`/`to` refuses `INVALID_VALUE`; comp-target plans refuse
+  `VALIDATION_FAILED`. Every applied plan bumps `mutationSerial` and returns a
+  fresh `projectRevision`.
+  - `createFolder {ref, name, parent?}`: creates a folder via
+    `app.project.items.addFolder(name)`, writes `AEMotionAgent:v1 task=...` to
+    `item.comment`, and moves it to `parent` (default `{root: true}`). Limit:
+    at most 50 `createFolder` per plan (`LIMIT_EXCEEDED`). Reported in
+    `createdFolderRefs` (ref → folder ID) and `createdItemIds`.
+  - `moveItems {items: Item[] (1–200, unique), to: Folder}`: sets each item's
+    `parentFolder`. Items already in `to` are a no-op. Preflight simulates
+    parent links in operation order and refuses moving the root folder or moving
+    a folder into itself or any of its descendants (`INVALID_VALUE`) before any
+    write.
+  - `renameItem {item: Item, name}`: sets `item.name` on any comp, footage,
+    solid or folder. Refuses renaming the root folder (`INVALID_VALUE`).
 - `placeComp {ref, comp, name?, position?, startFrame?, above?}` (comp-target
   plans only, D18): adds an existing project `CompItem` by numeric `comp` id to
   the target comp (`comp.layers.add(item)`) as an owned `precomp` layer (`ref`

@@ -885,6 +885,7 @@ export interface FakeComp {
   id: number;
   name?: string;
   comment?: string;
+  parentId?: number;
   background?: number[];
   width: number;
   height: number;
@@ -1304,6 +1305,7 @@ export type FakeOwnerActionHandler = (context: {
 export class FakeAe implements PlanHost {
   readonly comps = new Map<number, FakeComp>();
   readonly items = new Map<number, FakeProjectItem>();
+  rootFolderId = 1;
   ownerActions: readonly OwnerAction[] = OWNER_ACTIONS;
   ownerActionHandlers = new Map<string, FakeOwnerActionHandler>();
   solidsFolderId: number | undefined;
@@ -1342,6 +1344,7 @@ export class FakeAe implements PlanHost {
   constructor(fps = 30) {
     this.comps.set(12, {
       id: 12,
+      parentId: this.rootFolderId,
       width: 1920,
       height: 1080,
       pixelAspect: 1,
@@ -1350,6 +1353,35 @@ export class FakeAe implements PlanHost {
       durationSeconds: 2,
       layers: []
     });
+  }
+  addFolder(name: string, parentId = this.rootFolderId, comment = ""): FakeProjectItem {
+    const id = this.nextItemId++;
+    const folder: FakeProjectItem = { kind: "folder", id, name, comment, parentId };
+    this.items.set(id, folder);
+    this.revisionNumber++;
+    return folder;
+  }
+  addFootage(
+    name: string,
+    parentId = this.rootFolderId,
+    solid = false,
+    comment = ""
+  ): FakeProjectItem {
+    const id = this.nextItemId++;
+    const footage: FakeProjectItem = {
+      kind: "footage",
+      id,
+      name,
+      comment,
+      parentId,
+      size: [100, 100],
+      fill: solid ? [1, 0, 0] : null,
+      pixelAspect: 1,
+      durationSeconds: 0
+    };
+    this.items.set(id, footage);
+    this.revisionNumber++;
+    return footage;
   }
   revision(compId: number | "p") {
     return "r1-fake_" + this.generation + "_" + this.revisionNumber + "_" + compId;
@@ -1953,6 +1985,11 @@ export class FakeAe implements PlanHost {
         }
         if (op.op === "createComp")
           reject("VALIDATION_FAILED", "Comp batches cannot create comps.");
+        if (op.op === "createFolder" || op.op === "moveItems" || op.op === "renameItem")
+          reject(
+            "VALIDATION_FAILED",
+            "Project housekeeping operations require a project-targeted plan ({project: true, expectRevision})."
+          );
         if (op.op === "ownerAction") {
           if (!this.ownerActionHandlers.has(op.action))
             reject("UNSUPPORTED", `Owner action "${op.action}" has no fake host handler.`);
@@ -3497,9 +3534,95 @@ export class FakeAe implements PlanHost {
       reject("STALE_STATE", "The project changed since inspection.");
     const preflightKeyBudgets = new Map<string, number>();
     const preflightEffectOps = { count: 0 };
+    const simParent = new Map<string, string>();
+    const simFolderRefs = new Set<string>();
+    const resolveSimFolder = (
+      target: { id: number } | { ref: string } | { root: true }
+    ): string => {
+      if ("root" in target) return "root";
+      if ("ref" in target) {
+        if (!simFolderRefs.has(target.ref))
+          reject("INVALID_VALUE", "Destination must be a folder, not a comp.");
+        return "ref:" + target.ref;
+      }
+      if (target.id === this.rootFolderId) return "root";
+      const item = this.items.get(target.id);
+      if (item) {
+        if (item.kind !== "folder")
+          reject("INVALID_VALUE", "Item " + target.id + " is not a folder.");
+        return "id:" + item.id;
+      }
+      if (this.comps.has(target.id))
+        reject("INVALID_VALUE", "Item " + target.id + " is not a folder.");
+      reject("COMP_NOT_FOUND", "Folder " + target.id + " does not exist.");
+    };
+    const simParentOf = (key: string): string => {
+      if (simParent.has(key)) return simParent.get(key)!;
+      if (key.startsWith("id:")) {
+        const id = Number(key.slice(3));
+        const item = this.items.get(id);
+        if (item) return item.parentId === this.rootFolderId ? "root" : "id:" + item.parentId;
+        const c = this.comps.get(id);
+        if (c) {
+          const p = c.parentId ?? this.rootFolderId;
+          return p === this.rootFolderId ? "root" : "id:" + p;
+        }
+      }
+      return "root";
+    };
     for (const [operationIndex, op] of batch.operations.entries()) {
       try {
-        if (op.op === "copyAnimation" || op.op === "copyEffects") {
+        if (op.op === "createComp") {
+          simParent.set("ref:" + op.ref, "root");
+        } else if (op.op === "createFolder") {
+          const destKey = resolveSimFolder(op.parent);
+          simFolderRefs.add(op.ref);
+          simParent.set("ref:" + op.ref, destKey);
+        } else if (op.op === "moveItems") {
+          const destKey = resolveSimFolder(op.to);
+          const movedKeys: string[] = [];
+          for (const entry of op.items) {
+            let itemKey: string;
+            let isFolder = false;
+            if ("ref" in entry) {
+              itemKey = "ref:" + entry.ref;
+              isFolder = simFolderRefs.has(entry.ref);
+            } else {
+              if (entry.id === this.rootFolderId)
+                reject("INVALID_VALUE", "Cannot move the root folder.");
+              const item = this.items.get(entry.id);
+              const c = this.comps.get(entry.id);
+              if (!item && !c)
+                reject("COMP_NOT_FOUND", "Project item " + entry.id + " does not exist.");
+              itemKey = "id:" + entry.id;
+              isFolder = item?.kind === "folder";
+            }
+            if (isFolder) {
+              let cursor = destKey;
+              let depth = 0;
+              while (cursor && cursor !== "root" && depth < 256) {
+                if (cursor === itemKey)
+                  reject(
+                    "INVALID_VALUE",
+                    "Cannot move a folder into itself or one of its descendants."
+                  );
+                cursor = simParentOf(cursor);
+                depth += 1;
+              }
+              if (depth >= 256)
+                reject("LIMIT_EXCEEDED", "Folder hierarchy exceeds maximum safe depth.");
+            }
+            movedKeys.push(itemKey);
+          }
+          for (const k of movedKeys) simParent.set(k, destKey);
+        } else if (op.op === "renameItem") {
+          if ("id" in op.item) {
+            if (op.item.id === this.rootFolderId)
+              reject("INVALID_VALUE", "Cannot rename the root folder.");
+            if (!this.items.has(op.item.id) && !this.comps.has(op.item.id))
+              reject("COMP_NOT_FOUND", "Project item " + op.item.id + " does not exist.");
+          }
+        } else if (op.op === "copyAnimation" || op.op === "copyEffects") {
           this.runFakeCopy(op, null, null, null, preflightKeyBudgets, preflightEffectOps, false);
         } else if (op.op === "recolor") {
           this.runFakeRecolor(op, null, null, null, false);
@@ -3520,10 +3643,10 @@ export class FakeAe implements PlanHost {
             reject("UNSUPPORTED", "createImage like refuses 3D layers, cameras and lights.");
           if (likeLayer.timing.inPoint >= likeLayer.timing.outPoint)
             reject("UNSUPPORTED", "createImage like refuses reversed or empty timing.");
-        } else if (op.op !== "createComp") {
+        } else {
           reject(
             "VALIDATION_FAILED",
-            "Project batches contain only createComp, copyAnimation, copyEffects, recolor or createImage (with like)."
+            "Project batches contain only createComp, createFolder, moveItems, renameItem, copyAnimation, copyEffects, recolor or createImage (with like)."
           );
         }
       } catch (error) {
@@ -3533,12 +3656,14 @@ export class FakeAe implements PlanHost {
       }
     }
     const compRefs: Record<string, number> = {},
+      folderRefs: Record<string, number> = {},
       refs: Record<string, number> = {},
       sourceRefs: Record<string, number> = {},
       folderIds: number[] = [],
       itemIds: number[] = [],
       created: number[] = [],
       changed: number[] = [],
+      projectRefIds = new Map<string, number>(),
       copied: {
         operationIndex: number;
         op: string;
@@ -3560,6 +3685,7 @@ export class FakeAe implements PlanHost {
             id,
             name: op.name,
             comment: "AEMotionAgent:v1 task=" + batch.taskId,
+            parentId: this.rootFolderId,
             background: [...op.background],
             width: op.size[0],
             height: op.size[1],
@@ -3570,7 +3696,52 @@ export class FakeAe implements PlanHost {
             layers: []
           });
           compRefs[op.ref] = id;
+          projectRefIds.set(op.ref, id);
           itemIds.push(id);
+        } else if (op.op === "createFolder") {
+          const id = this.nextItemId++;
+          const parentId =
+            "root" in op.parent
+              ? this.rootFolderId
+              : "ref" in op.parent
+                ? projectRefIds.get(op.parent.ref)!
+                : op.parent.id;
+          this.items.set(id, {
+            kind: "folder",
+            id,
+            name: op.name,
+            comment: "AEMotionAgent:v1 task=" + batch.taskId,
+            parentId
+          });
+          folderRefs[op.ref] = id;
+          projectRefIds.set(op.ref, id);
+          itemIds.push(id);
+        } else if (op.op === "moveItems") {
+          const destId =
+            "root" in op.to
+              ? this.rootFolderId
+              : "ref" in op.to
+                ? projectRefIds.get(op.to.ref)!
+                : op.to.id;
+          for (const entry of op.items) {
+            const targetId = "ref" in entry ? projectRefIds.get(entry.ref)! : entry.id;
+            const item = this.items.get(targetId);
+            if (item) {
+              if (item.parentId !== destId) item.parentId = destId;
+            } else {
+              const targetComp = this.comps.get(targetId);
+              if (targetComp && (targetComp.parentId ?? this.rootFolderId) !== destId)
+                targetComp.parentId = destId;
+            }
+          }
+        } else if (op.op === "renameItem") {
+          const targetId = "ref" in op.item ? projectRefIds.get(op.item.ref)! : op.item.id;
+          const item = this.items.get(targetId);
+          if (item) item.name = op.name;
+          else {
+            const targetComp = this.comps.get(targetId);
+            if (targetComp) targetComp.name = op.name;
+          }
         } else if (op.op === "copyAnimation" || op.op === "copyEffects") {
           const targets = this.runFakeCopy(op, null, null, null, new Map(), { count: 0 }, true);
           for (const t of targets) if (!changed.includes(t.layerId)) changed.push(t.layerId);
@@ -3628,6 +3799,7 @@ export class FakeAe implements PlanHost {
           createdItemIds: itemIds,
           createdFolderIds: folderIds,
           createdCompRefs: compRefs,
+          createdFolderRefs: folderRefs,
           movedLayerIds: {},
           ...(copied.length > 0 ? { copied } : {}),
           ...(recolored.length > 0 ? { recolored } : {}),
@@ -3915,6 +4087,11 @@ export class FakeAe implements PlanHost {
           comp.layers.splice(comp.layers.indexOf(source), 0, clone);
         } else if (op.op === "createComp") {
           reject("VALIDATION_FAILED", "Comp batches cannot create comps.");
+        } else if (op.op === "createFolder" || op.op === "moveItems" || op.op === "renameItem") {
+          reject(
+            "VALIDATION_FAILED",
+            "Project housekeeping operations require a project-targeted plan ({project: true, expectRevision})."
+          );
         } else if (op.op === "ownerAction") {
           const handler = this.ownerActionHandlers.get(op.action);
           if (!handler)
@@ -4420,6 +4597,7 @@ export class FakeAe implements PlanHost {
           createdItemIds: itemIds,
           createdFolderIds: folderIds,
           createdCompRefs: compRefs,
+          createdFolderRefs: {},
           movedLayerIds: moved,
           ownerActions,
           ...(copied.length > 0 ? { copied } : {}),
@@ -4617,6 +4795,45 @@ export class FakeAe implements PlanHost {
             };
           })
         };
+      } else if (request.method === "listItems") {
+        const offset = request.params.offset ?? 0,
+          limit = request.params.limit ?? LIMITS.itemPage,
+          filterType = request.params.type,
+          filterFolder = request.params.folderId;
+        if (filterFolder !== undefined && filterFolder !== this.rootFolderId) {
+          const item = this.items.get(filterFolder);
+          if (!item && !this.comps.has(filterFolder))
+            reject("COMP_NOT_FOUND", "Folder " + filterFolder + " does not exist.");
+          if (!item || item.kind !== "folder")
+            reject("INVALID_VALUE", "Item " + filterFolder + " is not a folder.");
+        }
+        const all: { id: number; name: string; type: string; folderId: number }[] = [
+          ...[...this.comps.values()].map((comp) => ({
+            id: comp.id,
+            name: comp.name ?? "Comp " + comp.id,
+            type: "comp",
+            folderId: comp.parentId ?? this.rootFolderId
+          })),
+          ...[...this.items.values()].map((item) => ({
+            id: item.id,
+            name: item.name,
+            type: item.kind === "folder" ? "folder" : item.fill !== null ? "solid" : "footage",
+            folderId: item.parentId
+          }))
+        ].filter(
+          (entry) =>
+            (filterType === undefined || entry.type === filterType) &&
+            (filterFolder === undefined || entry.folderId === filterFolder)
+        );
+        const slice = all.slice(offset, offset + limit);
+        data = {
+          rootFolderId: this.rootFolderId,
+          total: all.length,
+          offset,
+          complete: offset + slice.length >= all.length,
+          items: slice
+        };
+        revision = this.revision("p");
       } else if (request.method === "listComps") {
         const offset = request.params.offset ?? 0,
           limit = request.params.limit ?? LIMITS.compPage;
