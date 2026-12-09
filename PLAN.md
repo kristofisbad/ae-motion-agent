@@ -263,7 +263,7 @@ to use each tool. Keep the set small; prefer one powerful validated tool
 | Tool                 | Status   | Mutates  | Purpose                                                                                                                                   |
 | -------------------- | -------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
 | `ae_status`          | shipped  | no       | Connection, AE version, builds, project revision, active comp                                                                             |
-| `ae_capabilities`    | shipped  | no       | Supported operations, properties, ease classes, limits                                                                                    |
+| `ae_capabilities`    | shipped  | no       | Supported operations, properties, ease classes, limits; `ops` returns detail-operation signatures on demand (D23)                         |
 | `ae_list_comps`      | shipped  | no       | Project comps with folder, size, timing, layer count, active flag and `usedIn`                                                            |
 | `ae_inspect_comp`    | shipped  | no       | Comp settings + paged layer list, `revision`                                                                                              |
 | `ae_inspect_layers`  | shipped  | no       | Detailed properties/keys/text style/vectors/effects for layer IDs or the selection                                                        |
@@ -276,6 +276,7 @@ to use each tool. Keep the set small; prefer one powerful validated tool
 | `ae_render_frame`    | shipped  | no\*     | Render frames to PNG and return them as images (\*temp files only)                                                                        |
 | `ae_compare_frames`  | shipped  | no\*     | Compare a reference image with a rendered frame; similarity, difference regions, one image                                                |
 | `ae_undo_last`       | shipped  | no       | Manual Ctrl+Z instructions (D5); never dispatches Undo                                                                                    |
+| `ae_list_items`      | Stage 17 | no       | Project items (comps, footage, solids, folders) with ids and folders, for project housekeeping (item 14)                                  |
 | `ae_list_templates`  | Stage 13 | no       | Templates with descriptions and params                                                                                                    |
 | `ae_apply_template`  | Stage 13 | yes      | Expand a template onto layers (sugar over `ae_apply_plan`)                                                                                |
 | `ae_save_template`   | Stage 13 | no\*\*   | Measure the user's animated layers into a draft template, usable after the user approves its preview (\*\*writes the template store)      |
@@ -435,7 +436,10 @@ gap list in this order:
     probe).
 
 Every new operation: a guarded real-AE matchName probe first, fake-AE/ES3
-parity tests, a native harness on AE 2026, and guide text.
+parity tests, a native harness on AE 2026, and guide text. New operations go
+into `DETAIL_OPERATIONS` (signature fetched on demand with
+`ae_capabilities {ops}`, D23) unless they are core, so MCP tool text stays
+under its 17,000-character budget.
 
 **Checkpoint 17:** the owner prompt suite — "buttcap the lines", "dash this
 stroke", "mask a wipe reveal", "put these in a grid" — each done in one plan on
@@ -485,12 +489,10 @@ that includes the measurement tool), park, or drop.
 
 ### Backlog (fix when a stage touches the area)
 
-- New Stage 17 operations go into `DETAIL_OPERATIONS` (fetched on demand via `ae_capabilities {ops}`, D23) unless they are core.
-
 - Scene text estimates run about 25% large; `createText` positions the
   baseline, so "centered" text needs an anchor from the inspected `sourceRect`.
-- No rotation on SceneSpec elements; no blur on shapes (mask feather comes
-  with Stage 17 item 2).
+- No rotation on SceneSpec elements; no blur on SceneSpec shapes (plans can
+  use mask feather, D22).
 - The 100-element SceneSpec cap is too small for dense frames; no selection
   click order in inspection (`panelContext` already reads it).
 - `effectRef` must be unique plan-wide and the "Duplicate effect reference."
@@ -566,9 +568,9 @@ that includes the measurement tool), park, or drop.
 
 ## 12. Next action
 
-Stage 17, shipped: items 1 (stroke details) and 9 (layer switches). In
-progress, one git worktree per item, each verified in real AE before merging:
-item 2 masks (built and reviewed; its last real-AE run timed out in the
-Resources harness, so AE needs a look before tests resume), item 3
-`setCompSettings` and item 14 project housekeeping (building). Then the
-remaining items in waves.
+Stage 17, shipped: items 1 (stroke details, D20), 2 (masks, D22) and 9 (layer
+switches, D21), plus the tool-text refactor (D23). Building in parallel, one
+git worktree per item, each reviewed and verified in real AE 2026 before
+merging one at a time: item 3 `setCompSettings` (D24), item 14 project
+housekeeping with `ae_list_items` (D25) and item 13 align and distribute
+(D26). Then the remaining items (4–8, 10–12, 15) in waves, and Checkpoint 17.
