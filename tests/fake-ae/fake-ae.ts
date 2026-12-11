@@ -4594,6 +4594,47 @@ export class FakeAe implements PlanHost {
                 angle: 120,
                 distance: 5,
                 size: 5
+              },
+              innerShadow: {
+                enabled: true,
+                color: "#000000",
+                opacity: 75,
+                angle: 120,
+                distance: 5,
+                size: 5,
+                choke: 0
+              },
+              outerGlow: {
+                enabled: true,
+                color: "#FFFF00",
+                opacity: 75,
+                size: 10,
+                spread: 0,
+                noise: 0
+              },
+              innerGlow: { enabled: true, color: "#FFFF00", opacity: 75, size: 10, choke: 0 },
+              bevelEmboss: {
+                enabled: true,
+                size: 3,
+                depth: 100,
+                softness: 0,
+                highlightOpacity: 75,
+                shadowOpacity: 75
+              },
+              satin: {
+                enabled: true,
+                color: "#FFFFFF",
+                opacity: 50,
+                angle: 120,
+                distance: 5,
+                size: 5
+              },
+              gradientOverlay: {
+                enabled: true,
+                opacity: 100,
+                angle: 90,
+                scale: 100,
+                reverse: false
               }
             };
             const existing = styles[op.style];
@@ -4617,6 +4658,17 @@ export class FakeAe implements PlanHost {
             if (op.params.opacity !== undefined) entry.opacity = op.params.opacity;
             if (op.params.angle !== undefined) entry.angle = op.params.angle;
             if (op.params.distance !== undefined) entry.distance = op.params.distance;
+            if (op.params.choke !== undefined) entry.choke = op.params.choke;
+            if (op.params.spread !== undefined) entry.spread = op.params.spread;
+            if (op.params.noise !== undefined) entry.noise = op.params.noise;
+            if (op.params.depth !== undefined) entry.depth = op.params.depth;
+            if (op.params.softness !== undefined) entry.softness = op.params.softness;
+            if (op.params.highlightOpacity !== undefined)
+              entry.highlightOpacity = op.params.highlightOpacity;
+            if (op.params.shadowOpacity !== undefined)
+              entry.shadowOpacity = op.params.shadowOpacity;
+            if (op.params.scale !== undefined) entry.scale = op.params.scale;
+            if (op.params.reverse !== undefined) entry.reverse = op.params.reverse;
             entry.enabled = op.params.enabled !== false;
             styles[op.style] = entry;
           } else if (op.op === "setTrackMatte") {

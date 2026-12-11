@@ -1299,8 +1299,12 @@ function validLayerStyleParams(style, params) {
   var ls = contract.batch.layerStyles,
     spec = ls.writable[style],
     allowed = spec.fields,
+    // Each style validates against its own native bounds (D31, probed on AE
+    // 26.5), e.g. satin distance 1-250 vs dropShadow 0-30000.
+    bounds = spec.bounds,
     key,
-    count = 0;
+    count = 0,
+    bound;
   if (!record(params)) return false;
   for (key in params) {
     if (!own(params, key)) continue;
@@ -1309,17 +1313,18 @@ function validLayerStyleParams(style, params) {
   }
   if (count === 0) return false;
   if (own(params, "enabled") && typeof params.enabled !== "boolean") return false;
-  if (own(params, "size") && !boundedNumber(params.size, 0, ls.sizeMax)) return false;
   if (own(params, "color") && !vectorMatches(params.color, 3, 0, 1)) return false;
   if (
     own(params, "position") &&
     (typeof params.position !== "string" || !own(ls.strokePositions, params.position))
   )
     return false;
-  if (own(params, "opacity") && !boundedNumber(params.opacity, 0, 100)) return false;
-  if (own(params, "angle") && !boundedNumber(params.angle, -ls.angleBound, ls.angleBound))
-    return false;
-  if (own(params, "distance") && !boundedNumber(params.distance, 0, ls.distanceMax)) return false;
+  if (own(params, "reverse") && typeof params.reverse !== "boolean") return false;
+  for (key in bounds) {
+    if (!own(bounds, key) || !own(params, key)) continue;
+    bound = bounds[key];
+    if (!boundedNumber(params[key], bound[0], bound[1])) return false;
+  }
   return true;
 }
 // Absolute local drive path to a PNG/JPEG (the contract pattern), no "." or "..".
@@ -6467,6 +6472,9 @@ function applyLayerStyle(comp, layer, op) {
     if (!prop) fail("PROPERTY_NOT_FOUND", "Layer style property is unavailable: " + paramKey);
     val = op.params[paramKey];
     if (propSpec.type === "strokePosition") val = ls.strokePositions[val];
+    // Boolean-style flags are native OneD 0/1 numbers (D31, AE 26.5): write
+    // 1/0, inspection reports them back as booleans.
+    else if (propSpec.type === "boolean") val = val ? 1 : 0;
     prop.setValue(val);
   }
   styleGroup.enabled = op.params.enabled !== false;

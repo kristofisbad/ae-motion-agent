@@ -278,3 +278,86 @@ and add it again.
   ]
 }
 ```
+
+## Layer styles (`setLayerStyle` in `ae_apply_plan`)
+
+Layer styles (Layer > Layer Styles) live under `"ADBE Layer Styles"` on the
+layer and are added by fixed menu command, not by effect params. Nine styles
+are supported: `stroke`, `colorOverlay`, `dropShadow`, `innerShadow`,
+`outerGlow`, `innerGlow`, `bevelEmboss`, `satin`, `gradientOverlay`. Each takes
+only its own fields plus `enabled`, and each style has its own native ranges:
+`size` 0–250, `opacity`/`spread`/`noise`/`choke`/`highlightOpacity`/
+`shadowOpacity` 0–100, `angle` -360–360, `distance` 0–30000 for the shadows
+but 1–250 for `satin`, `depth` 1–1000, `softness` 0–16, `scale` 10–150,
+`reverse` boolean, `color` `#RRGGBB`. `gradientOverlay` colour stops (`colors`)
+refuse `UNSUPPORTED` — gradient stops are not scriptable; use an `ADBE Ramp`
+effect instead. Disable a style with `{"enabled": false}` (it is never
+deleted).
+
+Neon glow on a headline (outer glow, warm):
+
+```json
+{
+  "op": "setLayerStyle",
+  "layer": { "id": 101 },
+  "style": "outerGlow",
+  "color": "#FFAA00",
+  "opacity": 70,
+  "size": 24,
+  "spread": 40,
+  "noise": 15
+}
+```
+
+Pressed-in card (inner shadow + bevel):
+
+```json
+[
+  {
+    "op": "setLayerStyle",
+    "layer": { "id": 102 },
+    "style": "innerShadow",
+    "color": "#000000",
+    "opacity": 55,
+    "angle": -45,
+    "distance": 8,
+    "size": 6,
+    "choke": 20
+  },
+  {
+    "op": "setLayerStyle",
+    "layer": { "id": 102 },
+    "style": "bevelEmboss",
+    "size": 9,
+    "depth": 80,
+    "softness": 8,
+    "highlightOpacity": 60,
+    "shadowOpacity": 45
+  }
+]
+```
+
+Soft inner light and a gradient sheen:
+
+```json
+[
+  {
+    "op": "setLayerStyle",
+    "layer": { "id": 103 },
+    "style": "innerGlow",
+    "color": "#00FFFF",
+    "opacity": 65,
+    "size": 14,
+    "choke": 10
+  },
+  {
+    "op": "setLayerStyle",
+    "layer": { "id": 103 },
+    "style": "gradientOverlay",
+    "opacity": 85,
+    "angle": 15,
+    "scale": 120,
+    "reverse": true
+  }
+]
+```

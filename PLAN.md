@@ -427,7 +427,8 @@ gap list in this order:
    `ae-motion-contracts`).
 10. Time: remapping (keys, freeze frame), stretch, reverse, sequence layers,
     precompose "leave attributes".
-11. Layer styles: outer/inner glow, inner shadow, bevel, gradient overlay.
+11. Layer styles — shipped as nine `setLayerStyle` styles (contract D31 in
+    `ae-motion-contracts`); gradient colour stops stay refused (not scriptable).
 12. Import and assets: SVG; video, audio, image-sequence footage; replace
     footage/source; UI-layer stack import.
 13. Align and distribute to comp or selection — shipped as `align` and

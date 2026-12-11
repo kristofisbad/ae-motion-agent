@@ -1049,6 +1049,8 @@
           val = prop.value;
           if (propSpec.type === "color") entry[propKey] = hexColor(val);
           else if (propSpec.type === "strokePosition") entry[propKey] = strokePositionName(val);
+          // Boolean-style flags are native OneD 0/1 numbers (D31, AE 26.5).
+          else if (propSpec.type === "boolean") entry[propKey] = val === 1 || val === true;
           else entry[propKey] = propertyValue(val, 0);
         } catch (propErr) {
           entry[propKey] = null;

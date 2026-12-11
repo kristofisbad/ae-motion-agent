@@ -163,6 +163,8 @@ const PROJECT_ITEM_NAMES = {
 };
 const COMP_SETTINGS_NOTES =
   "Comp settings: comp-target plans only, at most one setCompSettings per plan. A patch changing frameRate or durationFrames must be the plan's only operation (every other op's frames depend on them). size does not move or scale layers. workArea frames are at the post-patch frame rate, endFrame <= durationFrames; durationFrames <= 10800 s at the resulting fps. Inspection reports background (#RRGGBB), workArea {startFrame, endFrame}, motionBlur, shutterAngle, shutterPhase.";
+const LAYER_STYLE_NOTES =
+  'Nine layer styles under "ADBE Layer Styles": stroke (size 0-250, color, position outside|inside|center, opacity), colorOverlay (color, opacity 0-100), dropShadow (color, opacity 0-100, angle -360..360, distance 0-30000, size 0-250), innerShadow (same plus choke 0-100), outerGlow (color, opacity 0-100, size 0-250, spread 0-100, noise 0-100), innerGlow (color, opacity 0-100, size 0-250, choke 0-100), bevelEmboss (size 0-250, depth 1-1000, softness 0-16, highlightOpacity 0-100, shadowOpacity 0-100), satin (color, opacity 0-100, angle -360..360, distance 1-250, size 0-250), gradientOverlay (opacity 0-100, angle -360..360, scale 10-150, reverse bool; colors refuses UNSUPPORTED - gradient stops are not scriptable). Each style takes only its own fields plus enabled and validates against its own native range; enabled false disables without deleting. Added via the fixed Layer > Layer Styles menu command on the active viewer\'s comp.';
 const OP_NOTES: Record<string, string> = {
   addMask: MASK_NOTES,
   setMask: MASK_NOTES,
@@ -173,6 +175,7 @@ const OP_NOTES: Record<string, string> = {
   setLayerSwitches:
     "Switches: AV switches refuse cameras/lights; unlock (locked: false) before editing a locked layer; locked: true must be its last op.",
   setCompSettings: COMP_SETTINGS_NOTES,
+  setLayerStyle: LAYER_STYLE_NOTES,
   setTrimPaths:
     "Trim 0-100; with vector patches an inspected path, group+index adds one. PctKeys = {frame, value: 0..100, ease}[]; DegKeys = {frame, value: -360000..360000, ease}[].",
   copyAnimation: COPY_NOTES,

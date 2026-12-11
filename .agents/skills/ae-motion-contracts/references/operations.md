@@ -734,31 +734,59 @@ width, height, kind, compId?}` (`"file"`, `"solid"`, `"other"`, or `"comp"`)
   `canSetCollapseTransformation` on AV layers when available.
 - `setLayerStyle {layer, style, enabled?, ...}` adds, edits, or disables a
   layer style under `"ADBE Layer Styles"` on a live, unlocked 2D non-camera/
-  non-light layer. Supported styles: `stroke` (`size` 0–250, `color` `#RRGGBB`,
-  `position` `outside|inside|center`, `opacity` 0–100), `colorOverlay` (`color`,
-  `opacity`), and `dropShadow` (`color`, `opacity`, `angle` -360–360, `distance`
-  0–30000, `size` 0–250); requires `enabled` or at least one style parameter.
+  non-light layer. Supported styles and their parameters (all optional
+  besides the rule below; each style validates against its own native range
+  — probed on AE 26.5 — in TypeScript, the ES3 host and the batch contract
+  alike): `stroke` (`size` 0–250, `color` `#RRGGBB`,
+  `position` `outside|inside|center`, `opacity` 0–100), `colorOverlay`
+  (`color`, `opacity` 0–100), `dropShadow` (`color`, `opacity` 0–100, `angle`
+  -360–360, `distance` 0–30000, `size` 0–250), and — D31 — `innerShadow`
+  (same fields as `dropShadow` plus `choke` 0–100), `outerGlow` (`color`,
+  `opacity` 0–100, `size` 0–250, `spread` 0–100, `noise` 0–100), `innerGlow`
+  (`color`, `opacity` 0–100, `size` 0–250, `choke` 0–100), `bevelEmboss`
+  (`size` 0–250, `depth` 1–1000, `softness` 0–16, `highlightOpacity` 0–100,
+  `shadowOpacity` 0–100), `satin` (`color`, `opacity` 0–100, `angle` -360–360,
+  `distance` 1–250, `size` 0–250), and `gradientOverlay` (`opacity` 0–100,
+  `angle` -360–360, `scale` 10–150, `reverse` boolean). Each style accepts
+  only its own fields; any other field refuses `VALIDATION_FAILED`.
+  `gradientOverlay` also accepts a
+  `colors` array in the schema only to refuse it with `UNSUPPORTED`: gradient
+  colour stops are a custom value that scripts cannot set, so they are never
+  faked or approximated. Requires `enabled` or at least one style parameter.
   Adding a not-yet-present style runs the Layer > Layer Styles command by its
   fixed, locale-independent ID (`Stroke` 9008, `Color Overlay` 9006, `Drop
-Shadow` 9000) with only the target layer selected, inside the plan's undo
-  group, then restores selection. The command acts on the comp in the active
-  viewer, so the host opens the comp in the viewer, calls
-  `app.activeViewer.setActive()` (needed for a comp created in the same
-  script) and reopens the previously active comp afterwards. Native-verified on
-  AE 26.5 (2026-11-24): `app.findMenuCommandId("Stroke")` and `("Drop Shadow")`
-  return the same-named **effects**, so name lookup is never used, and the
-  command does nothing for a comp that is not the active viewer. In a freshly
-  started AE the Layer Styles commands also do nothing until any Effect menu
-  command has run in the session, so once per host load the host applies
-  Effect > Generate > Stroke to the target layer, removes exactly that effect,
-  re-selects the layer (removal leaves none selected) and then runs the style
-  command; the layer's effect stack ends unchanged. Verified on AE 26.5 in a
-  primed session; a cold-start run is still pending. No comp viewer
-  refuses `UNSUPPORTED` before mutating. Removing a style sets `enabled: false`
-  (never deletes). Inspection (`ae_inspect_layers`) reports enabled styles
-  compactly in `styles` for all 8 styles (`stroke`, `dropShadow`, `outerGlow`,
-  `innerShadow`, `innerGlow`, `bevelEmboss`, `colorOverlay`, `gradientOverlay`),
-  omitting `styles` when none are enabled.
+Shadow` 9000, and — D31, native-verified on AE 26.5 via `findMenuCommandId`
+  and the self-test — `Inner Shadow` 9001, `Outer Glow` 9002, `Inner Glow`
+  9003, `Bevel
+and Emboss` 9004, `Satin` 9005, `Gradient Overlay` 9007) with only the target
+  layer selected, inside the plan's undo group, then restores selection.
+  Native-verified on AE 26.5 (D31): every style group (including Pattern
+  Overlay's `patternFill/enabled`) ALWAYS exists as a child of
+  `"ADBE Layer Styles"`; the command only makes its group active
+  (`canSetEnabled`/`enabled`) and changes no other group. Satin's group
+  matchName prefix is `chromeFX/` (`chromeFX/enabled`, `chromeFX/color`,
+  `chromeFX/opacity`, `chromeFX/localLightingAngle`, `chromeFX/distance`,
+  `chromeFX/blur`), not `satin/`; gradient overlay's group is
+  `gradientFill/enabled` and its `reverse` flag is a OneD 0/1 number — the
+  host writes 1/0 and inspection reports it back as a boolean. The
+  command acts on the comp in the active viewer, so the host opens the comp in
+  the viewer, calls `app.activeViewer.setActive()` (needed for a comp created
+  in the same script) and reopens the previously active comp afterwards.
+  Native-verified on AE 26.5 (2026-11-24): `app.findMenuCommandId("Stroke")`
+  and `("Drop Shadow")` return the same-named **effects**, so name lookup is
+  never used, and the command does nothing for a comp that is not the active
+  viewer. In a freshly started AE the Layer Styles commands also do nothing
+  until any Effect menu command has run in the session, so once per host load
+  the host applies Effect > Generate > Stroke to the target layer, removes
+  exactly that effect, re-selects the layer (removal leaves none selected) and
+  then runs the style command; the layer's effect stack ends unchanged.
+  Verified on AE 26.5 in a primed session; a cold-start run is still pending.
+  No comp viewer refuses `UNSUPPORTED` before mutating. Removing a style sets
+  `enabled: false` (never deletes). Inspection (`ae_inspect_layers`) reports
+  enabled styles compactly in `styles` for all 9 styles (`stroke`,
+  `dropShadow`, `outerGlow`, `innerShadow`, `innerGlow`, `bevelEmboss`,
+  `colorOverlay`, `gradientOverlay`, `satin`), omitting `styles` when none are
+  enabled.
 - `setTrackMatte {layer, matte, type}` uses AE 23+ `setTrackMatte` (`alpha`,
   `alphaInverted`, `luma`, `lumaInverted`; the matte may sit anywhere in the
   stack); `{matte: null}` without a type uses `removeTrackMatte`. The matte is a

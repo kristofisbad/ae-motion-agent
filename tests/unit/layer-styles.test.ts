@@ -130,10 +130,48 @@ function runHost(setup: string) {
         makeProp({ matchName: "dropShadow/distance", value: 5 }),
         makeProp({ matchName: "dropShadow/blur", value: 5 })
       ]);
+      addStyle("innerShadow/enabled", [
+        makeProp({ matchName: "innerShadow/color", value: [0, 0, 0], valueType: PropertyValueType.COLOR }),
+        makeProp({ matchName: "innerShadow/opacity", value: 75 }),
+        makeProp({ matchName: "innerShadow/localLightingAngle", value: 120 }),
+        makeProp({ matchName: "innerShadow/distance", value: 5 }),
+        makeProp({ matchName: "innerShadow/blur", value: 5 }),
+        makeProp({ matchName: "innerShadow/chokeMatte", value: 0 })
+      ]);
       addStyle("outerGlow/enabled", [
         makeProp({ matchName: "outerGlow/color", value: [1, 1, 0], valueType: PropertyValueType.COLOR }),
         makeProp({ matchName: "outerGlow/opacity", value: 75 }),
-        makeProp({ matchName: "outerGlow/blur", value: 10 })
+        makeProp({ matchName: "outerGlow/blur", value: 10 }),
+        makeProp({ matchName: "outerGlow/chokeMatte", value: 0 }),
+        makeProp({ matchName: "outerGlow/noise", value: 0 })
+      ]);
+      addStyle("innerGlow/enabled", [
+        makeProp({ matchName: "innerGlow/color", value: [1, 1, 0], valueType: PropertyValueType.COLOR }),
+        makeProp({ matchName: "innerGlow/opacity", value: 75 }),
+        makeProp({ matchName: "innerGlow/blur", value: 10 }),
+        makeProp({ matchName: "innerGlow/chokeMatte", value: 0 })
+      ]);
+      addStyle("bevelEmboss/enabled", [
+        makeProp({ matchName: "bevelEmboss/blur", value: 3 }),
+        makeProp({ matchName: "bevelEmboss/strengthRatio", value: 100 }),
+        makeProp({ matchName: "bevelEmboss/softness", value: 0 }),
+        makeProp({ matchName: "bevelEmboss/highlightOpacity", value: 75 }),
+        makeProp({ matchName: "bevelEmboss/shadowOpacity", value: 75 })
+      ]);
+      // D31 native facts (AE 26.5): satin's group is chromeFX/, and the
+      // gradient reverse flag is a OneD 0/1 number, not a boolean.
+      addStyle("chromeFX/enabled", [
+        makeProp({ matchName: "chromeFX/color", value: [1, 1, 1], valueType: PropertyValueType.COLOR }),
+        makeProp({ matchName: "chromeFX/opacity", value: 50 }),
+        makeProp({ matchName: "chromeFX/localLightingAngle", value: 120 }),
+        makeProp({ matchName: "chromeFX/distance", value: 5 }),
+        makeProp({ matchName: "chromeFX/blur", value: 5 })
+      ]);
+      addStyle("gradientFill/enabled", [
+        makeProp({ matchName: "gradientFill/opacity", value: 100 }),
+        makeProp({ matchName: "gradientFill/angle", value: 90 }),
+        makeProp({ matchName: "gradientFill/scale", value: 100 }),
+        makeProp({ matchName: "gradientFill/reverse", value: 0 })
       ]);
       return {
         property: function (name) { return styleMap[name] || null; },
@@ -166,7 +204,16 @@ function runHost(setup: string) {
         if (sel.length !== 1) throw { description: "Expected exactly 1 selected layer" };
         var target = sel[0];
         var sg = target.property("ADBE Layer Styles");
-        var key = cmdId === 9008 ? "frameFX/enabled" : cmdId === 9006 ? "solidFill/enabled" : cmdId === 9000 ? "dropShadow/enabled" : null;
+        var key =
+          cmdId === 9008 ? "frameFX/enabled" :
+          cmdId === 9006 ? "solidFill/enabled" :
+          cmdId === 9000 ? "dropShadow/enabled" :
+          cmdId === 9001 ? "innerShadow/enabled" :
+          cmdId === 9002 ? "outerGlow/enabled" :
+          cmdId === 9003 ? "innerGlow/enabled" :
+          cmdId === 9004 ? "bevelEmboss/enabled" :
+          cmdId === 9005 ? "chromeFX/enabled" :
+          cmdId === 9007 ? "gradientFill/enabled" : null;
         if (key && sg && sg._styles[key]) {
           sg._styles[key].canSetEnabled = true;
           sg._styles[key].enabled = true;
@@ -361,7 +408,9 @@ test("ES3 host inspects shape-content keys, rect/ellipse size/position, path ver
     enabled: true,
     color: "#FFFF00",
     opacity: 75,
-    size: 10
+    size: 10,
+    spread: 0,
+    noise: 0
   });
 });
 
@@ -467,7 +516,7 @@ test("ES3 host setLayerStyle adds, edits, disables, restores selection, and refu
 
   const rev = () => call("inspectComp", { compId: 12 }).revision!;
 
-  // 1. Add & configure Stroke, Color Overlay, Drop Shadow in one undo group
+  // 1. Add & configure all nine styles in one undo group
   const addRes = call("applyBatch", {
     batch: {
       schemaVersion: 1,
@@ -493,13 +542,54 @@ test("ES3 host setLayerStyle adds, edits, disables, restores selection, and refu
           layer: { id: 302 },
           style: "dropShadow",
           params: { color: [0, 0, 0], opacity: 60, angle: 90, distance: 12, size: 18 }
+        },
+        {
+          op: "setLayerStyle",
+          layer: { id: 302 },
+          style: "innerShadow",
+          params: { color: [0, 0, 1], opacity: 55, angle: -45, distance: 8, size: 6, choke: 20 }
+        },
+        {
+          op: "setLayerStyle",
+          layer: { id: 302 },
+          style: "outerGlow",
+          params: { color: [1, 1, 0], opacity: 70, size: 20, spread: 40, noise: 15 }
+        },
+        {
+          op: "setLayerStyle",
+          layer: { id: 302 },
+          style: "innerGlow",
+          params: { color: [0, 1, 1], opacity: 65, size: 14, choke: 10 }
+        },
+        {
+          op: "setLayerStyle",
+          layer: { id: 302 },
+          style: "bevelEmboss",
+          params: { size: 9, depth: 80, softness: 8, highlightOpacity: 60, shadowOpacity: 45 }
+        },
+        {
+          op: "setLayerStyle",
+          layer: { id: 302 },
+          style: "satin",
+          params: { color: [1, 1, 1], opacity: 40, angle: 30, distance: 4, size: 7 }
+        },
+        {
+          op: "setLayerStyle",
+          layer: { id: 302 },
+          style: "gradientOverlay",
+          params: { opacity: 85, angle: 15, scale: 120, reverse: true }
         }
       ]
     }
   });
   assert.equal(addRes.status, "ok", JSON.stringify(addRes));
-  // Fixed Layer > Layer Styles command IDs (Stroke 9008, Color Overlay 9006, Drop Shadow 9000).
-  assert.equal(runInContext('executedCmds.join(",")', context), "9008,9006,9000");
+  // Fixed Layer > Layer Styles command IDs (Stroke 9008, Color Overlay 9006, Drop Shadow 9000,
+  // D31: Inner Shadow 9001, Outer Glow 9002, Inner Glow 9003, Bevel and Emboss 9004,
+  // Satin 9005, Gradient Overlay 9007).
+  assert.equal(
+    runInContext('executedCmds.join(",")', context),
+    "9008,9006,9000,9001,9002,9003,9004,9005,9007"
+  );
   assert.equal(runInContext("undoOpens", context), 1);
   assert.equal(runInContext("undoCloses", context), 1);
   // Selection restored to sentinel only
@@ -524,6 +614,53 @@ test("ES3 host setLayerStyle adds, edits, disables, restores selection, and refu
     angle: 90,
     distance: 12,
     size: 18
+  });
+  assert.deepEqual(styles.innerShadow, {
+    enabled: true,
+    color: "#0000FF",
+    opacity: 55,
+    angle: -45,
+    distance: 8,
+    size: 6,
+    choke: 20
+  });
+  assert.deepEqual(styles.outerGlow, {
+    enabled: true,
+    color: "#FFFF00",
+    opacity: 70,
+    size: 20,
+    spread: 40,
+    noise: 15
+  });
+  assert.deepEqual(styles.innerGlow, {
+    enabled: true,
+    color: "#00FFFF",
+    opacity: 65,
+    size: 14,
+    choke: 10
+  });
+  assert.deepEqual(styles.bevelEmboss, {
+    enabled: true,
+    size: 9,
+    depth: 80,
+    softness: 8,
+    highlightOpacity: 60,
+    shadowOpacity: 45
+  });
+  assert.deepEqual(styles.satin, {
+    enabled: true,
+    color: "#FFFFFF",
+    opacity: 40,
+    angle: 30,
+    distance: 4,
+    size: 7
+  });
+  assert.deepEqual(styles.gradientOverlay, {
+    enabled: true,
+    opacity: 85,
+    angle: 15,
+    scale: 120,
+    reverse: true
   });
 
   // 2. Disable stroke (enabled: false); does not delete, omitted from enabled styles
@@ -587,11 +724,11 @@ test("setLayerStyle contract validation and FakeAe end-to-end", async () => {
   const cam = ae.addLayer("camera");
   const ctx = await capturePlanContext(ae, 12);
 
-  // Valid stroke + colorOverlay + dropShadow plan
+  // Valid stroke + colorOverlay + dropShadow + D31 styles plan
   const good: EditPlan = {
     schemaVersion: 1,
     target: { compId: 12, expectRevision: ctx.revision },
-    intent: "Apply stroke and shadow",
+    intent: "Apply stroke, shadow and glow/bevel styles",
     assumptions: [],
     operations: [
       {
@@ -612,6 +749,65 @@ test("setLayerStyle contract validation and FakeAe end-to-end", async () => {
         angle: 135,
         distance: 10,
         size: 12
+      },
+      {
+        op: "setLayerStyle",
+        layer: { id: shape.id },
+        style: "outerGlow",
+        color: "#FFAA00",
+        opacity: 70,
+        size: 24,
+        spread: 55,
+        noise: 20
+      },
+      {
+        op: "setLayerStyle",
+        layer: { id: shape.id },
+        style: "innerShadow",
+        color: "#000000",
+        opacity: 60,
+        angle: -90,
+        distance: 6,
+        size: 9,
+        choke: 25
+      },
+      {
+        op: "setLayerStyle",
+        layer: { id: shape.id },
+        style: "innerGlow",
+        color: "#00FFCC",
+        opacity: 45,
+        size: 16,
+        choke: 15
+      },
+      {
+        op: "setLayerStyle",
+        layer: { id: shape.id },
+        style: "bevelEmboss",
+        size: 8,
+        depth: 90,
+        softness: 8,
+        highlightOpacity: 70,
+        shadowOpacity: 50
+      },
+      {
+        op: "setLayerStyle",
+        layer: { id: shape.id },
+        style: "satin",
+        color: "#FFFFFF",
+        opacity: 35,
+        angle: 45,
+        distance: 3,
+        size: 5
+      },
+      {
+        op: "setLayerStyle",
+        layer: { id: shape.id },
+        style: "gradientOverlay",
+        opacity: 80,
+        angle: 20,
+        scale: 120,
+        reverse: true
       }
     ]
   };
@@ -645,8 +841,56 @@ test("setLayerStyle contract validation and FakeAe end-to-end", async () => {
     distance: 10,
     size: 12
   });
+  assert.deepEqual(styles.outerGlow, {
+    enabled: true,
+    color: "#FFAA00",
+    opacity: 70,
+    size: 24,
+    spread: 55,
+    noise: 20
+  });
+  assert.deepEqual(styles.innerShadow, {
+    enabled: true,
+    color: "#000000",
+    opacity: 60,
+    angle: -90,
+    distance: 6,
+    size: 9,
+    choke: 25
+  });
+  assert.deepEqual(styles.innerGlow, {
+    enabled: true,
+    color: "#00FFCC",
+    opacity: 45,
+    size: 16,
+    choke: 15
+  });
+  assert.deepEqual(styles.bevelEmboss, {
+    enabled: true,
+    size: 8,
+    depth: 90,
+    softness: 8,
+    highlightOpacity: 70,
+    shadowOpacity: 50
+  });
+  assert.deepEqual(styles.satin, {
+    enabled: true,
+    color: "#FFFFFF",
+    opacity: 35,
+    angle: 45,
+    distance: 3,
+    size: 5
+  });
+  assert.deepEqual(styles.gradientOverlay, {
+    enabled: true,
+    opacity: 80,
+    angle: 20,
+    scale: 120,
+    reverse: true
+  });
 
-  // Refusals: unknown style, empty params, wrong field for style, out-of-range size, bad color, camera target
+  // Refusals: unknown style, empty params, wrong field for style, out-of-range size, bad color,
+  // camera target, gradient colour stops (UNSUPPORTED, D31), out-of-range new params
   const basePlan = (op: unknown) => ({
     schemaVersion: 1,
     target: { compId: 12, expectRevision: ctx.revision },
@@ -655,9 +899,8 @@ test("setLayerStyle contract validation and FakeAe end-to-end", async () => {
     operations: [op]
   });
   assert.equal(
-    planProblem(
-      basePlan({ op: "setLayerStyle", layer: { id: shape.id }, style: "bevelEmboss", size: 4 })
-    )?.code,
+    planProblem(basePlan({ op: "setLayerStyle", layer: { id: shape.id }, style: "sheen", size: 4 }))
+      ?.code,
     "UNSUPPORTED"
   );
   assert.equal(
@@ -676,7 +919,7 @@ test("setLayerStyle contract validation and FakeAe end-to-end", async () => {
         op: "setLayerStyle",
         layer: { id: shape.id },
         style: "stroke",
-        size: BATCH_CONTRACT.layerStyles.sizeMax + 1
+        size: BATCH_CONTRACT.layerStyles.writable.stroke.bounds.size[1] + 1
       })
     )?.code,
     "INVALID_VALUE"
@@ -694,6 +937,107 @@ test("setLayerStyle contract validation and FakeAe end-to-end", async () => {
     )?.code,
     "UNSUPPORTED"
   );
+  // D31: gradientOverlay colour stops are a custom value scripts cannot set.
+  assert.equal(
+    planProblem(
+      basePlan({
+        op: "setLayerStyle",
+        layer: { id: shape.id },
+        style: "gradientOverlay",
+        colors: [{ pos: 0, color: "#000000" }]
+      })
+    )?.code,
+    "UNSUPPORTED"
+  );
+  // D31: new params are validated per style and range.
+  assert.equal(
+    planProblem(
+      basePlan({ op: "setLayerStyle", layer: { id: shape.id }, style: "stroke", spread: 10 })
+    )?.code,
+    "VALIDATION_FAILED"
+  );
+  assert.equal(
+    planProblem(
+      basePlan({
+        op: "setLayerStyle",
+        layer: { id: shape.id },
+        style: "outerGlow",
+        spread: BATCH_CONTRACT.layerStyles.writable.outerGlow.bounds.spread[1] + 1
+      })
+    )?.code,
+    "INVALID_VALUE"
+  );
+  assert.equal(
+    planProblem(
+      basePlan({
+        op: "setLayerStyle",
+        layer: { id: shape.id },
+        style: "outerGlow",
+        noise: -1
+      })
+    )?.code,
+    "INVALID_VALUE"
+  );
+  assert.equal(
+    planProblem(
+      basePlan({
+        op: "setLayerStyle",
+        layer: { id: shape.id },
+        style: "bevelEmboss",
+        depth: BATCH_CONTRACT.layerStyles.writable.bevelEmboss.bounds.depth[1] + 1
+      })
+    )?.code,
+    "INVALID_VALUE"
+  );
+  assert.equal(
+    planProblem(
+      basePlan({
+        op: "setLayerStyle",
+        layer: { id: shape.id },
+        style: "gradientOverlay",
+        scale: BATCH_CONTRACT.layerStyles.writable.gradientOverlay.bounds.scale[0] - 0.5
+      })
+    )?.code,
+    "INVALID_VALUE"
+  );
+  assert.equal(
+    planProblem(
+      basePlan({
+        op: "setLayerStyle",
+        layer: { id: shape.id },
+        style: "gradientOverlay",
+        reverse: "yes"
+      })
+    )?.code,
+    "INVALID_VALUE"
+  );
+  // D31 native bounds (AE 26.5), one out-of-range case per changed bound —
+  // each refused before the host runs: satin distance 1-250 (not 0-30000),
+  // bevelEmboss depth 1-1000 / softness 0-16, gradientOverlay scale 10-150,
+  // choke 0-100 on innerShadow/innerGlow.
+  const lsBounds = BATCH_CONTRACT.layerStyles.writable;
+  const outOfRange: [string, string, Record<string, unknown>][] = [
+    ["satin", "distance above max", { distance: lsBounds.satin.bounds.distance[1] + 1 }],
+    ["satin", "distance below min", { distance: lsBounds.satin.bounds.distance[0] - 1 }],
+    ["bevelEmboss", "depth above max", { depth: lsBounds.bevelEmboss.bounds.depth[1] + 1 }],
+    ["bevelEmboss", "depth below min", { depth: lsBounds.bevelEmboss.bounds.depth[0] - 1 }],
+    [
+      "bevelEmboss",
+      "softness above max",
+      { softness: lsBounds.bevelEmboss.bounds.softness[1] + 1 }
+    ],
+    ["gradientOverlay", "scale above max", { scale: lsBounds.gradientOverlay.bounds.scale[1] + 1 }],
+    ["gradientOverlay", "scale below min", { scale: lsBounds.gradientOverlay.bounds.scale[0] - 1 }],
+    ["innerShadow", "choke above max", { choke: lsBounds.innerShadow.bounds.choke[1] + 1 }],
+    ["innerGlow", "choke below min", { choke: lsBounds.innerGlow.bounds.choke[0] - 1 }]
+  ];
+  for (const [style, label, params] of outOfRange)
+    assert.equal(
+      planProblem(basePlan({ op: "setLayerStyle", layer: { id: shape.id }, style, ...params }))
+        ?.code,
+      "INVALID_VALUE",
+      label
+    );
 });
 
 test("ES3 applyLayerStyle restores previous viewer on error and primeLayerStyleCommands sets flag only on success", () => {

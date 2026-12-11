@@ -602,28 +602,87 @@ export const BATCH_CONTRACT = {
   // app.executeCommand(command) on the comp in the active viewer: the Layer >
   // Layer Styles IDs 9000-9008 are locale-independent, while
   // findMenuCommandId("Stroke"/"Drop Shadow") returns the same-named effects
-  // (native-verified on AE 26.5, 2026-11-24).
+  // (native-verified on AE 26.5, 2026-11-24; the 9001-9005/9007 IDs were
+  // confirmed on AE 26.5 in the D31 real-AE run). Every style group ALWAYS
+  // exists as a child of the group; adding a style only makes it active
+  // (canSetEnabled / enabled) — native-verified on AE 26.5 (D31). Each
+  // writable spec carries its own `bounds` (native ranges probed on AE 26.5,
+  // D31): satin's group is chromeFX/, not satin/, with distance 1-250 (vs
+  // 0-30000 for the shadows); bevelEmboss depth is 1-1000 and softness 0-16;
+  // gradientFill scale is 10-150 and its reverse flag is a OneD 0/1 number.
   layerStyles: {
     group: "ADBE Layer Styles",
     strokePositions: { outside: 1, inside: 2, center: 3 },
-    sizeMax: 250,
-    distanceMax: 30000,
-    angleBound: 360,
+    // Plan fields accepted by the schema but refused with UNSUPPORTED per
+    // style (D31): gradient colour stops are a custom value scripts cannot
+    // set, so gradientOverlay refuses "colors" instead of faking them.
+    refusedFields: { gradientOverlay: ["colors"] },
     writable: {
       stroke: {
         matchName: "frameFX/enabled",
         command: 9008,
-        fields: ["enabled", "size", "color", "position", "opacity"]
+        fields: ["enabled", "size", "color", "position", "opacity"],
+        bounds: { size: [0, 250], opacity: [0, 100] }
       },
       colorOverlay: {
         matchName: "solidFill/enabled",
         command: 9006,
-        fields: ["enabled", "color", "opacity"]
+        fields: ["enabled", "color", "opacity"],
+        bounds: { opacity: [0, 100] }
       },
       dropShadow: {
         matchName: "dropShadow/enabled",
         command: 9000,
-        fields: ["enabled", "color", "opacity", "angle", "distance", "size"]
+        fields: ["enabled", "color", "opacity", "angle", "distance", "size"],
+        bounds: { opacity: [0, 100], angle: [-360, 360], distance: [0, 30000], size: [0, 250] }
+      },
+      innerShadow: {
+        matchName: "innerShadow/enabled",
+        command: 9001,
+        fields: ["enabled", "color", "opacity", "angle", "distance", "size", "choke"],
+        bounds: {
+          opacity: [0, 100],
+          angle: [-360, 360],
+          distance: [0, 30000],
+          size: [0, 250],
+          choke: [0, 100]
+        }
+      },
+      outerGlow: {
+        matchName: "outerGlow/enabled",
+        command: 9002,
+        fields: ["enabled", "color", "opacity", "size", "spread", "noise"],
+        bounds: { opacity: [0, 100], size: [0, 250], spread: [0, 100], noise: [0, 100] }
+      },
+      innerGlow: {
+        matchName: "innerGlow/enabled",
+        command: 9003,
+        fields: ["enabled", "color", "opacity", "size", "choke"],
+        bounds: { opacity: [0, 100], size: [0, 250], choke: [0, 100] }
+      },
+      bevelEmboss: {
+        matchName: "bevelEmboss/enabled",
+        command: 9004,
+        fields: ["enabled", "size", "depth", "softness", "highlightOpacity", "shadowOpacity"],
+        bounds: {
+          size: [0, 250],
+          depth: [1, 1000],
+          softness: [0, 16],
+          highlightOpacity: [0, 100],
+          shadowOpacity: [0, 100]
+        }
+      },
+      satin: {
+        matchName: "chromeFX/enabled",
+        command: 9005,
+        fields: ["enabled", "color", "opacity", "angle", "distance", "size"],
+        bounds: { opacity: [0, 100], angle: [-360, 360], distance: [1, 250], size: [0, 250] }
+      },
+      gradientOverlay: {
+        matchName: "gradientFill/enabled",
+        command: 9007,
+        fields: ["enabled", "opacity", "angle", "scale", "reverse"],
+        bounds: { opacity: [0, 100], angle: [-360, 360], scale: [10, 150] }
       }
     },
     inspect: {
@@ -651,7 +710,9 @@ export const BATCH_CONTRACT = {
         props: {
           color: { matchName: "outerGlow/color", type: "color" },
           opacity: { matchName: "outerGlow/opacity", type: "number" },
-          size: { matchName: "outerGlow/blur", type: "number" }
+          size: { matchName: "outerGlow/blur", type: "number" },
+          spread: { matchName: "outerGlow/chokeMatte", type: "number" },
+          noise: { matchName: "outerGlow/noise", type: "number" }
         }
       },
       innerShadow: {
@@ -661,7 +722,8 @@ export const BATCH_CONTRACT = {
           opacity: { matchName: "innerShadow/opacity", type: "number" },
           angle: { matchName: "innerShadow/localLightingAngle", type: "number" },
           distance: { matchName: "innerShadow/distance", type: "number" },
-          size: { matchName: "innerShadow/blur", type: "number" }
+          size: { matchName: "innerShadow/blur", type: "number" },
+          choke: { matchName: "innerShadow/chokeMatte", type: "number" }
         }
       },
       innerGlow: {
@@ -669,7 +731,8 @@ export const BATCH_CONTRACT = {
         props: {
           color: { matchName: "innerGlow/color", type: "color" },
           opacity: { matchName: "innerGlow/opacity", type: "number" },
-          size: { matchName: "innerGlow/blur", type: "number" }
+          size: { matchName: "innerGlow/blur", type: "number" },
+          choke: { matchName: "innerGlow/chokeMatte", type: "number" }
         }
       },
       bevelEmboss: {
@@ -677,6 +740,7 @@ export const BATCH_CONTRACT = {
         props: {
           size: { matchName: "bevelEmboss/blur", type: "number" },
           depth: { matchName: "bevelEmboss/strengthRatio", type: "number" },
+          softness: { matchName: "bevelEmboss/softness", type: "number" },
           highlightOpacity: { matchName: "bevelEmboss/highlightOpacity", type: "number" },
           shadowOpacity: { matchName: "bevelEmboss/shadowOpacity", type: "number" }
         }
@@ -693,12 +757,41 @@ export const BATCH_CONTRACT = {
         props: {
           opacity: { matchName: "gradientFill/opacity", type: "number" },
           angle: { matchName: "gradientFill/angle", type: "number" },
-          scale: { matchName: "gradientFill/scale", type: "number" }
+          scale: { matchName: "gradientFill/scale", type: "number" },
+          // Native OneD 0/1 flag (D31): the host writes 1/0 and inspects it
+          // back as a boolean.
+          reverse: { matchName: "gradientFill/reverse", type: "boolean" }
+        }
+      },
+      satin: {
+        matchName: "chromeFX/enabled",
+        props: {
+          color: { matchName: "chromeFX/color", type: "color" },
+          opacity: { matchName: "chromeFX/opacity", type: "number" },
+          angle: { matchName: "chromeFX/localLightingAngle", type: "number" },
+          distance: { matchName: "chromeFX/distance", type: "number" },
+          size: { matchName: "chromeFX/blur", type: "number" }
         }
       }
     }
   }
 } as const;
+// Widest per-field numeric bounds across all writable layer styles (D31 native
+// ranges). One plan schema covers every style, so the schema validates
+// against these; each style's own native bounds in its writable spec's
+// `bounds` are enforced per style by layerStyleParamsValid and the ES3 host.
+export const LAYER_STYLE_FIELD_BOUNDS: Record<string, { min: number; max: number }> = (() => {
+  const out: Record<string, { min: number; max: number }> = {};
+  for (const spec of Object.values(BATCH_CONTRACT.layerStyles.writable))
+    for (const key of Object.keys(spec.bounds)) {
+      const bound = (spec.bounds as Record<string, readonly [number, number]>)[key]!;
+      const current = out[key];
+      out[key] = current
+        ? { min: Math.min(current.min, bound[0]), max: Math.max(current.max, bound[1]) }
+        : { min: bound[0], max: bound[1] };
+    }
+  return out;
+})();
 export type Pair = [number, number];
 export type Rgb = [number, number, number];
 export type LayerTarget = { id: number } | { ref: string };
@@ -1120,6 +1213,15 @@ export interface LayerStyleParams {
   opacity?: number;
   angle?: number;
   distance?: number;
+  choke?: number;
+  spread?: number;
+  noise?: number;
+  depth?: number;
+  softness?: number;
+  highlightOpacity?: number;
+  shadowOpacity?: number;
+  scale?: number;
+  reverse?: boolean;
 }
 export interface HostBatch {
   schemaVersion: 1;
@@ -1923,19 +2025,23 @@ function layerStyleParamsValid(style: LayerStyleName, params: Record<string, unk
   const ls = BATCH_CONTRACT.layerStyles;
   const spec = ls.writable[style];
   const allowed = spec.fields as readonly string[];
+  // Each style validates against its own native bounds (D31, probed on
+  // AE 26.5), e.g. satin distance 1-250 vs dropShadow 0-30000.
+  const bounds = spec.bounds as Record<string, readonly [number, number]>;
   const keys = Object.keys(params);
   if (keys.length === 0 || !keys.every((key) => allowed.includes(key))) return false;
   if (own(params, "enabled") && typeof params.enabled !== "boolean") return false;
-  if (own(params, "size") && !number(params.size, 0, ls.sizeMax)) return false;
   if (own(params, "color") && !vector(params.color, 3, 0, 1)) return false;
   if (
     own(params, "position") &&
     (typeof params.position !== "string" || !own(ls.strokePositions, params.position))
   )
     return false;
-  if (own(params, "opacity") && !number(params.opacity, 0, 100)) return false;
-  if (own(params, "angle") && !number(params.angle, -ls.angleBound, ls.angleBound)) return false;
-  if (own(params, "distance") && !number(params.distance, 0, ls.distanceMax)) return false;
+  if (own(params, "reverse") && typeof params.reverse !== "boolean") return false;
+  for (const key of keys) {
+    const bound = bounds[key];
+    if (bound && !number(params[key], bound[0], bound[1])) return false;
+  }
   return true;
 }
 export function effectValue(value: unknown): value is EffectValue {

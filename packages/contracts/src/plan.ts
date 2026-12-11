@@ -1,5 +1,6 @@
 import {
   BATCH_CONTRACT,
+  LAYER_STYLE_FIELD_BOUNDS,
   TEXT_JUSTIFICATIONS,
   batchProblem,
   maskFieldsValid,
@@ -346,6 +347,75 @@ export type PlanOperation =
       angle?: number;
       distance?: number;
       size?: number;
+    }
+  // D31: the remaining Layer > Layer Styles commands.
+  | {
+      op: "setLayerStyle";
+      layer: LayerTarget;
+      style: "innerShadow";
+      enabled?: boolean;
+      color?: string;
+      opacity?: number;
+      angle?: number;
+      distance?: number;
+      size?: number;
+      choke?: number;
+    }
+  | {
+      op: "setLayerStyle";
+      layer: LayerTarget;
+      style: "outerGlow";
+      enabled?: boolean;
+      color?: string;
+      opacity?: number;
+      size?: number;
+      spread?: number;
+      noise?: number;
+    }
+  | {
+      op: "setLayerStyle";
+      layer: LayerTarget;
+      style: "innerGlow";
+      enabled?: boolean;
+      color?: string;
+      opacity?: number;
+      size?: number;
+      choke?: number;
+    }
+  | {
+      op: "setLayerStyle";
+      layer: LayerTarget;
+      style: "bevelEmboss";
+      enabled?: boolean;
+      size?: number;
+      depth?: number;
+      softness?: number;
+      highlightOpacity?: number;
+      shadowOpacity?: number;
+    }
+  | {
+      op: "setLayerStyle";
+      layer: LayerTarget;
+      style: "satin";
+      enabled?: boolean;
+      color?: string;
+      opacity?: number;
+      angle?: number;
+      distance?: number;
+      size?: number;
+    }
+  | {
+      op: "setLayerStyle";
+      layer: LayerTarget;
+      style: "gradientOverlay";
+      enabled?: boolean;
+      opacity?: number;
+      angle?: number;
+      scale?: number;
+      reverse?: boolean;
+      // Refused with UNSUPPORTED (D31): gradient colour stops are a custom
+      // value scripts cannot set.
+      colors?: { pos: number; color: string }[];
     }
   // Marker operations (operations contract): comp markers or one layer's.
   | { op: "addMarkers"; target: MarkerTarget; markers: PlanMarker[]; replaceOwned?: boolean }
@@ -953,12 +1023,23 @@ export function planOperations(
     if (op.op === "setLayerStyle") {
       const params: LayerStyleParams = {};
       if (op.enabled !== undefined) params.enabled = op.enabled;
-      if (op.color !== undefined) params.color = colorRgb(op.color);
-      if (op.opacity !== undefined) params.opacity = op.opacity;
+      if ("color" in op && op.color !== undefined) params.color = colorRgb(op.color);
+      if ("opacity" in op && op.opacity !== undefined) params.opacity = op.opacity;
       if ("size" in op && op.size !== undefined) params.size = op.size;
       if ("position" in op && op.position !== undefined) params.position = op.position;
       if ("angle" in op && op.angle !== undefined) params.angle = op.angle;
       if ("distance" in op && op.distance !== undefined) params.distance = op.distance;
+      if ("choke" in op && op.choke !== undefined) params.choke = op.choke;
+      if ("spread" in op && op.spread !== undefined) params.spread = op.spread;
+      if ("noise" in op && op.noise !== undefined) params.noise = op.noise;
+      if ("depth" in op && op.depth !== undefined) params.depth = op.depth;
+      if ("softness" in op && op.softness !== undefined) params.softness = op.softness;
+      if ("highlightOpacity" in op && op.highlightOpacity !== undefined)
+        params.highlightOpacity = op.highlightOpacity;
+      if ("shadowOpacity" in op && op.shadowOpacity !== undefined)
+        params.shadowOpacity = op.shadowOpacity;
+      if ("scale" in op && op.scale !== undefined) params.scale = op.scale;
+      if ("reverse" in op && op.reverse !== undefined) params.reverse = op.reverse;
       return { op: "setLayerStyle", layer: op.layer, style: op.style, params };
     }
     const path = PROPERTY_ALIASES[op.property];
@@ -1131,7 +1212,13 @@ export function planProblem(
                         : op.op === "setLayerStyle"
                           ? [
                               ...BATCH_CONTRACT.layerStyles.writable[op.style as LayerStyleName]
-                                .fields
+                                .fields,
+                              ...((
+                                BATCH_CONTRACT.layerStyles.refusedFields as Record<
+                                  string,
+                                  readonly string[]
+                                >
+                              )[op.style as string] ?? [])
                             ]
                           : op.op === "setExpression"
                             ? ["effect"]
@@ -1657,6 +1744,14 @@ export function planProblem(
     }
     if (op.op === "setLayerStyle") {
       const styleFields = BATCH_CONTRACT.layerStyles.writable[op.style as LayerStyleName].fields;
+      // D31: gradient colour stops are a custom value scripts cannot set;
+      // refuse them explicitly instead of approximating them.
+      if (op.style === "gradientOverlay" && own(op, "colors"))
+        return issue(
+          "UNSUPPORTED",
+          "gradientOverlay colour stops (colors) are a custom gradient value that scripts cannot set.",
+          index
+        );
       if (!styleFields.some((key) => own(op, key)))
         return issue(
           "INVALID_VALUE",
@@ -2742,17 +2837,41 @@ const operationSchemas = [
       style: { type: "string", enum: Object.keys(BATCH_CONTRACT.layerStyles.writable) },
       enabled: { type: "boolean" },
       color: colorSchema,
-      opacity: { type: "number", minimum: 0, maximum: 100 },
-      size: { type: "number", minimum: 0, maximum: BATCH_CONTRACT.layerStyles.sizeMax },
       position: { type: "string", enum: Object.keys(BATCH_CONTRACT.layerStyles.strokePositions) },
-      angle: {
-        type: "number",
-        minimum: -BATCH_CONTRACT.layerStyles.angleBound,
-        maximum: BATCH_CONTRACT.layerStyles.angleBound
-      },
-      distance: { type: "number", minimum: 0, maximum: BATCH_CONTRACT.layerStyles.distanceMax }
+      reverse: { type: "boolean" },
+      // D31: one schema covers every style, so numeric params validate against
+      // the widest native bounds across styles (LAYER_STYLE_FIELD_BOUNDS); each
+      // style's own bounds are enforced per style in the batch validation and
+      // the ES3 host (e.g. satin distance 1-250 vs dropShadow 0-30000).
+      ...Object.fromEntries(
+        Object.entries(LAYER_STYLE_FIELD_BOUNDS).map(([key, bound]) => [
+          key,
+          { type: "number", minimum: bound.min, maximum: bound.max }
+        ])
+      ),
+      // D31: accepted by the schema only so gradientOverlay can refuse it
+      // with UNSUPPORTED; never compiled into a batch.
+      colors: { type: "array", maxItems: 64, items: { type: "object" } }
     },
-    ["enabled", "color", "opacity", "size", "position", "angle", "distance"]
+    [
+      "enabled",
+      "color",
+      "opacity",
+      "size",
+      "position",
+      "angle",
+      "distance",
+      "choke",
+      "spread",
+      "noise",
+      "depth",
+      "softness",
+      "highlightOpacity",
+      "shadowOpacity",
+      "scale",
+      "reverse",
+      "colors"
+    ]
   ),
   objectSchema(
     {
