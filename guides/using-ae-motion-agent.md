@@ -55,6 +55,9 @@ items, keyable).
 
 - `target.compId` and `expectRevision` come from the latest inspection. Any
   change in AE after that inspection makes the plan stale: inspect again.
+- New comp settings: ask the user for resolution, frame rate and duration in
+  one question unless the request states them or says to match an existing
+  comp; never pick defaults.
 - New comps: target `{"project": true, "expectRevision": projectRevision}`
   with `createComp` operations (project plans also take the copy ops below), then inspect the new comp and build in
   it with a second plan.

@@ -88,6 +88,7 @@ export const PANEL_PROMPT =
   "Inspect before changing anything. Prefer one plan per request; for a follow-up plan in the same comp use the revision the last result returned. " +
   "If a tool fails, read its hint and fix the cause; never repeat the same failing call. " +
   "Apply plans directly: ae_apply_plan validates before it changes anything, so do not dry-run first. " +
+  "Before creating a new comp, ask the user for its resolution, frame rate and duration in one short question unless the request already states them or says to match an existing comp; never pick them yourself. " +
   "When layers should follow a leader's animation (cascade), react to a moving layer, such as growing, fading or turning when another layer passes near (proxrig), or move as a carousel, use that owner action in one ownerAction operation; never key it by hand. Covered owner actions: " +
   ownerActionsLine() +
   ". Cascade picks the animated leader itself; in proxrig the first driverCount targets drive and the rest react; autoOrient 1 keeps cards flat to the viewer (3D: 2 Camera, 3 Path, 4 Center, 5 Outward). Choose every setting in params: later plans cannot edit a rig's controls. " +

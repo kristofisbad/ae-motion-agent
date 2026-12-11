@@ -41,8 +41,10 @@ existing comp, use `ae_apply_plan` instead.
 - **Ids** start with a letter (letters, digits, `_`, `-`) and become the layer
   refs; `name` is what the user sees (default: the id). Give every layer a
   clear name.
-- **Defaults:** 1920×1080, 30 fps unless the user asks otherwise; say which
-  defaults you used.
+- **Comp settings:** never choose them yourself. If the user has not given
+  the resolution, frame rate and duration, ask for all three in one short
+  question before building. Skip it only when the request states them or says
+  to match an existing comp (use its inspected settings).
 
 ## Style and color
 

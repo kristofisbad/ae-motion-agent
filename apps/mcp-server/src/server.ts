@@ -93,6 +93,7 @@ Workflow: find the comp with ae_list_comps when the user names one, call ae_insp
 - Effects: addEffect with a matchName from ae_list_effects and params checked with ae_describe_effect (native units and ranges); later operations name it by effectRef, or an inspected effect by {"index", "matchName"}. setEffectParams writes static values (replacing keys); setEffectKeys replaces a parameter's keys.
 - Detail operations are listed by name in ae_apply_plan; call ae_capabilities {ops: [names]} for their exact signatures and rules.
 - Every applied plan is one undo step: tell the user one Ctrl+Z in After Effects reverts it. If a result says partialChanges or the outcome is unknown, inspect again and never repeat the same plan blindly.
+- New comps (createComp, ae_build_scene): when the user has not given the resolution, frame rate and duration, ask for all three in one short question and wait for the answer before creating the comp. Do not pick defaults. Skip the question only when the request states them, says to match an existing comp (use its inspected settings) or recreates a reference whose size and rate you know.
 - Stagger: one stagger operation (layers, stepFrames, order). Only delete layers this tool created unless the user explicitly asked.`;
 
 // The compare reference path is the owner's private file: never logged.
