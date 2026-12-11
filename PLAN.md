@@ -576,9 +576,10 @@ that includes the measurement tool), park, or drop.
 
 ## 12. Next action
 
-Stage 17, shipped: items 1 (stroke details, D20), 2 (masks, D22), 3
-(`setCompSettings`, D24), 9 (layer switches, D21), 13 (align and distribute,
-D26) and 14 (project housekeeping with `ae_list_items`, D25), plus the
-tool-text refactor (D23). Next: the remaining items (4–8, 10–12, 15) in
-parallel waves, one git worktree per item, each verified in real AE 2026 and
-merged one at a time; then Checkpoint 17.
+Stage 17, shipped: items 1 (D20), 2 (D22), 3 (D24), 4 (transform control,
+D27), 5 (text, D28), 7 (shape modifiers, D29), 9 (D21), 10 (time, D30), 11
+(layer styles, D31), 13 (D26) and 14 (D25), plus the tool-text refactor
+(D23). Next, wave 2 in parallel worktrees: items 6 (shape geometry, D32), 8
+(gradients, D33), 12 (import and assets, D34), 15 (convert to shapes, D35)
+and keyable dashes (D20 extension); each verified in real AE 2026 and merged
+one at a time; then Checkpoint 17.
