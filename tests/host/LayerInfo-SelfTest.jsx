@@ -143,7 +143,9 @@
           if (
             sourceItem.parentFolder &&
             sourceItem.parentFolder !== app.project.rootFolder &&
-            sourceItem.parentFolder.numItems === 1
+            sourceItem.parentFolder.numItems === 1 &&
+            // Only a folder this run created; never an owner's pre-existing one.
+            ("," + originalIds + ",").indexOf("," + sourceItem.parentFolder.id + ",") < 0
           ) {
             solidFolder = sourceItem.parentFolder;
             folders[folders.length] = solidFolder;
