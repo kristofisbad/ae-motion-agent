@@ -108,7 +108,8 @@ test("lists exactly the Stage 3-4 tools with the contracts' EditPlan schema and 
       assert.ok(apply.description!.includes('{op: "' + name + '"'));
     }
   }
-  // Stage 17 D23: 16,323 chars rounded up to 16,400 + 600 headroom.
+  // Stage 17 D23: 16,323 chars rounded up to 16,400 + 600 headroom; 2026-12-11
+  // the op enum was dropped (16,294 with items 7 and 11 shipped).
   assert.ok(JSON.stringify(tools).length < 17500, "tool definitions stay compact");
   assert.ok(!apply.description!.includes("MaskSpec ="));
   assert.ok(!client.getInstructions()!.includes("vertex count"));

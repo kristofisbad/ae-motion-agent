@@ -475,7 +475,7 @@ export const TOOLS = [
               type: "array",
               items: {
                 type: "object",
-                properties: { op: { enum: OPERATION_NAMES } },
+                properties: { op: { type: "string" } },
                 required: ["op"]
               }
             }
@@ -1560,7 +1560,7 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
                           type: "array",
                           items: {
                             type: "object",
-                            properties: { op: { enum: operationNames(true) } },
+                            properties: { op: { type: "string" } },
                             required: ["op"]
                           }
                         }
