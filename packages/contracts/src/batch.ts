@@ -267,14 +267,16 @@ export const BATCH_CONTRACT = {
       dimensions: 2,
       temporalDimensions: 1,
       min: -100000,
-      max: 100000
+      max: 100000,
+      spatial: true
     },
     {
       path: ["ADBE Transform Group", "ADBE Position"],
       dimensions: 2,
       temporalDimensions: 1,
       min: -100000,
-      max: 100000
+      max: 100000,
+      spatial: true
     },
     // AE 26.5 requires three temporal-ease entries for Scale even on 2D layers.
     {
@@ -282,23 +284,52 @@ export const BATCH_CONTRACT = {
       dimensions: 2,
       temporalDimensions: 3,
       min: -10000,
-      max: 10000
+      max: 10000,
+      spatial: false
     },
     {
       path: ["ADBE Transform Group", "ADBE Rotate Z"],
       dimensions: 1,
       temporalDimensions: 1,
       min: -360000,
-      max: 360000
+      max: 360000,
+      spatial: false
     },
     {
       path: ["ADBE Transform Group", "ADBE Opacity"],
       dimensions: 1,
       temporalDimensions: 1,
       min: 0,
-      max: 100
+      max: 100,
+      spatial: false
     }
   ],
+  // Stage 17 item 4 (D27): Position's separated X/Y children. They are valid
+  // batch paths only while the layer's Position is separated
+  // (setSeparateDimensions); the host refuses them otherwise.
+  separatedProperties: [
+    {
+      path: ["ADBE Transform Group", "ADBE Position_0"],
+      dimensions: 1,
+      temporalDimensions: 1,
+      min: -100000,
+      max: 100000,
+      spatial: true
+    },
+    {
+      path: ["ADBE Transform Group", "ADBE Position_1"],
+      dimensions: 1,
+      temporalDimensions: 1,
+      min: -100000,
+      max: 100000,
+      spatial: true
+    }
+  ],
+  // Per-key spatial interpolation modes for setKeyframes keys (D27).
+  spatialModes: ["linear", "bezier", "auto", "continuous"],
+  // setAutoOrient modes mapped to AE's AutoOrientType enum keys (D27; AE 26.5
+  // numbers: NO_AUTO_ORIENT 4212, ALONG_PATH 4213).
+  autoOrient: { off: "NO_AUTO_ORIENT", alongPath: "ALONG_PATH" },
   // MatchNames verified by Stage 0 source harnesses and the guarded AE 26.5
   // geometry probe (including the native spelling of Outer Roundess).
   shapes: {
@@ -689,6 +720,7 @@ export const BATCH_CONTRACT = {
       above: "optionalLayer"
     },
     setProperty: { layer: "layer", path: "path", value: "value" },
+    // setKeyframes may also carry replace: boolean (D27), validated below.
     setKeyframes: { layer: "layer", path: "path", keys: "keys" },
     removeKeyframes: { layer: "layer", path: "path", frames: "frames" },
     setParent: { layer: "layer", parent: "parent", keep: "parentKeep" },
@@ -842,7 +874,13 @@ export const BATCH_CONTRACT = {
     // Stage 17 item 14: project housekeeping (project-target plans only).
     createFolder: { ref: "ref", name: "itemName", parent: "folderTarget" },
     moveItems: { items: "projectItems", to: "folderTarget" },
-    renameItem: { item: "projectItem", name: "itemName" }
+    renameItem: { item: "projectItem", name: "itemName" },
+    // Stage 17 item 4 (D27): transform control. setKeyEase re-eases existing
+    // keys in place (frames null = every key); setSeparateDimensions toggles
+    // Position's separated X/Y dimensions; setAutoOrient sets auto-orientation.
+    setKeyEase: { layer: "layer", path: "path", frames: "keyEaseFrames", ease: "batchEase" },
+    setSeparateDimensions: { layer: "layer", separate: "boolean" },
+    setAutoOrient: { layer: "layer", mode: "autoOrientMode" }
   },
   projectOperations: [
     "createComp",
@@ -906,6 +944,8 @@ export const BATCH_CONTRACT = {
     "setProperty",
     "setKeyframes",
     "removeKeyframes",
+    "setKeyEase",
+    "setSeparateDimensions",
     "setTiming",
     "duplicate",
     "delete",
@@ -1159,7 +1199,9 @@ export interface BatchMarker {
   duration: number;
   label: number;
 }
-export type PropertyPath = (typeof BATCH_CONTRACT.properties)[number]["path"];
+export type PropertyPath =
+  | (typeof BATCH_CONTRACT.properties)[number]["path"]
+  | (typeof BATCH_CONTRACT.separatedProperties)[number]["path"];
 export type PropertyValue = number | Pair;
 export interface BezierGeometry {
   vertices: Pair[];
@@ -1186,10 +1228,17 @@ export interface EffectParamValue {
   value: EffectValue;
 }
 export type NamedEase = "linear" | "hold" | "ease" | "easeIn" | "easeOut";
-export interface EffectKey {
-  frame: number;
-  value: EffectValue;
-  ease: NamedEase;
+// The full ease vocabulary of plan keys and setKeyEase (D27): a named class, or
+// custom with explicit per-side {speed, influence} descriptors.
+export type EaseSpec =
+  { ease: NamedEase } | { ease: "custom"; incoming: TemporalEase[]; outgoing: TemporalEase[] };
+export type EffectKey = { frame: number; value: EffectValue } & EaseSpec;
+// Stage 17 item 4 (D27): per-key spatial interpolation on setKeyframes keys.
+export type SpatialMode = (typeof BATCH_CONTRACT.spatialModes)[number];
+export interface BatchKeySpatial {
+  spatial?: SpatialMode;
+  inTangent?: Pair;
+  outTangent?: Pair;
 }
 export interface BatchColorKey {
   frame: number;
@@ -1269,7 +1318,18 @@ export type BatchKey = {
       incoming: TemporalEase[];
       outgoing: TemporalEase[];
     }
-);
+) &
+  BatchKeySpatial;
+// A key's ease without its frame/value: the setKeyEase payload (D27).
+export type BatchEase =
+  | { interpolation: "linear" | "hold" }
+  | {
+      interpolation: "bezier";
+      inInterpolation: "linear" | "bezier";
+      outInterpolation: "linear" | "bezier";
+      incoming: TemporalEase[];
+      outgoing: TemporalEase[];
+    };
 export type BatchOperation =
   | {
       op: "createText";
@@ -1308,8 +1368,27 @@ export type BatchOperation =
       above: LayerTarget | null;
     }
   | { op: "setProperty"; layer: LayerTarget; path: PropertyPath; value: PropertyValue }
-  | { op: "setKeyframes"; layer: LayerTarget; path: PropertyPath; keys: BatchKey[] }
+  | {
+      op: "setKeyframes";
+      layer: LayerTarget;
+      path: PropertyPath;
+      keys: BatchKey[];
+      // replace true removes every existing key of the property first (D27);
+      // planOperations always carries it, older handwritten batches may omit it.
+      replace?: boolean;
+    }
   | { op: "removeKeyframes"; layer: LayerTarget; path: PropertyPath; frames: number[] }
+  // Re-ease existing keys in place (D27); frames null targets every key.
+  | {
+      op: "setKeyEase";
+      layer: LayerTarget;
+      path: PropertyPath;
+      frames: number[] | null;
+      ease: BatchEase;
+    }
+  // Separate/join the layer's Position dimensions (D27).
+  | { op: "setSeparateDimensions"; layer: LayerTarget; separate: boolean }
+  | { op: "setAutoOrient"; layer: LayerTarget; mode: AutoOrientMode }
   // setParent: "world" (default, layer.parent = parent) keeps on-screen position
   // and lets AE rewrite transforms/keys; "values" (setParentWithJump) keeps local
   // values and may move the layer on screen.
@@ -1542,6 +1621,7 @@ export interface BatchMaskKey {
   value: MaskKeyValue;
   ease: NamedEase;
 }
+export type AutoOrientMode = keyof typeof BATCH_CONTRACT.autoOrient;
 export type BlendMode = keyof typeof BATCH_CONTRACT.blendModes;
 export type MatteType = keyof typeof BATCH_CONTRACT.matteTypes;
 // Stage 17 item 3 (D24): comp work area in comp frames at the post-patch fps.
@@ -1647,15 +1727,20 @@ function ref(value: unknown): value is string {
     !["constructor", "prototype", "__proto__"].includes(value)
   );
 }
-export function propertySpec(
-  path: unknown
-): (typeof BATCH_CONTRACT.properties)[number] | undefined {
+export type PropertySpec =
+  (typeof BATCH_CONTRACT.properties)[number] | (typeof BATCH_CONTRACT.separatedProperties)[number];
+export function propertySpec(path: unknown): PropertySpec | undefined {
   if (!Array.isArray(path) || path.length !== 2) return undefined;
-  return BATCH_CONTRACT.properties.find(
-    (spec) => spec.path[0] === path[0] && spec.path[1] === path[1]
+  return (
+    BATCH_CONTRACT.properties.find(
+      (spec) => spec.path[0] === path[0] && spec.path[1] === path[1]
+    ) ??
+    BATCH_CONTRACT.separatedProperties.find(
+      (spec) => spec.path[0] === path[0] && spec.path[1] === path[1]
+    )
   );
 }
-function valueMatches(value: unknown, spec: (typeof BATCH_CONTRACT.properties)[number]): boolean {
+function valueMatches(value: unknown, spec: PropertySpec): boolean {
   return spec.dimensions === 1
     ? number(value, spec.min, spec.max)
     : vector(value, spec.dimensions, spec.min, spec.max);
@@ -1925,7 +2010,9 @@ function field(value: unknown, kind: string): boolean {
                     "incoming",
                     "outgoing"
                   ]
-                : ["frame", "value", "interpolation"]
+                : ["frame", "value", "interpolation"],
+              // D27: optional per-key spatial interpolation fields.
+              ["spatial", "inTangent", "outTangent"]
             ) &&
             integer(key.frame, 0) &&
             field(key.value, "value") &&
@@ -1936,9 +2023,38 @@ function field(value: unknown, kind: string): boolean {
                 (key.outInterpolation === "linear" || key.outInterpolation === "bezier") &&
                 temporalArray(key.incoming) &&
                 temporalArray(key.outgoing))) &&
+            (!own(key, "spatial") ||
+              (BATCH_CONTRACT.spatialModes as readonly string[]).includes(key.spatial as string)) &&
+            (!own(key, "inTangent") || vector(key.inTangent, 2, -100000, 100000)) &&
+            (!own(key, "outTangent") || vector(key.outTangent, 2, -100000, 100000)) &&
             (i === 0 || key.frame > value[i - 1].frame)
         )
       );
+    // D27: one key's ease without frame/value (the setKeyEase payload).
+    case "batchEase": {
+      if (!record(value)) return false;
+      if (value.interpolation === "linear" || value.interpolation === "hold")
+        return exact(value, ["interpolation"]);
+      return (
+        value.interpolation === "bezier" &&
+        exact(value, [
+          "interpolation",
+          "inInterpolation",
+          "outInterpolation",
+          "incoming",
+          "outgoing"
+        ]) &&
+        (value.inInterpolation === "linear" || value.inInterpolation === "bezier") &&
+        (value.outInterpolation === "linear" || value.outInterpolation === "bezier") &&
+        temporalArray(value.incoming) &&
+        temporalArray(value.outgoing)
+      );
+    }
+    // D27: setKeyEase frames — null (every key) or a strictly ascending list.
+    case "keyEaseFrames":
+      return value === null || field(value, "frames");
+    case "autoOrientMode":
+      return typeof value === "string" && own(BATCH_CONTRACT.autoOrient, value);
     case "imageFile":
       return imageFile(value);
     case "fitSize":
@@ -2000,12 +2116,26 @@ function field(value: unknown, kind: string): boolean {
         Array.from(value).every(
           (key, i) =>
             record(key) &&
-            exact(key, ["frame", "value", "ease"]) &&
+            exact(
+              key,
+              key.ease === "custom"
+                ? ["frame", "value", "ease", "incoming", "outgoing"]
+                : ["frame", "value", "ease"]
+            ) &&
             integer(key.frame, 0) &&
             effectValue(key.value) &&
             key.value !== null &&
             !(record(key.value) && !Array.isArray(key.value)) &&
-            ["linear", "hold", "ease", "easeIn", "easeOut"].includes(key.ease as string) &&
+            (key.ease === "custom"
+              ? // D27: custom eases on effect keys carry one descriptor per
+                // side; the host replicates it across AE's per-key ease length.
+                temporalArray(key.incoming) &&
+                temporalArray(key.outgoing) &&
+                key.incoming.length === 1 &&
+                key.outgoing.length === 1 &&
+                (i > 0 || key.incoming.every((ease) => ease.speed === 0)) &&
+                (i < value.length - 1 || key.outgoing.every((ease) => ease.speed === 0))
+              : ["linear", "hold", "ease", "easeIn", "easeOut"].includes(key.ease as string)) &&
             (i === 0 || key.frame > value[i - 1].frame)
         )
       );
@@ -2692,9 +2822,16 @@ export function batchProblem(
         "Project-scoped batches contain only createComp, createFolder, moveItems, renameItem, copyAnimation, copyEffects, recolor or createImage (with like).",
         index
       );
-    const optionalFields = op.op === "createShape" && op.shape === "rect" ? ["roundness"] : [];
+    const optionalFields =
+      op.op === "createShape" && op.shape === "rect"
+        ? ["roundness"]
+        : op.op === "setKeyframes"
+          ? ["replace"]
+          : [];
     if (!exact(op, ["op", ...Object.keys(fields)], optionalFields))
       return problem("VALIDATION_FAILED", "Missing or unexpected operation field.", index);
+    if (op.op === "setKeyframes" && own(op, "replace") && typeof op.replace !== "boolean")
+      return problem("INVALID_VALUE", "setKeyframes replace must be a boolean.", index);
     for (const [key, kind] of Object.entries(fields)) {
       const badParam =
         (kind === "effectParams" || kind === "effectParamPatch") && Array.isArray(op[key])
@@ -3103,7 +3240,10 @@ export function batchProblem(
           "setGuideLayer",
           "setLayerSwitches",
           "setLayerStyle",
-          "centerAnchor"
+          "centerAnchor",
+          // D27: layer-level transform control; the layer ref check ran above.
+          "setSeparateDimensions",
+          "setAutoOrient"
         ].includes(op.op)
       )
         continue;
@@ -3114,37 +3254,80 @@ export function batchProblem(
           "Value does not match the property dimensions or range.",
           index
         );
-      if (op.op === "setKeyframes") {
-        const keys = op.keys as BatchKey[];
-        if (keys.some((key) => !valueMatches(key.value, spec)))
-          return problem(
-            "INVALID_VALUE",
-            "Key value does not match the property dimensions or range.",
-            index
-          );
-        const easeDimensions = spec.temporalDimensions;
-        if (
-          keys.some(
-            (key) =>
-              key.interpolation === "bezier" &&
-              (key.incoming.length !== easeDimensions || key.outgoing.length !== easeDimensions)
+      if (op.op === "setKeyframes" || op.op === "setKeyEase") {
+        // D27: spatial fields are allowed only on spatial properties, and
+        // tangents only with spatial "bezier" (auto/continuous derive them).
+        const checkSpatial = (key: BatchKey) => {
+          if (!own(key, "spatial") && !own(key, "inTangent") && !own(key, "outTangent"))
+            return undefined;
+          if (!spec.spatial)
+            return "Spatial key fields need a spatial property (position or anchorPoint).";
+          if (own(key, "inTangent") || own(key, "outTangent")) {
+            if (key.spatial !== "bezier")
+              return 'Key tangents need spatial: "bezier" (linear zeroes them, auto/continuous derive them).';
+            if (!vector(key.inTangent ?? [0, 0], 2, spec.min, spec.max))
+              return "inTangent must be [x, y] within the property range.";
+            if (!vector(key.outTangent ?? [0, 0], 2, spec.min, spec.max))
+              return "outTangent must be [x, y] within the property range.";
+          }
+          return undefined;
+        };
+        const keys = op.op === "setKeyframes" ? (op.keys as BatchKey[]) : [];
+        const spatialIssue = keys.map(checkSpatial).find((issue) => issue !== undefined);
+        if (spatialIssue) return problem("INVALID_VALUE", spatialIssue, index);
+        if (op.op === "setKeyframes") {
+          if (keys.some((key) => !valueMatches(key.value, spec)))
+            return problem(
+              "INVALID_VALUE",
+              "Key value does not match the property dimensions or range.",
+              index
+            );
+          const easeDimensions = spec.temporalDimensions;
+          if (
+            keys.some(
+              (key) =>
+                key.interpolation === "bezier" &&
+                (key.incoming.length !== easeDimensions || key.outgoing.length !== easeDimensions)
+            )
           )
-        )
-          return problem(
-            "INVALID_VALUE",
-            "Temporal ease dimensions do not match the property: custom keys need " +
-              easeDimensions +
-              " {speed, influence} " +
-              (easeDimensions === 1 ? "entry" : "entries") +
-              " in incoming and outgoing (scale 3, other properties 1).",
-            index
-          );
-        const identity =
-          ("id" in layer ? "id:" + layer.id : "ref:" + layer.ref) + "/" + spec.path.join("/");
-        const count = (budgets.get(identity) ?? 0) + keys.length;
-        budgets.set(identity, count);
-        if (count > BATCH_CONTRACT.limits.keys)
-          return problem("LIMIT_EXCEEDED", "Too many keys for one property in this batch.", index);
+            return problem(
+              "INVALID_VALUE",
+              "Temporal ease dimensions do not match the property: custom keys need " +
+                easeDimensions +
+                " {speed, influence} " +
+                (easeDimensions === 1 ? "entry" : "entries") +
+                " in incoming and outgoing (scale 3, other properties 1).",
+              index
+            );
+          const identity =
+            ("id" in layer ? "id:" + layer.id : "ref:" + layer.ref) + "/" + spec.path.join("/");
+          // replace true removes every existing key first, so the budget restarts.
+          const count = (op.replace === true ? 0 : (budgets.get(identity) ?? 0)) + keys.length;
+          budgets.set(identity, count);
+          if (count > BATCH_CONTRACT.limits.keys)
+            return problem(
+              "LIMIT_EXCEEDED",
+              "Too many keys for one property in this batch.",
+              index
+            );
+        } else {
+          // setKeyEase: the ease carries the property's temporal dimensions.
+          const ease = op.ease as BatchEase;
+          if (
+            ease.interpolation === "bezier" &&
+            (ease.incoming.length !== spec.temporalDimensions ||
+              ease.outgoing.length !== spec.temporalDimensions)
+          )
+            return problem(
+              "INVALID_VALUE",
+              "Temporal ease dimensions do not match the property: custom eases need " +
+                spec.temporalDimensions +
+                " {speed, influence} " +
+                (spec.temporalDimensions === 1 ? "entry" : "entries") +
+                " in incoming and outgoing (scale 3, other properties 1).",
+              index
+            );
+        }
       }
     }
   }

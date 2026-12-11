@@ -36,7 +36,9 @@ function close(actual: number, expected: number, eps = 1e-6, msg?: string) {
 }
 
 function closeArr(actual: number[], expected: number[], eps = 1e-6, msg?: string) {
-  assert.equal(actual.length, expected.length, msg);
+  // Native spatial values read back as 3-element arrays; compare the plan's
+  // components (the first expected.length).
+  assert.ok(actual.length >= expected.length, msg);
   for (let i = 0; i < expected.length; i += 1) close(actual[i]!, expected[i]!, eps, msg);
 }
 

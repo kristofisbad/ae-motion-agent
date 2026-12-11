@@ -87,7 +87,7 @@ function stateRevision(comp) {
 function batchFail(code, message, index) {
   throw { agentCode: code, description: message, operationIndex: index };
 }
-function exactFields(value, names) {
+function exactFields(value, names, optional) {
   var key, i, found;
   if (!record(value)) return false;
   for (i = 0; i < names.length; i += 1) if (!own(value, names[i])) return false;
@@ -95,6 +95,9 @@ function exactFields(value, names) {
     if (own(value, key)) {
       found = false;
       for (i = 0; i < names.length; i += 1) if (key === names[i]) found = true;
+      if (!found && optional) {
+        for (i = 0; i < optional.length; i += 1) if (key === optional[i]) found = true;
+      }
       if (!found) return false;
     }
   return true;
@@ -153,6 +156,11 @@ function writeSpec(path) {
   if (!(path instanceof Array) || path.length !== 2) return null;
   for (i = 0; i < contract.batch.properties.length; i += 1) {
     spec = contract.batch.properties[i];
+    if (path[0] === spec.path[0] && path[1] === spec.path[1]) return spec;
+  }
+  // D27: the separated Position X/Y children are valid paths too.
+  for (i = 0; i < contract.batch.separatedProperties.length; i += 1) {
+    spec = contract.batch.separatedProperties[i];
     if (path[0] === spec.path[0] && path[1] === spec.path[1]) return spec;
   }
   return null;
@@ -317,6 +325,22 @@ function effectEase(value) {
     value === "easeOut"
   );
 }
+function anyNonzeroSpeed(eases) {
+  var i;
+  for (i = 0; i < eases.length; i += 1) if (eases[i].speed !== 0) return true;
+  return false;
+}
+// D27: effect keys also accept custom eases with one descriptor per side.
+function effectEaseSpec(key) {
+  if (key.ease === "custom")
+    return (
+      validTemporalArray(key.incoming) &&
+      validTemporalArray(key.outgoing) &&
+      key.incoming.length === 1 &&
+      key.outgoing.length === 1
+    );
+  return effectEase(key.ease);
+}
 function effectField(value, type) {
   var i, seen;
   if (type === "boolean") return typeof value === "boolean";
@@ -355,17 +379,29 @@ function effectField(value, type) {
   if (type === "effectKeys") {
     if (!(value instanceof Array) || value.length < 1 || value.length > contract.batch.limits.keys)
       return false;
-    for (i = 0; i < value.length; i += 1)
+    for (i = 0; i < value.length; i += 1) {
+      // D27: custom eases also carry one incoming/outgoing descriptor per
+      // side; the first key's incoming and the last key's outgoing speed
+      // must be zero (AE reports zero speed there natively).
       if (
-        !exactFields(value[i], ["frame", "value", "ease"]) ||
+        !exactFields(
+          value[i],
+          value[i].ease === "custom"
+            ? ["frame", "value", "ease", "incoming", "outgoing"]
+            : ["frame", "value", "ease"]
+        ) ||
         !integer(value[i].frame, 0) ||
         !effectValue(value[i].value) ||
         value[i].value === null ||
         record(value[i].value) ||
-        !effectEase(value[i].ease) ||
+        !effectEaseSpec(value[i]) ||
+        (value[i].ease === "custom" &&
+          ((i === 0 && anyNonzeroSpeed(value[i].incoming)) ||
+            (i === value.length - 1 && anyNonzeroSpeed(value[i].outgoing)))) ||
         (i > 0 && value[i].frame <= value[i - 1].frame)
       )
         return false;
+    }
     return true;
   }
   return false;
@@ -593,6 +629,11 @@ function batchField(value, type) {
     return true;
   }
   if (type === "frame") return integer(value, 0);
+  // D27: setKeyEase payload - null (every key) or a frames list; the ease
+  // itself is validated with "batchEase".
+  if (type === "keyEaseFrames") return value === null || batchField(value, "frames");
+  if (type === "batchEase") return validBatchEaseFields(value);
+  if (type === "autoOrientMode") return own(contract.batch.autoOrient, value);
   if (type === "parentKeep") return value === "world" || value === "values";
   if (type === "layerStyleName")
     return typeof value === "string" && own(contract.batch.layerStyles.writable, value);
@@ -1634,23 +1675,65 @@ function validTemporalArray(value) {
   return true;
 }
 function validBatchKeyFields(key) {
+  // D27: keys may also carry optional spatial/inTangent/outTangent fields.
+  var spatialOptional = ["spatial", "inTangent", "outTangent"];
   if (record(key) && key.interpolation === "bezier")
     return (
-      exactFields(key, [
-        "frame",
-        "value",
-        "interpolation",
-        "inInterpolation",
-        "outInterpolation",
-        "incoming",
-        "outgoing"
-      ]) &&
+      exactFields(
+        key,
+        [
+          "frame",
+          "value",
+          "interpolation",
+          "inInterpolation",
+          "outInterpolation",
+          "incoming",
+          "outgoing"
+        ],
+        spatialOptional
+      ) &&
       (key.inInterpolation === "linear" || key.inInterpolation === "bezier") &&
       (key.outInterpolation === "linear" || key.outInterpolation === "bezier") &&
       validTemporalArray(key.incoming) &&
       validTemporalArray(key.outgoing)
     );
-  return exactFields(key, ["frame", "value", "interpolation"]);
+  return exactFields(key, ["frame", "value", "interpolation"], spatialOptional);
+}
+// D27: one key's ease without frame/value (the setKeyEase payload).
+function validBatchEaseFields(ease) {
+  if (!record(ease)) return false;
+  if (ease.interpolation === "linear" || ease.interpolation === "hold")
+    return exactFields(ease, ["interpolation"]);
+  return (
+    ease.interpolation === "bezier" &&
+    exactFields(ease, [
+      "interpolation",
+      "inInterpolation",
+      "outInterpolation",
+      "incoming",
+      "outgoing"
+    ]) &&
+    (ease.inInterpolation === "linear" || ease.inInterpolation === "bezier") &&
+    (ease.outInterpolation === "linear" || ease.outInterpolation === "bezier") &&
+    validTemporalArray(ease.incoming) &&
+    validTemporalArray(ease.outgoing)
+  );
+}
+// D27: spatial mode validity for a key, checked against the property spec.
+function spatialProblem(key, spec) {
+  if (!own(key, "spatial") && !own(key, "inTangent") && !own(key, "outTangent")) return "";
+  if (!spec.spatial) return "Spatial key fields need a spatial property (position or anchorPoint).";
+  if (own(key, "spatial") && !listed(contract.batch.spatialModes, key.spatial))
+    return "Unknown spatial mode.";
+  if (own(key, "inTangent") || own(key, "outTangent")) {
+    if (key.spatial !== "bezier")
+      return 'Key tangents need spatial: "bezier" (linear zeroes them, auto/continuous derive them).';
+    if (own(key, "inTangent") && !vectorMatches(key.inTangent, 2, spec.min, spec.max))
+      return "inTangent must be [x, y] within the property range.";
+    if (own(key, "outTangent") && !vectorMatches(key.outTangent, 2, spec.min, spec.max))
+      return "outTangent must be [x, y] within the property range.";
+  }
+  return "";
 }
 // Effect refs name an earlier addEffect on the same layer; inspected indices
 // address inspected layer IDs only. Layer parameter refs must already exist.
@@ -2008,7 +2091,8 @@ function validateBatch(batch) {
     seenItems,
     itemKey,
     cursor,
-    depth;
+    depth,
+    spatialIssue;
   if (
     !exactFields(batch, [
       "schemaVersion",
@@ -2069,6 +2153,12 @@ function validateBatch(batch) {
       names[names.length] = "roundness";
       if (!batchField(op.roundness, "roundness"))
         batchFail("INVALID_VALUE", "Invalid roundness for createShape.", i);
+    }
+    // D27: setKeyframes may carry replace: boolean (planOperations always sets it).
+    if (op.op === "setKeyframes" && own(op, "replace")) {
+      names[names.length] = "replace";
+      if (typeof op.replace !== "boolean")
+        batchFail("INVALID_VALUE", "setKeyframes replace must be a boolean.", i);
     }
     if (!exactFields(op, names))
       batchFail("VALIDATION_FAILED", "Missing or unexpected operation field.", i);
@@ -2358,35 +2448,52 @@ function validateBatch(batch) {
         op.op === "setGuideLayer" ||
         op.op === "setLayerSwitches" ||
         op.op === "setLayerStyle" ||
-        op.op === "centerAnchor"
+        op.op === "centerAnchor" ||
+        // D27: layer-level transform control; the layer ref check ran above.
+        op.op === "setSeparateDimensions" ||
+        op.op === "setAutoOrient"
       )
         continue;
       spec = writeSpec(op.path);
       if (op.op === "setProperty" && !writeValueMatches(op.value, spec))
         batchFail("INVALID_VALUE", "Value does not match the property dimensions or range.", i);
-      if (op.op === "setKeyframes") {
-        for (j = 0; j < op.keys.length; j += 1)
-          if (!writeValueMatches(op.keys[j].value, spec))
-            batchFail(
-              "INVALID_VALUE",
-              "Key value does not match the property dimensions or range.",
-              i
-            );
+      if (op.op === "setKeyframes" || op.op === "setKeyEase") {
+        // D27: spatial key fields only on spatial properties, tangents only
+        // with spatial "bezier".
+        if (op.op === "setKeyframes")
+          for (j = 0; j < op.keys.length; j += 1) {
+            spatialIssue = spatialProblem(op.keys[j], spec);
+            if (spatialIssue !== "") batchFail("INVALID_VALUE", spatialIssue, i);
+          }
         easeDimensions = spec.temporalDimensions;
-        for (j = 0; j < op.keys.length; j += 1)
-          if (
-            op.keys[j].interpolation === "bezier" &&
-            (op.keys[j].incoming.length !== easeDimensions ||
-              op.keys[j].outgoing.length !== easeDimensions)
-          )
-            batchFail("INVALID_VALUE", "Temporal ease dimensions do not match the property.", i);
-        identity = "$ref:" + op.layer.ref;
-        if (own(op.layer, "id")) identity = "$id:" + op.layer.id;
-        identity += "/" + spec.path.join("/");
-        count = (budgets[identity] || 0) + op.keys.length;
-        budgets[identity] = count;
-        if (count > contract.batch.limits.keys)
-          batchFail("LIMIT_EXCEEDED", "Too many keys for one property in this batch.", i);
+        if (op.op === "setKeyframes") {
+          for (j = 0; j < op.keys.length; j += 1)
+            if (!writeValueMatches(op.keys[j].value, spec))
+              batchFail(
+                "INVALID_VALUE",
+                "Key value does not match the property dimensions or range.",
+                i
+              );
+          for (j = 0; j < op.keys.length; j += 1)
+            if (
+              op.keys[j].interpolation === "bezier" &&
+              (op.keys[j].incoming.length !== easeDimensions ||
+                op.keys[j].outgoing.length !== easeDimensions)
+            )
+              batchFail("INVALID_VALUE", "Temporal ease dimensions do not match the property.", i);
+          identity = "$ref:" + op.layer.ref;
+          if (own(op.layer, "id")) identity = "$id:" + op.layer.id;
+          identity += "/" + spec.path.join("/");
+          // replace true removes every existing key first, so the budget restarts.
+          count = (op.replace === true ? 0 : budgets[identity] || 0) + op.keys.length;
+          budgets[identity] = count;
+          if (count > contract.batch.limits.keys)
+            batchFail("LIMIT_EXCEEDED", "Too many keys for one property in this batch.", i);
+        } else if (
+          op.ease.interpolation === "bezier" &&
+          (op.ease.incoming.length !== easeDimensions || op.ease.outgoing.length !== easeDimensions)
+        )
+          batchFail("INVALID_VALUE", "Temporal ease dimensions do not match the property.", i);
       }
     }
   }
@@ -2633,11 +2740,24 @@ function targetProperty(layer, path, animated) {
   var property = layer,
     i,
     spec = writeSpec(path),
-    value;
+    value,
+    leader;
+  // D27: the separated X/Y children are writable only while Position is
+  // separated; check before resolving, because the children do not exist as
+  // native properties while joined.
+  if (path[1] === "ADBE Position_0" || path[1] === "ADBE Position_1") {
+    leader = layer.property(path[0]);
+    if (leader) leader = leader.property("ADBE Position");
+    if (!leader || !leader.isSeparationLeader || !leader.dimensionsSeparated)
+      fail(
+        "UNSUPPORTED",
+        "Position is not separated on this layer; separate it with setSeparateDimensions first."
+      );
+  }
   for (i = 0; i < path.length && property; i += 1) property = property.property(path[i]);
   if (!property) fail("PROPERTY_NOT_FOUND", "The target property does not exist.");
   if (property.isSeparationLeader && property.dimensionsSeparated)
-    fail("UNSUPPORTED", "Separated Position is unsupported; no property was changed.");
+    fail("UNSUPPORTED", "Separated Position is unsupported; use positionX/positionY.");
   if (property.expressionEnabled)
     fail("UNSUPPORTED", "Expression-driven properties are not writable.");
   if (typeof property.setValue !== "function")
@@ -2723,8 +2843,15 @@ function nativeKeyState(property, index) {
 function keyWritten(op, comp, time) {
   var i;
   if (op.op === "setKeyframes") {
+    // D27: replace removes every existing key, so all count as written.
+    if (op.replace === true) return true;
     for (i = 0; i < op.keys.length; i += 1)
       if (Math.abs(frameTime(comp, op.keys[i].frame) - time) < 0.0000001) return true;
+  } else if (op.op === "setKeyEase") {
+    // D27: frames null targets every key.
+    if (op.frames === null) return true;
+    for (i = 0; i < op.frames.length; i += 1)
+      if (Math.abs(frameTime(comp, op.frames[i]) - time) < 0.0000001) return true;
   } else {
     for (i = 0; i < op.frames.length; i += 1)
       if (Math.abs(frameTime(comp, op.frames[i]) - time) < 0.0000001) return true;
@@ -2770,6 +2897,25 @@ function updateKeyStates(states, op, comp, times) {
           state.spatialAuto = true;
       if (key.interpolation === "bezier" || state.spatialAuto) states[states.length] = state;
     }
+  // D27: setKeyEase rewrites the temporal ease of the targeted existing keys.
+  if (op.op === "setKeyEase")
+    for (i = 0; i < times.length; i += 1) {
+      if (!keyWritten(op, comp, times[i])) continue;
+      state = {
+        time: times[i],
+        interpolation: op.ease.interpolation,
+        inInterpolation: op.ease.inInterpolation,
+        outInterpolation: op.ease.outInterpolation,
+        incoming: op.ease.incoming,
+        outgoing: op.ease.outgoing,
+        automatic: false,
+        spatialAuto: false
+      };
+      for (j = 0; j < replaced.length; j += 1)
+        if (Math.abs(replaced[j].time - state.time) < 0.0000001 && replaced[j].spatialAuto)
+          state.spatialAuto = true;
+      if (state.interpolation === "bezier" || state.spatialAuto) states[states.length] = state;
+    }
 }
 function captureUntouchedKeys(property, op, comp) {
   var states = [],
@@ -2784,13 +2930,30 @@ function captureUntouchedKeys(property, op, comp) {
     }
   return states;
 }
+// D27: native spatial tangents are always 3-element arrays, also on 2D layers
+// (AE 26.5 refuses a 2-element write); plan tangents are [x, y] pairs, so the
+// z component is padded with 0 on write and ignored on read.
+// Spatial tangents must have the property's own native length: Position is
+// 3 elements even on 2D layers, effect Points are 2 (AE 26.5 refuses any
+// other length), so pad/trim to the length AE reports for this key.
+function spatialTangentFor(property, index, tangent) {
+  var size = property.keyInSpatialTangent(index).length,
+    out = [],
+    i;
+  for (i = 0; i < size; i += 1) out[out.length] = i < tangent.length ? tangent[i] : 0;
+  return out;
+}
 function linearSpatialKey(property, index) {
   var tangent = property.keyInSpatialTangent(index),
     i;
   for (i = 0; i < tangent.length; i += 1) tangent[i] = 0;
   property.setSpatialAutoBezierAtKey(index, false);
   property.setSpatialContinuousAtKey(index, false);
-  property.setSpatialTangentsAtKey(index, tangent, tangent);
+  property.setSpatialTangentsAtKey(
+    index,
+    spatialTangentFor(property, index, tangent),
+    spatialTangentFor(property, index, tangent)
+  );
 }
 function sameNativeNumbers(a, b) {
   var i;
@@ -2828,7 +2991,11 @@ function restoreUntouchedKeys(property, states) {
     ) {
       property.setSpatialAutoBezierAtKey(index, state.spatialAuto);
       property.setSpatialContinuousAtKey(index, state.spatialContinuous);
-      property.setSpatialTangentsAtKey(index, state.spatialIncoming, state.spatialOutgoing);
+      property.setSpatialTangentsAtKey(
+        index,
+        spatialTangentFor(property, index, state.spatialIncoming),
+        spatialTangentFor(property, index, state.spatialOutgoing)
+      );
     }
     if (
       state.interpolation === "bezier" &&
@@ -3584,7 +3751,11 @@ function retimeProperty(property, map, factor) {
       property.setTemporalAutoBezierAtKey(i + 1, state.automatic);
     }
     if (spatial) {
-      property.setSpatialTangentsAtKey(i + 1, state.inTangent, state.outTangent);
+      property.setSpatialTangentsAtKey(
+        i + 1,
+        spatialTangentFor(property, i + 1, state.inTangent),
+        spatialTangentFor(property, i + 1, state.outTangent)
+      );
       property.setSpatialContinuousAtKey(i + 1, state.spatialContinuous);
       property.setSpatialAutoBezierAtKey(i + 1, state.spatialAuto);
     }
@@ -4105,7 +4276,11 @@ function writeCopiedKeys(dstProp, keySnapshots, targetTimes) {
       dstProp.setTemporalAutoBezierAtKey(idx, snap.automatic);
     }
     if (spatial) {
-      dstProp.setSpatialTangentsAtKey(idx, snap.inTangent.slice(0), snap.outTangent.slice(0));
+      dstProp.setSpatialTangentsAtKey(
+        idx,
+        spatialTangentFor(dstProp, idx, snap.inTangent),
+        spatialTangentFor(dstProp, idx, snap.outTangent)
+      );
       dstProp.setSpatialContinuousAtKey(idx, snap.spatialContinuous);
       dstProp.setSpatialAutoBezierAtKey(idx, snap.spatialAuto);
     }
@@ -4873,6 +5048,112 @@ function runCopyEffects(
   }
   return reports;
 }
+// ---- Stage 17 item 4 (D27): transform control ----
+// setSeparateDimensions toggles the Position leader's separated X/Y
+// dimensions (positionX/positionY become addressable); setAutoOrient sets
+// the layer's auto-orientation; setKeyEase re-eases existing keys in place.
+function positionLeader(layer) {
+  var group = layer.property("ADBE Transform Group"),
+    pos;
+  if (group) pos = group.property("ADBE Position");
+  if (!pos || !pos.isSeparationLeader)
+    fail("UNSUPPORTED", "This layer's Position cannot be separated.");
+  return pos;
+}
+function preflightSeparateDimensions(op, layer, identity, separatedInPlan) {
+  var pos, j;
+  if (layer) {
+    pos = positionLeader(layer);
+    if (pos.expressionEnabled) fail("UNSUPPORTED", "Expression-driven Position is not separable.");
+    if (pos.isSpatial)
+      for (j = 1; j <= pos.numKeys; j += 1)
+        if (pos.keyRoving(j)) fail("UNSUPPORTED", "Roving keys are unsupported.");
+  }
+  if (op.separate) separatedInPlan[identity] = true;
+  else delete separatedInPlan[identity];
+}
+function applySetSeparateDimensions(layer, op) {
+  var pos = positionLeader(layer);
+  if (pos.expressionEnabled) fail("UNSUPPORTED", "Expression-driven Position is not separable.");
+  pos.dimensionsSeparated = op.separate;
+  if (!!pos.dimensionsSeparated !== !!op.separate)
+    fail("HOST_EXCEPTION", "Native separated-dimensions readback did not match the request.");
+}
+function preflightAutoOrient(op, layer) {
+  if (typeof AutoOrientType === "undefined")
+    fail("UNSUPPORTED", "Native auto-orientation is unavailable in this build.");
+  if (typeof AutoOrientType[contract.batch.autoOrient[op.mode]] === "undefined")
+    fail("UNSUPPORTED", "This After Effects build lacks the requested auto-orientation mode.");
+}
+function applySetAutoOrient(layer, op) {
+  var mode = AutoOrientType[contract.batch.autoOrient[op.mode]];
+  if (typeof mode === "undefined")
+    fail("UNSUPPORTED", "This After Effects build lacks the requested auto-orientation mode.");
+  layer.autoOrient = mode;
+  if (layer.autoOrient !== mode)
+    fail("HOST_EXCEPTION", "Native auto-orientation readback did not match the request.");
+}
+// D27: per-key spatial interpolation for setKeyframes keys (position/anchor
+// only). "linear" zeroes tangents manually, "bezier" takes the given tangents,
+// "auto"/"continuous" let AE derive them.
+function applyKeySpatial(property, index, key) {
+  var zero = [0, 0, 0],
+    inTangent,
+    outTangent;
+  if (key.spatial === "auto" || key.spatial === "continuous") {
+    property.setSpatialAutoBezierAtKey(index, true);
+    property.setSpatialContinuousAtKey(index, key.spatial === "continuous");
+    return;
+  }
+  property.setSpatialAutoBezierAtKey(index, false);
+  property.setSpatialContinuousAtKey(index, false);
+  inTangent = own(key, "inTangent") ? key.inTangent : zero;
+  outTangent = own(key, "outTangent") ? key.outTangent : zero;
+  property.setSpatialTangentsAtKey(
+    index,
+    spatialTangentFor(property, index, inTangent),
+    spatialTangentFor(property, index, outTangent)
+  );
+}
+// D27: the temporal interpolation/ease write shared by setKeyframes keys and
+// setKeyEase. Values are written before this runs (Scale speeds reset).
+function applyKeyEaseAtKey(property, index, key) {
+  var interpolation = KeyframeInterpolationType.LINEAR,
+    time = KeyframeInterpolationType.LINEAR;
+  if (key.interpolation === "hold") interpolation = KeyframeInterpolationType.HOLD;
+  if (key.interpolation === "bezier") {
+    // Establish both Bezier sides before touching flags/ease; AE only
+    // applies temporal-auto/continuous controls to Bezier keys.
+    property.setInterpolationTypeAtKey(
+      index,
+      KeyframeInterpolationType.BEZIER,
+      KeyframeInterpolationType.BEZIER
+    );
+    property.setTemporalAutoBezierAtKey(index, false);
+    property.setTemporalContinuousAtKey(index, false);
+    property.setTemporalEaseAtKey(index, nativeEase(key.incoming), nativeEase(key.outgoing));
+    interpolation = KeyframeInterpolationType.LINEAR;
+    if (key.inInterpolation === "bezier") interpolation = KeyframeInterpolationType.BEZIER;
+    time = KeyframeInterpolationType.LINEAR;
+    if (key.outInterpolation === "bezier") time = KeyframeInterpolationType.BEZIER;
+    property.setInterpolationTypeAtKey(index, interpolation, time);
+  } else property.setInterpolationTypeAtKey(index, interpolation, interpolation);
+}
+// D27: setKeyEase applies op.ease to the targeted existing keys, in place.
+function applyKeyEaseOp(property, op, comp) {
+  var j,
+    time,
+    index,
+    frameTimes = [];
+  if (op.frames !== null)
+    for (j = 0; j < op.frames.length; j += 1)
+      frameTimes[frameTimes.length] = frameTime(comp, op.frames[j]);
+  for (j = 1; j <= property.numKeys; j += 1) {
+    time = property.keyTime(j);
+    if (op.frames !== null && timeIndex(frameTimes, time) < 0) continue;
+    applyKeyEaseAtKey(property, j, op.ease);
+  }
+}
 function preflightBatch(batch) {
   var comp = getComp(batch.compId),
     targets = {},
@@ -4925,7 +5206,9 @@ function preflightBatch(batch) {
     cloneIdentity,
     index,
     moved,
-    key;
+    key,
+    // D27: layers whose Position was separated/joined earlier in this batch.
+    separatedInPlan = {};
   if (stateRevision(comp) !== batch.expectRevision)
     fail("STALE_STATE", "The project or comp changed since inspection. Inspect again.");
   if (
@@ -5634,7 +5917,28 @@ function preflightBatch(batch) {
         }
         continue;
       }
+      // Stage 17 item 4 (D27): layer-level transform control.
+      if (op.op === "setSeparateDimensions") {
+        preflightSeparateDimensions(op, layer, identity, separatedInPlan);
+        continue;
+      }
+      if (op.op === "setAutoOrient") {
+        preflightAutoOrient(op, layer, identity);
+        continue;
+      }
       property = null;
+      // D27: after an in-batch separation, Position edits need a later plan
+      // (native key migration across dimensions is not modelled).
+      if (
+        own(separatedInPlan, identity) &&
+        (op.path[1] === "ADBE Position" ||
+          op.path[1] === "ADBE Position_0" ||
+          op.path[1] === "ADBE Position_1")
+      )
+        fail(
+          "VALIDATION_FAILED",
+          "Position separation changed earlier in this plan; edit Position in a later plan after inspecting again."
+        );
       if (hasCopiedProp(copiedProps, identity, op.path.join("/")))
         fail(
           "VALIDATION_FAILED",
@@ -5672,6 +5976,11 @@ function preflightBatch(batch) {
       if (op.op === "setProperty" && times.length > 0)
         fail("INVALID_VALUE", "Explicitly remove existing keys before assigning a static value.");
       if (op.op === "setKeyframes") {
+        // D27: replace removes every existing key before the new keys land.
+        if (op.replace === true) {
+          times.length = 0;
+          keyStates[identity] = [];
+        }
         for (j = 0; j < op.keys.length; j += 1) {
           if (
             op.keys[j].interpolation === "bezier" &&
@@ -5697,7 +6006,29 @@ function preflightBatch(batch) {
           if (index < 0) fail("INVALID_VALUE", "No key exists at a requested removal frame.");
           times.splice(index, 1);
         }
-      if (op.op === "setKeyframes" || op.op === "removeKeyframes")
+      // D27: setKeyEase re-eases existing keys; every named frame must have a key.
+      if (op.op === "setKeyEase") {
+        if (times.length === 0) fail("INVALID_VALUE", "The property has no keys to re-ease.");
+        if (op.frames !== null)
+          for (j = 0; j < op.frames.length; j += 1) {
+            time = frameTime(comp, op.frames[j]);
+            if (timeIndex(times, time) < 0)
+              fail("INVALID_VALUE", "No key exists at a requested setKeyEase frame.");
+          }
+        if (
+          op.ease.interpolation === "bezier" &&
+          (typeof KeyframeEase !== "function" ||
+            (property &&
+              (typeof property.setTemporalEaseAtKey !== "function" ||
+                typeof property.setTemporalAutoBezierAtKey !== "function" ||
+                typeof property.setTemporalContinuousAtKey !== "function")))
+        )
+          fail("UNSUPPORTED", "Native temporal easing is unavailable.");
+        for (j = 0; j < times.length; j += 1)
+          if (keyWritten(op, comp, times[j]))
+            validateTemporalSpeedNeighbors(times, times[j], op.ease);
+      }
+      if (op.op === "setKeyframes" || op.op === "removeKeyframes" || op.op === "setKeyEase")
         updateKeyStates(keyStates[identity], op, comp, times);
     } catch (error) {
       error.operationIndex = i;
@@ -6431,7 +6762,7 @@ function writeNamedKeys(property, keys, comp) {
   for (i = 0; i < keys.length; i += 1) {
     time = frameTime(comp, keys[i].frame);
     keyIndex = property.nearestKeyIndex(time);
-    easeEffectKey(property, keyIndex, keys[i].ease);
+    easeEffectKey(property, keyIndex, keys[i]);
   }
 }
 function editBatchPaint(layer, op, comp) {
@@ -6996,12 +7327,15 @@ function preflightEffect(op, slots, layer, comp, context, deleted, installed) {
       fail("UNSUPPORTED", "Parameters of effects outside the catalog are not writable.");
     values = [];
     keyed = op.op === "setEffectKeys";
-    if (keyed)
+    if (keyed) {
       for (i = 0; i < op.keys.length; i += 1) {
         frameTime(comp, op.keys[i].frame);
         values[values.length] = { param: op.param, value: op.keys[i].value };
+        // D27: custom eases need native temporal easing on the parameter.
+        if (op.keys[i].ease === "custom" && typeof KeyframeEase !== "function")
+          fail("UNSUPPORTED", "Native temporal easing is unavailable.");
       }
-    else values = op.params;
+    } else values = op.params;
     for (i = 0; i < values.length; i += 1) {
       preflightEffectLink(values[i].value, comp, context, deleted);
       // Native checks need the unchanged native effect; added effects are
@@ -7020,8 +7354,33 @@ function clearEffectKeys(property) {
   for (i = property.numKeys; i >= 1; i -= 1) property.removeKey(i);
 }
 // Named easing as in setKeyframes; ease arrays take AE's own length per key.
-function easeEffectKey(property, index, ease) {
-  var count, eases, i, incoming, outgoing;
+function easeEffectKey(property, index, key) {
+  var count,
+    eases,
+    i,
+    incoming,
+    outgoing,
+    ease = key.ease;
+  // D27: custom eases carry one {speed, influence} descriptor per side,
+  // replicated across AE's own per-key ease-array length.
+  if (ease === "custom") {
+    var inArr = [],
+      outArr = [];
+    property.setInterpolationTypeAtKey(
+      index,
+      KeyframeInterpolationType.BEZIER,
+      KeyframeInterpolationType.BEZIER
+    );
+    property.setTemporalAutoBezierAtKey(index, false);
+    property.setTemporalContinuousAtKey(index, false);
+    count = property.keyInTemporalEase(index).length;
+    for (i = 0; i < count; i += 1) {
+      inArr[inArr.length] = new KeyframeEase(key.incoming[0].speed, key.incoming[0].influence);
+      outArr[outArr.length] = new KeyframeEase(key.outgoing[0].speed, key.outgoing[0].influence);
+    }
+    property.setTemporalEaseAtKey(index, inArr, outArr);
+    return;
+  }
   if (ease === "hold") {
     property.setInterpolationTypeAtKey(
       index,
@@ -7117,7 +7476,7 @@ function applyEffect(op, layer, tokens, comp, context) {
     for (i = 0; i < op.keys.length; i += 1) {
       time = frameTime(comp, op.keys[i].frame);
       key = property.nearestKeyIndex(time);
-      easeEffectKey(property, key, op.keys[i].ease);
+      easeEffectKey(property, key, op.keys[i]);
       // Effect points can report isSpatial with a non-spatial TwoD value type
       // (Gradient Ramp, AE 26.5); only spatial value types take tangents.
       if (
@@ -7441,7 +7800,7 @@ function applyMask(op, layer, tokens, comp) {
   for (i = 0; i < op.keys.length; i += 1) {
     time = frameTime(comp, op.keys[i].frame);
     kIdx = prop.nearestKeyIndex(time);
-    easeEffectKey(prop, kIdx, op.keys[i].ease);
+    easeEffectKey(prop, kIdx, op.keys[i]);
   }
 }
 // ---- D15 expressions and D16 presets ----
@@ -9587,12 +9946,17 @@ function applyBatch(batch, result) {
           else if (layer.index < op.index) layer.moveAfter(comp.layer(op.index));
         } else if (op.op === "setText" || op.op === "setTextStyle")
           editBatchText(layer, op, context.fonts["$op:" + i]);
+        else if (op.op === "setSeparateDimensions") applySetSeparateDimensions(layer, op);
+        else if (op.op === "setAutoOrient") applySetAutoOrient(layer, op);
         else {
           property = targetProperty(layer, op.path, op.op !== "setProperty");
-          if (op.op === "setKeyframes" || op.op === "removeKeyframes")
+          if (op.op === "setKeyframes" || op.op === "removeKeyframes" || op.op === "setKeyEase")
             untouched = captureUntouchedKeys(property, op, comp);
           if (op.op === "setProperty") property.setValue(op.value);
           else if (op.op === "setKeyframes") {
+            // D27: replace removes every existing key before the new keys land.
+            if (op.replace === true)
+              for (j = property.numKeys; j >= 1; j -= 1) property.removeKey(j);
             originalTimes = [];
             for (j = 1; j <= property.numKeys; j += 1)
               originalTimes[originalTimes.length] = property.keyTime(j);
@@ -9603,39 +9967,14 @@ function applyBatch(batch, result) {
             for (j = 0; j < op.keys.length; j += 1) {
               time = frameTime(comp, op.keys[j].frame);
               keyIndex = property.nearestKeyIndex(time);
-              interpolation = KeyframeInterpolationType.LINEAR;
-              if (op.keys[j].interpolation === "hold")
-                interpolation = KeyframeInterpolationType.HOLD;
-              if (op.keys[j].interpolation === "bezier") {
-                // Establish both Bezier sides before touching flags/ease; AE only
-                // applies temporal-auto/continuous controls to Bezier keys.
-                property.setInterpolationTypeAtKey(
-                  keyIndex,
-                  KeyframeInterpolationType.BEZIER,
-                  KeyframeInterpolationType.BEZIER
-                );
-                property.setTemporalAutoBezierAtKey(keyIndex, false);
-                property.setTemporalContinuousAtKey(keyIndex, false);
-                property.setTemporalEaseAtKey(
-                  keyIndex,
-                  nativeEase(op.keys[j].incoming),
-                  nativeEase(op.keys[j].outgoing)
-                );
-                interpolation = KeyframeInterpolationType.LINEAR;
-                if (op.keys[j].inInterpolation === "bezier")
-                  interpolation = KeyframeInterpolationType.BEZIER;
-                time = KeyframeInterpolationType.LINEAR;
-                if (op.keys[j].outInterpolation === "bezier")
-                  time = KeyframeInterpolationType.BEZIER;
-                property.setInterpolationTypeAtKey(keyIndex, interpolation, time);
-              } else property.setInterpolationTypeAtKey(keyIndex, interpolation, interpolation);
+              applyKeyEaseAtKey(property, keyIndex, op.keys[j]);
               // Deterministic straight spatial segments for new keys, independent
-              // of owner preferences. Existing keys retain their spatial controls.
-              if (
-                property.isSpatial &&
-                timeIndex(originalTimes, frameTime(comp, op.keys[j].frame)) < 0
-              )
-                linearSpatialKey(property, keyIndex);
+              // of owner preferences. Existing keys retain their spatial
+              // controls; an explicit spatial field overrides them (D27).
+              if (property.isSpatial) {
+                if (own(op.keys[j], "spatial")) applyKeySpatial(property, keyIndex, op.keys[j]);
+                else if (timeIndex(originalTimes, time) < 0) linearSpatialKey(property, keyIndex);
+              }
             }
           } else if (op.op === "removeKeyframes")
             for (j = op.frames.length - 1; j >= 0; j -= 1) {
@@ -9645,7 +9984,14 @@ function applyBatch(batch, result) {
                 fail("INVALID_VALUE", "The removal key changed after preflight.");
               property.removeKey(keyIndex);
             }
-          if (op.op === "setKeyframes" || op.op === "removeKeyframes")
+          else if (op.op === "setKeyEase") {
+            // D27: re-ease the targeted keys in place; values and times stay.
+            for (j = 1; j <= property.numKeys; j += 1) {
+              time = property.keyTime(j);
+              if (keyWritten(op, comp, time)) applyKeyEaseAtKey(property, j, op.ease);
+            }
+          }
+          if (op.op === "setKeyframes" || op.op === "removeKeyframes" || op.op === "setKeyEase")
             restoreUntouchedKeys(property, untouched);
         }
       }

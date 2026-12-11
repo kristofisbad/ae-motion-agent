@@ -14,6 +14,7 @@ import {
   agentError,
   batchProblem,
   errorResult,
+  propertySpec,
   validateHostRequest,
   wildcardMatches,
   type AgentError,
@@ -940,6 +941,8 @@ export interface FakeLayer {
   vectorKeyed?: JsonValue[];
   // Enabled/stored layer styles (ADBE Layer Styles).
   styles?: Record<string, Record<string, JsonValue>>;
+  // Stage 17 item 4 (D27): auto-orientation mode; absent means AE's default.
+  autoOrient?: "off" | "alongPath";
   // Layer switches (Stage 9b-4 & Stage 17 item 9); absent means AE's defaults.
   enabled?: boolean;
   guide?: boolean;
@@ -2494,13 +2497,82 @@ export class FakeAe implements PlanHost {
             reject("FONT_MISSING", "Exact font missing.");
           continue;
         }
+        // Stage 17 item 4 (D27): layer-level transform control.
+        if (op.op === "setSeparateDimensions") {
+          const pos = model.layer.properties.find((p) => p.path[1] === "ADBE Position");
+          if (!pos) reject("PROPERTY_NOT_FOUND", "Missing Position.");
+          if (pos.expressionEnabled) reject("UNSUPPORTED", "Expression-driven Position.");
+          if (pos.rovingKeys) reject("UNSUPPORTED", "Roving keys.");
+          pos.dimensionsSeparated = op.separate;
+          if (op.separate) {
+            // Native AE migrates the leader's keys onto the X/Y children.
+            for (const name of ["ADBE Position_0", "ADBE Position_1"] as const) {
+              let child = model.layer.properties.find((p) => p.path[1] === name);
+              if (!child) {
+                child = {
+                  path: ["ADBE Transform Group", name],
+                  value: Array.isArray(pos.value) ? pos.value[name.endsWith("_0") ? 0 : 1] : 0,
+                  keys: [],
+                  expressionEnabled: pos.expressionEnabled,
+                  dimensionsSeparated: false,
+                  canVaryOverTime: pos.canVaryOverTime,
+                  rovingKeys: false
+                };
+                model.layer.properties.push(child);
+              }
+              const axis = name.endsWith("_0") ? 0 : 1;
+              child.keys = pos.keys.map(
+                (key) =>
+                  ({
+                    time: key.time,
+                    value: Array.isArray(key.value) ? key.value[axis] : key.value,
+                    key: {
+                      ...key.key,
+                      value: Array.isArray(key.value) ? key.value[axis] : key.value
+                    }
+                  }) as FakeProperty["keys"][number]
+              );
+            }
+            pos.keys = [];
+          } else {
+            // Native AE migrates the X/Y children's keys back onto the leader.
+            const px = model.layer.properties.find((p) => p.path[1] === "ADBE Position_0");
+            const py = model.layer.properties.find((p) => p.path[1] === "ADBE Position_1");
+            if (px && py) {
+              pos.keys = px.keys.map((key, i) => ({
+                time: key.time,
+                value: [key.value as number, py.keys[i] ? (py.keys[i].value as number) : 0],
+                key: {
+                  ...key.key,
+                  value: [key.value as number, py.keys[i] ? (py.keys[i].value as number) : 0]
+                }
+              })) as FakeProperty["keys"];
+              pos.value = [px.value as number, py.value as number];
+            }
+            model.layer.properties = model.layer.properties.filter(
+              (p) => p.path[1] !== "ADBE Position_0" && p.path[1] !== "ADBE Position_1"
+            );
+          }
+          continue;
+        }
+        if (op.op === "setAutoOrient") {
+          model.layer.autoOrient = op.mode;
+          continue;
+        }
         const property = model.layer.properties.find(
           (property) => property.path.join("/") === op.path.join("/")
         );
+        // D27: the separated X/Y children exist only while Position is separated.
+        if (
+          (op.path[1] === "ADBE Position_0" || op.path[1] === "ADBE Position_1") &&
+          (!property ||
+            !model.layer.properties.find((p) => p.path[1] === "ADBE Position")?.dimensionsSeparated)
+        )
+          reject("UNSUPPORTED", "Position is not separated on this layer.");
         if (!property) reject("PROPERTY_NOT_FOUND", "Missing property.");
         if (property.expressionEnabled || property.dimensionsSeparated || property.rovingKeys)
           reject("UNSUPPORTED", "Unsafe property.");
-        const spec = BATCH_CONTRACT.properties.find((spec) => spec.path[1] === op.path[1])!;
+        const spec = propertySpec(op.path)!;
         if (
           spec.dimensions === 1
             ? typeof property.value !== "number"
@@ -2512,6 +2584,8 @@ export class FakeAe implements PlanHost {
         if (op.op === "setProperty" && property.keys.length)
           reject("INVALID_VALUE", "Remove keys before static assignment.");
         if (op.op === "setKeyframes") {
+          // D27: replace removes every existing key before the new keys land.
+          if (op.replace === true) property.keys = [];
           for (const key of op.keys) {
             const seconds = time(key.frame);
             const index = property.keys.findIndex(
@@ -2520,6 +2594,13 @@ export class FakeAe implements PlanHost {
             const entry: FakeProperty["keys"][number] = { time: seconds, value: key.value, key };
             if (index >= 0 && property.keys[index]!.spatialAutoBezier)
               entry.spatialAutoBezier = true;
+            // D27: explicit per-key spatial interpolation.
+            if (key.spatial !== undefined) {
+              entry.spatialAutoBezier = key.spatial === "auto" || key.spatial === "continuous";
+              entry.spatialContinuous = key.spatial === "continuous";
+              if (key.inTangent) entry.spatialInTangent = [...key.inTangent];
+              if (key.outTangent) entry.spatialOutTangent = [...key.outTangent];
+            }
             if (index < 0) property.keys.push(entry);
             else property.keys[index] = entry;
             if (property.keys.length > LIMITS.inspectKeys) reject("LIMIT_EXCEEDED", "Key limit.");
@@ -2534,17 +2615,39 @@ export class FakeAe implements PlanHost {
             if (index < 0) reject("INVALID_VALUE", "No removal key.");
             property.keys.splice(index, 1);
           }
-        if (op.op === "setKeyframes" || op.op === "removeKeyframes")
+        // D27: setKeyEase re-eases the targeted existing keys in place.
+        if (op.op === "setKeyEase") {
+          if (property.keys.length === 0)
+            reject("INVALID_VALUE", "The property has no keys to re-ease.");
+          const targetTime = (t: number) =>
+            op.frames === null || op.frames.some((frame) => Math.abs(time(frame) - t) < 0.0000001);
+          if (op.frames !== null)
+            for (const frame of op.frames) {
+              const seconds = time(frame);
+              if (!property.keys.some((entry) => Math.abs(entry.time - seconds) < 0.0000001))
+                reject("INVALID_VALUE", "No key exists at a requested setKeyEase frame.");
+            }
+          for (const entry of property.keys)
+            if (targetTime(entry.time))
+              entry.key = { ...entry.key, ...op.ease } as FakeProperty["keys"][number]["key"];
+        }
+        if (op.op === "setKeyframes" || op.op === "removeKeyframes" || op.op === "setKeyEase")
           for (const entry of property.keys) {
             const explicitlyWritten =
-              op.op === "setKeyframes" &&
-              op.keys.some((key) => Math.abs(time(key.frame) - entry.time) < 0.0000001);
+              (op.op === "setKeyframes" &&
+                (op.replace === true ||
+                  op.keys.some((key) => Math.abs(time(key.frame) - entry.time) < 0.0000001))) ||
+              (op.op === "setKeyEase" &&
+                (op.frames === null ||
+                  op.frames.some((frame) => Math.abs(time(frame) - entry.time) < 0.0000001)));
             if (
               !explicitlyWritten &&
               (entry.temporalAutoBezier ||
                 entry.temporalContinuous ||
                 ((spec.path[1] === PROPERTY_ALIASES.position[1] ||
-                  spec.path[1] === PROPERTY_ALIASES.anchorPoint[1]) &&
+                  spec.path[1] === PROPERTY_ALIASES.anchorPoint[1] ||
+                  spec.path[1] === "ADBE Position_0" ||
+                  spec.path[1] === "ADBE Position_1") &&
                   entry.spatialAutoBezier))
             )
               reject("UNSUPPORTED", "Cannot preserve unrequested automatic controls.");
@@ -4820,10 +4923,69 @@ export class FakeAe implements PlanHost {
             )!.value = op.text;
           } else if (op.op === "setTextStyle")
             Object.assign(target.text!, structuredClone(op.style));
+          else if (op.op === "setSeparateDimensions") {
+            // D27: toggle the leader's separated flag and migrate keys, like AE.
+            const pos = target.properties.find((p) => p.path[1] === "ADBE Position");
+            if (pos) {
+              pos.dimensionsSeparated = op.separate;
+              if (op.separate) {
+                for (const [name, axis] of [
+                  ["ADBE Position_0", 0],
+                  ["ADBE Position_1", 1]
+                ] as const) {
+                  let child = target.properties.find((p) => p.path[1] === name);
+                  if (!child) {
+                    child = {
+                      path: ["ADBE Transform Group", name],
+                      value: Array.isArray(pos.value) ? pos.value[axis] : 0,
+                      keys: [],
+                      expressionEnabled: pos.expressionEnabled,
+                      dimensionsSeparated: false,
+                      canVaryOverTime: pos.canVaryOverTime,
+                      rovingKeys: false
+                    };
+                    target.properties.push(child);
+                  }
+                  child.keys = pos.keys.map(
+                    (key) =>
+                      ({
+                        time: key.time,
+                        value: Array.isArray(key.value) ? key.value[axis] : key.value,
+                        key: {
+                          ...key.key,
+                          value: Array.isArray(key.value) ? key.value[axis] : key.value
+                        }
+                      }) as FakeProperty["keys"][number]
+                  );
+                }
+                pos.keys = [];
+              } else {
+                // Native AE migrates the X/Y children's keys back onto the leader.
+                const px = target.properties.find((p) => p.path[1] === "ADBE Position_0");
+                const py = target.properties.find((p) => p.path[1] === "ADBE Position_1");
+                if (px && py) {
+                  pos.keys = px.keys.map((key, i) => ({
+                    time: key.time,
+                    value: [key.value as number, py.keys[i] ? (py.keys[i].value as number) : 0],
+                    key: {
+                      ...key.key,
+                      value: [key.value as number, py.keys[i] ? (py.keys[i].value as number) : 0]
+                    }
+                  })) as FakeProperty["keys"];
+                  pos.value = [px.value as number, py.value as number];
+                }
+                target.properties = target.properties.filter(
+                  (p) => p.path[1] !== "ADBE Position_0" && p.path[1] !== "ADBE Position_1"
+                );
+              }
+            }
+          } else if (op.op === "setAutoOrient") target.autoOrient = op.mode;
           else {
             const property = target.properties.find((property) => property.path[1] === op.path[1])!;
             if (op.op === "setProperty") property.value = structuredClone(op.value);
-            if (op.op === "setKeyframes")
+            if (op.op === "setKeyframes") {
+              // D27: replace removes every existing key before the new keys land.
+              if (op.replace === true) property.keys = [];
               for (const key of op.keys) {
                 const time = key.frame * comp.frameDuration,
                   index = property.keys.findIndex(
@@ -4836,10 +4998,17 @@ export class FakeAe implements PlanHost {
                 };
                 if (index >= 0 && property.keys[index]!.spatialAutoBezier)
                   entry.spatialAutoBezier = true;
+                if (key.spatial !== undefined) {
+                  entry.spatialAutoBezier = key.spatial === "auto" || key.spatial === "continuous";
+                  entry.spatialContinuous = key.spatial === "continuous";
+                  if (key.inTangent) entry.spatialInTangent = [...key.inTangent];
+                  if (key.outTangent) entry.spatialOutTangent = [...key.outTangent];
+                }
                 if (index < 0) property.keys.push(entry);
                 else property.keys[index] = entry;
                 property.keys.sort((a, b) => a.time - b.time);
               }
+            }
             if (op.op === "removeKeyframes")
               for (const frame of op.frames)
                 property.keys.splice(
@@ -4848,6 +5017,20 @@ export class FakeAe implements PlanHost {
                   ),
                   1
                 );
+            // D27: setKeyEase re-eases the targeted existing keys in place.
+            if (op.op === "setKeyEase")
+              for (const entry of property.keys) {
+                const targeted =
+                  op.frames === null ||
+                  op.frames.some(
+                    (frame) => Math.abs(entry.time - frame * comp.frameDuration) < 0.0000001
+                  );
+                if (targeted)
+                  entry.key = {
+                    ...entry.key,
+                    ...structuredClone(op.ease)
+                  } as FakeProperty["keys"][number]["key"];
+              }
           }
         }
         completed++;

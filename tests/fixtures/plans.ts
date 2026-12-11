@@ -1334,3 +1334,104 @@ export function shapeModifierPlans(context: PlanContext): Record<string, EditPla
     ])
   };
 }
+
+// Stage 17 item 4 (D27): transform control plans. They compile against the
+// default fixture context (layer 431); native harnesses rebind the layer ID.
+export function transformControlPlans(context: PlanContext): Record<string, EditPlan> {
+  const layer = { id: 431 };
+  return {
+    keyframesReplace: editPlan(context, [
+      {
+        op: "setKeyframes",
+        layer,
+        property: "position",
+        keys: [
+          { frame: 0, value: [100, 100], ease: "linear" },
+          { frame: 20, value: [400, 300], ease: "easeOut" }
+        ]
+      },
+      {
+        op: "setKeyframes",
+        layer,
+        property: "position",
+        replace: true,
+        keys: [
+          { frame: 5, value: [200, 200], ease: "easeIn" },
+          { frame: 25, value: [500, 400], ease: "ease" }
+        ]
+      },
+      { op: "removeKeyframes", layer, property: "position", frames: [5] }
+    ]),
+    keyEaseInPlace: editPlan(context, [
+      {
+        op: "setKeyframes",
+        layer,
+        property: "rotation",
+        keys: [
+          { frame: 0, value: 0, ease: "linear" },
+          { frame: 10, value: 90, ease: "linear" },
+          { frame: 20, value: 180, ease: "hold" }
+        ]
+      },
+      { op: "setKeyEase", layer, property: "rotation", ease: "easeOut" },
+      {
+        op: "setKeyEase",
+        layer,
+        property: "rotation",
+        frames: [10],
+        ease: "custom",
+        incoming: [{ speed: 12, influence: 40 }],
+        outgoing: [{ speed: 0, influence: 40 }]
+      }
+    ]),
+    spatialKeys: editPlan(context, [
+      {
+        op: "setKeyframes",
+        layer,
+        property: "position",
+        replace: true,
+        keys: [
+          { frame: 0, value: [0, 0], ease: "linear", spatial: "linear" },
+          {
+            frame: 10,
+            value: [100, 0],
+            ease: "ease",
+            spatial: "bezier",
+            inTangent: [-20, 0],
+            outTangent: [20, 0]
+          },
+          { frame: 20, value: [200, 100], ease: "ease", spatial: "auto" },
+          { frame: 30, value: [300, 100], ease: "linear", spatial: "continuous" }
+        ]
+      }
+    ]),
+    separateDimensions: editPlan(context, [{ op: "setSeparateDimensions", layer, separate: true }]),
+    joinDimensions: editPlan(context, [{ op: "setSeparateDimensions", layer, separate: false }]),
+    autoOrientAlongPath: editPlan(context, [{ op: "setAutoOrient", layer, mode: "alongPath" }]),
+    effectKeysCustom: editPlan(context, [
+      {
+        op: "addEffect",
+        layer,
+        effect: "ADBE Gaussian Blur 2",
+        effectRef: "blur",
+        params: { "ADBE Gaussian Blur 2-0001": 10 }
+      },
+      {
+        op: "setEffectKeys",
+        layer,
+        effect: { ref: "blur" },
+        param: "ADBE Gaussian Blur 2-0001",
+        keys: [
+          {
+            frame: 0,
+            value: 0,
+            ease: "custom",
+            incoming: [{ speed: 0, influence: 50 }],
+            outgoing: [{ speed: 20, influence: 50 }]
+          },
+          { frame: 20, value: 40, ease: "easeOut" }
+        ]
+      }
+    ])
+  };
+}

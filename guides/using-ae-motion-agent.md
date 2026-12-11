@@ -96,7 +96,20 @@ items, keyable).
   influence below 0.1); say that its easing will change before rewriting it.
 - Slide or fade in: `setKeyframes` on `position` or `opacity`. A property
   that already has keys must have them removed (`removeKeyframes`) before a
-  static `setProperty`.
+  static `setProperty` — or replace them wholesale in one step with
+  `setKeyframes` and `"replace": true`.
+- Re-ease existing keys in place (values and times stay): `{"op": "setKeyEase",
+"layer": {"id": 12}, "property": "rotation", "ease": "easeOut"}` — omit
+  `frames` to re-ease every key, or list frames; `ease: "custom"` takes
+  `incoming`/`outgoing` arrays of `{"speed": ..., "influence": ...}`.
+- Motion path with auto-orient: keyframe `position` with per-key
+  `"spatial": "bezier"` and `"inTangent"`/`"outTangent"` `[x, y]` offsets (or
+  `"spatial": "auto"` to let AE derive them), then
+  `{"op": "setAutoOrient", "layer": {"id": 12}, "mode": "alongPath"}`.
+- Animate X only: `{"op": "setSeparateDimensions", "layer": {"id": 12},
+"separate": true}` in one plan, then in a later plan (inspect again first)
+  use `"property": "positionX"` in `setKeyframes`/`setProperty`. Separating
+  moves the leader's keys onto X/Y, so remove them before a static write.
 - Move without animation: `setProperty` with the new value per layer (read
   current values with `ae_inspect_layers`).
 - Stagger: `{"op": "stagger", "layers": [{"id": 12}, {"id": 14}], "stepFrames": 2,

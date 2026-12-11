@@ -18,6 +18,9 @@ const VISUAL = new Set<string>([
   "setProperty",
   "setKeyframes",
   "removeKeyframes",
+  "setKeyEase",
+  "setSeparateDimensions",
+  "setAutoOrient",
   "setParent",
   "centerAnchor",
   "setTiming",
@@ -119,6 +122,8 @@ export function checkFrames(
   const frames: number[] = [];
   for (const op of operations) {
     if (op.op === "setKeyframes") for (const key of op.keys) frames.push(key.frame);
+    if (op.op === "setKeyEase" && op.frames !== null)
+      for (const frame of op.frames) frames.push(frame);
     if (op.op === "setFill" && op.fill.colorKeys)
       for (const key of op.fill.colorKeys) frames.push(key.frame);
     if (op.op === "setStroke" && op.stroke.colorKeys)
@@ -182,7 +187,10 @@ export function opacityKeys(
     if (op.op === "setKeyframes" && op.path.join("/") === path) {
       const id = "id" in op.layer ? op.layer.id : createdRefs[op.layer.ref];
       if (id === undefined) continue;
-      const merged = new Map((keys.get(id) ?? []).map((key) => [key.frame, key.value]));
+      // replace true removed every existing key first (D27).
+      const merged = new Map(
+        op.replace === true ? [] : (keys.get(id) ?? []).map((key) => [key.frame, key.value])
+      );
       for (const key of op.keys) merged.set(key.frame, Number(key.value));
       keys.set(
         id,

@@ -410,9 +410,10 @@ gap list in this order:
 3. `setCompSettings` on existing comps — shipped as `setCompSettings`
    (contract D24 in `ae-motion-contracts`): duration, size, fps, background,
    work area, motion-blur switch, shutter angle/phase.
-4. Transform control: separate dimensions (X/Y), spatial interpolation (motion
-   path, auto-orient), `setKeyframes {replace: true}`, re-ease keys in place,
-   custom eases on `setEffectKeys`.
+4. Transform control — shipped as `setKeyframes {replace}`, `setKeyEase`,
+   custom eases on `setEffectKeys`, `setSeparateDimensions` with
+   `positionX`/`positionY`, spatial key fields and `setAutoOrient` (contract
+   D27 in `ae-motion-contracts`).
 5. Text: animators with a range selector (opacity, position, scale, rotation,
    blur, fill, tracking; character or word) for typewriter and word reveals;
    leading, text box, stroke, all caps, baseline shift; per-character styles;

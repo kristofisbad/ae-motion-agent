@@ -44,6 +44,9 @@ function SolidSource() {}
 function CameraLayer() {}
 function LightLayer() {}
 var KeyframeInterpolationType = { LINEAR: "linear", HOLD: "hold", BEZIER: "bezier" };
+// Stage 17 item 4 (D27): auto-orientation enum, keyed like AE's AutoOrientType
+// (native numbers probed on AE 26.5: NO_AUTO_ORIENT 4212, ALONG_PATH 4213).
+var AutoOrientType = { NO_AUTO_ORIENT: 4212, ALONG_PATH: 4213 };
 var PropertyType = { PROPERTY: "property", INDEXED_GROUP: "indexed", NAMED_GROUP: "named" };
 var PropertyValueType = { OneD: "1d", TwoD: "2d", TwoD_SPATIAL: "2ds", ThreeD: "3d", ThreeD_SPATIAL: "3ds", COLOR: "color", SHAPE: "shape", TEXT_DOCUMENT: "text", CUSTOM_VALUE: "custom", NO_VALUE: "none", LAYER_INDEX: "layer", MASK_INDEX: "mask" };
 // MarkerValue as AE exposes it: copyable parameters, seconds duration, label colour.
@@ -105,15 +108,23 @@ function write(label) {
   if (failAt === label) throw { description: "Forced " + label, toString: function () { throw new Error("Unsafe coercion"); } };
 }
 function nativeProperty(initial, label) {
+  // D27: native spatial values are always 3-element arrays, also on 2D layers
+  // (AE 26.5 reads [x, y, 0] back from a 2-element write); pad plan writes.
+  function padSpatial(value) {
+    if (!p.isSpatial || !Array.isArray(value)) return value;
+    var out = value.slice(0);
+    while (out.length < 3) out.push(0);
+    return out;
+  }
   var p = { value: initial, keys: [], canVaryOverTime: true, expressionEnabled: false, isSpatial: false,
     propertyType: PropertyType.PROPERTY, matchName: "Stub " + label, name: label, canSetExpression: true, expression: "",
     propertyValueType: label === "text" ? PropertyValueType.TEXT_DOCUMENT : label === "path" ? PropertyValueType.SHAPE : /^(fill|stroke)$/.test(label) ? PropertyValueType.COLOR : Array.isArray(initial) ? PropertyValueType.ThreeD : PropertyValueType.OneD,
     keySelected: function(i) { return !!p.keys[i-1].selected; }, setSelectedAtKey: function(i, value) { write(label + ":selected"); p.keys[i-1].selected = value; },
     keyLabel: function(i) { return p.keys[i-1].label || 0; }, setLabelAtKey: function(i, value) { write(label + ":label"); p.keys[i-1].label = value; },
     setRovingAtKey: function(i, value) { write(label + ":roving"); p.keys[i-1].roving = value; },
-    setValue: function (value) { write(label + ":value"); if (p.keys.length) throw { description: "Static write over keys" }; p.value = value; },
-    setValueAtKey: function (i, value) { write(label + ":key"); p.keys[i-1].value = value; },
-    setValueAtTime: function (time, value) { write(label + ":key"); var index = p.keys.findIndex(function (key) { return Math.abs(key.time - time) < 0.0000001; }); if (index >= 0) p.keys[index].value = value; else p.keys.push({time: time, value: value}); p.keys.sort(function(a,b) {return a.time-b.time}); },
+    setValue: function (value) { write(label + ":value"); if (p.keys.length) throw { description: "Static write over keys" }; p.value = padSpatial(value); },
+    setValueAtKey: function (i, value) { write(label + ":key"); p.keys[i-1].value = padSpatial(value); },
+    setValueAtTime: function (time, value) { write(label + ":key"); value = padSpatial(value); var index = p.keys.findIndex(function (key) { return Math.abs(key.time - time) < 0.0000001; }); if (index >= 0) p.keys[index].value = value; else p.keys.push({time: time, value: value}); p.keys.sort(function(a,b) {return a.time-b.time}); },
     nearestKeyIndex: function (time) { var best = 0; for (var i = 1; i < p.keys.length; i++) if (Math.abs(p.keys[i].time-time) < Math.abs(p.keys[best].time-time)) best = i; return best+1; },
     keyTime: function (i) { return p.keys[i-1].time; }, keyValue: function (i) { return p.keys[i-1].value; },
     valueAtTime: function (time) { var value = p.value; p.keys.forEach(function (key) { if (key.time <= time + 0.0000001) value = key.value; }); return value; },
@@ -125,7 +136,7 @@ function nativeProperty(initial, label) {
     keyInSpatialTangent: function(i) { return p.keys[i-1].spatialIncoming || [0,0,0]; }, keyOutSpatialTangent: function(i) { return p.keys[i-1].spatialOutgoing || [0,0,0]; },
     setSpatialAutoBezierAtKey: function(i, value) {write(label + ':spatialAuto'); p.keys[i-1].spatialAuto = value;},
     setSpatialContinuousAtKey: function(i, value) {write(label + ':spatialContinuous'); p.keys[i-1].spatialContinuous = value;},
-    setSpatialTangentsAtKey: function(i, incoming, outgoing) {write(label + ':spatialTangents'); p.keys[i-1].spatialIncoming = incoming.slice(); p.keys[i-1].spatialOutgoing = outgoing.slice();},
+    setSpatialTangentsAtKey: function(i, incoming, outgoing) {write(label + ':spatialTangents'); if (!incoming || incoming.length !== 3 || !outgoing || outgoing.length !== 3) throw {description: "Value array does not have 3 elements."}; p.keys[i-1].spatialIncoming = incoming.slice(); p.keys[i-1].spatialOutgoing = outgoing.slice();},
     setInterpolationTypeAtKey: function(i, incoming, outgoing) { write(label + ":interpolation"); p.keys[i-1].incoming = incoming; p.keys[i-1].outgoing = outgoing; },
     setTemporalEaseAtKey: function(i, incoming, outgoing) { write(label + ":ease"); var dimensions = label === "scale" ? 3 : 1; if (incoming.length !== dimensions || outgoing.length !== dimensions) throw {description: "Wrong temporal ease dimensions"}; p.keys[i-1].incomingEase = incoming; p.keys[i-1].outgoingEase = outgoing; },
     setTemporalAutoBezierAtKey: function(i, enabled) { write(label + ":autoBezier"); p.keys[i-1].autoBezier = enabled; },
@@ -505,6 +516,61 @@ function makeLayer(type) {
   layer.setTrackMatte = function (matte, type) { write("matte:set"); layer.hasTrackMatte = true; layer.trackMatteLayer = matte; layer.trackMatteType = type; matte.isTrackMatte = true; matte.enabled = false; };
   layer.removeTrackMatte = function () { write("matte:remove"); layer.hasTrackMatte = false; layer.trackMatteLayer = null; layer.trackMatteType = TrackMatteType.NO_TRACK_MATTE; };
   layer.transforms = { "ADBE Anchor Point": nativeProperty([0,0,0], "anchor"), "ADBE Position": nativeProperty([0,0,0], "position"), "ADBE Scale": nativeProperty([100,100,100], "scale"), "ADBE Rotate Z": nativeProperty(0, "rotation"), "ADBE Opacity": nativeProperty(100, "opacity") };
+  // D27: Position/Anchor Point are spatial; Position is the separation leader and
+  // gains/loses its X/Y children when dimensionsSeparated flips.
+  ["ADBE Anchor Point", "ADBE Position"].forEach(function (name) {
+    layer.transforms[name].isSpatial = true;
+    layer.transforms[name].propertyValueType = PropertyValueType.TwoD_SPATIAL;
+  });
+  (function () {
+    var posProp = layer.transforms["ADBE Position"], separated = false;
+    posProp.isSeparationLeader = true;
+    Object.defineProperty(posProp, "dimensionsSeparated", {
+      get: function () { return separated; },
+      set: function (value) {
+        if (groupDepth > 0) write("position:separate");
+        separated = !!value;
+        var px = layer.transforms["ADBE Position_0"], py = layer.transforms["ADBE Position_1"];
+        if (separated) {
+          if (!px) {
+            px = nativeProperty(0, "positionX"); py = nativeProperty(0, "positionY");
+            px.matchName = "ADBE Position_0"; py.matchName = "ADBE Position_1";
+            px.isSpatial = true; py.isSpatial = true;
+            px.propertyValueType = PropertyValueType.TwoD_SPATIAL;
+            py.propertyValueType = PropertyValueType.TwoD_SPATIAL;
+            layer.transforms["ADBE Position_0"] = px;
+            layer.transforms["ADBE Position_1"] = py;
+          }
+          // D27 native fact (AE 26.5): separating migrates the leader's keys
+          // onto the X/Y children; joining merges them back onto the leader.
+          px.keys = posProp.keys.map(function (k) {
+            return Object.assign({}, k, { value: Array.isArray(k.value) ? k.value[0] : k.value });
+          });
+          py.keys = posProp.keys.map(function (k) {
+            return Object.assign({}, k, { value: Array.isArray(k.value) ? k.value[1] : k.value });
+          });
+          px.value = Array.isArray(posProp.value) ? posProp.value[0] : posProp.value;
+          py.value = Array.isArray(posProp.value) ? posProp.value[1] : posProp.value;
+          posProp.keys = [];
+        } else {
+          if (px && py) {
+            posProp.keys = px.keys.map(function (k, i) {
+              return Object.assign({}, k, { value: [k.value, py.keys[i] ? py.keys[i].value : 0, 0] });
+            });
+            posProp.keys.sort(function (a, b) { return a.time - b.time; });
+            posProp.value = [px.value, py.value, 0];
+          }
+          delete layer.transforms["ADBE Position_0"];
+          delete layer.transforms["ADBE Position_1"];
+        }
+      }
+    });
+  })();
+  var autoOrientVal = AutoOrientType.NO_AUTO_ORIENT;
+  Object.defineProperty(layer, "autoOrient", {
+    get: function () { return autoOrientVal; },
+    set: function (value) { if (groupDepth > 0) write("switch:autoOrient"); autoOrientVal = value; }
+  });
   var doc = {text: "", font: "ArialMT", fontSize: 12, applyFill: true, fillColor: [1,1,1], tracking: 0, justification: 1};
   Object.defineProperty(doc, "fontObject", {get: function () {return {postScriptName: doc.font};}, set: function(font) {doc.font = font.postScriptName;}});
   layer.sourceText = nativeProperty(doc, "text"); layer.root = shapeRoot(layer); layer.effects = effectParade(layer); layer.masks = maskParade(layer);

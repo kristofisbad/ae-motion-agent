@@ -18,9 +18,9 @@ host must match these; change both together with tests.
   names. Example: `["ADBE Transform Group", "ADBE Position"]`. The compiler
   owns a table of friendly aliases → matchName paths (`position`, `scale`,
   `rotation`, `opacity`, `anchorPoint`, `fill.color`, `text.sourceText`...).
-- **Separated dimensions:** if Position has separated X/Y, the compiler targets
-  `ADBE Position_0`/`_1` or refuses with a clear error; never write the wrong
-  property silently.
+- **Separated dimensions:** if Position has separated X/Y (D27), the
+  `positionX`/`positionY` aliases target `ADBE Position_0`/`_1`; while joined
+  they refuse with a clear error; never write the wrong property silently.
 - **Time:** plans use **frames** (integers). The host converts with
   `comp.frameDuration`. Comp frame rate is always read, never assumed.
 
@@ -88,7 +88,8 @@ The unit the AI submits for create/edit work.
   `delete` (owned layers only unless the user explicitly asked), `createComp`,
   `placeComp`, `precompose`.
 - Macro: `stagger`. Key retiming: `offsetKeys`, `scaleKeyTiming`. Effects,
-  masks, layer switches and comp settings: see their sections below.
+  masks, layer switches, comp settings and transform control (D27): see their
+  sections below.
 - Ease classes: `linear`, `hold`, `ease`, `easeIn`, `easeOut`, plus
   `custom` (speed/influence).
 
@@ -687,6 +688,54 @@ expansion}` (validated in `packages/contracts/src/inspection.ts`). `maskItems`
 - Math lives in `layoutDeltas` (ES3, `batch.jsx`) and `alignDeltas` /
   `distributeDeltas` (`packages/core/src/geometry.ts`, used by the fake AE);
   reuse them for layout templates (Stage 13 grid, row, column).
+
+### Transform control (D27)
+
+- `setKeyframes {layer, property, keys, replace?}`: `replace: true` removes every
+  existing key of that property first, inside the same operation, then writes the
+  new keys (default `false` keeps existing keys and merges by frame, as before).
+  The key budget restarts at the replace op; retime/keys exclusivity rules are
+  unchanged.
+- `setKeyEase {layer, property, frames?, ease, incoming?, outgoing?}`: re-eases
+  existing keys in place; values and times never change. `frames` omitted
+  targets every key; a named frame without a key, or a keyless property, refuses
+  `INVALID_VALUE` before any write. The ease vocabulary is the plan ease set
+  (`linear`, `hold`, `ease`, `easeIn`, `easeOut`, or `custom` with
+  `incoming`/`outgoing` `{speed, influence}` arrays), same rules as
+  `setKeyframes` keys.
+- `setEffectKeys` keys accept the same ease vocabulary as `setKeyframes`
+  (including `custom`); the host replicates one descriptor per side across AE's
+  own per-key ease-array length.
+- `setSeparateDimensions {layer, separate}`: toggles the Position leader's
+  separated X/Y dimensions. While separated, the aliases `positionX` /
+  `positionY` are accepted by `setProperty`, `setKeyframes`, `removeKeyframes`
+  and `setKeyEase` (they compile to `ADBE Position_0`/`_1`); while joined they
+  refuse `UNSUPPORTED`/`VALIDATION_FAILED`, and the separated leader itself is
+  refused in favour of the children. Inspection reports
+  `dimensionsSeparated`. Native key migration: separating moves the leader's keys
+  onto the X/Y children and joining merges them back, so after either toggle
+  the target is keyed and a static `setProperty` still refuses `INVALID_VALUE`
+  until `removeKeyframes` removes those keys (the remove-keys-before-a-static-
+  value rule is unchanged). Position edits in the same plan as a separation
+  refuse `VALIDATION_FAILED`; edit Position in a later plan after inspecting
+  again. Refusals: 3D, camera/light and locked layers, expression-driven or
+  roving-keyed Position (`UNSUPPORTED`).
+- Spatial key fields on `setKeyframes` keys, position/anchorPoint only: optional
+  `spatial: "linear" | "bezier" | "auto" | "continuous"` plus optional
+  `inTangent`/`outTangent` `[x, y]` pairs (only with `spatial: "bezier"`).
+  `"linear"` zeroes the tangents manually, `"bezier"` writes the given tangents,
+  `"auto"`/`"continuous"` let AE derive them (flags read back; AE may also
+  report an auto key as continuous). Native fact (AE 26.5): Position tangents
+  are 3-element arrays, also on 2D layers (the host writes `[x, y, 0]` and reads
+  back the first two elements), while effect Point tangents are 2-element: the
+  host pads to the property's own dimension; native spatial
+  key values likewise read back as 3-element arrays (inspection truncates to the
+  plan's dimensions). Tangent fields on a non-spatial property refuse
+  `INVALID_VALUE`.
+- `setAutoOrient {layer, mode: "off" | "alongPath"}`: sets the layer's native
+  auto-orientation (2D layers only, like every write). The host maps the mode
+  to AE's `AutoOrientType` enum (`NO_AUTO_ORIENT` 4212, `ALONG_PATH` 4213) and
+  verifies the readback; a build without the enum refuses `UNSUPPORTED`.
 
 ### Layer switch operations
 

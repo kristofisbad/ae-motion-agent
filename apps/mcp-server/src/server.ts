@@ -223,7 +223,13 @@ const OP_NOTES: Record<string, string> = {
     PROJECT_HOUSEKEEPING_NOTES +
     " 1-200 unique items; refuses moving root or a folder into itself/descendants; already-in-dest is a no-op.",
   renameItem:
-    PROJECT_HOUSEKEEPING_NOTES + " Renames any comp, footage, solid or folder; refuses root."
+    PROJECT_HOUSEKEEPING_NOTES + " Renames any comp, footage, solid or folder; refuses root.",
+  // Stage 17 item 4 (D27): transform control.
+  setKeyEase:
+    "Re-eases existing keys of one property in place (values/times unchanged); frames omits = every key, else only those frames (unknown frame refuses INVALID_VALUE). ease takes the full Ease vocabulary incl. custom {incoming, outgoing}.",
+  setSeparateDimensions:
+    "Separates/joins the layer's Position dimensions. After separating, positionX/positionY address ADBE Position_0/_1 in setProperty/setKeyframes/removeKeyframes/setKeyEase (in a later plan; inspection reports dimensionsSeparated). 3D/locked/expression-driven layers refuse.",
+  setAutoOrient: 'Sets auto-orientation: mode "off" or "alongPath" (2D layers only).'
 };
 export function operationNames(expressions: boolean): string[] {
   return [...new Set(PLAN_OPERATIONS.map(opName))].filter(

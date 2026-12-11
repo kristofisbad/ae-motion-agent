@@ -845,12 +845,12 @@ test("ES3 host stub executes placeComp with defaults, above, cycle refusals, und
   assert.equal(check.srcLayers, 1);
   assert.equal(check.order[0]!.id, ok.data!.createdRefs.def);
   assert.equal(check.order[0]!.name, "Screen_Home");
-  assert.deepEqual(check.order[0]!.pos, [1920, 1080]);
+  assert.deepEqual(check.order[0]!.pos, [1920, 1080, 0]); // native 3-element spatial value
   assert.match(check.order[0]!.comment, /AEMotionAgent:v1/);
   const optIdx = check.order.findIndex((l) => l.id === ok.data!.createdRefs.opt);
   const sentIdx = check.order.findIndex((l) => l.id === sentinelId);
   assert.equal(optIdx, sentIdx - 1);
   assert.equal(check.order[optIdx]!.name, "Custom Screen");
   assert.equal(check.order[optIdx]!.startTime, 0.5);
-  assert.deepEqual(check.order[optIdx]!.pos, [500, 400]);
+  assert.deepEqual(check.order[optIdx]!.pos, [500, 400, 0]);
 });

@@ -163,7 +163,7 @@ test("ES3 effect batch adds, keys, links, reorders, toggles and removes in one u
         nodes +
         "[0].params[0].keys.map(function (k) { return [k.value, k.incoming, k.outgoing]; }))"
     ),
-    '[[[0,0],"linear","linear"],[[200,100],"hold","hold"]]'
+    '[[[0,0,0],"linear","linear"],[[200,100,0],"hold","hold"]]'
   );
   // The displacement map linked the user layer by its native index before removal.
   assert.ok(f.evaluate<boolean>("events.indexOf('effect:Displacement Map Layer:value') >= 0"));

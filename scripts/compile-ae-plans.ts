@@ -12,6 +12,7 @@ import {
   resourcePlans,
   timingPlans,
   retimePlans,
+  transformControlPlans,
   vectorStylePlans,
   effectPlans,
   maskPlans,
@@ -305,6 +306,22 @@ if (retimeSource.split(retimeMarker).length !== 2)
 writeFileSync(
   ".local/stage-2/CompiledRetime-SelfTest.jsx",
   retimeSource.replace(retimeMarker, () => JSON.stringify(retimes)),
+  "utf8"
+);
+// Stage 17 item 4 (D27): transform control targets inspected layer 431, so it
+// compiles against the default fixture context; the harness rebinds the ID.
+const transformContext = planContext();
+const transforms = Object.entries(transformControlPlans(transformContext)).map(([name, plan]) => ({
+  name,
+  batch: compilePlan(plan, transformContext).batch
+}));
+const transformSource = readFileSync("tests/host/TransformControl-SelfTest.jsx", "utf8"),
+  transformMarker = "/* @TRANSFORM_CONTROL_PLANS@ */ []";
+if (transformSource.split(transformMarker).length !== 2)
+  throw new Error("Expected one transform control fixture marker.");
+writeFileSync(
+  ".local/stage-2/CompiledTransformControl-SelfTest.jsx",
+  transformSource.replace(transformMarker, () => JSON.stringify(transforms)),
   "utf8"
 );
 const host = readFileSync("dist/ae-panel/jsx/host.jsx", "utf8"),

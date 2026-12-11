@@ -132,6 +132,10 @@ test("fixture preparation uses the real compiler and writes only ignored trusted
       "tests/host/ShapeModifiers-SelfTest.jsx",
       resolve(directory, "tests/host/ShapeModifiers-SelfTest.jsx")
     );
+    await cp(
+      "tests/host/TransformControl-SelfTest.jsx",
+      resolve(directory, "tests/host/TransformControl-SelfTest.jsx")
+    );
     await mkdir(resolve(directory, "dist/ae-panel/jsx"), { recursive: true });
     await writeFile(resolve(directory, "dist/ae-panel/jsx/host.jsx"), hostSource());
     await build({
@@ -351,6 +355,26 @@ test("fixture preparation uses the real compiler and writes only ignored trusted
     assert.match(shapeModifiers, /"name":"shapeModifiersMixed"/);
     assert.match(shapeModifiers, /"op":"addShapeModifier"/);
     assert.match(shapeModifiers, /"matchName":"ADBE Vector Filter - Repeater"/);
+    const transformControl = await readFile(
+      resolve(directory, ".local/stage-2/CompiledTransformControl-SelfTest.jsx"),
+      "utf8"
+    );
+    assert.ok(!transformControl.includes("/* @TRANSFORM_CONTROL_PLANS@ */ []"));
+    for (const name of [
+      "keyframesReplace",
+      "keyEaseInPlace",
+      "spatialKeys",
+      "separateDimensions",
+      "joinDimensions",
+      "autoOrientAlongPath",
+      "effectKeysCustom"
+    ])
+      assert.ok(transformControl.includes('"name":"' + name + '"'), name);
+    assert.match(transformControl, /"op":"setKeyEase"/);
+    assert.match(transformControl, /"op":"setSeparateDimensions"/);
+    assert.match(transformControl, /"op":"setAutoOrient"/);
+    assert.match(transformControl, /"replace":true/);
+    assert.match(transformControl, /"spatial":"bezier"/);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

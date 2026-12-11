@@ -3,6 +3,9 @@ import {
   LIMITS,
   OWNER_ACTIONS,
   PROPERTY_ALIASES,
+  KEY_PROPERTY_ALIASES,
+  SEPARATED_POSITION_ALIASES,
+  propertySpec,
   TEXT_DOCUMENT_PATH,
   agentError,
   contextProblem,
@@ -399,6 +402,43 @@ export function validatePlan(
       }
     ])
   );
+  // Stage 17 item 4 (D27): layers separated earlier in this plan, and the
+  // synthetic X/Y child states synthesized for already-separated layers
+  // (the normalized inspection reports the leader's dimensionsSeparated flag
+  // only; child keys stay native-preflight authority).
+  const separatedInPlan = new Set<string>();
+  const syntheticChildren = new Set<string>();
+  const ensureSeparatedChild = (model: Model, identity: string, childPath: string[]) => {
+    let child = model.state.properties.find(
+      (entry) => entry.path.join("/") === childPath.join("/")
+    );
+    if (!child) {
+      const position = model.state.properties.find(
+        (entry) => entry.path.join("/") === PROPERTY_ALIASES.position.join("/")
+      );
+      child = {
+        path: [...childPath],
+        value: 0,
+        keys: [],
+        expressionEnabled: position?.expressionEnabled ?? false,
+        dimensionsSeparated: false,
+        canVaryOverTime: position?.canVaryOverTime ?? true,
+        rovingKeys: false
+      };
+      model.state.properties.push(child);
+      syntheticChildren.add(identity + "/" + childPath.join("/"));
+    }
+    return child;
+  };
+  for (const [identity, model] of models) {
+    const position = model.state.properties.find(
+      (entry) => entry.path.join("/") === PROPERTY_ALIASES.position.join("/")
+    );
+    if (position?.dimensionsSeparated) {
+      ensureSeparatedChild(model, identity, [...SEPARATED_POSITION_ALIASES.positionX]);
+      ensureSeparatedChild(model, identity, [...SEPARATED_POSITION_ALIASES.positionY]);
+    }
+  }
   let layerCount = context.comp.layerCount;
   // Inspection supplies times/values, not native control handles. Track custom
   // speeds introduced in this plan; native preflight also checks existing ones.
@@ -1593,11 +1633,64 @@ export function validatePlan(
         }
         continue;
       }
-      const path = PROPERTY_ALIASES[op.property];
-      const property = model.state.properties.find(
-        (entry) => entry.path.join("/") === path.join("/")
-      );
-      if (!property) reject("PROPERTY_NOT_FOUND", "The inspected property is unavailable.");
+      // Stage 17 item 4 (D27): layer-level transform control.
+      if (op.op === "setSeparateDimensions") {
+        const position = model.state.properties.find(
+          (entry) => entry.path.join("/") === PROPERTY_ALIASES.position.join("/")
+        );
+        if (!position) reject("PROPERTY_NOT_FOUND", "The inspected Position is unavailable.");
+        if (position.expressionEnabled)
+          reject(
+            "UNSUPPORTED",
+            "The position property is driven by an expression, which is not writable."
+          );
+        if (position.rovingKeys)
+          reject(
+            "UNSUPPORTED",
+            "The position property has roving keys; setSeparateDimensions refuses them."
+          );
+        position.dimensionsSeparated = op.separate;
+        if (op.separate) {
+          ensureSeparatedChild(model, identity, [...SEPARATED_POSITION_ALIASES.positionX]);
+          ensureSeparatedChild(model, identity, [...SEPARATED_POSITION_ALIASES.positionY]);
+          separatedInPlan.add(identity);
+        } else {
+          separatedInPlan.delete(identity);
+        }
+        continue;
+      }
+      if (op.op === "setAutoOrient") continue; // resolve() above applied the 2D/locked checks.
+      const path = KEY_PROPERTY_ALIASES[op.property];
+      const separatedChild = op.property === "positionX" || op.property === "positionY";
+      let property: PropertyState | undefined;
+      if (separatedChild) {
+        // X/Y are writable only while Position is separated, and never in the
+        // same plan that separated it (native key migration is unmodelled).
+        if (separatedInPlan.has(identity))
+          reject(
+            "VALIDATION_FAILED",
+            "Position was separated earlier in this plan; edit positionX/positionY in a later plan after inspecting again."
+          );
+        const position = model.state.properties.find(
+          (entry) => entry.path.join("/") === PROPERTY_ALIASES.position.join("/")
+        );
+        if (!position || !position.dimensionsSeparated)
+          reject(
+            "VALIDATION_FAILED",
+            "positionX/positionY require the layer's Position to be separated; run setSeparateDimensions {separate: true} in an earlier plan and inspect again."
+          );
+        property = ensureSeparatedChild(model, identity, [...path]);
+      } else {
+        property = model.state.properties.find((entry) => entry.path.join("/") === path.join("/"));
+        if (!property) reject("PROPERTY_NOT_FOUND", "The inspected property is unavailable.");
+        if (property.dimensionsSeparated)
+          reject(
+            "UNSUPPORTED",
+            "The " +
+              op.property +
+              " property has separated dimensions; use positionX/positionY instead."
+          );
+      }
       if (property.expressionEnabled)
         reject(
           "UNSUPPORTED",
@@ -1605,17 +1698,12 @@ export function validatePlan(
             op.property +
             " property is driven by an expression, which is not writable; disable or remove the expression in After Effects first."
         );
-      if (property.dimensionsSeparated)
-        reject(
-          "UNSUPPORTED",
-          "The " + op.property + " property has separated dimensions, which are not writable."
-        );
       if (property.rovingKeys)
         reject(
           "UNSUPPORTED",
           "The " + op.property + " property has roving keys, which are not writable."
         );
-      const spec = BATCH_CONTRACT.properties.find((entry) => entry.path[1] === path[1])!;
+      const spec = propertySpec(path)!;
       if (
         spec.dimensions === 1
           ? typeof property.value !== "number"
@@ -1628,9 +1716,18 @@ export function validatePlan(
         reject("PROPERTY_NOT_ANIMATABLE", "The inspected property cannot be animated.");
       if (op.op === "setProperty" && property.keys.length > 0)
         reject("INVALID_VALUE", "Explicitly remove existing keys before assigning a static value.");
+      // D27: separated X/Y child keys are not in the normalized inspection, so
+      // for those the native host preflight is authoritative for key existence.
+      const syntheticChild = syntheticChildren.has(identity + "/" + path.join("/"));
+      const writtenTimes: number[] = [];
       if (op.op === "setKeyframes") {
+        if (op.replace === true) {
+          // replace removes every existing key before the new keys are written.
+          property.keys = [];
+        }
         for (const key of op.keys) {
           const seconds = time(key.frame);
+          writtenTimes.push(seconds);
           const index = property.keys.findIndex(
             (entry) => Math.abs(entry.timeSeconds - seconds) < 0.0000001
           );
@@ -1643,6 +1740,7 @@ export function validatePlan(
       if (op.op === "removeKeyframes")
         for (const frame of op.frames) {
           const seconds = time(frame);
+          writtenTimes.push(seconds);
           const index = property.keys.findIndex(
             (entry) => Math.abs(entry.timeSeconds - seconds) < 0.0000001
           );
@@ -1653,15 +1751,46 @@ export function validatePlan(
             );
           property.keys.splice(index, 1);
         }
-      if (op.op === "setKeyframes" || op.op === "removeKeyframes") {
+      if (op.op === "setKeyEase") {
+        if (property.keys.length === 0)
+          reject("INVALID_VALUE", "The " + op.property + " property has no keys to re-ease.");
+        if (op.frames !== undefined)
+          for (const frame of op.frames) {
+            const seconds = time(frame);
+            writtenTimes.push(seconds);
+            if (
+              !syntheticChild &&
+              !property.keys.some((entry) => Math.abs(entry.timeSeconds - seconds) < 0.0000001)
+            )
+              reject(
+                "INVALID_VALUE",
+                "No key exists at frame " + frame + " on " + op.property + "."
+              );
+          }
+        else writtenTimes.push(...property.keys.map((entry) => entry.timeSeconds));
+      }
+      if (op.op === "setKeyframes" || op.op === "removeKeyframes" || op.op === "setKeyEase") {
         let states = customEasing.get(property) ?? [];
-        const frames = op.op === "setKeyframes" ? op.keys.map((key) => key.frame) : op.frames;
+        if (op.op === "setKeyframes" && op.replace === true) states = [];
         states = states.filter(
-          (state) => !frames.some((frame) => Math.abs(time(frame) - state.timeSeconds) < 0.0000001)
+          (state) =>
+            !writtenTimes.some((seconds) => Math.abs(seconds - state.timeSeconds) < 0.0000001)
         );
         if (op.op === "setKeyframes")
           for (const key of op.keys)
             if (key.ease === "custom") states.push({ timeSeconds: time(key.frame), key });
+        if (op.op === "setKeyEase" && op.ease === "custom")
+          for (const seconds of writtenTimes)
+            states.push({
+              timeSeconds: seconds,
+              key: {
+                frame: 0,
+                value: 0,
+                ease: "custom",
+                incoming: op.incoming,
+                outgoing: op.outgoing
+              }
+            });
         customEasing.set(property, states);
         for (const { timeSeconds, key } of states) {
           if (

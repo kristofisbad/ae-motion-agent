@@ -57,7 +57,10 @@ import {
   type MaskPatch,
   type MaskKeyValue,
   type ProjectItemTarget,
-  type FolderTarget
+  type FolderTarget,
+  type SpatialMode,
+  type BatchEase,
+  type AutoOrientMode
 } from "./batch";
 import { LIMITS, type AgentError } from "./index";
 import {
@@ -84,10 +87,24 @@ export const PROPERTY_ALIASES = {
   opacity: BATCH_CONTRACT.properties[4].path
 } as const;
 export type PropertyAlias = keyof typeof PROPERTY_ALIASES;
+// Stage 17 item 4 (D27): the separated Position X/Y aliases. setProperty,
+// setKeyframes, removeKeyframes and setKeyEase accept them only while the
+// layer's Position is separated (setSeparateDimensions).
+export const SEPARATED_POSITION_ALIASES = {
+  positionX: BATCH_CONTRACT.separatedProperties[0].path,
+  positionY: BATCH_CONTRACT.separatedProperties[1].path
+} as const;
+export type SeparatedPositionAlias = keyof typeof SEPARATED_POSITION_ALIASES;
+export const KEY_PROPERTY_ALIASES = { ...PROPERTY_ALIASES, ...SEPARATED_POSITION_ALIASES } as const;
+export type KeyPropertyAlias = keyof typeof KEY_PROPERTY_ALIASES;
 export const NAMED_EASE_CLASSES = ["linear", "hold", "ease", "easeIn", "easeOut"] as const;
 export const EASE_CLASSES = [...NAMED_EASE_CLASSES, "custom"] as const;
 export type EaseClass = (typeof EASE_CLASSES)[number];
 export type NamedEaseClass = (typeof NAMED_EASE_CLASSES)[number];
+// The plan-level ease vocabulary shared by PlanKey, PlanEffectKey and
+// setKeyEase (D27): a named class, or custom with per-side descriptors.
+export type PlanEase =
+  { ease: NamedEaseClass } | { ease: "custom"; incoming: TemporalEase[]; outgoing: TemporalEase[] };
 export const STAGGER_ORDERS = ["given", "topToBottom", "bottomToTop"] as const;
 export type StaggerOrder = (typeof STAGGER_ORDERS)[number];
 // Macro operations exist only in submitted plans. The core expands them from
@@ -102,12 +119,17 @@ export const PLAN_LIMITS = {
 } as const;
 // setStroke-only detail fields, in the order the error messages list them.
 const STROKE_DETAIL_FIELDS = ["lineCap", "lineJoin", "miterLimit", "dashes"] as const;
+// D27: keys may also carry optional spatial interpolation (position/anchor
+// only): "linear" zeroes tangents manually, "bezier" takes inTangent/
+// outTangent, "auto"/"continuous" let AE derive them.
 export type PlanKey = {
   frame: number;
   value: PropertyValue;
-} & (
-  { ease: NamedEaseClass } | { ease: "custom"; incoming: TemporalEase[]; outgoing: TemporalEase[] }
-);
+} & PlanEase & {
+    spatial?: SpatialMode;
+    inTangent?: Pair;
+    outTangent?: Pair;
+  };
 export interface PlanColorKey {
   frame: number;
   value: string;
@@ -144,11 +166,10 @@ export type PlanShapeModifierParams = Record<string, PlanShapeModifierValue>;
 // Effect parameters by matchName or exact name (ae_describe_effect); values as
 // in EffectValue, plus dropdown item names. The core resolves names first.
 export type PlanEffectParams = Record<string, EffectValue>;
-export interface PlanEffectKey {
-  frame: number;
-  value: EffectValue;
-  ease: NamedEaseClass;
-}
+// D27: setEffectKeys accepts the same ease vocabulary as setKeyframes; custom
+// eases carry one {speed, influence} descriptor per side (the host replicates
+// it across AE's per-key ease-array length).
+export type PlanEffectKey = { frame: number; value: EffectValue } & PlanEase;
 export interface PlanMaskKey {
   frame: number;
   value: MaskKeyValue;
@@ -222,9 +243,37 @@ export type PlanOperation =
       startFrame?: number;
       above?: LayerTarget;
     }
-  | { op: "setProperty"; layer: LayerTarget; property: PropertyAlias; value: PropertyValue }
-  | { op: "setKeyframes"; layer: LayerTarget; property: PropertyAlias; keys: PlanKey[] }
-  | { op: "removeKeyframes"; layer: LayerTarget; property: PropertyAlias; frames: number[] }
+  | {
+      op: "setProperty";
+      layer: LayerTarget;
+      property: KeyPropertyAlias;
+      value: PropertyValue;
+    }
+  | {
+      op: "setKeyframes";
+      layer: LayerTarget;
+      property: KeyPropertyAlias;
+      keys: PlanKey[];
+      // D27: replace true removes every existing key of the property first.
+      replace?: boolean;
+    }
+  | {
+      op: "removeKeyframes";
+      layer: LayerTarget;
+      property: KeyPropertyAlias;
+      frames: number[];
+    }
+  // D27: re-ease existing keys in place; frames omitted targets every key.
+  | ({
+      op: "setKeyEase";
+      layer: LayerTarget;
+      property: KeyPropertyAlias;
+      frames?: number[];
+    } & PlanEase)
+  // D27: separate/join the layer's Position dimensions.
+  | { op: "setSeparateDimensions"; layer: LayerTarget; separate: boolean }
+  // D27: auto-orientation mode (2D layers only, like every write).
+  | { op: "setAutoOrient"; layer: LayerTarget; mode: AutoOrientMode }
   | { op: "setParent"; layer: LayerTarget; parent: LayerTarget | null; keep?: ParentKeepMode }
   | { op: "centerAnchor"; layer: LayerTarget; frame?: number }
   | { op: "delete"; layer: LayerTarget }
@@ -591,32 +640,41 @@ export function colorRgb(hex: string): [number, number, number] {
     parseInt(hex.slice(5, 7), 16) / 255
   ];
 }
-export function temporalKey(key: PlanKey, path: PropertyPath): BatchKey {
+// The plan ease as a batch ease (D27: shared by setKeyframes keys and setKeyEase).
+export function temporalEase(key: PlanEase, path: PropertyPath): BatchEase {
   if (key.ease === "custom")
     return {
-      frame: key.frame,
-      value: key.value,
       interpolation: "bezier",
       inInterpolation: "bezier",
       outInterpolation: "bezier",
       incoming: key.incoming.map((ease) => ({ ...ease })),
       outgoing: key.outgoing.map((ease) => ({ ...ease }))
     };
-  if (key.ease === "linear" || key.ease === "hold")
-    return { frame: key.frame, value: key.value, interpolation: key.ease };
+  if (key.ease === "linear" || key.ease === "hold") return { interpolation: key.ease };
   // Zero endpoint speed with 1/3 influence is AE's easy ease. Non-eased
   // sides stay truly LINEAR; temporal ease is set before interpolation types.
-  const incoming = 100 / 3;
-  const outgoing = 100 / 3;
+  const influence = 100 / 3;
   const dimensions = propertySpec(path)!.temporalDimensions; // native ABI, not value dimensions
   return {
-    frame: key.frame,
-    value: key.value,
     interpolation: "bezier",
     inInterpolation: key.ease === "easeOut" ? "linear" : "bezier",
     outInterpolation: key.ease === "easeIn" ? "linear" : "bezier",
-    incoming: Array.from({ length: dimensions }, () => ({ speed: 0, influence: incoming })),
-    outgoing: Array.from({ length: dimensions }, () => ({ speed: 0, influence: outgoing }))
+    incoming: Array.from({ length: dimensions }, () => ({ speed: 0, influence })),
+    outgoing: Array.from({ length: dimensions }, () => ({ speed: 0, influence }))
+  };
+}
+export function temporalKey(key: PlanKey, path: PropertyPath): BatchKey {
+  return {
+    frame: key.frame,
+    value: key.value,
+    ...temporalEase(key, path),
+    ...(key.spatial === undefined
+      ? {}
+      : {
+          spatial: key.spatial,
+          ...(key.inTangent === undefined ? {} : { inTangent: [...key.inTangent] as Pair }),
+          ...(key.outTangent === undefined ? {} : { outTangent: [...key.outTangent] as Pair })
+        })
   };
 }
 // Object key order is the write order (a dropdown can enable later parameters).
@@ -1103,10 +1161,28 @@ export function planOperations(
       if ("reverse" in op && op.reverse !== undefined) params.reverse = op.reverse;
       return { op: "setLayerStyle", layer: op.layer, style: op.style, params };
     }
-    const path = PROPERTY_ALIASES[op.property];
+    // Stage 17 item 4 (D27): layer-level transform control ops pass through.
+    if (op.op === "setSeparateDimensions" || op.op === "setAutoOrient") return { ...op };
+    if (op.op === "setKeyEase") {
+      const path = KEY_PROPERTY_ALIASES[op.property];
+      return {
+        op: "setKeyEase",
+        layer: op.layer,
+        path,
+        frames: op.frames ?? null,
+        ease: temporalEase(op, path)
+      };
+    }
+    const path = KEY_PROPERTY_ALIASES[op.property];
     if (op.op === "setProperty") return { op: op.op, layer: op.layer, path, value: op.value };
     if (op.op === "removeKeyframes") return { op: op.op, layer: op.layer, path, frames: op.frames };
-    return { op: op.op, layer: op.layer, path, keys: op.keys.map((key) => temporalKey(key, path)) };
+    return {
+      op: op.op,
+      layer: op.layer,
+      path,
+      keys: op.keys.map((key) => temporalKey(key, path)),
+      replace: op.replace ?? false
+    };
   });
 }
 // Names the first wrong header field so the AI fixes it in one retry.
@@ -1178,6 +1254,10 @@ export function planProblem(
       setProperty: ["layer", "property", "value"],
       setKeyframes: ["layer", "property", "keys"],
       removeKeyframes: ["layer", "property", "frames"],
+      // Stage 17 item 4 (D27).
+      setKeyEase: ["layer", "property", "ease"],
+      setSeparateDimensions: ["layer", "separate"],
+      setAutoOrient: ["layer", "mode"],
       setParent: ["layer", "parent"],
       centerAnchor: ["layer"],
       delete: ["layer"],
@@ -1306,7 +1386,11 @@ export function planProblem(
                                               ? []
                                               : op.op === "addShapeModifier"
                                                 ? ["params", "group"]
-                                                : ["name"];
+                                                : op.op === "setKeyframes"
+                                                  ? ["replace"]
+                                                  : op.op === "setKeyEase"
+                                                    ? ["frames", "incoming", "outgoing"]
+                                                    : ["name"];
     if (
       !own(fields, op.op) ||
       !exact(
@@ -1328,7 +1412,9 @@ export function planProblem(
           op.op === "distribute" ||
           op.op === "addMask" ||
           op.op === "createFolder" ||
-          op.op === "addShapeModifier"
+          op.op === "addShapeModifier" ||
+          op.op === "setKeyframes" ||
+          op.op === "setKeyEase"
           ? optional
           : []
       )
@@ -1386,8 +1472,8 @@ export function planProblem(
     if (creation && own(op, "name") && !text(op.name, 256))
       return issue("INVALID_VALUE", "Invalid layer name.", index);
     if (
-      ["setProperty", "setKeyframes", "removeKeyframes"].includes(op.op) &&
-      (typeof op.property !== "string" || !own(PROPERTY_ALIASES, op.property))
+      ["setProperty", "setKeyframes", "removeKeyframes", "setKeyEase"].includes(op.op) &&
+      (typeof op.property !== "string" || !own(KEY_PROPERTY_ALIASES, op.property))
     )
       return issue("PROPERTY_NOT_FOUND", "Unsupported property alias.", index);
     const color = op.op === "createText" && record(op.style) ? op.style.fill : op.fill;
@@ -1981,6 +2067,9 @@ export function planProblem(
     if (op.op === "setKeyframes") {
       if (!Array.isArray(op.keys) || op.keys.length === 0)
         return issue("INVALID_VALUE", "Expected nonempty keys.", index);
+      // D27: spatial key fields are valid only on spatial properties, and
+      // tangents only with spatial "bezier".
+      const keySpec = propertySpec(KEY_PROPERTY_ALIASES[op.property as KeyPropertyAlias]);
       for (const [keyIndex, key] of op.keys.entries()) {
         if (
           !record(key) ||
@@ -1988,22 +2077,113 @@ export function planProblem(
             key,
             key.ease === "custom"
               ? ["frame", "value", "ease", "incoming", "outgoing"]
-              : ["frame", "value", "ease"]
+              : ["frame", "value", "ease"],
+            ["spatial", "inTangent", "outTangent"]
           )
         )
           return issue(
             "INVALID_VALUE",
             "keys[" +
               keyIndex +
-              "] needs exactly frame, value and ease (custom eases also incoming and outgoing).",
+              "] needs exactly frame, value and ease (custom eases also incoming and outgoing, plus optional spatial/inTangent/outTangent).",
             index
           );
         if (typeof key.ease !== "string" || !(EASE_CLASSES as readonly string[]).includes(key.ease))
           return issue("INVALID_VALUE", "Unknown ease class.", index);
         if (key.ease === "custom" && (!temporalArray(key.incoming) || !temporalArray(key.outgoing)))
           return issue("INVALID_VALUE", "Invalid custom temporal easing.", index);
+        if (own(key, "spatial")) {
+          if (!(BATCH_CONTRACT.spatialModes as readonly string[]).includes(key.spatial as string))
+            return issue("INVALID_VALUE", "Unknown spatial mode.", index);
+          if (!keySpec?.spatial)
+            return issue(
+              "INVALID_VALUE",
+              "Spatial key fields need a spatial property (position or anchorPoint).",
+              index
+            );
+        }
+        if (own(key, "inTangent") || own(key, "outTangent")) {
+          if (key.spatial !== "bezier")
+            return issue(
+              "INVALID_VALUE",
+              'Key tangents need spatial: "bezier" (linear zeroes them, auto/continuous derive them).',
+              index
+            );
+          const tangent = (t: unknown) =>
+            Array.isArray(t) &&
+            t.length === 2 &&
+            t.every(
+              (part) =>
+                typeof part === "number" &&
+                Number.isFinite(part) &&
+                part >= -100000 &&
+                part <= 100000
+            );
+          if (own(key, "inTangent") && !tangent(key.inTangent))
+            return issue(
+              "INVALID_VALUE",
+              "inTangent must be [x, y] within -100000..100000.",
+              index
+            );
+          if (own(key, "outTangent") && !tangent(key.outTangent))
+            return issue(
+              "INVALID_VALUE",
+              "outTangent must be [x, y] within -100000..100000.",
+              index
+            );
+        }
       }
     }
+    if (op.op === "setKeyEase") {
+      if (
+        typeof op.ease !== "string" ||
+        !(EASE_CLASSES as readonly string[]).includes(op.ease as EaseClass)
+      )
+        return issue("INVALID_VALUE", "Unknown ease class.", index);
+      if (op.ease === "custom" && (!temporalArray(op.incoming) || !temporalArray(op.outgoing)))
+        return issue("INVALID_VALUE", "Invalid custom temporal easing.", index);
+      if (
+        own(op, "frames") &&
+        (!Array.isArray(op.frames) ||
+          op.frames.length === 0 ||
+          op.frames.length > PLAN_LIMITS.keys ||
+          !op.frames.every(
+            (frame, i) =>
+              Number.isSafeInteger(frame) &&
+              (frame as number) >= 0 &&
+              (i === 0 || (frame as number) > (op.frames as number[])[i - 1]!)
+          ))
+      )
+        return issue(
+          "INVALID_VALUE",
+          "setKeyEase frames must be a nonempty strictly ascending list of non-negative integers (omit it for every key).",
+          index
+        );
+      // The temporal-ease dimensions are checked against the property in
+      // batchProblem; the key-existence and zero-speed rules run in the core
+      // validator (inspection) and the native host preflight.
+      const keySpec = propertySpec(KEY_PROPERTY_ALIASES[op.property as KeyPropertyAlias]);
+      if (
+        op.ease === "custom" &&
+        keySpec &&
+        ((op.incoming as TemporalEase[]).length !== keySpec.temporalDimensions ||
+          (op.outgoing as TemporalEase[]).length !== keySpec.temporalDimensions)
+      )
+        return issue(
+          "INVALID_VALUE",
+          "Custom eases need " +
+            keySpec.temporalDimensions +
+            " {speed, influence} entries per side for this property (scale 3, others 1).",
+          index
+        );
+    }
+    if (op.op === "setSeparateDimensions" && typeof op.separate !== "boolean")
+      return issue("INVALID_VALUE", "setSeparateDimensions separate must be a boolean.", index);
+    if (
+      op.op === "setAutoOrient" &&
+      (typeof op.mode !== "string" || !own(BATCH_CONTRACT.autoOrient, op.mode))
+    )
+      return issue("INVALID_VALUE", 'setAutoOrient mode must be "off" or "alongPath".', index);
   }
   // Stage 17 item 3 (D24): at most one setCompSettings per plan, and a patch
   // changing frameRate or durationFrames must be the plan's only operation
@@ -2273,7 +2453,15 @@ const valueSchema = {
     vectorSchema(2, -1000000, 1000000)
   ]
 };
-const propertySchema = { type: "string", enum: Object.keys(PROPERTY_ALIASES) };
+// D27: setProperty/setKeyframes/removeKeyframes/setKeyEase also accept the
+// separated Position X/Y aliases (only while Position is separated).
+const keyPropertySchema = { type: "string", enum: Object.keys(KEY_PROPERTY_ALIASES) };
+// D27: per-key spatial interpolation fields (position/anchorPoint only).
+const spatialKeyFields = {
+  spatial: { enum: [...BATCH_CONTRACT.spatialModes] },
+  inTangent: vectorSchema(2, -100000, 100000),
+  outTangent: vectorSchema(2, -100000, 100000)
+};
 const nameSchema = stringSchema(256);
 const itemNameSchema = {
   type: "string",
@@ -2570,39 +2758,51 @@ const operationSchemas = [
   objectSchema({
     op: { const: "setProperty" },
     layer: targetSchema,
-    property: propertySchema,
+    property: keyPropertySchema,
     value: valueSchema
   }),
-  objectSchema({
-    op: { const: "setKeyframes" },
-    layer: targetSchema,
-    property: propertySchema,
-    keys: {
-      type: "array",
-      minItems: 1,
-      maxItems: PLAN_LIMITS.keys,
-      items: {
-        oneOf: [
-          objectSchema({
-            frame: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
-            value: valueSchema,
-            ease: { enum: NAMED_EASE_CLASSES }
-          }),
-          objectSchema({
-            frame: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
-            value: valueSchema,
-            ease: { const: "custom" },
-            incoming: temporalSchema,
-            outgoing: temporalSchema
-          })
-        ]
-      }
-    }
-  }),
+  objectSchema(
+    {
+      op: { const: "setKeyframes" },
+      layer: targetSchema,
+      property: keyPropertySchema,
+      keys: {
+        type: "array",
+        minItems: 1,
+        maxItems: PLAN_LIMITS.keys,
+        items: {
+          oneOf: [
+            objectSchema(
+              {
+                frame: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+                value: valueSchema,
+                ease: { enum: NAMED_EASE_CLASSES },
+                ...spatialKeyFields
+              },
+              ["spatial", "inTangent", "outTangent"]
+            ),
+            objectSchema(
+              {
+                frame: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+                value: valueSchema,
+                ease: { const: "custom" },
+                incoming: temporalSchema,
+                outgoing: temporalSchema,
+                ...spatialKeyFields
+              },
+              ["spatial", "inTangent", "outTangent"]
+            )
+          ]
+        }
+      },
+      replace: { type: "boolean" }
+    },
+    ["replace"]
+  ),
   objectSchema({
     op: { const: "removeKeyframes" },
     layer: targetSchema,
-    property: propertySchema,
+    property: keyPropertySchema,
     frames: {
       type: "array",
       minItems: 1,
@@ -2874,11 +3074,24 @@ const operationSchemas = [
       type: "array",
       minItems: 1,
       maxItems: PLAN_LIMITS.keys,
-      items: objectSchema({
-        frame: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
-        value: { oneOf: effectValueSchema.oneOf.slice(0, 4) },
-        ease: { enum: NAMED_EASE_CLASSES }
-      })
+      items: {
+        oneOf: [
+          objectSchema({
+            frame: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+            value: { oneOf: effectValueSchema.oneOf.slice(0, 4) },
+            ease: { enum: NAMED_EASE_CLASSES }
+          }),
+          // D27: custom eases carry one descriptor per side; the host
+          // replicates it across AE's per-key ease-array length.
+          objectSchema({
+            frame: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+            value: { oneOf: effectValueSchema.oneOf.slice(0, 4) },
+            ease: { const: "custom" },
+            incoming: { ...temporalSchema, maxItems: 1 },
+            outgoing: { ...temporalSchema, maxItems: 1 }
+          })
+        ]
+      }
     }
   }),
   objectSchema({ op: { const: "removeEffect" }, layer: targetSchema, effect: effectTargetSchema }),
@@ -3282,6 +3495,49 @@ const operationSchemas = [
     item: targetSchema,
     name: itemNameSchema
   }),
+  // Stage 17 item 4 (D27): transform control. setKeyEase frames omitted = every key.
+  objectSchema(
+    {
+      op: { const: "setKeyEase" },
+      layer: targetSchema,
+      property: keyPropertySchema,
+      frames: {
+        type: "array",
+        minItems: 1,
+        maxItems: PLAN_LIMITS.keys,
+        items: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER }
+      },
+      ease: { enum: NAMED_EASE_CLASSES }
+    },
+    ["frames"]
+  ),
+  objectSchema(
+    {
+      op: { const: "setKeyEase" },
+      layer: targetSchema,
+      property: keyPropertySchema,
+      frames: {
+        type: "array",
+        minItems: 1,
+        maxItems: PLAN_LIMITS.keys,
+        items: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER }
+      },
+      ease: { const: "custom" },
+      incoming: temporalSchema,
+      outgoing: temporalSchema
+    },
+    ["frames"]
+  ),
+  objectSchema({
+    op: { const: "setSeparateDimensions" },
+    layer: targetSchema,
+    separate: { type: "boolean" }
+  }),
+  objectSchema({
+    op: { const: "setAutoOrient" },
+    layer: targetSchema,
+    mode: { enum: Object.keys(BATCH_CONTRACT.autoOrient) }
+  }),
   objectSchema({
     op: { const: "stagger" },
     layers: {
@@ -3365,6 +3621,9 @@ export const DETAIL_OPERATIONS = [
   "setCompSettings",
   "addShapeModifier",
   "setShapeModifier",
-  "removeShapeModifier"
+  "removeShapeModifier",
+  "setKeyEase",
+  "setSeparateDimensions",
+  "setAutoOrient"
 ] as const;
 export type DetailOperation = (typeof DETAIL_OPERATIONS)[number];
