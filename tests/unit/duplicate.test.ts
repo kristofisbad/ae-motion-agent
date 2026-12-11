@@ -131,7 +131,7 @@ for (const [field, value, code] of [
     Object.assign(
       context.layers[0]!,
       { [field]: value },
-      field === "type" ? { effects: null, maskItems: null } : {}
+      field === "type" ? { effects: null, maskItems: null, textAnimators: null } : {}
     );
     const issue = validatePlan(editPlan(context, [card, copy]), context);
     assert.equal(issue?.code, code);

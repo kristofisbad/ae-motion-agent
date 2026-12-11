@@ -463,7 +463,7 @@ test("ES3 host inspects text stroke, inkWidth/inkHeight, per-key text docs, and 
   const text = layer.text as Record<string, unknown>;
   assert.equal(text.font, "ArialMT");
   assert.equal(text.size, 40);
-  assert.deepEqual(text.stroke, { color: [0, 0, 0], width: 2 });
+  assert.deepEqual(text.stroke, { color: [0, 0, 0], width: 2, overFill: false });
   assert.equal(text.inkWidth, 245.5);
   assert.equal(text.inkHeight, 48);
   assert.equal(text.expression, true);
@@ -473,7 +473,7 @@ test("ES3 host inspects text stroke, inkWidth/inkHeight, per-key text docs, and 
   assert.equal(keys.length, 60);
   assert.equal(keys[0]!.font, "ArialMT");
   assert.equal(keys[0]!.justify, "left");
-  assert.deepEqual(keys[0]!.stroke, { color: [0, 0, 0], width: 2 });
+  assert.deepEqual(keys[0]!.stroke, { color: [0, 0, 0], width: 2, overFill: false });
   assert.equal(keys[1]!.font, "Arial-BoldMT");
   assert.equal(keys[1]!.size, 41);
   assert.equal(keys[1]!.justify, "center");

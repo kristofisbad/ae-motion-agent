@@ -79,7 +79,8 @@ function shapeContext(): PlanContext {
     id: user.id,
     type: "shape",
     properties: context.layers[0]!.properties.slice(0, 5),
-    vectors: { complete: true, items: userVectors() }
+    vectors: { complete: true, items: userVectors() },
+    textAnimators: null
   });
   context.comp.layerCount = 2;
   return context;

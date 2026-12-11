@@ -1048,7 +1048,8 @@
       stroke = {
         color: propertyValue(doc.strokeColor, 3),
         width:
-          typeof doc.strokeWidth === "number" && isFinite(doc.strokeWidth) ? doc.strokeWidth : 0
+          typeof doc.strokeWidth === "number" && isFinite(doc.strokeWidth) ? doc.strokeWidth : 0,
+        overFill: !!doc.strokeOverFill
       };
     return {
       text: doc.text,
@@ -1057,8 +1058,104 @@
       fill: doc.applyFill ? propertyValue(doc.fillColor, 3) : null,
       stroke: stroke,
       tracking: typeof doc.tracking === "number" && isFinite(doc.tracking) ? doc.tracking : null,
-      justify: textJustification(doc.justification)
+      justify: textJustification(doc.justification),
+      leading: typeof doc.leading === "number" && isFinite(doc.leading) ? doc.leading : null,
+      allCaps: !!doc.allCaps,
+      smallCaps: !!doc.smallCaps,
+      baselineShift:
+        typeof doc.baselineShift === "number" && isFinite(doc.baselineShift)
+          ? doc.baselineShift
+          : null,
+      applyStroke: !!doc.applyStroke
     };
+  }
+  // Stage 17 item 5 (D28): inspected text animators in native 1-based order.
+  function propStateSnapshot(prop) {
+    if (!prop) return { value: null, keyed: false, expressionEnabled: false };
+    var value = prop.value,
+      snap = {
+        value: value instanceof Array ? value.slice(0) : value,
+        keyed: prop.numKeys > 0,
+        expressionEnabled: !!prop.expressionEnabled
+      };
+    if (prop.numKeys > 0) snap.keys = prop.numKeys;
+    return snap;
+  }
+  function enumNameOf(map, value) {
+    var key;
+    for (key in map) if (own(map, key) && map[key] === value) return key;
+    return null;
+  }
+  function textAnimatorsSnapshot(layer) {
+    var A = contract.batch.textAnimators,
+      group = layer.property(A.textGroup),
+      parade = group ? group.property(A.parade) : null,
+      items = [],
+      i,
+      j,
+      atom,
+      sels,
+      sel,
+      advanced,
+      props,
+      prop,
+      properties,
+      selectors,
+      propKey;
+    if (!parade) return { complete: true, items: [] };
+    if (parade.numProperties > contract.batch.limits.inspectTextAnimators)
+      return { complete: false, items: [] };
+    for (i = 1; i <= parade.numProperties; i += 1) {
+      atom = parade.property(i);
+      properties = {};
+      props = atom ? atom.property(A.propsGroup) : null;
+      if (props)
+        for (j = 1; j <= props.numProperties; j += 1) {
+          prop = props.property(j);
+          for (propKey in A.props)
+            // Every possible animator property exists natively; only an
+            // added one can take an expression (AE 26.5.4 probed).
+            if (
+              own(A.props, propKey) &&
+              A.props[propKey] === prop.matchName &&
+              prop.canSetExpression === true
+            ) {
+              properties[propKey] = propStateSnapshot(prop);
+              // Fill Color is an AE colour value [r, g, b, a]; report RGB.
+              if (
+                propKey === "fillColor" &&
+                properties[propKey].value instanceof Array &&
+                properties[propKey].value.length > 3
+              )
+                properties[propKey].value = properties[propKey].value.slice(0, 3);
+            }
+        }
+      selectors = [];
+      sels = atom ? atom.property(A.selectors) : null;
+      if (sels)
+        for (j = 1; j <= sels.numProperties; j += 1) {
+          sel = sels.property(j);
+          advanced = sel ? sel.property(A.advanced) : null;
+          selectors[selectors.length] = {
+            index: j,
+            // Based On is "ADBE Text Range Type2" (1-4); Units (1 percentage /
+            // 2 index) decides which Start/End/Offset family is hidden.
+            basedOn: advanced ? enumNameOf(A.basedOnByName, advanced.property(A.type).value) : null,
+            units: advanced ? enumNameOf(A.unitsByName, advanced.property(A.units).value) : null,
+            shape: advanced ? enumNameOf(A.shapesByName, advanced.property(A.shape).value) : null,
+            start: propStateSnapshot(sel ? sel.property(A.start) : null),
+            end: propStateSnapshot(sel ? sel.property(A.end) : null),
+            offset: propStateSnapshot(sel ? sel.property(A.offset) : null)
+          };
+        }
+      items[items.length] = {
+        index: i,
+        name: atom ? atom.name : "",
+        properties: properties,
+        selectors: selectors
+      };
+    }
+    return { complete: true, items: items };
   }
   function strokePositionName(value) {
     var positions = contract.batch.layerStyles.strokePositions,
@@ -1186,6 +1283,8 @@
     if (layer instanceof ShapeLayer) result.vectors = vectorSnapshot(layer, comp);
     result.effects = effectSnapshot(layer, comp);
     result.maskItems = maskSnapshot(layer, comp);
+    // Stage 17 item 5 (D28): text layers only; null for every other type.
+    result.textAnimators = layer instanceof TextLayer ? textAnimatorsSnapshot(layer) : null;
     styles = layerStylesSnapshot(layer);
     if (styles) result.styles = styles;
     if (isAvLayer(layer) && typeof layer.canSetCollapseTransformation === "boolean")

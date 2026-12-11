@@ -20,7 +20,8 @@ const create: BatchOperation = {
   name: "Title",
   text: "Ünïcødé ✓ 日本",
   style: { font: "ArialMT", size: 120, fill: [1, 1, 1] },
-  position: [960, 700]
+  position: [960, 700],
+  box: null
 };
 const slide: BatchOperation = {
   op: "setKeyframes",
@@ -84,7 +85,7 @@ test("text, native IDs, Unicode and frame keys run inside exactly one balanced u
   assert.equal(f.events().at(-1), "end");
   assert.equal(f.events().filter((e) => e === "begin").length, 1);
   assert.equal(f.evaluate("groupDepth"), 0);
-  assert.equal(f.evaluate("allLayers[0].sourceText.value.text"), create.text);
+  assert.equal(f.evaluate("allLayers[0].sourceText.value.text"), (create as { text: string }).text);
   assert.equal(f.evaluate("allLayers[0].sourceText.value.fontSize"), 120);
   assert.equal(
     f.evaluate("allLayers[0].comment"),

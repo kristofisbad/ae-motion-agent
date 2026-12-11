@@ -60,7 +60,13 @@ import {
   type FolderTarget,
   type SpatialMode,
   type BatchEase,
-  type AutoOrientMode
+  type AutoOrientMode,
+  type TextSelectorBasedOn,
+  type TextSelectorShape,
+  type TextStylePatch,
+  type TextSelectorPatch,
+  type TextSelectorValue,
+  type BatchTextStyle
 } from "./batch";
 import { LIMITS, type AgentError } from "./index";
 import {
@@ -175,12 +181,51 @@ export interface PlanMaskKey {
   value: MaskKeyValue;
   ease?: NamedEaseClass;
 }
+// Stage 17 item 5 (D28): setTextStyle/createText.style also take leading,
+// allCaps, smallCaps, baselineShift and the text stroke fields; fill and
+// strokeColor are #RRGGBB here and Rgb in the batch.
 export interface PlanTextStylePatch {
   font?: string;
   size?: number;
   fill?: string;
   tracking?: number;
   justify?: TextJustification;
+  leading?: number;
+  allCaps?: boolean;
+  smallCaps?: boolean;
+  baselineShift?: number;
+  applyStroke?: boolean;
+  strokeColor?: string;
+  strokeWidth?: number;
+  strokeOverFill?: boolean;
+}
+// D28: animator property patch (fillColor #RRGGBB here, Rgb in the batch).
+export interface PlanTextAnimatorProperties {
+  opacity?: number;
+  position?: Pair;
+  scale?: Pair;
+  rotation?: number;
+  blur?: Pair;
+  fillColor?: string;
+  tracking?: number;
+}
+export interface PlanTextSelectorKey {
+  frame: number;
+  value: number;
+  ease?: NamedEaseClass;
+}
+export type PlanTextSelectorValue = number | PlanTextSelectorKey[];
+export interface PlanTextSelectorPatch {
+  basedOn?: TextSelectorBasedOn;
+  shape?: TextSelectorShape;
+  start?: PlanTextSelectorValue;
+  end?: PlanTextSelectorValue;
+  offset?: PlanTextSelectorValue;
+}
+export type PlanAnimatorTarget = { index: number } | { ref: string };
+export interface PlanTextKey {
+  frame: number;
+  text: string;
 }
 // Stage 17 item 3 (D24): patch of the plan's target comp settings. background
 // is #RRGGBB here and Rgb in the batch; workArea frames are at the post-patch
@@ -206,10 +251,10 @@ export type PlanOperation =
         font: string;
         size: number;
         fill: string;
-        tracking?: number;
-        justify?: TextJustification;
-      };
+      } & Omit<PlanTextStylePatch, "font" | "size" | "fill">;
       position: Pair;
+      // Stage 17 item 5 (D28): box (paragraph) text via layers.addBoxText.
+      box?: { width: number; height: number };
     }
   | ({
       op: "createShape";
@@ -559,7 +604,32 @@ export type PlanOperation =
       property: MaskKeyProperty;
       keys: PlanMaskKey[];
     }
-  | { op: "removeMask"; layer: LayerTarget; mask: MaskTarget };
+  | { op: "removeMask"; layer: LayerTarget; mask: MaskTarget }
+  // Stage 17 item 5 (D28): text animators, Source Text keys, per-range styles.
+  | {
+      op: "addTextAnimator";
+      layer: LayerTarget;
+      ref?: string;
+      name?: string;
+      properties: PlanTextAnimatorProperties;
+      selector?: PlanTextSelectorPatch;
+    }
+  | { op: "removeTextAnimator"; layer: LayerTarget; animator: PlanAnimatorTarget }
+  | {
+      op: "setTextAnimatorSelector";
+      layer: LayerTarget;
+      animator: PlanAnimatorTarget;
+      selector?: number;
+      patch: PlanTextSelectorPatch;
+    }
+  | { op: "setTextKeys"; layer: LayerTarget; keys: PlanTextKey[] }
+  | {
+      op: "setTextRangeStyle";
+      layer: LayerTarget;
+      start: number;
+      length: number;
+      style: PlanTextStylePatch;
+    };
 // frame: integer comp frame; comment "", duration 0 frames and label 0 by default.
 export interface PlanMarker {
   frame: number;
@@ -633,12 +703,237 @@ function issue(code: AgentError["code"], message: string, operationIndex?: numbe
     ...(operationIndex === undefined ? {} : { operationIndex })
   };
 }
+function number(value: unknown, min: number, max: number): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= min && value <= max;
+}
+function integer(value: unknown, min: number): value is number {
+  return number(value, min, Number.MAX_SAFE_INTEGER) && Number.isInteger(value);
+}
+const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
+// D28: shared plan-level style patch validation (createText.style requires the
+// core font/size/fill; setTextStyle/setTextRangeStyle take any nonempty patch).
+function planStyleProblem(style: unknown, requireCore: boolean): string | undefined {
+  if (!record(style)) return "style must be an object";
+  const allowed = [
+    "font",
+    "size",
+    "fill",
+    "tracking",
+    "justify",
+    "leading",
+    "allCaps",
+    "smallCaps",
+    "baselineShift",
+    "applyStroke",
+    "strokeColor",
+    "strokeWidth",
+    "strokeOverFill"
+  ];
+  const keys = Object.keys(style);
+  if (keys.length === 0) return "The style patch must not be empty.";
+  const unknown = keys.filter((key) => !allowed.includes(key));
+  if (unknown.length > 0) return "Unknown style field " + unknown.join(", ") + ".";
+  if (requireCore && !(own(style, "font") && own(style, "size") && own(style, "fill")))
+    return "createText style needs font, size and fill.";
+  const bounds = BATCH_CONTRACT.textStyleBounds;
+  if (own(style, "font") && !text(style.font, 256)) return "font is text of 1-256 chars.";
+  if (own(style, "size") && !number(style.size, 1, 1296)) return "size is 1-1296.";
+  if (own(style, "fill") && (typeof style.fill !== "string" || !HEX_COLOR.test(style.fill)))
+    return "fill must be #RRGGBB.";
+  if (
+    own(style, "tracking") &&
+    !number(style.tracking, BATCH_CONTRACT.textTracking.min, BATCH_CONTRACT.textTracking.max)
+  )
+    return (
+      "tracking is " +
+      BATCH_CONTRACT.textTracking.min +
+      ".." +
+      BATCH_CONTRACT.textTracking.max +
+      "."
+    );
+  if (
+    own(style, "justify") &&
+    !(
+      typeof style.justify === "string" &&
+      (TEXT_JUSTIFICATIONS as readonly string[]).includes(style.justify)
+    )
+  )
+    return "justify is left, center or right.";
+  if (own(style, "leading") && !number(style.leading, 0, bounds.leadingMax))
+    return "leading is 0-" + bounds.leadingMax + " (0 is auto).";
+  if (own(style, "allCaps") && typeof style.allCaps !== "boolean") return "allCaps is boolean.";
+  if (own(style, "smallCaps") && typeof style.smallCaps !== "boolean")
+    return "smallCaps is boolean.";
+  if (
+    own(style, "baselineShift") &&
+    !number(style.baselineShift, -bounds.baselineShiftBound, bounds.baselineShiftBound)
+  )
+    return "baselineShift is within +/-" + bounds.baselineShiftBound + ".";
+  if (own(style, "applyStroke") && typeof style.applyStroke !== "boolean")
+    return "applyStroke is boolean.";
+  if (
+    own(style, "strokeColor") &&
+    (typeof style.strokeColor !== "string" || !HEX_COLOR.test(style.strokeColor))
+  )
+    return "strokeColor must be #RRGGBB.";
+  if (own(style, "strokeWidth") && !number(style.strokeWidth, 0, bounds.strokeWidthMax))
+    return "strokeWidth is 0-" + bounds.strokeWidthMax + ".";
+  if (own(style, "strokeOverFill") && typeof style.strokeOverFill !== "boolean")
+    return "strokeOverFill is boolean.";
+  return undefined;
+}
+// D28: animator property patch validation at plan level (#RRGGBB fillColor).
+function planAnimatorPropertiesProblem(properties: unknown): string | undefined {
+  const A = BATCH_CONTRACT.textAnimators;
+  if (!record(properties)) return "properties must be an object";
+  const keys = Object.keys(properties);
+  if (keys.length === 0) return "The animator properties patch must not be empty.";
+  const unknown = keys.filter((key) => !own(A.props, key));
+  if (unknown.length > 0) return "Unknown animator property " + unknown.join(", ") + ".";
+  if (own(properties, "opacity") && !number(properties.opacity, 0, A.opacityMax))
+    return "opacity is 0-" + A.opacityMax + ".";
+  if (
+    own(properties, "position") &&
+    !(
+      Array.isArray(properties.position) &&
+      properties.position.length === 2 &&
+      properties.position.every((v) => number(v, -A.positionBound, A.positionBound))
+    )
+  )
+    return "position is [x, y] within +/-" + A.positionBound + ".";
+  if (
+    own(properties, "scale") &&
+    !(
+      Array.isArray(properties.scale) &&
+      properties.scale.length === 2 &&
+      properties.scale.every((v) => number(v, -A.scaleMax, A.scaleMax))
+    )
+  )
+    return "scale is [x, y] percent within +/-" + A.scaleMax + ".";
+  if (
+    own(properties, "rotation") &&
+    !number(properties.rotation, -A.rotationBound, A.rotationBound)
+  )
+    return "rotation is within +/-" + A.rotationBound + " degrees.";
+  if (
+    own(properties, "blur") &&
+    !(
+      Array.isArray(properties.blur) &&
+      properties.blur.length === 2 &&
+      properties.blur.every((v) => number(v, 0, A.blurMax))
+    )
+  )
+    return "blur is [x, y] within 0-" + A.blurMax + ".";
+  if (
+    own(properties, "fillColor") &&
+    (typeof properties.fillColor !== "string" || !HEX_COLOR.test(properties.fillColor))
+  )
+    return "fillColor must be #RRGGBB.";
+  if (
+    own(properties, "tracking") &&
+    !number(properties.tracking, -A.trackingBound, A.trackingBound)
+  )
+    return "tracking is within +/-" + A.trackingBound + ".";
+  return undefined;
+}
+// D28: selector spec/patch validation; a start/end/offset value is a static
+// percent or a replacement key list.
+function planSelectorProblem(selector: unknown, requireNonEmpty: boolean): string | undefined {
+  const A = BATCH_CONTRACT.textAnimators;
+  if (!record(selector)) return "selector/patch must be an object";
+  const keys = Object.keys(selector);
+  if (keys.length === 0 && requireNonEmpty) return "The selector patch must not be empty.";
+  const unknown = keys.filter(
+    (key) => !["basedOn", "shape", "start", "end", "offset"].includes(key)
+  );
+  if (unknown.length > 0) return "Unknown selector field " + unknown.join(", ") + ".";
+  if (
+    own(selector, "basedOn") &&
+    !(typeof selector.basedOn === "string" && own(A.basedOnByName, selector.basedOn))
+  )
+    return "basedOn is " + Object.keys(A.basedOnByName).join(" | ") + ".";
+  if (
+    own(selector, "shape") &&
+    !(typeof selector.shape === "string" && own(A.shapesByName, selector.shape))
+  )
+    return "shape is " + Object.keys(A.shapesByName).join(" | ") + ".";
+  const valueProblem = (v: unknown): string | undefined => {
+    if (number(v, -A.percentBound, A.percentBound)) return undefined;
+    if (
+      Array.isArray(v) &&
+      v.length >= 1 &&
+      v.length <= PLAN_LIMITS.keys &&
+      v.every(
+        (key, i) =>
+          record(key) &&
+          exact(key, ["frame", "value"], ["ease"]) &&
+          integer(key.frame, 0) &&
+          number(key.value, -A.percentBound, A.percentBound) &&
+          (!own(key, "ease") ||
+            (typeof key.ease === "string" &&
+              (NAMED_EASE_CLASSES as readonly string[]).includes(key.ease))) &&
+          (i === 0 || key.frame > v[i - 1].frame)
+      )
+    )
+      return undefined;
+    return (
+      "a percent within +/-" +
+      A.percentBound +
+      " or 1-" +
+      PLAN_LIMITS.keys +
+      " ascending {frame, value, ease?} keys"
+    );
+  };
+  for (const field of ["start", "end", "offset"] as const) {
+    if (own(selector, field)) {
+      const problem = valueProblem(selector[field]);
+      if (problem) return field + " must be " + problem + ".";
+    }
+  }
+  return undefined;
+}
 export function colorRgb(hex: string): [number, number, number] {
   return [
     parseInt(hex.slice(1, 3), 16) / 255,
     parseInt(hex.slice(3, 5), 16) / 255,
     parseInt(hex.slice(5, 7), 16) / 255
   ];
+}
+// D28: plan style patch (#RRGGBB colors) -> batch style patch (Rgb).
+function planStyleToBatch(style: PlanTextStylePatch): TextStylePatch {
+  return {
+    ...(style.font === undefined ? {} : { font: style.font }),
+    ...(style.size === undefined ? {} : { size: style.size }),
+    ...(style.fill === undefined ? {} : { fill: colorRgb(style.fill) }),
+    ...(style.tracking === undefined ? {} : { tracking: style.tracking }),
+    ...(style.justify === undefined ? {} : { justify: style.justify }),
+    ...(style.leading === undefined ? {} : { leading: style.leading }),
+    ...(style.allCaps === undefined ? {} : { allCaps: style.allCaps }),
+    ...(style.smallCaps === undefined ? {} : { smallCaps: style.smallCaps }),
+    ...(style.baselineShift === undefined ? {} : { baselineShift: style.baselineShift }),
+    ...(style.applyStroke === undefined ? {} : { applyStroke: style.applyStroke }),
+    ...(style.strokeColor === undefined ? {} : { strokeColor: colorRgb(style.strokeColor) }),
+    ...(style.strokeWidth === undefined ? {} : { strokeWidth: style.strokeWidth }),
+    ...(style.strokeOverFill === undefined ? {} : { strokeOverFill: style.strokeOverFill })
+  };
+}
+// D28: plan selector patch -> batch selector patch (keys get a default ease).
+function planSelectorToBatch(selector: PlanTextSelectorPatch): TextSelectorPatch {
+  const value = (v: PlanTextSelectorValue): TextSelectorValue =>
+    Array.isArray(v)
+      ? v.map((key) => ({
+          frame: key.frame,
+          value: key.value,
+          ease: key.ease ?? "linear"
+        }))
+      : v;
+  return {
+    ...(selector.basedOn === undefined ? {} : { basedOn: selector.basedOn }),
+    ...(selector.shape === undefined ? {} : { shape: selector.shape }),
+    ...(selector.start === undefined ? {} : { start: value(selector.start) }),
+    ...(selector.end === undefined ? {} : { end: value(selector.end) }),
+    ...(selector.offset === undefined ? {} : { offset: value(selector.offset) })
+  };
 }
 // The plan ease as a batch ease (D27: shared by setKeyframes keys and setKeyEase).
 export function temporalEase(key: PlanEase, path: PropertyPath): BatchEase {
@@ -848,9 +1143,13 @@ export function planOperations(
       return { ...op } as BatchOperation;
     if (op.op === "createText")
       return {
-        ...op,
+        op: "createText",
+        ref: op.ref,
         name: op.name ?? op.ref,
-        style: { ...op.style, fill: colorRgb(op.style.fill) }
+        text: op.text,
+        style: planStyleToBatch(op.style) as BatchTextStyle,
+        position: op.position,
+        box: op.box === undefined ? null : { width: op.box.width, height: op.box.height }
       };
     if (op.op === "createShape" || op.op === "createSolid")
       return { ...op, name: op.name ?? op.ref, fill: colorRgb(op.fill) };
@@ -938,15 +1237,53 @@ export function planOperations(
       };
     }
     if (op.op === "setTextStyle")
+      return { op: "setTextStyle", layer: op.layer, style: planStyleToBatch(op.style) };
+    if (op.op === "setTextRangeStyle")
       return {
-        ...op,
-        style: {
-          ...(op.style.font === undefined ? {} : { font: op.style.font }),
-          ...(op.style.size === undefined ? {} : { size: op.style.size }),
-          ...(op.style.fill === undefined ? {} : { fill: colorRgb(op.style.fill) }),
-          ...(op.style.tracking === undefined ? {} : { tracking: op.style.tracking }),
-          ...(op.style.justify === undefined ? {} : { justify: op.style.justify })
-        }
+        op: "setTextRangeStyle",
+        layer: op.layer,
+        // The plan start is a 0-based character offset; the batch carries it
+        // 1-based and the host converts to native characterRange(start0, end).
+        start: op.start + 1,
+        length: op.length,
+        style: planStyleToBatch(op.style)
+      };
+    if (op.op === "addTextAnimator")
+      return {
+        op: "addTextAnimator",
+        layer: op.layer,
+        ref: op.ref ?? null,
+        name: op.name ?? null,
+        properties: {
+          ...(op.properties.opacity === undefined ? {} : { opacity: op.properties.opacity }),
+          ...(op.properties.position === undefined
+            ? {}
+            : { position: [...op.properties.position] }),
+          ...(op.properties.scale === undefined ? {} : { scale: [...op.properties.scale] }),
+          ...(op.properties.rotation === undefined ? {} : { rotation: op.properties.rotation }),
+          ...(op.properties.blur === undefined ? {} : { blur: [...op.properties.blur] }),
+          ...(op.properties.fillColor === undefined
+            ? {}
+            : { fillColor: colorRgb(op.properties.fillColor) }),
+          ...(op.properties.tracking === undefined ? {} : { tracking: op.properties.tracking })
+        },
+        selector: op.selector === undefined ? null : planSelectorToBatch(op.selector)
+      };
+    if (op.op === "removeTextAnimator")
+      return { op: "removeTextAnimator", layer: op.layer, animator: op.animator };
+    if (op.op === "setTextAnimatorSelector")
+      return {
+        op: "setTextAnimatorSelector",
+        layer: op.layer,
+        animator: op.animator,
+        selector: op.selector ?? 1,
+        patch: planSelectorToBatch(op.patch)
+      };
+    if (op.op === "setTextKeys")
+      return {
+        op: "setTextKeys",
+        layer: op.layer,
+        keys: op.keys.map((key) => ({ frame: key.frame, text: key.text }))
       };
     if (op.op === "addShapeModifier")
       return {
@@ -1313,7 +1650,12 @@ export function planProblem(
       addMask: ["layer", "mask"],
       setMask: ["layer", "mask", "patch"],
       setMaskKeys: ["layer", "mask", "property", "keys"],
-      removeMask: ["layer", "mask"]
+      removeMask: ["layer", "mask"],
+      addTextAnimator: ["layer", "properties"],
+      removeTextAnimator: ["layer", "animator"],
+      setTextAnimatorSelector: ["layer", "animator", "patch"],
+      setTextKeys: ["layer", "keys"],
+      setTextRangeStyle: ["layer", "start", "length", "style"]
     };
     if (op.op === "createShape") {
       if (typeof op.shape !== "string" || !own(BATCH_CONTRACT.shapeFields, op.shape))
@@ -1335,62 +1677,73 @@ export function planProblem(
     const optional =
       op.op === "align"
         ? ["x", "y", "frame"]
-        : op.op === "distribute"
-          ? ["by", "frame"]
-          : op.op === "createComp"
-            ? ["name", "pixelAspect", "background"]
-            : op.op === "createImage"
-              ? own(op, "like")
-                ? ["name", "position", "size"]
-                : ["name", "size"]
-              : op.op === "placeComp"
-                ? ["name", "position", "startFrame", "above"]
-                : op.op === "createShape" && op.shape === "rect"
-                  ? ["name", "roundness"]
-                  : op.op === "addEffect"
-                    ? ["effectRef", "name", "params", "outputCycle"]
-                    : op.op === "addMarkers"
-                      ? ["replaceOwned"]
-                      : op.op === "ownerAction"
-                        ? ["ref", "name", "params"]
-                        : op.op === "setLayerStyle"
-                          ? [
-                              ...BATCH_CONTRACT.layerStyles.writable[op.style as LayerStyleName]
-                                .fields,
-                              ...((
-                                BATCH_CONTRACT.layerStyles.refusedFields as Record<
-                                  string,
-                                  readonly string[]
-                                >
-                              )[op.style as string] ?? [])
-                            ]
-                          : op.op === "setExpression"
-                            ? ["effect"]
-                            : op.op === "setParent"
-                              ? ["keep"]
-                              : op.op === "centerAnchor"
-                                ? ["frame"]
-                                : op.op === "copyAnimation"
-                                  ? ["properties", "timing", "expressions"]
-                                  : op.op === "copyEffects"
-                                    ? ["effects", "keys", "replace"]
-                                    : op.op === "recolor"
-                                      ? ["comps", "skipComps", "layers"]
-                                      : op.op === "fitFont"
-                                        ? ["keep", "respace", "frame"]
-                                        : op.op === "addMask"
-                                          ? ["ref"]
-                                          : op.op === "createFolder"
-                                            ? ["parent"]
-                                            : op.op === "setCompSettings"
-                                              ? []
-                                              : op.op === "addShapeModifier"
-                                                ? ["params", "group"]
-                                                : op.op === "setKeyframes"
-                                                  ? ["replace"]
-                                                  : op.op === "setKeyEase"
-                                                    ? ["frames", "incoming", "outgoing"]
-                                                    : ["name"];
+        : op.op === "createText"
+          ? ["name", "box"]
+          : op.op === "addTextAnimator"
+            ? ["ref", "name", "selector"]
+            : op.op === "setTextAnimatorSelector"
+              ? ["selector"]
+              : op.op === "removeTextAnimator" ||
+                  op.op === "setTextKeys" ||
+                  op.op === "setTextRangeStyle"
+                ? []
+                : op.op === "distribute"
+                  ? ["by", "frame"]
+                  : op.op === "createComp"
+                    ? ["name", "pixelAspect", "background"]
+                    : op.op === "createImage"
+                      ? own(op, "like")
+                        ? ["name", "position", "size"]
+                        : ["name", "size"]
+                      : op.op === "placeComp"
+                        ? ["name", "position", "startFrame", "above"]
+                        : op.op === "createShape" && op.shape === "rect"
+                          ? ["name", "roundness"]
+                          : op.op === "addEffect"
+                            ? ["effectRef", "name", "params", "outputCycle"]
+                            : op.op === "addMarkers"
+                              ? ["replaceOwned"]
+                              : op.op === "ownerAction"
+                                ? ["ref", "name", "params"]
+                                : op.op === "setLayerStyle"
+                                  ? [
+                                      ...BATCH_CONTRACT.layerStyles.writable[
+                                        op.style as LayerStyleName
+                                      ].fields,
+                                      ...((
+                                        BATCH_CONTRACT.layerStyles.refusedFields as Record<
+                                          string,
+                                          readonly string[]
+                                        >
+                                      )[op.style as string] ?? [])
+                                    ]
+                                  : op.op === "setExpression"
+                                    ? ["effect"]
+                                    : op.op === "setParent"
+                                      ? ["keep"]
+                                      : op.op === "centerAnchor"
+                                        ? ["frame"]
+                                        : op.op === "copyAnimation"
+                                          ? ["properties", "timing", "expressions"]
+                                          : op.op === "copyEffects"
+                                            ? ["effects", "keys", "replace"]
+                                            : op.op === "recolor"
+                                              ? ["comps", "skipComps", "layers"]
+                                              : op.op === "fitFont"
+                                                ? ["keep", "respace", "frame"]
+                                                : op.op === "addMask"
+                                                  ? ["ref"]
+                                                  : op.op === "createFolder"
+                                                    ? ["parent"]
+                                                    : op.op === "setCompSettings"
+                                                      ? []
+                                                      : op.op === "addShapeModifier"
+                                                        ? ["params", "group"]
+                                                        : op.op === "setKeyframes"
+                                                          ? ["replace"]
+                                                          : op.op === "setKeyEase"
+                                                            ? ["frames", "incoming", "outgoing"]
+                                                            : ["name"];
     if (
       !own(fields, op.op) ||
       !exact(
@@ -1411,6 +1764,9 @@ export function planProblem(
           op.op === "align" ||
           op.op === "distribute" ||
           op.op === "addMask" ||
+          op.op === "addTextAnimator" ||
+          op.op === "setTextAnimatorSelector" ||
+          op.op === "createText" ||
           op.op === "createFolder" ||
           op.op === "addShapeModifier" ||
           op.op === "setKeyframes" ||
@@ -1492,22 +1848,90 @@ export function planProblem(
       (typeof op.background !== "string" || !/^#[0-9a-fA-F]{6}$/.test(op.background))
     )
       return issue("INVALID_VALUE", "Comp backgrounds must be #RRGGBB.", index);
-    if (
-      op.op === "createText" &&
-      (!record(op.style) || !exact(op.style, ["font", "size", "fill"], ["tracking", "justify"]))
-    )
-      return issue("INVALID_VALUE", "Invalid text style.", index);
-    if (op.op === "setTextStyle") {
+    if (op.op === "createText" || op.op === "setTextStyle" || op.op === "setTextRangeStyle") {
+      const styleIssue = planStyleProblem(op.style, op.op === "createText");
+      if (styleIssue)
+        return issue(
+          "INVALID_VALUE",
+          op.op === "createText" ? "Invalid text style: " + styleIssue + "." : styleIssue,
+          index
+        );
+    }
+    if (op.op === "createText" && own(op, "box")) {
+      const box = op.box;
       if (
-        !record(op.style) ||
-        Object.keys(op.style).length === 0 ||
-        !exact(op.style, [], ["font", "size", "fill", "tracking", "justify"]) ||
-        (own(op.style, "fill") &&
-          (typeof op.style.fill !== "string" || !/^#[0-9a-fA-F]{6}$/.test(op.style.fill)))
+        !record(box) ||
+        !exact(box, ["width", "height"]) ||
+        !number(box.width, 1, 30000) ||
+        !number(box.height, 1, 30000)
+      )
+        return issue("INVALID_VALUE", "createText box needs width and height (1-30000 px).", index);
+    }
+    if (op.op === "addTextAnimator") {
+      const propsIssue = planAnimatorPropertiesProblem(op.properties);
+      if (propsIssue) return issue("INVALID_VALUE", propsIssue, index);
+      if (own(op, "selector")) {
+        const selectorIssue = planSelectorProblem(op.selector, false);
+        if (selectorIssue) return issue("INVALID_VALUE", selectorIssue, index);
+      }
+    }
+    if (op.op === "setTextAnimatorSelector") {
+      const selectorIssue = planSelectorProblem(op.patch, true);
+      if (selectorIssue) return issue("INVALID_VALUE", selectorIssue, index);
+      if (own(op, "selector") && !integer(op.selector, 1))
+        return issue("INVALID_VALUE", "selector must be a positive integer.", index);
+    }
+    if (op.op === "removeTextAnimator" || op.op === "setTextAnimatorSelector") {
+      if (!record(op.animator) || !(exact(op.animator, ["ref"]) || exact(op.animator, ["index"])))
+        return issue(
+          "INVALID_VALUE",
+          "animator must be {ref} from an earlier addTextAnimator or a 1-based {index}.",
+          index
+        );
+      if (exact(op.animator, ["index"]) && !integer(op.animator.index, 1))
+        return issue("INVALID_VALUE", "animator index must be a positive integer.", index);
+    }
+    if (op.op === "setTextKeys") {
+      const keys = op.keys;
+      if (
+        !Array.isArray(keys) ||
+        keys.length === 0 ||
+        keys.length > PLAN_LIMITS.keys ||
+        !keys.every(
+          (key, i) =>
+            record(key) &&
+            exact(key, ["frame", "text"]) &&
+            integer(key.frame, 0) &&
+            typeof key.text === "string" &&
+            key.text.length <= PLAN_LIMITS.textLength &&
+            !key.text.includes("\0") &&
+            (i === 0 || key.frame > keys[i - 1].frame)
+        )
       )
         return issue(
           "INVALID_VALUE",
-          "Expected a nonempty font/size/fill/tracking/justify style patch.",
+          "setTextKeys needs 1-" +
+            PLAN_LIMITS.keys +
+            " ascending {frame, text} hold keys (text up to " +
+            PLAN_LIMITS.textLength +
+            " chars).",
+          index
+        );
+    }
+    if (op.op === "setTextRangeStyle") {
+      if (!integer(op.start, 0) || !integer(op.length, 1))
+        return issue(
+          "INVALID_VALUE",
+          "setTextRangeStyle start must be a nonnegative integer and length a positive integer.",
+          index
+        );
+      if (
+        record(op.style) &&
+        (own(op.style, "font") || own(op.style, "justify") || own(op.style, "leading"))
+      )
+        return issue(
+          "INVALID_VALUE",
+          "setTextRangeStyle styles a character range; font, justify and leading are paragraph-level and refused.",
           index
         );
     }
@@ -2609,6 +3033,102 @@ const maskPatchSchema = {
   ]),
   minProperties: 1
 };
+// D28: TextDocument style extension fields shared by createText.style,
+// setTextStyle and setTextRangeStyle.
+const textStylePatchFields = {
+  font: nameSchema,
+  size: { type: "number", minimum: 1, maximum: 1296 },
+  fill: colorSchema,
+  tracking: trackingSchema,
+  justify: justifySchema,
+  leading: { type: "number", minimum: 0, maximum: BATCH_CONTRACT.textStyleBounds.leadingMax },
+  allCaps: { type: "boolean" },
+  smallCaps: { type: "boolean" },
+  baselineShift: {
+    type: "number",
+    minimum: -BATCH_CONTRACT.textStyleBounds.baselineShiftBound,
+    maximum: BATCH_CONTRACT.textStyleBounds.baselineShiftBound
+  },
+  applyStroke: { type: "boolean" },
+  strokeColor: colorSchema,
+  strokeWidth: {
+    type: "number",
+    minimum: 0,
+    maximum: BATCH_CONTRACT.textStyleBounds.strokeWidthMax
+  },
+  strokeOverFill: { type: "boolean" }
+};
+const textStylePatchOptional = Object.keys(textStylePatchFields).filter(
+  (key) => !["font", "size", "fill"].includes(key)
+);
+// D28: animator properties and range selector schemas.
+const animatorPropertiesSchema = {
+  ...objectSchema(
+    {
+      opacity: { type: "number", minimum: 0, maximum: BATCH_CONTRACT.textAnimators.opacityMax },
+      position: vectorSchema(
+        2,
+        -BATCH_CONTRACT.textAnimators.positionBound,
+        BATCH_CONTRACT.textAnimators.positionBound
+      ),
+      scale: vectorSchema(
+        2,
+        -BATCH_CONTRACT.textAnimators.scaleMax,
+        BATCH_CONTRACT.textAnimators.scaleMax
+      ),
+      rotation: {
+        type: "number",
+        minimum: -BATCH_CONTRACT.textAnimators.rotationBound,
+        maximum: BATCH_CONTRACT.textAnimators.rotationBound
+      },
+      blur: vectorSchema(2, 0, BATCH_CONTRACT.textAnimators.blurMax),
+      fillColor: colorSchema,
+      tracking: {
+        type: "number",
+        minimum: -BATCH_CONTRACT.textAnimators.trackingBound,
+        maximum: BATCH_CONTRACT.textAnimators.trackingBound
+      }
+    },
+    Object.keys(BATCH_CONTRACT.textAnimators.props)
+  ),
+  minProperties: 1
+};
+const selectorValueSchema = {
+  oneOf: [
+    {
+      type: "number",
+      minimum: -BATCH_CONTRACT.textAnimators.percentBound,
+      maximum: BATCH_CONTRACT.textAnimators.percentBound
+    },
+    namedKeyArraySchema({
+      type: "number",
+      minimum: -BATCH_CONTRACT.textAnimators.percentBound,
+      maximum: BATCH_CONTRACT.textAnimators.percentBound
+    })
+  ]
+};
+const selectorPatchFields = {
+  basedOn: { enum: Object.keys(BATCH_CONTRACT.textAnimators.basedOnByName) },
+  shape: { enum: Object.keys(BATCH_CONTRACT.textAnimators.shapesByName) },
+  start: selectorValueSchema,
+  end: selectorValueSchema,
+  offset: selectorValueSchema
+};
+const animatorTargetSchema = {
+  oneOf: [
+    objectSchema({ ref: refSchema }),
+    objectSchema({
+      index: {
+        type: "integer",
+        minimum: 1,
+        maximum: BATCH_CONTRACT.limits.inspectTextAnimators
+      }
+    })
+  ],
+  description:
+    "{ref} from an earlier addTextAnimator on this layer, or 1-based {index} from inspection."
+};
+
 const operationSchemas = [
   objectSchema(
     {
@@ -2616,19 +3136,14 @@ const operationSchemas = [
       ref: refSchema,
       name: nameSchema,
       text: stringSchema(PLAN_LIMITS.textLength),
-      style: objectSchema(
-        {
-          font: nameSchema,
-          size: { type: "number", minimum: 1, maximum: 1296 },
-          fill: colorSchema,
-          tracking: trackingSchema,
-          justify: justifySchema
-        },
-        ["tracking", "justify"]
-      ),
-      position: vectorSchema(2, -100000, 100000)
+      style: objectSchema(textStylePatchFields, textStylePatchOptional),
+      position: vectorSchema(2, -100000, 100000),
+      box: objectSchema({
+        width: { type: "number", minimum: 1, maximum: 30000 },
+        height: { type: "number", minimum: 1, maximum: 30000 }
+      })
     },
-    ["name"]
+    ["name", "box"]
   ),
   objectSchema(
     {
@@ -2837,16 +3352,7 @@ const operationSchemas = [
     op: { const: "setTextStyle" },
     layer: targetSchema,
     style: {
-      ...objectSchema(
-        {
-          font: nameSchema,
-          size: { type: "number", minimum: 1, maximum: 1296 },
-          fill: colorSchema,
-          tracking: trackingSchema,
-          justify: justifySchema
-        },
-        ["font", "size", "fill", "tracking", "justify"]
-      ),
+      ...objectSchema(textStylePatchFields, Object.keys(textStylePatchFields)),
       minProperties: 1
     }
   }),
@@ -3538,6 +4044,68 @@ const operationSchemas = [
     layer: targetSchema,
     mode: { enum: Object.keys(BATCH_CONTRACT.autoOrient) }
   }),
+  // Stage 17 item 5 (D28): text animators, Source Text keys, per-range styles.
+  objectSchema(
+    {
+      op: { const: "addTextAnimator" },
+      layer: targetSchema,
+      ref: refSchema,
+      name: nameSchema,
+      properties: animatorPropertiesSchema,
+      selector: objectSchema(selectorPatchFields, Object.keys(selectorPatchFields))
+    },
+    ["ref", "name", "selector"]
+  ),
+  objectSchema({
+    op: { const: "removeTextAnimator" },
+    layer: targetSchema,
+    animator: animatorTargetSchema
+  }),
+  objectSchema(
+    {
+      op: { const: "setTextAnimatorSelector" },
+      layer: targetSchema,
+      animator: animatorTargetSchema,
+      selector: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+      patch: {
+        ...objectSchema(selectorPatchFields, Object.keys(selectorPatchFields)),
+        minProperties: 1
+      }
+    },
+    ["selector"]
+  ),
+  objectSchema({
+    op: { const: "setTextKeys" },
+    layer: targetSchema,
+    keys: {
+      type: "array",
+      minItems: 1,
+      maxItems: PLAN_LIMITS.keys,
+      items: objectSchema({
+        frame: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+        text: { type: "string", maxLength: PLAN_LIMITS.textLength, pattern: "^[^\\\\u0000]*$" }
+      })
+    }
+  }),
+  objectSchema({
+    op: { const: "setTextRangeStyle" },
+    layer: targetSchema,
+    start: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+    length: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+    style: {
+      ...objectSchema(
+        Object.fromEntries(
+          Object.entries(textStylePatchFields).filter(
+            ([key]) => !["font", "justify", "leading"].includes(key)
+          )
+        ),
+        Object.keys(textStylePatchFields).filter(
+          (key) => !["font", "justify", "leading"].includes(key)
+        )
+      ),
+      minProperties: 1
+    }
+  }),
   objectSchema({
     op: { const: "stagger" },
     layers: {
@@ -3554,6 +4122,7 @@ const operationSchemas = [
     order: { type: "string", enum: [...STAGGER_ORDERS] }
   })
 ];
+
 export const EDIT_PLAN_SCHEMA = objectSchema({
   schemaVersion: { const: 1 },
   target: {
@@ -3624,6 +4193,11 @@ export const DETAIL_OPERATIONS = [
   "removeShapeModifier",
   "setKeyEase",
   "setSeparateDimensions",
-  "setAutoOrient"
+  "setAutoOrient",
+  "addTextAnimator",
+  "removeTextAnimator",
+  "setTextAnimatorSelector",
+  "setTextKeys",
+  "setTextRangeStyle"
 ] as const;
 export type DetailOperation = (typeof DETAIL_OPERATIONS)[number];

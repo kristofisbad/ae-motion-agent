@@ -21,6 +21,7 @@ import {
   layerSwitchesItemPlans,
   compSettingsPlans,
   shapeModifierPlans,
+  textAnimatorPlans,
   shapeTextPlans,
   compositionPlans,
   projectContext,
@@ -1121,6 +1122,31 @@ writeFileSync(
   shapeModifierSource
     .replace(shapeModifierMarker, () => JSON.stringify(shapeModifierFixtures))
     .replace(shapeModifierSpecsMarker, () => JSON.stringify(BATCH_CONTRACT.shapeModifiers.types)),
+  "utf8"
+);
+// Stage 17 item 5 (D28): compiled text animator plans plus the contract table
+// the harness asserts native matchNames and enum numbers against.
+const textAnimatorFixtures = Object.entries(textAnimatorPlans(context)).map(([name, plan]) => ({
+  name,
+  batch: compilePlan(plan, context).batch
+}));
+const textAnimatorSource = readFileSync("tests/host/TextAnimators-SelfTest.jsx", "utf8"),
+  textAnimatorMarker = "/* @TEXT_ANIMATOR_PLANS@ */ []",
+  textAnimatorSpecsMarker = "/* @TEXT_ANIMATOR_SPECS@ */ {}";
+if (textAnimatorSource.split(textAnimatorMarker).length !== 2)
+  throw new Error("Expected one TextAnimators fixture marker.");
+if (textAnimatorSource.split(textAnimatorSpecsMarker).length !== 2)
+  throw new Error("Expected one TextAnimators spec marker.");
+writeFileSync(
+  ".local/stage-2/CompiledTextAnimators-SelfTest.jsx",
+  textAnimatorSource
+    .replace(textAnimatorMarker, () => JSON.stringify(textAnimatorFixtures))
+    .replace(textAnimatorSpecsMarker, () =>
+      JSON.stringify({
+        textAnimators: BATCH_CONTRACT.textAnimators,
+        textDocumentPath: BATCH_CONTRACT.textDocumentPath
+      })
+    ),
   "utf8"
 );
 process.stdout.write(

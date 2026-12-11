@@ -75,7 +75,9 @@ test("core edits through fake host preserve non-targeted artwork, selected IDs a
     size: 96,
     fill: [1, 128 / 255, 0],
     justify: "left",
-    tracking: 0
+    tracking: 0,
+    leading: 0,
+    applyStroke: false
   });
   assert.equal(
     layers[0]!.properties.find((p) => p.path[1] === TEXT_DOCUMENT_PATH[1])!.value,
@@ -113,7 +115,9 @@ test("explicit user-layer text edit needs no ownership takeover and does not res
     size: 72,
     fill: [0, 0, 1],
     justify: "left",
-    tracking: 0
+    tracking: 0,
+    leading: 0,
+    applyStroke: false
   });
   assert.equal(user.comment, "Owner comment");
   assert.equal(user.name, "Layer");

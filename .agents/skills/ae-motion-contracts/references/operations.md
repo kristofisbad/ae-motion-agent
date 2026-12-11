@@ -970,6 +970,115 @@ modifier, type, params}` and `removeShapeModifier {layer, modifier}` add, patch
   bounds and defaults; the plan schema, batch gate, ES3 host, fake AE, native
   stub and the `ae_capabilities {ops}` text all read it.
 
+### Text animators and detail (D28)
+
+- `addTextAnimator {layer, ref?, name?, properties, selector?}` works on text
+  layers only (any other layer type refuses `UNSUPPORTED`, as does a layer whose
+  animator parade is missing). It appends one `ADBE Text Animator` at the end
+  of the `ADBE Text Animators` parade under `ADBE Text Properties`, adds the
+  requested properties to the animator's `ADBE Text Animator Properties` group
+  and one range selector (`ADBE Text Selector`) to `ADBE Text Selectors`,
+  applies the optional selector patch to it, and sets the atom name. At most 8
+  animators may be added per batch and 16 may exist per layer (`LIMIT_EXCEEDED`).
+- `properties` is a nonempty subset of: `opacity` 0–100, `position` [x, y]
+  ±16000 and `scale` [x, y] ±10000 (written as the native 3D values
+  [x, y, 0] and [x, y, 100]), `rotation` ±360000, `blur` [x, y] each 0–10000,
+  `fillColor` #RRGGBB (Rgb in the batch) and `tracking` ±10000. The native
+  property matchNames live in `BATCH_CONTRACT.textAnimators.props`
+  (`ADBE Text Opacity`, `ADBE Text Position 3D`, `ADBE Text Scale 3D`,
+  `ADBE Text Rotation`, `ADBE Text Blur`, `ADBE Text Fill Color`,
+  `ADBE Text Tracking Amount`); the native harness writes and reads every one back.
+  `ADBE Text Fill Color` is an AE colour value that reads back `[r, g, b, a]`:
+  the host's per-property read-back check and the inspection use its RGB.
+- `selector` patch fields: `basedOn` (`characters`/`charactersExcludingSpaces`/
+  `words`/`lines`), `shape` (`square`/`rampUp`/`rampDown`/`triangle`/`round`/
+  `smooth`), and `start`/`end`/`offset`, each a percent −10000..10000 or 1–60
+  strictly ascending keys `{frame, value, ease?}` (ease defaults to `linear`).
+  The enums are written as native numbers into the selector's
+  `ADBE Text Range Advanced` group (probed AE 26.5.4): `basedOn` goes to
+  `ADBE Text Range Type2` ("Based On": characters 1, charactersExcludingSpaces
+  2, words 3, lines 4), shapes go to `ADBE Text Range Shape` (square 1,
+  rampUp 2, rampDown 3, triangle 4, round 5, smooth 6), and
+  `ADBE Text Range Units` is pinned to 1 (percentage) before any value write —
+  Units is 1 percentage / 2 index (NOT characters/words), and the Start/End/
+  Offset family hidden by the current Units value refuses writes. Start/End/
+  Offset are the `ADBE Text Percent Start/End/Offset` properties (the
+  `ADBE Text Index Start/End/Offset` family exists but is hidden while
+  Units = percentage) and can be keyed; Units, Based On and Shape cannot
+  vary over time. A static value over a keyed selector field refuses
+  `INVALID_VALUE`; expression-driven selector properties refuse
+  `UNSUPPORTED`; keying needs `canVaryOverTime` else `PROPERTY_NOT_ANIMATABLE`.
+- `removeTextAnimator {layer, animator}` and `setTextAnimatorSelector {layer,
+animator, selector? (default 1), patch}`: `animator` is `{ref}` of an earlier
+  `addTextAnimator` on the same layer or a 1-based inspected `{index}` (1–16) on an
+  `{id}` layer; inspected indices need an inspected layer id (`VALIDATION_FAILED`
+  otherwise), refs are plan-wide unique and layer-bound (`VALIDATION_FAILED`).
+  A removed or unknown animator refuses `PROPERTY_NOT_FOUND`; a selector index
+  past the animator's selector count refuses `PROPERTY_NOT_FOUND`; `patch` must
+  be nonempty (`INVALID_VALUE`). Removing shifts later animator indices, simulated
+  in plan order like paint additions.
+- `setTextKeys {layer, keys: [{frame, text}]}` replaces every existing Source
+  Text key with HOLD keys (1–60 keys, strictly ascending frames within the comp,
+  text bounded like `setText`). Afterwards static `setText`/`setTextStyle`/
+  `setTextRangeStyle` on that layer refuse `INVALID_VALUE` ("keyed Source Text"),
+  expression-driven Source Text refuses `UNSUPPORTED`, and key retiming
+  (`offsetKeys`/`scaleKeyTiming`) on the layer conflicts (`VALIDATION_FAILED`).
+- Text style extensions on `setTextStyle {layer, style}` and
+  `createText.style`: `leading` 0–10000 (0 is auto), `allCaps`, `smallCaps`,
+  `baselineShift` ±10000, `applyStroke`, `strokeColor` #RRGGBB, `strokeWidth`
+  0–1000, `strokeOverFill`. Setting any stroke field implies `applyStroke: true`
+  unless the same patch sets `applyStroke` explicitly. `leading` 0 turns
+  `autoLeading` on; any other value turns it off and writes `leading`.
+  `TextDocument.allCaps`/`smallCaps` are read-only natively, so caps are one
+  `fontCapsOption` state (AE 24.0+, older refuses `UNSUPPORTED`): a true field
+  selects its state (`allCaps` wins when both are true in one patch), a false
+  field clears only its own state; ranges follow the same rule. `createText` with
+  `box: {width, height}` (each 1–30000) creates paragraph text via
+  `layers.addBoxText([width, height], text)`; without `box` it creates point
+  text via `layers.addText(text)`.
+- `setTextRangeStyle {layer, start, length, style}` patches one character range:
+  `start` is a 0-based character offset, `length` ≥ 1; the batch carries
+  `start + 1` and the host calls native `TextDocument.characterRange(start,
+start + length)` (0-based start, exclusive end; AE 24.3+, an older AE refuses
+  `UNSUPPORTED`). A span past the end of the layer text refuses `INVALID_VALUE`
+  before any write (native characterRange throws "Character index range is
+  outside of TextDocument bounds"); the preflight knows the text of inspected
+  layers and of `createText`/`setText` earlier in the plan. `font`, `justify` and `leading` cannot be changed on a
+  range (`UNSUPPORTED`); all other style fields apply to the range only. Keyed
+  Source Text refuses `INVALID_VALUE`; a patched `font` that is not installed
+  refuses `FONT_MISSING`.
+- Inspection: a text layer reports `textAnimators: {complete, items}` with each
+  item `{index, name, properties: {key: {value, keyed, expressionEnabled, keys?}},
+selectors: [{index, basedOn, units, shape, start, end, offset}]}` (enums by
+  name, `null` when unreadable; `units` is `percentage` or `index` and says
+  which Start/End/Offset family is visible; `properties` lists only added
+  properties, those with `canSetExpression` true, with `fillColor` as RGB);
+  every non-text layer reports `textAnimators: null`.
+  The field is required: an older host that omits it fails the inspection
+  completeness check with `PROTOCOL_MISMATCH`. Beyond 16 animators the state is
+  `complete: false` and animator edits refuse `LIMIT_EXCEEDED`.
+- Native facts asserted by `tests/host/TextAnimators-SelfTest.jsx` in real AE
+  2026/2027: all matchNames above resolve on a fresh text layer; `addProperty`
+  binds the animator at the end of the parade (a new animator has 0 selectors);
+  the animator properties group ALWAYS enumerates 103 children with every
+  property dormant until `addProperty` activates it (there is no `hidden`
+  attribute, it reads undefined: a dormant property has `canSetExpression`
+  false, an added one true, which is the host's "added" marker), so added
+  properties are verified individually, never by counting children, and
+  references are re-fetched after every `addProperty`; `ADBE Text Fill Color`
+  reads back `[r, g, b, a]`; every Units/Based On/Shape enum number
+  writes and reads back; the hidden-family rule holds (with Units = index the
+  percent Start/End/Offset refuse setValue/setValueAtTime and vice versa);
+  selector Start/End/Offset are animatable with defaults 0/100/0; Source Text
+  hold keys land at the requested frames and read back their texts; point vs
+  box text is told apart by `TextDocument.boxText`; every TextDocument style
+  field written above reads back, caps written via `fontCapsOption` read back
+  as `allCaps`/`smallCaps` (also on a `characterRange`), and doc-level
+  character fields (fill, caps) reflect the FIRST character, so a range patch
+  at the start shows through them; `characterRange(0, 4)` round-trips the range
+  patch while `characterRange(5, 6)` past it keeps the doc style;
+  and each refusal leaves the revision and the native state unchanged.
+
 ### Marker operations
 
 - `addMarkers {target, markers, replaceOwned?}` and `removeOwnedMarkers

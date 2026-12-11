@@ -41,7 +41,8 @@ const harnesses = [
   "CompiledProjectHousekeeping-SelfTest.jsx",
   "CompiledCompSettings-SelfTest.jsx",
   "CompiledShapeModifiers-SelfTest.jsx",
-  "CompiledTransformControl-SelfTest.jsx"
+  "CompiledTransformControl-SelfTest.jsx",
+  "CompiledTextAnimators-SelfTest.jsx"
 ];
 if (!existsSync(runner) || !existsSync(resolve(root, "dist/ae-panel/jsx/host.jsx")))
   throw new Error("Build first and link the required ae-extendscript-wsl skill.");

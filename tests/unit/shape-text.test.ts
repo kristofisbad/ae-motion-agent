@@ -66,6 +66,7 @@ function shapeTextContext(
     ...structuredClone(context.layers[0]!),
     id: 500,
     type: "shape",
+    textAnimators: null,
     properties: context.layers[0]!.properties.slice(0, 5),
     vectors
   });

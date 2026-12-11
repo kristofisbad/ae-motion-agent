@@ -32,6 +32,8 @@ import {
   type EffectTarget,
   type MaskItemsState,
   type MaskTarget,
+  type TextAnimatorsState,
+  type PlanAnimatorTarget,
   type CopyLayerTarget
 } from "@ae-motion-agent/contracts";
 import { EFFECT_CATALOG } from "@ae-motion-agent/contracts/effects";
@@ -59,6 +61,9 @@ interface Model {
   effects: EffectSlot[] | "incomplete" | null;
   // Masks in native order; "incomplete" refuses mask edits, null: cameras/lights.
   masks: MaskSlot[] | "incomplete" | null;
+  // Text animators in native order; "incomplete" refuses animator edits,
+  // null: non-text layers.
+  animators: AnimatorSlot[] | "incomplete" | null;
   // A precomp layer created in this plan whose comp received non-owned layers.
   userContent?: boolean;
 }
@@ -155,6 +160,30 @@ function addedMaskSlot(token: string): MaskSlot {
   };
 }
 function maskToken(target: MaskTarget): string {
+  return "ref" in target ? "r:" + target.ref : "i:" + target.index;
+}
+// token: "i:<n>" for the n-th inspected animator, "r:<ref>" for addTextAnimator refs.
+interface AnimatorSlot {
+  token: string;
+  name: string;
+  selectors: { keyed: boolean; expressionEnabled: boolean }[];
+}
+export function animatorSlots(state: TextAnimatorsState | null): Model["animators"] {
+  if (state === null) return null;
+  if (!state.complete) return "incomplete";
+  return state.items.map((item) => ({
+    token: "i:" + item.index,
+    name: item.name,
+    selectors: item.selectors.map((selector) => ({
+      keyed: selector.start.keyed || selector.end.keyed || selector.offset.keyed,
+      expressionEnabled:
+        selector.start.expressionEnabled ||
+        selector.end.expressionEnabled ||
+        selector.offset.expressionEnabled
+    }))
+  }));
+}
+function animatorToken(target: PlanAnimatorTarget): string {
   return "ref" in target ? "r:" + target.ref : "i:" + target.index;
 }
 type PaintField =
@@ -398,7 +427,8 @@ export function validatePlan(
         alive: true,
         vectors: vectorTree(state.vectors),
         effects: effectSlots(state.effects),
-        masks: maskSlots(state.maskItems)
+        masks: maskSlots(state.maskItems),
+        animators: animatorSlots(state.textAnimators)
       }
     ])
   );
@@ -527,6 +557,7 @@ export function validatePlan(
           vectors: null,
           effects: [],
           masks: [],
+          animators: null,
           userContent,
           state: {
             id: 0,
@@ -541,7 +572,8 @@ export function validatePlan(
             properties: defaultProperties(center, center),
             vectors: null,
             effects: { complete: true, items: [] },
-            maskItems: { complete: true, items: [] }
+            maskItems: { complete: true, items: [] },
+            textAnimators: null
           }
         });
         continue;
@@ -569,6 +601,7 @@ export function validatePlan(
             vectors: null,
             effects: "incomplete",
             masks: "incomplete",
+            animators: null,
             state: {
               id: 0,
               parentId: null,
@@ -581,13 +614,19 @@ export function validatePlan(
               properties: defaultProperties(center, [0, 0]),
               vectors: null,
               effects: { complete: false, items: [] },
-              maskItems: { complete: false, items: [] }
+              maskItems: { complete: false, items: [] },
+              textAnimators: null
             }
           });
         }
         continue;
       }
-      if ("ref" in op && op.op !== "duplicate" && op.op !== "addMask") {
+      if (
+        "ref" in op &&
+        op.op !== "duplicate" &&
+        op.op !== "addMask" &&
+        op.op !== "addTextAnimator"
+      ) {
         if (
           (op.op === "createNull" || op.op === "createSolid" || op.op === "createAdjustment") &&
           (context.comp.durationSeconds < 0.000001 || context.comp.durationSeconds > 10800)
@@ -619,6 +658,7 @@ export function validatePlan(
             matte: null,
             effects: [],
             masks: [],
+            animators: null,
             vectors: null,
             state: {
               id: 0,
@@ -640,7 +680,8 @@ export function validatePlan(
               properties: defaultProperties(op.position ?? center, [0, 0], 100),
               vectors: null,
               effects: { complete: true, items: [] },
-              maskItems: { complete: true, items: [] }
+              maskItems: { complete: true, items: [] },
+              textAnimators: null
             }
           });
           continue;
@@ -685,6 +726,7 @@ export function validatePlan(
             matte: likeModel.matte,
             effects: [],
             masks: [],
+            animators: null,
             vectors: null,
             state: {
               id: 0,
@@ -699,7 +741,8 @@ export function validatePlan(
               properties: copiedProps,
               vectors: null,
               effects: { complete: true, items: [] },
-              maskItems: { complete: true, items: [] }
+              maskItems: { complete: true, items: [] },
+              textAnimators: null
             }
           });
           continue;
@@ -710,6 +753,7 @@ export function validatePlan(
           matte: null,
           effects: [],
           masks: [],
+          animators: [],
           // Created shapes: one root group holding geometry, then its solid fill.
           vectors:
             op.op === "createShape"
@@ -775,7 +819,8 @@ export function validatePlan(
             ],
             vectors: null,
             effects: { complete: true, items: [] },
-            maskItems: { complete: true, items: [] }
+            maskItems: { complete: true, items: [] },
+            textAnimators: op.op === "createText" ? { complete: true, items: [] } : null
           }
         });
         continue;
@@ -1135,6 +1180,13 @@ export function validatePlan(
             model.masks === null || model.masks === "incomplete"
               ? model.masks
               : model.masks.map((slot) => ({
+                  ...structuredClone(slot),
+                  token: "copy"
+                })),
+          animators:
+            model.animators === null || model.animators === "incomplete"
+              ? model.animators
+              : model.animators.map((slot) => ({
                   ...structuredClone(slot),
                   token: "copy"
                 }))
@@ -1631,6 +1683,82 @@ export function validatePlan(
           for (const key of op.keys) time(key.frame);
           slot[op.property].keyed = true;
         }
+        continue;
+      }
+      if (
+        op.op === "addTextAnimator" ||
+        op.op === "removeTextAnimator" ||
+        op.op === "setTextAnimatorSelector"
+      ) {
+        if (model.state.type !== "text")
+          reject("UNSUPPORTED", "Text animator edits require a text layer.");
+        if (model.animators === null)
+          reject("UNSUPPORTED", "This layer cannot hold text animators.");
+        if (model.animators === "incomplete")
+          reject("LIMIT_EXCEEDED", "The layer has more animators than the inspected bound.");
+        const slots = model.animators;
+        if (op.op === "addTextAnimator") {
+          if (slots.length >= BATCH_CONTRACT.limits.inspectTextAnimators)
+            reject(
+              "LIMIT_EXCEEDED",
+              "Resulting layer would exceed the text animator inspection limit."
+            );
+          slots.push({
+            token: op.ref === undefined ? "added" : "r:" + op.ref,
+            name: op.name ?? "",
+            selectors: [{ keyed: false, expressionEnabled: false }]
+          });
+          continue;
+        }
+        const position = slots.findIndex((slot) => slot.token === animatorToken(op.animator));
+        if (position < 0)
+          reject(
+            "PROPERTY_NOT_FOUND",
+            "The animator does not exist or was removed earlier in the plan."
+          );
+        const slot = slots[position]!;
+        if (op.op === "removeTextAnimator") {
+          slots.splice(position, 1);
+          continue;
+        }
+        const selectorIndex = op.selector ?? 1;
+        if (selectorIndex > slot.selectors.length)
+          reject("PROPERTY_NOT_FOUND", "The animator has no selector at that index.");
+        const selector = slot.selectors[selectorIndex - 1]!;
+        if (selector.expressionEnabled)
+          reject("UNSUPPORTED", "Expression-driven selector properties are not writable.");
+        for (const field of ["start", "end", "offset"] as const) {
+          const value = op.patch[field];
+          if (value === undefined) continue;
+          if (Array.isArray(value)) {
+            for (const key of value) time(key.frame);
+            selector.keyed = true;
+          } else if (selector.keyed)
+            reject("INVALID_VALUE", "Remove keys before setting a static selector value.");
+        }
+        continue;
+      }
+      if (op.op === "setTextKeys" || op.op === "setTextRangeStyle") {
+        if (model.state.type !== "text") reject("UNSUPPORTED", "Text edits require a text layer.");
+        const source = model.state.properties.find(
+          (entry) => entry.path.join("/") === TEXT_DOCUMENT_PATH.join("/")
+        );
+        if (!source) reject("PROPERTY_NOT_FOUND", "Source Text was not inspected.");
+        if (source.expressionEnabled)
+          reject("UNSUPPORTED", "Expression-driven Source Text is not writable.");
+        if (op.op === "setTextKeys") {
+          for (const key of op.keys) time(key.frame);
+          source.keys = op.keys.map((key) => ({
+            timeSeconds: key.frame * context.comp.frameDuration,
+            value: key.text
+          }));
+          source.value = op.keys[op.keys.length - 1]!.text;
+          continue;
+        }
+        if (source.keys.length > 0)
+          reject("INVALID_VALUE", "Static range style edits refuse keyed Source Text.");
+        if (op.style.font !== undefined && !context.fonts.includes(op.style.font))
+          reject("FONT_MISSING", "The exact PostScript font is not installed.");
         continue;
       }
       // Stage 17 item 4 (D27): layer-level transform control.

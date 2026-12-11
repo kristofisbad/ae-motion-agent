@@ -81,6 +81,7 @@ for (const operation of [textEdit, styleEdit])
       if (mode === "notText") {
         layer.type = "shape";
         layer.vectors = { complete: true, items: [] };
+        layer.textAnimators = null;
       }
       if (mode === "missingSource") layer.properties.pop();
       if (mode === "expression") source.expressionEnabled = true;

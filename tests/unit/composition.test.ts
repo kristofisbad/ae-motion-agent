@@ -190,6 +190,7 @@ function hierarchyContext(): PlanContext {
     ...structuredClone(base),
     id,
     type: "shape",
+    textAnimators: null,
     vectors: { complete: true, items: [] },
     parentId: id === 501 ? 500 : null,
     locked: id === 503,

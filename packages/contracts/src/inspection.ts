@@ -6,7 +6,10 @@ import {
   type MaskMode,
   type MatteType,
   type StrokeLineCap,
-  type StrokeLineJoin
+  type StrokeLineJoin,
+  type TextSelectorBasedOn,
+  type TextSelectorShape,
+  type TextSelectorUnits
 } from "./batch";
 
 export interface PropertyState {
@@ -107,6 +110,32 @@ export interface MaskItemsState {
   complete: boolean;
   items: MaskItemState[];
 }
+// Stage 17 item 5 (D28): one inspected range selector of a text animator.
+export interface TextSelectorState {
+  index: number;
+  // Native "ADBE Text Range Type2" (Based On), 1-4, by name.
+  basedOn: TextSelectorBasedOn | null;
+  // Native "ADBE Text Range Units": "percentage" (1) hides the Index
+  // Start/End/Offset family, "index" (2) hides the Percent family that
+  // start/end/offset report.
+  units: TextSelectorUnits | null;
+  shape: TextSelectorShape | null;
+  start: VectorValueState<number>;
+  end: VectorValueState<number>;
+  offset: VectorValueState<number>;
+}
+// One inspected animator: its name, 1-based index, the animator properties it
+// carries (keys are the seven writable property names) and its range selectors.
+export interface TextAnimatorState {
+  index: number;
+  name: string;
+  properties: Record<string, VectorPaintState>;
+  selectors: TextSelectorState[];
+}
+export interface TextAnimatorsState {
+  complete: boolean;
+  items: TextAnimatorState[];
+}
 export interface LayerState {
   id: number;
   parentId: number | null;
@@ -122,6 +151,8 @@ export interface LayerState {
   effects: EffectsState | null;
   // Stage 17 item 2: AV layers; null for cameras and lights. Older builds omit it and fail.
   maskItems: MaskItemsState | null;
+  // Stage 17 item 5 (D28): text layers only; null for every other type. Older builds omit it and fail.
+  textAnimators: TextAnimatorsState | null;
   // Stage 9b-4: this layer's track matte (a layer of the same comp). Older builds omit it and fail.
   trackMatte: { layerId: number; type: MatteType } | null;
   // Marker counts (all, and those the agent created); absent from older hosts.
@@ -294,6 +325,69 @@ function maskPathState(value: unknown): boolean {
     typeof value.keyed === "boolean" &&
     typeof value.expressionEnabled === "boolean"
   );
+}
+export function textAnimatorsProblem(type: unknown, value: unknown): boolean {
+  if (type !== "text") return value !== null;
+  const A = BATCH_CONTRACT.textAnimators;
+  const limits = BATCH_CONTRACT.limits;
+  if (
+    !object(value) ||
+    Object.keys(value).length !== 2 ||
+    typeof value.complete !== "boolean" ||
+    !Array.isArray(value.items) ||
+    value.items.length > limits.inspectTextAnimators ||
+    (!value.complete && value.items.length > 0)
+  )
+    return true;
+  for (let i = 0; i < value.items.length; i += 1) {
+    const item = value.items[i];
+    if (
+      !object(item) ||
+      Object.keys(item).length !== 4 ||
+      item.index !== i + 1 ||
+      typeof item.name !== "string" ||
+      item.name.length > 256 ||
+      !object(item.properties) ||
+      !Array.isArray(item.selectors)
+    )
+      return true;
+    for (const key of Object.keys(item.properties)) {
+      if (
+        !Object.prototype.hasOwnProperty.call(A.props, key) ||
+        !paintState(item.properties[key], (v) => finiteValue(v) || pairValue(v) || colourValue(v))
+      )
+        return true;
+    }
+    if (item.selectors.length > 8) return true;
+    for (let s = 0; s < item.selectors.length; s += 1) {
+      const selector = item.selectors[s];
+      if (
+        !object(selector) ||
+        Object.keys(selector).length !== 7 ||
+        selector.index !== s + 1 ||
+        (selector.basedOn !== null &&
+          !(
+            typeof selector.basedOn === "string" &&
+            Object.prototype.hasOwnProperty.call(A.basedOnByName, selector.basedOn)
+          )) ||
+        (selector.units !== null &&
+          !(
+            typeof selector.units === "string" &&
+            Object.prototype.hasOwnProperty.call(A.unitsByName, selector.units)
+          )) ||
+        (selector.shape !== null &&
+          !(
+            typeof selector.shape === "string" &&
+            Object.prototype.hasOwnProperty.call(A.shapesByName, selector.shape)
+          )) ||
+        !paintState(selector.start, finiteValue) ||
+        !paintState(selector.end, finiteValue) ||
+        !paintState(selector.offset, finiteValue)
+      )
+        return true;
+    }
+  }
+  return false;
 }
 export function masksProblem(type: unknown, value: unknown): boolean {
   if (type === "camera" || type === "light") return value !== null;
@@ -560,6 +654,7 @@ export function contextProblem(value: unknown): AgentError | undefined {
       vectorsProblem(layer.type, layer.vectors) ||
       effectsProblem(layer.type, layer.effects) ||
       masksProblem(layer.type, layer.maskItems) ||
+      textAnimatorsProblem(layer.type, layer.textAnimators) ||
       !(
         layer.trackMatte === null ||
         (object(layer.trackMatte) &&

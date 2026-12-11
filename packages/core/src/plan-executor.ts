@@ -359,6 +359,51 @@ export async function capturePlanContext(host: PlanHost, compId: number): Promis
                 })
               : entry.maskItems.items
           },
+      // Stage 17 item 5 (D28): text animators keep identity and writability.
+      textAnimators: !isRecord(entry.textAnimators)
+        ? entry.textAnimators === undefined
+          ? fail("PROTOCOL_MISMATCH", "Missing text animator inspection.")
+          : entry.textAnimators
+        : {
+            complete: entry.textAnimators.complete,
+            items: Array.isArray(entry.textAnimators.items)
+              ? entry.textAnimators.items.map((value) => {
+                  const item = record(value);
+                  const propState = (raw: JsonValue | undefined) => {
+                    if (!isRecord(raw)) return raw;
+                    return {
+                      value: raw.value,
+                      keyed: raw.keyed,
+                      expressionEnabled: raw.expressionEnabled,
+                      ...(raw.keys !== undefined ? { keys: raw.keys } : {})
+                    };
+                  };
+                  const properties: Record<string, unknown> = {};
+                  if (isRecord(item.properties))
+                    for (const [key, raw] of Object.entries(item.properties))
+                      properties[key] = propState(raw);
+                  return {
+                    index: item.index,
+                    name: item.name,
+                    properties,
+                    selectors: Array.isArray(item.selectors)
+                      ? item.selectors.map((selector) => {
+                          const sel = record(selector);
+                          return {
+                            index: sel.index,
+                            basedOn: sel.basedOn,
+                            units: sel.units,
+                            shape: sel.shape,
+                            start: propState(sel.start),
+                            end: propState(sel.end),
+                            offset: propState(sel.offset)
+                          };
+                        })
+                      : item.selectors
+                  };
+                })
+              : entry.textAnimators.items
+          },
       properties: entry.properties.map((item) => {
         const property = record(item);
         if (!Array.isArray(property.keys)) fail("PROTOCOL_MISMATCH", "Missing key inspection.");
@@ -543,6 +588,7 @@ export async function applyPlan(
             op.op !== "createComp" &&
             op.op !== "createFolder" &&
             op.op !== "addMask" &&
+            op.op !== "addTextAnimator" &&
             op.ref !== null
         )
         .map((op) => (op as { ref: string }).ref);

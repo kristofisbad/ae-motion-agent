@@ -81,6 +81,9 @@ export const BATCH_CONTRACT = {
     inspectMasks: 32,
     // Stage 17 item 7 (D29): max shape modifiers added per batch.
     shapeModifiersAdded: 32,
+    // Stage 17 item 5 (D28) text animators: max added per batch, max inspected per layer.
+    textAnimatorsAdded: 8,
+    inspectTextAnimators: 16,
     // Stage 17 item 14 project housekeeping: max folders per plan, max items per moveItems.
     createdFolders: 50,
     moveItems: 200
@@ -116,6 +119,67 @@ export const BATCH_CONTRACT = {
     minVertices: 3,
     maxVertices: 1000,
     keyProperties: ["path", "feather", "opacity", "expansion"]
+  },
+  // Stage 17 item 5 (D28): text animators on text layers. The parade hangs off
+  // "ADBE Text Properties" (not the layer root). Native facts probed on AE 26.5.4
+  // (see runtime.md D28): the animator properties group ALWAYS enumerates
+  // 103 children (every possible animator property exists, hidden;
+  // addProperty activates one, so never count children to detect an added
+  // property — check the property itself, and re-fetch references after any
+  // addProperty, which invalidates earlier ones). A new animator has 0
+  // selectors. A range selector carries BOTH a Percent and an Index
+  // Start/End/Offset family; which family is hidden depends on
+  // "ADBE Text Range Units" (1 = Percentage, 2 = Index) — the hidden family
+  // refuses setValue/setValueAtTime ("property or a parent property is
+  // hidden"), so write units first, then the matching family. The plan's
+  // start/end/offset are percentages, so the host pins Units = percentage (1)
+  // before writing them. "Based On" is "ADBE Text Range Type2" (1-4), NOT
+  // the units property.
+  textAnimators: {
+    textGroup: "ADBE Text Properties",
+    parade: "ADBE Text Animators",
+    atom: "ADBE Text Animator",
+    selectors: "ADBE Text Selectors",
+    selector: "ADBE Text Selector",
+    propsGroup: "ADBE Text Animator Properties",
+    // AE 26.5.4: the properties group always enumerates this many children.
+    propsChildren: 103,
+    props: {
+      opacity: "ADBE Text Opacity",
+      position: "ADBE Text Position 3D",
+      scale: "ADBE Text Scale 3D",
+      rotation: "ADBE Text Rotation",
+      blur: "ADBE Text Blur",
+      fillColor: "ADBE Text Fill Color",
+      tracking: "ADBE Text Tracking Amount"
+    },
+    advanced: "ADBE Text Range Advanced",
+    units: "ADBE Text Range Units",
+    type: "ADBE Text Range Type2",
+    shape: "ADBE Text Range Shape",
+    // Selector Start/End/Offset are the percent family; the index family is
+    // hidden while Units = percentage and refuses writes.
+    start: "ADBE Text Percent Start",
+    end: "ADBE Text Percent End",
+    offset: "ADBE Text Percent Offset",
+    indexStart: "ADBE Text Index Start",
+    indexEnd: "ADBE Text Index End",
+    indexOffset: "ADBE Text Index Offset",
+    // Native enum numbers (probed AE 26.5.4): Units 1-2 (1 percentage, 2
+    // index; the plan always uses percentage), Based On (Type2) 1-4, Shape 1-6.
+    // Units, Based On, Shape and Randomize Order cannot vary over time.
+    unitsByName: { percentage: 1, index: 2 },
+    basedOnByName: { characters: 1, charactersExcludingSpaces: 2, words: 3, lines: 4 },
+    shapesByName: { square: 1, rampUp: 2, rampDown: 3, triangle: 4, round: 5, smooth: 6 },
+    // Value bounds: selector percentages, animator property bounds.
+    percentBound: 10000,
+    opacityMax: 100,
+    positionBound: 16000,
+    scaleMax: 10000,
+    rotationBound: 360000,
+    blurMax: 10000,
+    trackingBound: 10000,
+    nameMax: 64
   },
   // Stage 9b: the only effect matchNames the host ever adds, generated with the
   // catalog captured in real AE (effect-names.json, §6.12). Third-party plugins
@@ -397,6 +461,8 @@ export const BATCH_CONTRACT = {
   // AE 26.5 enforces a 0 minimum and no maximum; bound it like geometry.
   strokeWidth: 16000,
   textTracking: { min: -1000, max: 10000 },
+  // Stage 17 item 5 (D28) TextDocument style bounds (points; leading 0 = auto).
+  textStyleBounds: { leadingMax: 10000, baselineShiftBound: 10000, strokeWidthMax: 1000 },
   trimOffset: 360000,
   timingSeconds: 10800,
   // Product bound for created comps (PLAN limits); AE 26.5 itself accepts
@@ -688,7 +754,14 @@ export const BATCH_CONTRACT = {
     })
   },
   operations: {
-    createText: { ref: "ref", name: "name", text: "text", style: "style", position: "pair" },
+    createText: {
+      ref: "ref",
+      name: "name",
+      text: "text",
+      style: "style",
+      position: "pair",
+      box: "optionalBox"
+    },
     createShape: {
       ref: "ref",
       name: "name",
@@ -880,7 +953,24 @@ export const BATCH_CONTRACT = {
     // Position's separated X/Y dimensions; setAutoOrient sets auto-orientation.
     setKeyEase: { layer: "layer", path: "path", frames: "keyEaseFrames", ease: "batchEase" },
     setSeparateDimensions: { layer: "layer", separate: "boolean" },
-    setAutoOrient: { layer: "layer", mode: "autoOrientMode" }
+    setAutoOrient: { layer: "layer", mode: "autoOrientMode" },
+    // Stage 17 item 5 (D28): text animators on text layers (appended last).
+    addTextAnimator: {
+      layer: "layer",
+      ref: "optionalRef",
+      name: "optionalName",
+      properties: "textAnimatorProperties",
+      selector: "optionalTextSelectorPatch"
+    },
+    removeTextAnimator: { layer: "layer", animator: "animatorTarget" },
+    setTextAnimatorSelector: {
+      layer: "layer",
+      animator: "animatorTarget",
+      selector: "index",
+      patch: "textSelectorPatch"
+    },
+    setTextKeys: { layer: "layer", keys: "textKeys" },
+    setTextRangeStyle: { layer: "layer", start: "index", length: "index", style: "stylePatch" }
   },
   projectOperations: [
     "createComp",
@@ -937,6 +1027,8 @@ export const BATCH_CONTRACT = {
   maskOperations: ["addMask", "setMask", "setMaskKeys", "removeMask"],
   // Stage 17 item 7 (D29): shape modifier operations, dispatched together.
   shapeModifierOperations: ["addShapeModifier", "setShapeModifier", "removeShapeModifier"],
+  // Stage 17 item 5 (D28): text animator operations on text layers.
+  textAnimatorOperations: ["addTextAnimator", "removeTextAnimator", "setTextAnimatorSelector"],
   // A retimed layer is exclusive to its key operation within one batch (trim-only
   // setTiming excepted), so neither preflight models key/timing interactions.
   keyRetimeOperations: ["offsetKeys", "scaleKeyTiming"],
@@ -963,6 +1055,10 @@ export const BATCH_CONTRACT = {
     "setShapeModifier",
     "setMaskKeys",
     "removeMask",
+    // Stage 17 item 5 (D28): Source Text keys and animator selector keys are
+    // retimed by offsetKeys/scaleKeyTiming like every other layer key.
+    "setTextKeys",
+    "setTextAnimatorSelector",
     "copyAnimation",
     "copyEffects",
     "fitFont",
@@ -1288,12 +1384,60 @@ export interface ShapeModifierKey {
 export interface ShapeModifierParams {
   [param: string]: number | number[] | string | ShapeModifierKey[];
 }
+// Stage 17 item 5 (D28): TextDocument style fields beyond font/size/fill/
+// tracking/justify. leading 0 is AE's "auto"; stroke fields only show when
+// applyStroke is true (setting a stroke field implies applyStroke true unless
+// it is explicitly false in the same patch).
 export interface TextStylePatch {
   font?: string;
   size?: number;
   fill?: Rgb;
   tracking?: number;
   justify?: TextJustification;
+  leading?: number;
+  allCaps?: boolean;
+  smallCaps?: boolean;
+  baselineShift?: number;
+  applyStroke?: boolean;
+  strokeColor?: Rgb;
+  strokeWidth?: number;
+  strokeOverFill?: boolean;
+}
+// Stage 17 item 5 (D28): one animator property patch; the host maps each key to
+// its matchName in "ADBE Text Animator Properties".
+export interface TextAnimatorProperties {
+  opacity?: number;
+  position?: Pair;
+  scale?: Pair;
+  rotation?: number;
+  blur?: Pair;
+  fillColor?: Rgb;
+  tracking?: number;
+}
+export type TextAnimatorPropertyName = keyof TextAnimatorProperties;
+export type TextSelectorBasedOn = keyof typeof BATCH_CONTRACT.textAnimators.basedOnByName;
+export type TextSelectorUnits = keyof typeof BATCH_CONTRACT.textAnimators.unitsByName;
+export type TextSelectorShape = keyof typeof BATCH_CONTRACT.textAnimators.shapesByName;
+export interface TextSelectorKey {
+  frame: number;
+  value: number;
+  ease: NamedEase;
+}
+// A selector value is a static percent or a full replacement key set.
+export type TextSelectorValue = number | TextSelectorKey[];
+// Selector spec on addTextAnimator and patch on setTextAnimatorSelector share
+// this shape; start/end/offset are mutually exclusive per field (number or keys).
+export interface TextSelectorPatch {
+  basedOn?: TextSelectorBasedOn;
+  shape?: TextSelectorShape;
+  start?: TextSelectorValue;
+  end?: TextSelectorValue;
+  offset?: TextSelectorValue;
+}
+export type AnimatorTarget = { index: number } | { ref: string };
+export interface BatchTextKey {
+  frame: number;
+  text: string;
 }
 // Comp-relative integer frames. Moving start shifts native keys and trim points;
 // explicitly supplied trim endpoints then override the shifted interval.
@@ -1330,20 +1474,19 @@ export type BatchEase =
       incoming: TemporalEase[];
       outgoing: TemporalEase[];
     };
+// createText.style: required font/size/fill plus the optional D28 extensions.
+export type BatchTextStyle = Required<Pick<TextStylePatch, "font" | "size" | "fill">> &
+  Omit<TextStylePatch, "font" | "size" | "fill">;
 export type BatchOperation =
   | {
       op: "createText";
       ref: string;
       name: string;
       text: string;
-      style: {
-        font: string;
-        size: number;
-        fill: Rgb;
-        tracking?: number;
-        justify?: TextJustification;
-      };
+      style: BatchTextStyle;
       position: Pair;
+      // Stage 17 item 5 (D28): box (paragraph) text via layers.addBoxText.
+      box?: { width: number; height: number } | null;
     }
   | ({ op: "createShape"; ref: string; name: string; fill: Rgb; position: Pair } & ShapeGeometry)
   | { op: "createNull"; ref: string; name: string; position: Pair }
@@ -1563,6 +1706,31 @@ export type BatchOperation =
       keys: BatchMaskKey[];
     }
   | { op: "removeMask"; layer: LayerTarget; mask: MaskTarget }
+  // Stage 17 item 5 (D28): text animators, Source Text keys, per-range styles.
+  | {
+      op: "addTextAnimator";
+      layer: LayerTarget;
+      ref: string | null;
+      name: string | null;
+      properties: TextAnimatorProperties;
+      selector: TextSelectorPatch | null;
+    }
+  | { op: "removeTextAnimator"; layer: LayerTarget; animator: AnimatorTarget }
+  | {
+      op: "setTextAnimatorSelector";
+      layer: LayerTarget;
+      animator: AnimatorTarget;
+      selector: number;
+      patch: TextSelectorPatch;
+    }
+  | { op: "setTextKeys"; layer: LayerTarget; keys: BatchTextKey[] }
+  | {
+      op: "setTextRangeStyle";
+      layer: LayerTarget;
+      start: number;
+      length: number;
+      style: TextStylePatch;
+    }
   | {
       op: "align";
       layers: LayerTarget[];
@@ -1827,22 +1995,7 @@ function field(value: unknown, kind: string): boolean {
         )
       );
     case "style":
-      return (
-        record(value) &&
-        exact(value, ["font", "size", "fill"], ["tracking", "justify"]) &&
-        text(value.font, 256) &&
-        number(value.size, 1, 1296) &&
-        vector(value.fill, 3, 0, 1) &&
-        (!own(value, "tracking") ||
-          number(
-            value.tracking,
-            BATCH_CONTRACT.textTracking.min,
-            BATCH_CONTRACT.textTracking.max
-          )) &&
-        (!own(value, "justify") ||
-          (typeof value.justify === "string" &&
-            (TEXT_JUSTIFICATIONS as readonly string[]).includes(value.justify)))
-      );
+      return record(value) && textStyleFieldsValid(value, true);
     case "timingPatch":
       return (
         record(value) &&
@@ -1897,25 +2050,7 @@ function field(value: unknown, kind: string): boolean {
     case "shapeModifierParams":
       return shapeModifierParamsShallow(value);
     case "stylePatch":
-      return (
-        record(value) &&
-        Object.keys(value).length > 0 &&
-        Object.keys(value).every((key) =>
-          ["font", "size", "fill", "tracking", "justify"].includes(key)
-        ) &&
-        (!own(value, "font") || text(value.font, 256)) &&
-        (!own(value, "size") || number(value.size, 1, 1296)) &&
-        (!own(value, "fill") || vector(value.fill, 3, 0, 1)) &&
-        (!own(value, "tracking") ||
-          number(
-            value.tracking,
-            BATCH_CONTRACT.textTracking.min,
-            BATCH_CONTRACT.textTracking.max
-          )) &&
-        (!own(value, "justify") ||
-          (typeof value.justify === "string" &&
-            (TEXT_JUSTIFICATIONS as readonly string[]).includes(value.justify)))
-      );
+      return record(value) && textStyleFieldsValid(value, false);
     case "layer":
     case "projectItem":
       return (
@@ -2273,9 +2408,147 @@ function field(value: unknown, kind: string): boolean {
             (i === 0 || key.frame > value[i - 1].frame)
         )
       );
+    // Stage 17 item 5 (D28) text animator fields.
+    case "optionalBox":
+      return (
+        value === null ||
+        value === undefined ||
+        (record(value) &&
+          exact(value, ["width", "height"]) &&
+          number(value.width, 1, 30000) &&
+          number(value.height, 1, 30000))
+      );
+    case "textAnimatorProperties":
+      return textAnimatorPropertiesValid(value);
+    case "optionalTextSelectorPatch":
+      return value === null || textSelectorPatchValid(value, false);
+    case "textSelectorPatch":
+      return textSelectorPatchValid(value, true);
+    case "animatorTarget":
+      return (
+        record(value) &&
+        ((exact(value, ["ref"]) && ref(value.ref)) ||
+          (exact(value, ["index"]) &&
+            integer(value.index, 1) &&
+            value.index <= BATCH_CONTRACT.limits.inspectTextAnimators))
+      );
+    case "textKeys":
+      return (
+        Array.isArray(value) &&
+        value.length >= 1 &&
+        value.length <= BATCH_CONTRACT.limits.keys &&
+        Array.from(value).every(
+          (key, i) =>
+            record(key) &&
+            exact(key, ["frame", "text"]) &&
+            integer(key.frame, 0) &&
+            typeof key.text === "string" &&
+            key.text.length <= BATCH_CONTRACT.limits.textLength &&
+            !key.text.includes("\0") &&
+            (i === 0 || key.frame > value[i - 1].frame)
+        )
+      );
     default:
       return false;
   }
+}
+// D28: shared TextDocument style field validation for createText.style (core
+// font/size/fill required) and setTextStyle/setTextRangeStyle patches.
+function textStyleFieldsValid(value: Record<string, unknown>, requireCore: boolean): boolean {
+  const bounds = BATCH_CONTRACT.textStyleBounds;
+  const allowed = [
+    "font",
+    "size",
+    "fill",
+    "tracking",
+    "justify",
+    "leading",
+    "allCaps",
+    "smallCaps",
+    "baselineShift",
+    "applyStroke",
+    "strokeColor",
+    "strokeWidth",
+    "strokeOverFill"
+  ];
+  const keys = Object.keys(value);
+  if (keys.length === 0) return false;
+  if (!keys.every((key) => allowed.includes(key))) return false;
+  if (requireCore && !(own(value, "font") && own(value, "size") && own(value, "fill")))
+    return false;
+  return (
+    (!own(value, "font") || text(value.font, 256)) &&
+    (!own(value, "size") || number(value.size, 1, 1296)) &&
+    (!own(value, "fill") || vector(value.fill, 3, 0, 1)) &&
+    (!own(value, "tracking") ||
+      number(value.tracking, BATCH_CONTRACT.textTracking.min, BATCH_CONTRACT.textTracking.max)) &&
+    (!own(value, "justify") ||
+      (typeof value.justify === "string" &&
+        (TEXT_JUSTIFICATIONS as readonly string[]).includes(value.justify))) &&
+    (!own(value, "leading") || number(value.leading, 0, bounds.leadingMax)) &&
+    (!own(value, "allCaps") || typeof value.allCaps === "boolean") &&
+    (!own(value, "smallCaps") || typeof value.smallCaps === "boolean") &&
+    (!own(value, "baselineShift") ||
+      number(value.baselineShift, -bounds.baselineShiftBound, bounds.baselineShiftBound)) &&
+    (!own(value, "applyStroke") || typeof value.applyStroke === "boolean") &&
+    (!own(value, "strokeColor") || vector(value.strokeColor, 3, 0, 1)) &&
+    (!own(value, "strokeWidth") || number(value.strokeWidth, 0, bounds.strokeWidthMax)) &&
+    (!own(value, "strokeOverFill") || typeof value.strokeOverFill === "boolean")
+  );
+}
+// D28: animator property patch, one entry per writable animator property.
+function textAnimatorPropertiesValid(value: unknown): boolean {
+  const A = BATCH_CONTRACT.textAnimators;
+  if (!record(value)) return false;
+  const keys = Object.keys(value);
+  if (keys.length === 0 || keys.length > Object.keys(A.props).length) return false;
+  if (!keys.every((key) => own(A.props, key))) return false;
+  return (
+    (!own(value, "opacity") || number(value.opacity, 0, A.opacityMax)) &&
+    (!own(value, "position") || vector(value.position, 2, -A.positionBound, A.positionBound)) &&
+    (!own(value, "scale") || vector(value.scale, 2, -A.scaleMax, A.scaleMax)) &&
+    (!own(value, "rotation") || number(value.rotation, -A.rotationBound, A.rotationBound)) &&
+    (!own(value, "blur") || vector(value.blur, 2, 0, A.blurMax)) &&
+    (!own(value, "fillColor") || vector(value.fillColor, 3, 0, 1)) &&
+    (!own(value, "tracking") || number(value.tracking, -A.trackingBound, A.trackingBound))
+  );
+}
+function textSelectorValueValid(value: unknown): boolean {
+  const A = BATCH_CONTRACT.textAnimators;
+  if (number(value, -A.percentBound, A.percentBound)) return true;
+  return (
+    Array.isArray(value) &&
+    value.length >= 1 &&
+    value.length <= BATCH_CONTRACT.limits.keys &&
+    Array.from(value).every(
+      (key, i) =>
+        record(key) &&
+        exact(key, ["frame", "value", "ease"]) &&
+        integer(key.frame, 0) &&
+        number(key.value, -A.percentBound, A.percentBound) &&
+        ["linear", "hold", "ease", "easeIn", "easeOut"].includes(key.ease as string) &&
+        (i === 0 || key.frame > value[i - 1].frame)
+    )
+  );
+}
+// D28: selector spec/patch: basedOn/shape names plus static-or-keyed
+// start/end/offset percentages.
+function textSelectorPatchValid(value: unknown, requireNonEmpty: boolean): boolean {
+  const A = BATCH_CONTRACT.textAnimators;
+  if (!record(value)) return false;
+  const keys = Object.keys(value);
+  if (keys.length === 0 && requireNonEmpty) return false;
+  if (!keys.every((key) => ["basedOn", "shape", "start", "end", "offset"].includes(key)))
+    return false;
+  return (
+    (!own(value, "basedOn") ||
+      (typeof value.basedOn === "string" && own(A.basedOnByName, value.basedOn))) &&
+    (!own(value, "shape") ||
+      (typeof value.shape === "string" && own(A.shapesByName, value.shape))) &&
+    (!own(value, "start") || textSelectorValueValid(value.start)) &&
+    (!own(value, "end") || textSelectorValueValid(value.end)) &&
+    (!own(value, "offset") || textSelectorValueValid(value.offset))
+  );
 }
 function printableText(value: unknown, max: number): value is string {
   return (
@@ -2781,10 +3054,13 @@ export function batchProblem(
     "id" in target ? "id:" + target.id : "ref:" + target.ref;
   const folderTargetKey = (target: FolderTarget): string =>
     "root" in target ? "root" : projectItemKey(target);
+  // Animator ref -> owning layer identity; animator refs have their own namespace.
+  const animatorRefs = new Map<string, string>();
   let created = 0,
     createdFolders = 0,
     effectOperations = 0,
     masksAdded = 0,
+    textAnimatorsAdded = 0,
     compSettingsSeen = false,
     shapeModifiersAdded = 0;
   for (const [index, op] of batch.operations.entries()) {
@@ -2827,7 +3103,9 @@ export function batchProblem(
         ? ["roundness"]
         : op.op === "setKeyframes"
           ? ["replace"]
-          : [];
+          : op.op === "createText"
+            ? ["box"]
+            : [];
     if (!exact(op, ["op", ...Object.keys(fields)], optionalFields))
       return problem("VALIDATION_FAILED", "Missing or unexpected operation field.", index);
     if (op.op === "setKeyframes" && own(op, "replace") && typeof op.replace !== "boolean")
@@ -3212,6 +3490,16 @@ export function batchProblem(
           return problem("LIMIT_EXCEEDED", "Too many masks added in one batch.", index);
         continue;
       }
+      if ((BATCH_CONTRACT.textAnimatorOperations as readonly string[]).includes(op.op)) {
+        const issue = textAnimatorOperationProblem(op, layer, animatorRefs, index);
+        if (issue) return issue;
+        if (
+          op.op === "addTextAnimator" &&
+          ++textAnimatorsAdded > BATCH_CONTRACT.limits.textAnimatorsAdded
+        )
+          return problem("LIMIT_EXCEEDED", "Too many text animators added in one batch.", index);
+        continue;
+      }
       if ((BATCH_CONTRACT.keyRetimeOperations as readonly string[]).includes(op.op)) {
         if (!("id" in layer))
           return problem("VALIDATION_FAILED", "Key retiming targets an inspected layer ID.", index);
@@ -3222,6 +3510,8 @@ export function batchProblem(
           "delete",
           "setText",
           "setTextStyle",
+          "setTextKeys",
+          "setTextRangeStyle",
           "rename",
           "setOrder",
           "setTiming",
@@ -3428,6 +3718,43 @@ function maskOperationProblem(
           );
       }
     }
+  }
+  return undefined;
+}
+// D28: animator refs are plan-wide but bound to their layer, like mask refs;
+// inspected {index} targets require an inspected {id} layer.
+function textAnimatorOperationProblem(
+  op: Record<string, unknown>,
+  layer: LayerTarget,
+  animatorRefs: Map<string, string>,
+  index: number
+): AgentError | undefined {
+  const identity = "id" in layer ? "id:" + layer.id : "ref:" + layer.ref;
+  if (op.op === "addTextAnimator") {
+    if (op.ref === null) return undefined;
+    if (animatorRefs.has(op.ref as string))
+      return problem("VALIDATION_FAILED", "Duplicate text animator reference.", index);
+    animatorRefs.set(op.ref as string, identity);
+    return undefined;
+  }
+  const target = op.animator as AnimatorTarget;
+  if ("ref" in target) {
+    if (animatorRefs.get(target.ref) !== identity)
+      return problem(
+        "VALIDATION_FAILED",
+        "Text animator references must name an earlier addTextAnimator on the same layer.",
+        index
+      );
+  } else if (!("id" in layer))
+    return problem(
+      "VALIDATION_FAILED",
+      "Inspected animator indices address inspected layer IDs; use animator refs on created layers.",
+      index
+    );
+  if (op.op === "setTextAnimatorSelector") {
+    const selector = op.selector as number;
+    if (!integer(selector, 1))
+      return problem("INVALID_VALUE", "The selector index must be a positive integer.", index);
   }
   return undefined;
 }

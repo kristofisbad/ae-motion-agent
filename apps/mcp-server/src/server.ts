@@ -282,6 +282,7 @@ const idSchema = { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER
 export const LAYER_DETAIL_SECTIONS = [
   "properties",
   "text",
+  "textAnimators",
   "vectors",
   "effects",
   "maskItems",
@@ -375,7 +376,7 @@ export const TOOLS = [
   {
     name: "ae_inspect_layers",
     description:
-      "Detailed layer state (active comp when compId omitted): transforms/keys, text style/keys/ink, vectors/keys, effects/eases, layer styles, preExpressionValue, sourceRect, world {box, anchor} at measureFrame. Pass layerIds or omit for selection; fields keeps only the named sections (identity, timing and markers always come). Replies stop near " +
+      "Detailed layer state (active comp when compId omitted): transforms/keys, text style/keys/ink and text animators, vectors/keys, effects/eases, layer styles, preExpressionValue, sourceRect, world {box, anchor} at measureFrame. Pass layerIds or omit for selection; fields keeps only the named sections (identity, timing and markers always come). Replies stop near " +
       INSPECT_LAYERS_CHARS +
       " characters and list the rest in omittedLayerIds. Read-only.",
     inputSchema: {

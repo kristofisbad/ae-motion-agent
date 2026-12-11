@@ -10,6 +10,27 @@ function shapeModifierStub() {
 // Native enums keyed like AE's (Stage 9b-4); numeric values are arbitrary.
 const nativeEnum = (keys: string[]) =>
   JSON.stringify(Object.fromEntries(keys.map((key, index) => [key, 5000 + index])));
+// D28: default values for the seven animator properties, keyed by the contract
+// matchName so the stub cannot drift from what the host resolves.
+function animatorStubDefaults() {
+  const props = BATCH_CONTRACT.textAnimators.props;
+  const defaults: Record<string, unknown> = {
+    opacity: 100,
+    position: [0, 0, 0],
+    scale: [100, 100, 100],
+    rotation: 0,
+    blur: [0, 0],
+    // AE colour values read back [r, g, b, a].
+    fillColor: [1, 1, 1, 1],
+    tracking: 0
+  };
+  const entries = Object.entries(props).map(([key, matchName]) => {
+    if (!(key in defaults)) throw new Error("Missing stub default for animator property " + key);
+    return [matchName, defaults[key]];
+  });
+  return Object.fromEntries(entries);
+}
+
 // Native-API boundary stub for ES3 host unit tests, not the Stage 2 fake-AE engine.
 export const nativeStub = `
 var stubModifierSpecs = ${JSON.stringify(shapeModifierStub())};
@@ -21,6 +42,8 @@ var TrackMatteType = ${nativeEnum([...Object.values(BATCH_CONTRACT.matteTypes), 
 var LayerQuality = ${nativeEnum(Object.values(BATCH_CONTRACT.layerQualities))};
 var MaskMode = { NONE: 6812, ADD: 6813, SUBTRACT: 6814, INTERSECT: 6815, LIGHTEN: 6816, DARKEN: 6817, DIFFERENCE: 6818 };
 var ParagraphJustification = { LEFT_JUSTIFY: 1, CENTER_JUSTIFY: 2, RIGHT_JUSTIFY: 3, FULL_JUSTIFY_LASTLINE_LEFT: 4 };
+// AE 24.0+: the one writable caps state; TextDocument allCaps/smallCaps are read-only.
+var FontCapsOption = { FONT_NORMAL_CAPS: 8001, FONT_SMALL_CAPS: 8002, FONT_ALL_CAPS: 8003, FONT_ALL_SMALL_CAPS: 8004 };
 var events = [], groupDepth = 0, nextLayerId = 100, failAt = "";
 function CompItem() {}
 function TextLayer() {}
@@ -466,6 +489,272 @@ function maskParade(layer) {
   Object.defineProperty(parade, "numProperties", {get: function () { return list.length; }});
   return parade;
 }
+// Stage 17 item 5 (D28): text animator parade for text layers. The matchNames
+// and enum tables come from the one contract (like the D29 modifiers), so the
+// stub cannot drift from what the host resolves. Native facts modelled here
+// (probed AE 26.5.4): the properties group ALWAYS enumerates 103 children
+// (every possible animator property exists, hidden; addProperty activates one
+// instead of appending, and invalidates earlier references), a new animator
+// has 0 selectors, and a range selector carries BOTH a Percent and an Index
+// Start/End/Offset family — the family not matching "ADBE Text Range Units"
+// (1 percentage / 2 index) is hidden and refuses setValue/setValueAtTime.
+var animatorContract = ${JSON.stringify(BATCH_CONTRACT.textAnimators)};
+var animatorPropDefaults = ${JSON.stringify(animatorStubDefaults())};
+var animatorFillerNames = (function () {
+  var list = ["ADBE Text Anchor Point 3D"], i;
+  for (i = 1; i <= 95; i += 1) list[list.length] = "ADBE Text Animator Hidden " + i;
+  return list;
+})();
+var animatorHiddenError = "Can not set value with this property, because the property or a parent property is hidden.";
+var animatorHiddenKeyError = "Can not set value at time with this property, because the property or a parent property is hidden.";
+function animatorPropWrapper(prop, hidden) {
+  prop.hidden = !!hidden;
+  // AE has no "hidden" attribute: a dormant animator property reports
+  // canSetExpression false, an added one true (AE 26.5.4 probed).
+  Object.defineProperty(prop, "canSetExpression", {configurable: true, get: function () { return !prop.hidden; }});
+  var baseSetValue = prop.setValue, baseSetValueAtTime = prop.setValueAtTime;
+  // A colour write of [r, g, b] reads back [r, g, b, 1] (AE colour value).
+  function colour(value) {
+    return prop.matchName === animatorContract.props.fillColor && Array.isArray(value) && value.length === 3
+      ? value.concat([1])
+      : value;
+  }
+  prop.setValue = function (value) {
+    if (prop.hidden) throw { description: animatorHiddenError };
+    baseSetValue(colour(value));
+  };
+  prop.setValueAtTime = function (time, value) {
+    if (prop.hidden) throw { description: animatorHiddenKeyError };
+    baseSetValueAtTime(time, value);
+  };
+  return prop;
+}
+function animatorPropEntry(matchName, defaultValue) {
+  var prop = nativeProperty(JSON.parse(JSON.stringify(defaultValue)), "animator:" + matchName);
+  prop.matchName = matchName;
+  return { matchName: matchName, prop: animatorPropWrapper(prop, true) };
+}
+function animatorEntries() {
+  var entries = [], i, name;
+  for (i = 0; i < animatorFillerNames.length; i += 1)
+    entries[entries.length] = animatorPropEntry(animatorFillerNames[i], 0);
+  for (name in animatorPropDefaults)
+    if (Object.prototype.hasOwnProperty.call(animatorPropDefaults, name))
+      entries[entries.length] = animatorPropEntry(name, animatorPropDefaults[name]);
+  return entries;
+}
+function copyAnimatorEntries(entries) {
+  return entries.map(function (entry) {
+    var copy = entry.prop.fixtureClone();
+    copy.matchName = entry.matchName;
+    return { matchName: entry.matchName, prop: animatorPropWrapper(copy, entry.prop.hidden) };
+  });
+}
+// Native enum property with a hard range (AE throws "Value x out of range a to b").
+function rangeGuard(p, min, max) {
+  var baseSetValue = p.setValue;
+  p.setValue = function (value) {
+    if (typeof value !== "number" || !isFinite(value) || value < min || value > max)
+      throw { description: "Value " + value + " out of range " + min + " to " + max + "." };
+    baseSetValue(value);
+  };
+  return p;
+}
+function rangedEnumProp(label, initial, min, max, canVary) {
+  var p = nativeProperty(initial, label);
+  p.canVaryOverTime = !!canVary;
+  return rangeGuard(p, min, max);
+}
+function cloneRangedEnumProp(p, min, max) {
+  return rangeGuard(p.fixtureClone(), min, max);
+}
+function guardSelectorProp(node, prop, unitsValue) {
+  var baseSetValue = prop.setValue, baseSetValueAtTime = prop.setValueAtTime;
+  prop.setValue = function (value) {
+    if (node.units.value !== unitsValue) throw { description: animatorHiddenError };
+    baseSetValue(value);
+  };
+  prop.setValueAtTime = function (time, value) {
+    if (node.units.value !== unitsValue) throw { description: animatorHiddenKeyError };
+    baseSetValueAtTime(time, value);
+  };
+}
+function guardSelectorFamilies(node) {
+  var families = [[1, node.percent], [2, node.index]], f, key;
+  for (f = 0; f < families.length; f += 1)
+    for (key in families[f][1])
+      if (Object.prototype.hasOwnProperty.call(families[f][1], key))
+        guardSelectorProp(node, families[f][1][key], families[f][0]);
+}
+function animatorSelectorNode() {
+  var node = {
+    percent: {
+      start: nativeProperty(0, "selstart"),
+      end: nativeProperty(100, "selend"),
+      offset: nativeProperty(0, "seloffset")
+    },
+    index: {
+      start: nativeProperty(0, "selindexstart"),
+      end: nativeProperty(0, "selindexend"),
+      offset: nativeProperty(0, "selindexoffset")
+    }
+  };
+  node.percent.start.matchName = animatorContract.start;
+  node.percent.end.matchName = animatorContract.end;
+  node.percent.offset.matchName = animatorContract.offset;
+  node.index.start.matchName = animatorContract.indexStart;
+  node.index.end.matchName = animatorContract.indexEnd;
+  node.index.offset.matchName = animatorContract.indexOffset;
+  node.units = rangedEnumProp("selunits", 1, 1, 2, false);
+  node.type2 = rangedEnumProp("seltype", 1, 1, 4, false);
+  node.shape = rangedEnumProp("selshape", 1, 1, 6, false);
+  node.units.matchName = animatorContract.units;
+  node.type2.matchName = animatorContract.type;
+  node.shape.matchName = animatorContract.shape;
+  node.advanced = {
+    propertyType: PropertyType.NAMED_GROUP,
+    numProperties: 3,
+    property: function (key) {
+      if (key === animatorContract.units) return node.units;
+      if (key === animatorContract.type) return node.type2;
+      if (key === animatorContract.shape) return node.shape;
+      return null;
+    }
+  };
+  guardSelectorFamilies(node);
+  return node;
+}
+function copyAnimatorSelector(node) {
+  var copy = animatorSelectorNode(), field;
+  for (field = 0; field < 3; field += 1) {
+    var name = ["start", "end", "offset"][field];
+    copy.percent[name] = node.percent[name].fixtureClone();
+    copy.percent[name].matchName = node.percent[name].matchName;
+    copy.index[name] = node.index[name].fixtureClone();
+    copy.index[name].matchName = node.index[name].matchName;
+  }
+  copy.units = cloneRangedEnumProp(node.units, 1, 2);
+  copy.type2 = cloneRangedEnumProp(node.type2, 1, 4);
+  copy.shape = cloneRangedEnumProp(node.shape, 1, 6);
+  copy.units.matchName = animatorContract.units;
+  copy.type2.matchName = animatorContract.type;
+  copy.shape.matchName = animatorContract.shape;
+  guardSelectorFamilies(copy);
+  return copy;
+}
+function animatorNode(name) {
+  return {name: name, propEntries: animatorEntries(), selectors: []};
+}
+function animatorParade(layer) {
+  var owner = {generation: 0}, list = [];
+  function wrapSelector(node, captured) {
+    return {
+      matchName: "ADBE Text Selector",
+      propertyType: PropertyType.PROPERTY,
+      property: function (key) {
+        if (captured !== owner.generation) throw {description: "Stale selector wrapper"};
+        if (key === animatorContract.start) return node.percent.start;
+        if (key === animatorContract.end) return node.percent.end;
+        if (key === animatorContract.offset) return node.percent.offset;
+        if (key === animatorContract.indexStart) return node.index.start;
+        if (key === animatorContract.indexEnd) return node.index.end;
+        if (key === animatorContract.indexOffset) return node.index.offset;
+        if (key === animatorContract.advanced) return node.advanced;
+        return null;
+      },
+      numProperties: 7
+    };
+  }
+  function wrapAtom(node) {
+    var captured = owner.generation;
+    var propsGroup = {
+      matchName: "ADBE Text Animator Properties",
+      propertyType: PropertyType.INDEXED_GROUP,
+      canAddProperty: function (name) { return Object.prototype.hasOwnProperty.call(animatorPropDefaults, name); },
+      addProperty: function (name) {
+        if (captured !== owner.generation) throw {description: "Stale props wrapper"};
+        if (!Object.prototype.hasOwnProperty.call(animatorPropDefaults, name)) throw {description: "Unverified animator property matchName"};
+        write("animator:addprop");
+        owner.generation++;
+        var entry = null, i;
+        for (i = 0; i < node.propEntries.length; i += 1)
+          if (node.propEntries[i].matchName === name) entry = node.propEntries[i];
+        entry.prop.hidden = false;
+        return entry.prop;
+      },
+      property: function (key) {
+        if (captured !== owner.generation) throw {description: "Stale props wrapper"};
+        var i;
+        if (typeof key === "number")
+          return key >= 1 && key <= node.propEntries.length ? node.propEntries[key - 1].prop : null;
+        for (i = 0; i < node.propEntries.length; i += 1)
+          if (node.propEntries[i].matchName === key) return node.propEntries[i].prop;
+        return null;
+      }
+    };
+    // AE 26.5.4: always 103 children, hidden until addProperty activates them.
+    Object.defineProperty(propsGroup, "numProperties", {get: function () { if (captured !== owner.generation) throw {description: "Stale props wrapper"}; return node.propEntries.length; }});
+    var selectorsGroup = {
+      matchName: "ADBE Text Selectors",
+      propertyType: PropertyType.INDEXED_GROUP,
+      canAddProperty: function (name) { return name === "ADBE Text Selector"; },
+      addProperty: function (name) {
+        if (name !== "ADBE Text Selector") throw {description: "Unverified selector matchName"};
+        write("animator:addselector");
+        owner.generation++;
+        var sel = animatorSelectorNode();
+        node.selectors.push(sel);
+        return wrapSelector(sel, owner.generation);
+      },
+      property: function (key) {
+        if (captured !== owner.generation) throw {description: "Stale selectors wrapper"};
+        if (typeof key === "number") { var sel = node.selectors[key - 1]; return sel ? wrapSelector(sel, captured) : null; }
+        return null;
+      }
+    };
+    Object.defineProperty(selectorsGroup, "numProperties", {get: function () { if (captured !== owner.generation) throw {description: "Stale selectors wrapper"}; return node.selectors.length; }});
+    var w = {
+      matchName: "ADBE Text Animator",
+      propertyType: PropertyType.NAMED_GROUP,
+      propertyIndex: list.indexOf(node) + 1,
+      property: function (key) {
+        if (captured !== owner.generation) throw {description: "Stale animator wrapper"};
+        if (typeof key === "number") return [propsGroup, selectorsGroup][key - 1] || null;
+        if (key === "ADBE Text Animator Properties") return propsGroup;
+        if (key === "ADBE Text Selectors") return selectorsGroup;
+        return null;
+      },
+      numProperties: 2,
+      remove: function () { if (captured !== owner.generation) throw {description: "Stale animator wrapper"}; write("animator:remove"); owner.generation++; list.splice(list.indexOf(node), 1); }
+    };
+    Object.defineProperty(w, "name", {get: function () { if (captured !== owner.generation) throw {description: "Stale animator wrapper"}; return node.name; }, set: function (value) { if (captured !== owner.generation) throw {description: "Stale animator wrapper"}; write("animator:name"); node.name = value; }});
+    return w;
+  }
+  var parade = {
+    nodes: list,
+    matchName: "ADBE Text Animators",
+    property: function (index) { return list[index - 1] ? wrapAtom(list[index - 1]) : null; },
+    canAddProperty: function (name) { return name === "ADBE Text Animator"; },
+    addProperty: function (name) {
+      if (name !== "ADBE Text Animator") throw {description: "Unverified animator matchName"};
+      write("animator:add");
+      owner.generation++;
+      var node = animatorNode("Animator " + (list.length + 1));
+      list.push(node);
+      return wrapAtom(node);
+    }
+  };
+  Object.defineProperty(parade, "numProperties", {get: function () { return list.length; }});
+  return parade;
+}
+function copyAnimatorNodesForClone(list) {
+  return list.map(function (node) {
+    var copy = animatorNode(node.name);
+    copy.propEntries = copyAnimatorEntries(node.propEntries);
+    copy.selectors = node.selectors.map(copyAnimatorSelector);
+    return copy;
+  });
+}
 var allLayers = [], otherLayers = [];
 function nativeComp(name, width, height, pixelAspect, duration, frameRate) {
   if (width < 4 || width > 30000 || height < 4 || height > 30000 || pixelAspect < 0.01 || pixelAspect > 100 || !(duration > 0) || duration > 10800 || frameRate < 1 || frameRate > 999) throw {description: "Native addComp range"};
@@ -573,7 +862,30 @@ function makeLayer(type) {
   });
   var doc = {text: "", font: "ArialMT", fontSize: 12, applyFill: true, fillColor: [1,1,1], tracking: 0, justification: 1};
   Object.defineProperty(doc, "fontObject", {get: function () {return {postScriptName: doc.font};}, set: function(font) {doc.font = font.postScriptName;}});
+  // Native TextDocument caps (documented, AE 24.0+): allCaps/smallCaps are
+  // read-only views of fontCapsOption; writing them throws.
+  var docCaps = FontCapsOption.FONT_NORMAL_CAPS;
+  Object.defineProperty(doc, "fontCapsOption", {get: function () { return docCaps; }, set: function (value) { docCaps = value; }});
+  Object.defineProperty(doc, "allCaps", {get: function () { return docCaps === FontCapsOption.FONT_ALL_CAPS; }, set: function () { throw {description: "allCaps is read-only."}; }});
+  Object.defineProperty(doc, "smallCaps", {get: function () { return docCaps === FontCapsOption.FONT_SMALL_CAPS; }, set: function () { throw {description: "smallCaps is read-only."}; }});
+  // Native characterRange(start, end): 0-based start, exclusive end; a span
+  // past the text throws (AE 26.5.4). Patched ranges are recorded on the doc.
+  doc.ranges = [];
+  doc.characterRange = function (start, end) {
+    if (end === undefined) end = start + 1;
+    if (typeof start !== "number" || start < 0 || end < start || end > doc.text.length)
+      throw {description: "Character index range is outside of TextDocument bounds."};
+    var range = {characterStart: start, characterEnd: end, fillColor: doc.fillColor, fontCapsOption: docCaps};
+    doc.ranges.push(range);
+    return range;
+  };
+  // leading reads 0 while autoLeading is on; a leading write turns auto leading off.
+  var docAutoLeading = true, docLeading = 0;
+  Object.defineProperty(doc, "autoLeading", {get: function () { return docAutoLeading; }, set: function (value) { docAutoLeading = !!value; }});
+  Object.defineProperty(doc, "leading", {get: function () { return docAutoLeading ? 0 : docLeading; }, set: function (value) { docLeading = value; docAutoLeading = false; }});
   layer.sourceText = nativeProperty(doc, "text"); layer.root = shapeRoot(layer); layer.effects = effectParade(layer); layer.masks = maskParade(layer);
+  // Stage 17 item 5 (D28): text layers carry an animator parade under ADBE Text Properties.
+  if (layer instanceof TextLayer) layer.animators = animatorParade(layer);
   // Generic enumeration for key retiming: Marker, Transform, Text. Shape
   // contents enumerate as an empty group here; native suites cover them.
   function group(type, members, name) { var g = {propertyType: type, name: name, numProperties: members.length, property: function(i) { return members[i-1]; }}; return g; }
@@ -581,7 +893,7 @@ function makeLayer(type) {
   function topLevel() { var list = [marker, group(PropertyType.NAMED_GROUP, Object.values(layer.transforms), "Transform")]; if (layer instanceof TextLayer) list.push(group(PropertyType.NAMED_GROUP, [layer.sourceText], "Text")); list.push(group(PropertyType.INDEXED_GROUP, [], "Contents")); return list; }
   Object.defineProperty(layer, "numProperties", {get: function() { return topLevel().length; }});
   layer.marker = marker;
-  layer.property = function(name) { if (typeof name === "number") return topLevel()[name-1] || null; if (name === "ADBE Marker") return marker; if (name === "ADBE Transform Group") return {property: function(key) {return layer.transforms[key] || null;}}; if (name === "ADBE Text Properties") return {property: function(key) {return key === "ADBE Text Document" ? layer.sourceText : null;}}; if (name === "ADBE Root Vectors Group") return layer.root; if (name === "ADBE Effect Parade") return layer.effects; if (name === "ADBE Mask Parade") return layer.masks; return null; };
+  layer.property = function(name) { if (typeof name === "number") return topLevel()[name-1] || null; if (name === "ADBE Marker") return marker; if (name === "ADBE Transform Group") return {property: function(key) {return layer.transforms[key] || null;}}; if (name === "ADBE Text Properties") return {property: function(key) { if (key === "ADBE Text Document") return layer.sourceText; if (key === "ADBE Text Animators") return layer.animators || null; return null; }}; if (name === "ADBE Root Vectors Group") return layer.root; if (name === "ADBE Effect Parade") return layer.effects; if (name === "ADBE Mask Parade") return layer.masks; return null; };
   layer.sourceRectAtTime = function () { return {left:0, top:0, width:100, height:100}; };
   layer.setParentWithJump = function (parent) { write("parent"); parentLayer = parent; };
   layer.remove = function () { write("delete"); allLayers.splice(allLayers.indexOf(layer), 1); };
@@ -596,6 +908,7 @@ function makeLayer(type) {
     copy.sourceText=layer.sourceText.fixtureClone();
     copyVectorNodes(layer.root.groups).forEach(function(node){copy.root.groups.push(node);});
     layer.masks.nodes.forEach(function(node){copy.masks.nodes.push(copyMaskNode(node));});
+    if (layer.animators && copy.animators) copyAnimatorNodesForClone(layer.animators.nodes).forEach(function(node){copy.animators.nodes.push(node);});
     Object.defineProperty(copy,'name',{get:function(){return name;},set:function(value){write('duplicate:name');name=value;}});
     Object.defineProperty(copy,'comment',{get:function(){return comment;},set:function(value){write('duplicate:comment');comment=value;}});
     allLayers.forEach(function(other){other.selected=false;});copy.selected=true;
@@ -604,7 +917,7 @@ function makeLayer(type) {
   Object.defineProperty(layer, "index", {configurable: true, get: function() {return allLayers.indexOf(layer)+1;}});
   return layer;
 }
-comp.layers = {addText: function (text) {write("create:text"); var layer = makeLayer("text"); layer.sourceText.value.text = text; allLayers.forEach(function(l) {l.selected=false;}); allLayers.unshift(layer); return layer;}, addShape: function () {write("create:shape"); var layer=makeLayer("shape"); allLayers.forEach(function(l) {l.selected=false;}); allLayers.unshift(layer); return layer;}};
+comp.layers = {addBoxText: function (box, text) {write("create:boxtext"); var layer = makeLayer("text"); layer.sourceText.value.text = text === undefined ? "" : text; layer.boxSize = box.slice(0); allLayers.forEach(function(l) {l.selected=false;}); allLayers.unshift(layer); return layer;}, addText: function (text) {write("create:text"); var layer = makeLayer("text"); layer.sourceText.value.text = text; allLayers.forEach(function(l) {l.selected=false;}); allLayers.unshift(layer); return layer;}, addShape: function () {write("create:shape"); var layer=makeLayer("shape"); allLayers.forEach(function(l) {l.selected=false;}); allLayers.unshift(layer); return layer;}};
 comp.layers.addNull = function(duration) {
   write('create:null'); var layer = makeLayer('null'); layer.source = nativeSource('Null', [100,100], [1,0,0], comp.pixelAspect);
   layer.transforms['ADBE Opacity'].value = 0; layer.outPoint = duration;

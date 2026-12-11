@@ -125,9 +125,9 @@ test("tool definitions stay compact when expressions are enabled", async () => {
     const apply = tools.find((tool) => tool.name === "ae_apply_plan")!;
     assert.ok(!apply.description!.includes('{op: "setExpression"'));
     assert.ok(apply.description!.includes("setExpression"));
-    // Stage 17 D23: 16,354 chars rounded up to 16,400 + 600 headroom.
+    // Stage 17 D23 + D28: detail op names are listed, signatures on demand.
     assert.ok(
-      JSON.stringify(tools).length < 17500,
+      JSON.stringify(tools).length < 18000,
       `tool definitions with expressions ON stay compact (${JSON.stringify(tools).length} chars)`
     );
   } finally {
@@ -370,9 +370,14 @@ test("capabilities come from the contracts and need no AE call", async () => {
   const { call } = await connect(ae);
   const capabilities = await call("ae_capabilities");
   assert.equal(capabilities.isError, false);
-  assert.equal(capabilities.data.operations.length, 64);
+  assert.equal(capabilities.data.operations.length, 69);
   assert.ok(capabilities.data.operations.includes("setLayerSwitches"));
   assert.ok(capabilities.data.operations.includes("setCompSettings"));
+  assert.ok(capabilities.data.operations.includes("addTextAnimator"));
+  assert.ok(capabilities.data.operations.includes("removeTextAnimator"));
+  assert.ok(capabilities.data.operations.includes("setTextAnimatorSelector"));
+  assert.ok(capabilities.data.operations.includes("setTextKeys"));
+  assert.ok(capabilities.data.operations.includes("setTextRangeStyle"));
   assert.ok(capabilities.data.operations.includes("addMask"));
   assert.ok(capabilities.data.operations.includes("setMask"));
   assert.ok(capabilities.data.operations.includes("setMaskKeys"));

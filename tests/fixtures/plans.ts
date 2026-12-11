@@ -55,7 +55,8 @@ export function planContext(fps = 30): PlanContext {
         ],
         vectors: null,
         effects: { complete: true, items: [] },
-        maskItems: { complete: true, items: [] }
+        maskItems: { complete: true, items: [] },
+        textAnimators: { complete: true, items: [] }
       }
     ]
   };
@@ -1432,6 +1433,104 @@ export function transformControlPlans(context: PlanContext): Record<string, Edit
           { frame: 20, value: 40, ease: "easeOut" }
         ]
       }
+    ])
+  };
+}
+
+// Stage 17 item 5 (D28): a typewriter (characters, keyed offset, hold Source
+// Text keys, then a selector patch) and a word reveal on box text with the
+// style extensions, a per-character range patch and an animator removal.
+export function textAnimatorPlans(context: PlanContext): Record<string, EditPlan> {
+  return {
+    typewriter: editPlan(context, [
+      {
+        op: "createText",
+        ref: "title",
+        name: "Typewriter title",
+        text: "HELLO WORLD",
+        style: { font: context.fonts[0]!, size: 120, fill: "#FFFFFF" },
+        position: [960, 540]
+      },
+      {
+        op: "addTextAnimator",
+        layer: { ref: "title" },
+        ref: "type",
+        name: "Typewriter",
+        properties: { opacity: 0, position: [0, -40] },
+        selector: {
+          basedOn: "characters",
+          shape: "square",
+          start: 0,
+          end: 100,
+          offset: [
+            { frame: 0, value: 100, ease: "linear" },
+            { frame: 24, value: 0, ease: "easeOut" }
+          ]
+        }
+      },
+      {
+        op: "setTextAnimatorSelector",
+        layer: { ref: "title" },
+        animator: { ref: "type" },
+        patch: { shape: "rampUp", end: 80 }
+      },
+      {
+        op: "setTextKeys",
+        layer: { ref: "title" },
+        keys: [
+          { frame: 0, text: "HELLO" },
+          { frame: 30, text: "HELLO WORLD" }
+        ]
+      }
+    ]),
+    wordReveal: editPlan(context, [
+      {
+        op: "createText",
+        ref: "box",
+        name: "Box reveal",
+        text: "WORD BY WORD",
+        style: {
+          font: context.fonts[0]!,
+          size: 72,
+          fill: "#FFE066",
+          leading: 90,
+          allCaps: true,
+          baselineShift: 4,
+          strokeColor: "#202020",
+          strokeWidth: 3,
+          strokeOverFill: false
+        },
+        box: { width: 800, height: 200 },
+        position: [960, 540]
+      },
+      {
+        op: "setTextStyle",
+        layer: { ref: "box" },
+        style: { leading: 100, applyStroke: true, strokeOverFill: true, smallCaps: false }
+      },
+      {
+        op: "addTextAnimator",
+        layer: { ref: "box" },
+        ref: "reveal",
+        name: "Word reveal",
+        properties: { opacity: 0, scale: [100, 100], fillColor: "#33C2FF", tracking: 20 },
+        selector: { basedOn: "words", shape: "rampDown", start: 0, end: 100, offset: 0 }
+      },
+      {
+        op: "setTextRangeStyle",
+        layer: { ref: "box" },
+        start: 0,
+        length: 4,
+        style: { fill: "#FF5A36", smallCaps: true }
+      },
+      {
+        op: "addTextAnimator",
+        layer: { ref: "box" },
+        ref: "ghost",
+        properties: { rotation: 5 },
+        selector: { basedOn: "charactersExcludingSpaces", start: 10, end: 90 }
+      },
+      { op: "removeTextAnimator", layer: { ref: "box" }, animator: { ref: "ghost" } }
     ])
   };
 }

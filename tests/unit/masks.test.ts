@@ -645,6 +645,7 @@ test("semantic validator enforces camera, incomplete, keyed, expression and inde
   camCtx.layers[0]!.type = "camera";
   camCtx.layers[0]!.effects = null;
   camCtx.layers[0]!.maskItems = null;
+  camCtx.layers[0]!.textAnimators = null;
   assert.equal(
     validatePlan(editPlan(camCtx, [{ op: "addMask", layer: { id: 431 }, mask: rectMask }]), camCtx)
       ?.code,

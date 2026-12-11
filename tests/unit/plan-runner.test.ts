@@ -136,6 +136,10 @@ test("fixture preparation uses the real compiler and writes only ignored trusted
       "tests/host/TransformControl-SelfTest.jsx",
       resolve(directory, "tests/host/TransformControl-SelfTest.jsx")
     );
+    await cp(
+      "tests/host/TextAnimators-SelfTest.jsx",
+      resolve(directory, "tests/host/TextAnimators-SelfTest.jsx")
+    );
     await mkdir(resolve(directory, "dist/ae-panel/jsx"), { recursive: true });
     await writeFile(resolve(directory, "dist/ae-panel/jsx/host.jsx"), hostSource());
     await build({
@@ -375,6 +379,22 @@ test("fixture preparation uses the real compiler and writes only ignored trusted
     assert.match(transformControl, /"op":"setAutoOrient"/);
     assert.match(transformControl, /"replace":true/);
     assert.match(transformControl, /"spatial":"bezier"/);
+    const textAnimators = await readFile(
+      resolve(directory, ".local/stage-2/CompiledTextAnimators-SelfTest.jsx"),
+      "utf8"
+    );
+    assert.ok(!textAnimators.includes("/* @TEXT_ANIMATOR_PLANS@ */ []"));
+    assert.ok(!textAnimators.includes("/* @TEXT_ANIMATOR_SPECS@ */ {}"));
+    assert.match(textAnimators, /"name":"typewriter"/);
+    assert.match(textAnimators, /"name":"wordReveal"/);
+    assert.match(textAnimators, /"op":"addTextAnimator"/);
+    assert.match(textAnimators, /"op":"setTextKeys"/);
+    assert.match(textAnimators, /"op":"setTextRangeStyle"/);
+    assert.match(textAnimators, /"op":"removeTextAnimator"/);
+    assert.match(textAnimators, /"parade":"ADBE Text Animators"/);
+    assert.match(textAnimators, /"ADBE Text Percent Offset"/);
+    assert.match(textAnimators, /"unitsByName":\{"percentage":1,"index":2\}/);
+    assert.match(textAnimators, /"basedOnByName":\{"characters":1/);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

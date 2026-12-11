@@ -414,10 +414,10 @@ gap list in this order:
    custom eases on `setEffectKeys`, `setSeparateDimensions` with
    `positionX`/`positionY`, spatial key fields and `setAutoOrient` (contract
    D27 in `ae-motion-contracts`).
-5. Text: animators with a range selector (opacity, position, scale, rotation,
-   blur, fill, tracking; character or word) for typewriter and word reveals;
-   leading, text box, stroke, all caps, baseline shift; per-character styles;
-   source text keys.
+5. Text — shipped as `addTextAnimator`/`setTextAnimatorSelector`/
+   `removeTextAnimator`, `setTextKeys`, `setTextRangeStyle`, the createText
+   `box` and the extended text style fields (contract D28 in
+   `ae-motion-contracts`).
 6. Shape geometry and keys: star (points, radii, roundness); keyable
    rect/ellipse size, roundness, polygon radius; path keys (morph);
    multi-contour paths.

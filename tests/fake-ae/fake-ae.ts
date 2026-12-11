@@ -38,7 +38,12 @@ import {
   type LayerQuality,
   type MaskMode,
   type MaskShape,
-  type ShapeModifierType
+  type ShapeModifierType,
+  type TextAnimatorPropertyName,
+  type TextSelectorPatch,
+  type TextSelectorBasedOn,
+  type TextSelectorShape,
+  type TextSelectorUnits
 } from "@ae-motion-agent/contracts";
 import { EFFECT_CATALOG } from "@ae-motion-agent/contracts/effects";
 import {
@@ -279,6 +284,32 @@ export interface FakeMask {
   opacity: FakeMaskProp<number>;
   expansion: FakeMaskProp<number>;
 }
+// Stage 17 item 5 (D28): fake text animators on text layers.
+export interface FakeSelectorProp {
+  value: number;
+  keys: { time: number; value: number; ease: string }[];
+  expressionEnabled: boolean;
+}
+export interface FakeTextSelector {
+  basedOn: TextSelectorBasedOn;
+  // Native "ADBE Text Range Units"; the host pins "percentage" before writing
+  // the percent start/end/offset family (AE 26.5.4 hidden-property rule).
+  units: TextSelectorUnits;
+  shape: TextSelectorShape;
+  start: FakeSelectorProp;
+  end: FakeSelectorProp;
+  offset: FakeSelectorProp;
+}
+export interface FakeAnimatorProp {
+  value: JsonValue;
+  keys: { time: number; value: JsonValue; ease: string }[];
+  expressionEnabled: boolean;
+}
+export interface FakeTextAnimator {
+  name: string;
+  properties: Partial<Record<TextAnimatorPropertyName, FakeAnimatorProp>>;
+  selectors: FakeTextSelector[];
+}
 type MaskOperation = Extract<
   BatchOperation,
   { op: (typeof BATCH_CONTRACT.maskOperations)[number] }
@@ -427,6 +458,195 @@ function maskItemsData(layer: FakeLayer): JsonValue {
       }
     }))
   };
+}
+// Native caps are one fontCapsOption state (TextDocument allCaps/smallCaps
+// are read-only): a true field selects its state (allCaps wins when both are
+// true), a false field clears only its own state.
+interface FakeCaps {
+  allCaps?: boolean;
+  smallCaps?: boolean;
+}
+interface FakeCapsPatch {
+  allCaps?: boolean | undefined;
+  smallCaps?: boolean | undefined;
+}
+function applyFakeCaps(text: FakeCaps, patch: FakeCapsPatch): void {
+  let allCaps = text.allCaps ?? false;
+  let smallCaps = text.smallCaps ?? false;
+  if (patch.smallCaps === true) {
+    smallCaps = true;
+    allCaps = false;
+  } else if (patch.smallCaps === false) smallCaps = false;
+  if (patch.allCaps === true) {
+    allCaps = true;
+    smallCaps = false;
+  } else if (patch.allCaps === false) allCaps = false;
+  if (patch.allCaps !== undefined || patch.smallCaps !== undefined || text.allCaps !== undefined)
+    text.allCaps = allCaps;
+  if (patch.allCaps !== undefined || patch.smallCaps !== undefined || text.smallCaps !== undefined)
+    text.smallCaps = smallCaps;
+}
+function fakeCapsFields(patch: FakeCapsPatch): FakeCaps {
+  const text: FakeCaps = {};
+  applyFakeCaps(text, patch);
+  return text;
+}
+// Stage 17 item 5 (D28): text animator inspection data and batch ops.
+function textAnimatorItemsData(layer: FakeLayer): JsonValue {
+  if (layer.type !== "text") return null;
+  const list = layer.animators ?? [];
+  if (list.length > BATCH_CONTRACT.limits.inspectTextAnimators)
+    return { complete: false, items: [] };
+  const propData = (prop: FakeSelectorProp | FakeAnimatorProp) => ({
+    value: prop.value,
+    keyed: prop.keys.length > 0,
+    ...(prop.keys.length > 0 ? { keys: prop.keys.length } : {}),
+    expressionEnabled: prop.expressionEnabled
+  });
+  return {
+    complete: true,
+    items: list.map((atom, index) => ({
+      index: index + 1,
+      name: atom.name,
+      properties: Object.fromEntries(
+        Object.entries(atom.properties).map(([key, prop]) => [key, propData(prop!)])
+      ),
+      selectors: atom.selectors.map((sel, selIndex) => ({
+        index: selIndex + 1,
+        basedOn: sel.basedOn,
+        units: sel.units,
+        shape: sel.shape,
+        start: propData(sel.start),
+        end: propData(sel.end),
+        offset: propData(sel.offset)
+      }))
+    }))
+  };
+}
+type TextAnimatorOperation = Extract<
+  BatchOperation,
+  { op: (typeof BATCH_CONTRACT.textAnimatorOperations)[number] }
+>;
+function isTextAnimatorOp(op: BatchOperation): op is TextAnimatorOperation {
+  return (BATCH_CONTRACT.textAnimatorOperations as readonly string[]).includes(op.op);
+}
+type AnimatorTokens = WeakMap<FakeTextAnimator, string>;
+function tokenAnimators(layers: FakeLayer[], tokens: AnimatorTokens) {
+  for (const layer of layers)
+    (layer.animators ?? []).forEach((atom, index) => tokens.set(atom, "i:" + (index + 1)));
+}
+function fakeSelectorProp(value: number): FakeSelectorProp {
+  return { value, keys: [], expressionEnabled: false };
+}
+function fakeAnimatorProp(value: JsonValue): FakeAnimatorProp {
+  return { value: structuredClone(value), keys: [], expressionEnabled: false };
+}
+function applySelectorPatchFake(
+  sel: FakeTextSelector,
+  patch: TextSelectorPatch,
+  time?: (frame: number) => number
+) {
+  if (patch.basedOn !== undefined) sel.basedOn = patch.basedOn;
+  if (patch.shape !== undefined) sel.shape = patch.shape;
+  for (const field of ["start", "end", "offset"] as const) {
+    const value = patch[field];
+    if (value === undefined) continue;
+    // The plan's start/end/offset are percentages: units stay percentage (1),
+    // which is what keeps the percent family visible in real AE.
+    sel.units = "percentage";
+    const prop = sel[field];
+    if (Array.isArray(value))
+      prop.keys = value.map((key) => ({
+        time: time ? time(key.frame) : key.frame,
+        value: key.value,
+        ease: key.ease
+      }));
+    else prop.value = value;
+  }
+}
+function fakeAnimator(
+  op: Extract<BatchOperation, { op: "addTextAnimator" }>,
+  time?: (frame: number) => number
+): FakeTextAnimator {
+  const properties: FakeTextAnimator["properties"] = {};
+  for (const [key, value] of Object.entries(op.properties)) {
+    const name = key as TextAnimatorPropertyName;
+    properties[name] = fakeAnimatorProp(
+      name === "position"
+        ? [...(value as Pair), 0]
+        : name === "scale"
+          ? [...(value as Pair), 100]
+          : (structuredClone(value) as JsonValue)
+    );
+  }
+  const selector: FakeTextSelector = {
+    basedOn: "characters",
+    units: "percentage",
+    shape: "square",
+    start: fakeSelectorProp(0),
+    end: fakeSelectorProp(100),
+    offset: fakeSelectorProp(0)
+  };
+  if (op.selector !== null) applySelectorPatchFake(selector, op.selector, time);
+  return {
+    name: op.name ?? "Animator",
+    properties,
+    selectors: [selector]
+  };
+}
+function editTextAnimator(
+  layer: FakeLayer,
+  op: TextAnimatorOperation,
+  tokens: AnimatorTokens,
+  time?: (frame: number) => number
+) {
+  if (layer.type !== "text") reject("UNSUPPORTED", "Not a text layer.");
+  const list = (layer.animators ??= []);
+  if (list.length > BATCH_CONTRACT.limits.inspectTextAnimators)
+    reject("LIMIT_EXCEEDED", "The layer has more animators than the inspected bound.");
+  if (op.op === "addTextAnimator") {
+    if (list.length >= BATCH_CONTRACT.limits.inspectTextAnimators)
+      reject("LIMIT_EXCEEDED", "Resulting layer would exceed the animator inspection limit.");
+    const created = fakeAnimator(op, time);
+    list.push(created);
+    if (op.ref !== null) tokens.set(created, "r:" + op.ref);
+    return;
+  }
+  const wanted = "ref" in op.animator ? "r:" + op.animator.ref : "i:" + op.animator.index;
+  const idx = list.findIndex((entry) => tokens.get(entry) === wanted);
+  if (idx < 0)
+    reject(
+      "PROPERTY_NOT_FOUND",
+      "The animator does not exist or was removed earlier in this batch."
+    );
+  const atom = list[idx]!;
+  if (op.op === "removeTextAnimator") {
+    list.splice(idx, 1);
+    return;
+  }
+  const selector = atom.selectors[op.selector - 1];
+  if (!selector) reject("PROPERTY_NOT_FOUND", "The animator has no selector at that index.");
+  if (op.patch.basedOn !== undefined) selector.basedOn = op.patch.basedOn;
+  if (op.patch.shape !== undefined) selector.shape = op.patch.shape;
+  for (const field of ["start", "end", "offset"] as const) {
+    const value = op.patch[field];
+    if (value === undefined) continue;
+    selector.units = "percentage";
+    const prop = selector[field];
+    if (prop.expressionEnabled)
+      reject("UNSUPPORTED", "Expression-driven selector properties are not writable.");
+    if (Array.isArray(value)) {
+      prop.keys = value.map((key) => ({
+        time: time ? time(key.frame) : key.frame,
+        value: key.value,
+        ease: key.ease
+      }));
+    } else {
+      if (prop.keys.length > 0)
+        reject("INVALID_VALUE", "Remove keys before setting a static selector value.");
+      prop.value = value;
+    }
+  }
 }
 function editMask(
   layer: FakeLayer,
@@ -929,10 +1149,18 @@ export interface FakeLayer {
     font: string;
     size: number;
     fill: number[];
-    stroke?: { color: number[]; width: number } | null;
+    stroke?: { color: number[]; width: number; overFill?: boolean } | null;
+    applyStroke?: boolean;
+    leading?: number;
+    allCaps?: boolean;
+    smallCaps?: boolean;
+    baselineShift?: number;
     tracking?: number;
     justify?: string;
     keys?: Record<string, JsonValue>[];
+    ranges?: { start: number; length: number; style: Record<string, JsonValue> }[];
+    boxText?: boolean;
+    boxTextSize?: Pair;
     multiStyle?: boolean;
   };
   geometry?: ShapeGeometry & { fill: number[] };
@@ -962,6 +1190,8 @@ export interface FakeLayer {
   markers?: FakeMarker[];
   // Masks in native 1-based order (Stage 17 item 2).
   maskList?: FakeMask[];
+  // Stage 17 item 5 (D28): text animators; undefined on non-text layers.
+  animators?: FakeTextAnimator[];
   // Read-only structure only explainLayers reports (masks, expressions).
   masks?: number;
   expressions?: Record<string, string>;
@@ -1087,8 +1317,11 @@ function newLayer(
             size: 12,
             fill: [1, 1, 1],
             tracking: 0,
-            justify: "left"
-          }
+            justify: "left",
+            leading: 0,
+            applyStroke: false
+          },
+          animators: []
         }
       : {}),
     ...(type === "shape" ? { vectors: [] } : {})
@@ -1927,6 +2160,7 @@ export class FakeAe implements PlanHost {
               : {}),
             effects: effectsData(layer, comp.frameDuration),
             maskItems: maskItemsData(layer),
+            textAnimators: textAnimatorItemsData(layer),
             ...(layer.styles
               ? (() => {
                   const enabled = Object.fromEntries(
@@ -2047,6 +2281,11 @@ export class FakeAe implements PlanHost {
     tokenMasks(
       [...models.values()].map((model) => model.layer),
       maskTokens
+    );
+    const animatorTokens: AnimatorTokens = new WeakMap();
+    tokenAnimators(
+      [...models.values()].map((model) => model.layer),
+      animatorTokens
     );
     function target(target: LayerTarget): Shadow {
       const model = models.get(identity(target));
@@ -2226,7 +2465,12 @@ export class FakeAe implements PlanHost {
           }
           continue;
         }
-        if ("ref" in op && op.op !== "duplicate" && op.op !== "addMask") {
+        if (
+          "ref" in op &&
+          op.op !== "duplicate" &&
+          op.op !== "addMask" &&
+          op.op !== "addTextAnimator"
+        ) {
           if (
             (op.op === "createNull" || op.op === "createSolid" || op.op === "createAdjustment") &&
             (!Number.isFinite(comp.pixelAspect) ||
@@ -2482,18 +2726,33 @@ export class FakeAe implements PlanHost {
           if (op.index > layerCount) reject("INVALID_VALUE", "Index outside live layer stack.");
           continue;
         }
-        if (op.op === "setText" || op.op === "setTextStyle") {
+        if (
+          op.op === "setText" ||
+          op.op === "setTextStyle" ||
+          op.op === "setTextKeys" ||
+          op.op === "setTextRangeStyle"
+        ) {
           if (model.layer.type !== "text") reject("UNSUPPORTED", "Not a text layer.");
           const source = model.layer.properties.find(
             (property) => property.path.join("/") === TEXT_DOCUMENT_PATH.join("/")
           );
           if (!source) reject("PROPERTY_NOT_FOUND", "Missing Source Text.");
           if (source.expressionEnabled) reject("UNSUPPORTED", "Expression-driven text.");
-          if (source.keys.length) reject("INVALID_VALUE", "Keyed Source Text.");
+          if (op.op !== "setTextKeys" && source.keys.length)
+            reject("INVALID_VALUE", "Keyed Source Text.");
           if (typeof source.value !== "string")
             reject("INVALID_VALUE", "Invalid Source Text value.");
           if (op.op === "setText") source.value = op.text;
-          else if (op.style.font !== undefined && !this.fonts.includes(op.style.font))
+          else if (op.op === "setTextKeys") {
+            for (const key of op.keys) time(key.frame);
+            source.keys = op.keys.map((key) => ({
+              time: key.frame * comp.frameDuration,
+              value: key.text,
+              key: { frame: key.frame, value: key.text, interpolation: "hold" }
+            }));
+            source.value = op.keys[op.keys.length - 1]!.text;
+            model.layer.text!.keys = op.keys.map((key) => ({ frame: key.frame, text: key.text }));
+          } else if (op.style.font !== undefined && !this.fonts.includes(op.style.font))
             reject("FONT_MISSING", "Exact font missing.");
           continue;
         }
@@ -2557,6 +2816,10 @@ export class FakeAe implements PlanHost {
         }
         if (op.op === "setAutoOrient") {
           model.layer.autoOrient = op.mode;
+          continue;
+        }
+        if (isTextAnimatorOp(op)) {
+          editTextAnimator(model.layer, op, animatorTokens, (frame) => frame * comp.frameDuration);
           continue;
         }
         const property = model.layer.properties.find(
@@ -4332,6 +4595,8 @@ export class FakeAe implements PlanHost {
     tokenEffects(comp.layers, tokens);
     const maskTokens: MaskTokens = new WeakMap();
     tokenMasks(comp.layers, maskTokens);
+    const animatorTokens: AnimatorTokens = new WeakMap();
+    tokenAnimators(comp.layers, animatorTokens);
     const layer = (target: LayerTarget): FakeLayer => {
       const id = "id" in target ? target.id : refs[target.ref];
       const layer = comp.layers.find((layer) => layer.id === id);
@@ -4559,7 +4824,7 @@ export class FakeAe implements PlanHost {
             changed
           );
           if (report) createdImages.push(report);
-        } else if ("ref" in op && op.op !== "addMask") {
+        } else if ("ref" in op && op.op !== "addMask" && op.op !== "addTextAnimator") {
           const createdLayer = newLayer(
             this.nextId++,
             BATCH_CONTRACT.layerTypes[op.op],
@@ -4580,7 +4845,25 @@ export class FakeAe implements PlanHost {
               size: op.style.size,
               fill: [...op.style.fill],
               tracking: op.style.tracking ?? 0,
-              justify: op.style.justify ?? "left"
+              justify: op.style.justify ?? "left",
+              leading: op.style.leading ?? 0,
+              applyStroke: op.style.applyStroke ?? false,
+              ...fakeCapsFields({ allCaps: op.style.allCaps, smallCaps: op.style.smallCaps }),
+              ...(op.style.baselineShift !== undefined
+                ? { baselineShift: op.style.baselineShift }
+                : {}),
+              ...(op.style.strokeColor !== undefined
+                ? {
+                    stroke: {
+                      color: [...op.style.strokeColor],
+                      width: op.style.strokeWidth ?? 2,
+                      overFill: op.style.strokeOverFill ?? false
+                    }
+                  }
+                : {}),
+              ...(op.box
+                ? { boxText: true, boxTextSize: [op.box.width, op.box.height] as Pair }
+                : {})
             };
             createdLayer.properties.find(
               (property) => property.path[1] === TEXT_DOCUMENT_PATH[1]
@@ -4913,6 +5196,8 @@ export class FakeAe implements PlanHost {
             modifierLayer(target, op, (frame) => frame * comp.frameDuration);
           else if (isMaskOp(op))
             editMask(target, op, maskTokens, (frame) => frame * comp.frameDuration);
+          else if (isTextAnimatorOp(op))
+            editTextAnimator(target, op, animatorTokens, (frame) => frame * comp.frameDuration);
           else if (op.op === "setOrder") {
             comp.layers.splice(comp.layers.indexOf(target), 1);
             comp.layers.splice(op.index - 1, 0, target);
@@ -4921,9 +5206,66 @@ export class FakeAe implements PlanHost {
             target.properties.find(
               (property) => property.path[1] === TEXT_DOCUMENT_PATH[1]
             )!.value = op.text;
-          } else if (op.op === "setTextStyle")
-            Object.assign(target.text!, structuredClone(op.style));
-          else if (op.op === "setSeparateDimensions") {
+          } else if (op.op === "setTextStyle") {
+            const {
+              strokeColor,
+              strokeWidth,
+              strokeOverFill,
+              applyStroke,
+              allCaps,
+              smallCaps,
+              ...rest
+            } = op.style;
+            Object.assign(target.text!, structuredClone(rest));
+            applyFakeCaps(target.text!, { allCaps, smallCaps });
+            if (applyStroke !== undefined) target.text!.applyStroke = applyStroke;
+            else if (
+              strokeColor !== undefined ||
+              strokeWidth !== undefined ||
+              strokeOverFill !== undefined
+            )
+              target.text!.applyStroke = true;
+            if (strokeColor !== undefined)
+              target.text!.stroke = {
+                color: [...strokeColor],
+                width: strokeWidth ?? target.text!.stroke?.width ?? 2,
+                overFill: strokeOverFill ?? target.text!.stroke?.overFill ?? false
+              };
+            else if (strokeWidth !== undefined || strokeOverFill !== undefined) {
+              const stroke = target.text!.stroke ?? { color: [0, 0, 0], width: 2 };
+              target.text!.stroke = {
+                ...stroke,
+                ...(strokeWidth !== undefined ? { width: strokeWidth } : {}),
+                ...(strokeOverFill !== undefined ? { overFill: strokeOverFill } : {})
+              };
+            }
+          } else if (op.op === "setTextKeys") {
+            const source = target.properties.find(
+              (property) => property.path[1] === TEXT_DOCUMENT_PATH[1]
+            )!;
+            source.keys = op.keys.map((key) => ({
+              time: key.frame * comp.frameDuration,
+              value: key.text,
+              key: { frame: key.frame, value: key.text, interpolation: "hold" }
+            }));
+            source.value = op.keys[op.keys.length - 1]!.text;
+            target.text!.text = source.value as string;
+            target.text!.keys = op.keys.map((key) => ({ frame: key.frame, text: key.text }));
+          } else if (op.op === "setTextRangeStyle") {
+            const source = target.properties.find(
+              (property) => property.path[1] === TEXT_DOCUMENT_PATH[1]
+            )!;
+            if (source.expressionEnabled) reject("UNSUPPORTED", "Expression-driven text.");
+            if (source.keys.length) reject("INVALID_VALUE", "Keyed Source Text.");
+            // Batch start is 1-based; native characterRange throws past the text.
+            if (op.start - 1 + op.length > target.text!.text.length)
+              reject("INVALID_VALUE", "The character range is outside the layer text.");
+            (target.text!.ranges ??= []).push({
+              start: op.start,
+              length: op.length,
+              style: structuredClone(op.style) as Record<string, JsonValue>
+            });
+          } else if (op.op === "setSeparateDimensions") {
             // D27: toggle the leader's separated flag and migrate keys, like AE.
             const pos = target.properties.find((p) => p.path[1] === "ADBE Position");
             if (pos) {

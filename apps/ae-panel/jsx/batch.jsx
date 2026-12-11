@@ -665,7 +665,126 @@ function batchField(value, type) {
     type === "maskKeys"
   )
     return maskField(value, type);
+  if (
+    type === "optionalBox" ||
+    type === "textAnimatorProperties" ||
+    type === "optionalTextSelectorPatch" ||
+    type === "textSelectorPatch" ||
+    type === "animatorTarget" ||
+    type === "textKeys"
+  )
+    return textAnimatorField(value, type);
   return false;
+}
+// Stage 17 item 5 (D28): text animator batch fields, mirroring batch.ts.
+function textAnimatorField(value, type) {
+  var A = contract.batch.textAnimators,
+    i,
+    key,
+    count = 0;
+  if (type === "optionalBox")
+    return (
+      value === null ||
+      value === undefined ||
+      (record(value) &&
+        exactFields(value, ["width", "height"]) &&
+        boundedNumber(value.width, 1, 30000) &&
+        boundedNumber(value.height, 1, 30000))
+    );
+  if (type === "textAnimatorProperties") {
+    if (!record(value)) return false;
+    for (key in value)
+      if (own(value, key)) {
+        if (!own(A.props, key)) return false;
+        count += 1;
+      }
+    if (count === 0) return false;
+    return (
+      (!own(value, "opacity") || boundedNumber(value.opacity, 0, A.opacityMax)) &&
+      (!own(value, "position") ||
+        vectorMatches(value.position, 2, -A.positionBound, A.positionBound)) &&
+      (!own(value, "scale") || vectorMatches(value.scale, 2, -A.scaleMax, A.scaleMax)) &&
+      (!own(value, "rotation") ||
+        boundedNumber(value.rotation, -A.rotationBound, A.rotationBound)) &&
+      (!own(value, "blur") || vectorMatches(value.blur, 2, 0, A.blurMax)) &&
+      (!own(value, "fillColor") || vectorMatches(value.fillColor, 3, 0, 1)) &&
+      (!own(value, "tracking") || boundedNumber(value.tracking, -A.trackingBound, A.trackingBound))
+    );
+  }
+  if (type === "optionalTextSelectorPatch")
+    return value === null || validSelectorPatch(value, false);
+  if (type === "textSelectorPatch") return validSelectorPatch(value, true);
+  if (type === "animatorTarget")
+    return (
+      record(value) &&
+      ((exactFields(value, ["ref"]) && batchRef(value.ref)) ||
+        (exactFields(value, ["index"]) &&
+          integer(value.index, 1) &&
+          value.index <= contract.batch.limits.inspectTextAnimators))
+    );
+  if (type === "textKeys") {
+    if (!(value instanceof Array) || value.length < 1 || value.length > contract.batch.limits.keys)
+      return false;
+    for (i = 0; i < value.length; i += 1) {
+      key = value[i];
+      if (
+        !exactFields(key, ["frame", "text"]) ||
+        !integer(key.frame, 0) ||
+        typeof key.text !== "string" ||
+        key.text.length > contract.batch.limits.textLength ||
+        key.text.indexOf("\0") >= 0 ||
+        (i > 0 && key.frame <= value[i - 1].frame)
+      )
+        return false;
+    }
+    return true;
+  }
+  return false;
+}
+function validSelectorValue(value) {
+  var A = contract.batch.textAnimators,
+    i;
+  if (boundedNumber(value, -A.percentBound, A.percentBound)) return true;
+  if (!(value instanceof Array) || value.length < 1 || value.length > contract.batch.limits.keys)
+    return false;
+  for (i = 0; i < value.length; i += 1) {
+    var key = value[i];
+    if (
+      !exactFields(key, ["frame", "value", "ease"]) ||
+      !integer(key.frame, 0) ||
+      !boundedNumber(key.value, -A.percentBound, A.percentBound) ||
+      !effectEase(key.ease) ||
+      (i > 0 && key.frame <= value[i - 1].frame)
+    )
+      return false;
+  }
+  return true;
+}
+function validSelectorPatch(value, nonEmpty) {
+  var A = contract.batch.textAnimators,
+    key,
+    count = 0;
+  if (!record(value)) return false;
+  for (key in value)
+    if (own(value, key)) {
+      if (
+        key !== "basedOn" &&
+        key !== "shape" &&
+        key !== "start" &&
+        key !== "end" &&
+        key !== "offset"
+      )
+        return false;
+      count += 1;
+    }
+  if (nonEmpty && count === 0) return false;
+  return (
+    (!own(value, "basedOn") || own(A.basedOnByName, value.basedOn)) &&
+    (!own(value, "shape") || own(A.shapesByName, value.shape)) &&
+    (!own(value, "start") || validSelectorValue(value.start)) &&
+    (!own(value, "end") || validSelectorValue(value.end)) &&
+    (!own(value, "offset") || validSelectorValue(value.offset))
+  );
 }
 function printableText(value, max) {
   return (
@@ -1627,7 +1746,8 @@ function validPaint(value, type) {
 }
 function validTextStyle(value, create) {
   var key,
-    count = 0;
+    count = 0,
+    bounds = contract.batch.textStyleBounds;
   if (!record(value)) return false;
   for (key in value)
     if (own(value, key)) {
@@ -1636,7 +1756,15 @@ function validTextStyle(value, create) {
         key !== "size" &&
         key !== "fill" &&
         key !== "tracking" &&
-        key !== "justify"
+        key !== "justify" &&
+        key !== "leading" &&
+        key !== "allCaps" &&
+        key !== "smallCaps" &&
+        key !== "baselineShift" &&
+        key !== "applyStroke" &&
+        key !== "strokeColor" &&
+        key !== "strokeWidth" &&
+        key !== "strokeOverFill"
       )
         return false;
       count += 1;
@@ -1657,7 +1785,16 @@ function validTextStyle(value, create) {
     (!own(value, "justify") ||
       value.justify === "left" ||
       value.justify === "center" ||
-      value.justify === "right")
+      value.justify === "right") &&
+    (!own(value, "leading") || boundedNumber(value.leading, 0, bounds.leadingMax)) &&
+    (!own(value, "allCaps") || typeof value.allCaps === "boolean") &&
+    (!own(value, "smallCaps") || typeof value.smallCaps === "boolean") &&
+    (!own(value, "baselineShift") ||
+      boundedNumber(value.baselineShift, -bounds.baselineShiftBound, bounds.baselineShiftBound)) &&
+    (!own(value, "applyStroke") || typeof value.applyStroke === "boolean") &&
+    (!own(value, "strokeColor") || vectorMatches(value.strokeColor, 3, 0, 1)) &&
+    (!own(value, "strokeWidth") || boundedNumber(value.strokeWidth, 0, bounds.strokeWidthMax)) &&
+    (!own(value, "strokeOverFill") || typeof value.strokeOverFill === "boolean")
   );
 }
 function validTemporalArray(value) {
@@ -2071,8 +2208,10 @@ function validateBatch(batch) {
     folderParents = {},
     effectRefs = {},
     maskRefs = {},
+    animatorRefs = {},
     effectOperations = 0,
     masksAdded = 0,
+    animatorsAdded = 0,
     createdFolders = 0,
     compSettingsSeen = false,
     budgets = {},
@@ -2159,6 +2298,13 @@ function validateBatch(batch) {
       names[names.length] = "replace";
       if (typeof op.replace !== "boolean")
         batchFail("INVALID_VALUE", "setKeyframes replace must be a boolean.", i);
+    }
+    // Stage 17 item 5 (D28): createText box is optional (point text when absent).
+    if (op.op === "createText") {
+      if (own(op, "box")) {
+        if (!batchField(op.box, "optionalBox"))
+          batchFail("INVALID_VALUE", "Invalid box for createText.", i);
+      } else for (j = 0; j < names.length; j += 1) if (names[j] === "box") names.splice(j, 1);
     }
     if (!exactFields(op, names))
       batchFail("VALIDATION_FAILED", "Missing or unexpected operation field.", i);
@@ -2421,6 +2567,15 @@ function validateBatch(batch) {
         }
         continue;
       }
+      if (listed(contract.batch.textAnimatorOperations, op.op)) {
+        validateTextAnimatorOperation(op, animatorRefs, i);
+        if (op.op === "addTextAnimator") {
+          animatorsAdded += 1;
+          if (animatorsAdded > contract.batch.limits.textAnimatorsAdded)
+            batchFail("LIMIT_EXCEEDED", "Too many text animators added in one batch.", i);
+        }
+        continue;
+      }
       if (op.op === "offsetKeys" || op.op === "scaleKeyTiming") {
         if (!own(op.layer, "id"))
           batchFail("VALIDATION_FAILED", "Key retiming targets an inspected layer ID.", i);
@@ -2430,6 +2585,8 @@ function validateBatch(batch) {
         op.op === "delete" ||
         op.op === "setText" ||
         op.op === "setTextStyle" ||
+        op.op === "setTextKeys" ||
+        op.op === "setTextRangeStyle" ||
         op.op === "rename" ||
         op.op === "setOrder" ||
         op.op === "setTiming" ||
@@ -5162,12 +5319,14 @@ function preflightBatch(batch) {
     fonts = {},
     placedComps = {},
     createdTypes = {},
+    textLengths = {},
     models = {},
     keyStates = {},
     timingModels = {},
     vectorModels = {},
     effectModels = {},
     maskModels = {},
+    animatorModels = {},
     expressionModels = {},
     markerModels = {},
     compSelections = {},
@@ -5339,9 +5498,11 @@ function preflightBatch(batch) {
           graph["$ref:" + op.ref] = null;
         }
         createdTypes["$ref:" + op.ref] = op.op;
+        if (op.op === "createText") textLengths["$ref:" + op.ref] = op.text.length;
         vectorModels["$ref:" + op.ref] = createdVectorNodes(op);
         effectModels["$ref:" + op.ref] = [];
         maskModels["$ref:" + op.ref] = [];
+        animatorModels["$ref:" + op.ref] = op.op === "createText" ? [] : null;
         timingModels["$ref:" + op.ref] =
           op.op === "placeComp"
             ? {
@@ -5376,6 +5537,7 @@ function preflightBatch(batch) {
           vectorModels["$ref:" + op.ref] = null;
           effectModels["$ref:" + op.ref] = "incomplete";
           maskModels["$ref:" + op.ref] = "incomplete";
+          animatorModels["$ref:" + op.ref] = null;
           timingModels["$ref:" + op.ref] = {
             startTime: 0,
             inPoint: 0,
@@ -5429,6 +5591,7 @@ function preflightBatch(batch) {
         vectorModels["$ref:" + op.ref] = null;
         effectModels["$ref:" + op.ref] = [];
         maskModels["$ref:" + op.ref] = [];
+        animatorModels["$ref:" + op.ref] = null;
         timingModels["$ref:" + op.ref] = {
           startTime: 0,
           inPoint: 0,
@@ -5694,6 +5857,17 @@ function preflightBatch(batch) {
         preflightMask(op, maskModels[identity], layer, comp);
         continue;
       }
+      if (listed(contract.batch.textAnimatorOperations, op.op)) {
+        animatorModels[identity] = ensureAnimatorModel(
+          animatorModels,
+          identity,
+          op,
+          layer,
+          origins
+        );
+        preflightTextAnimator(op, animatorModels[identity], layer, comp);
+        continue;
+      }
       if (op.op === "duplicate") {
         if (layer && typeof layer.duplicate !== "function")
           fail("UNSUPPORTED", "Native layer duplication is unavailable.");
@@ -5710,6 +5884,7 @@ function preflightBatch(batch) {
         if (own(mattes, identity)) mattes[cloneIdentity] = mattes[identity];
         createdTypes[cloneIdentity] = createdTypes[identity];
         if (layer instanceof TextLayer) createdTypes[cloneIdentity] = "createText";
+        if (own(textLengths, identity)) textLengths[cloneIdentity] = textLengths[identity];
         // Without an ordered model, the clone reads its unchanged native origin.
         for (key in expressionModels)
           if (own(expressionModels, key) && key.indexOf(identity + "/") === 0)
@@ -5733,6 +5908,12 @@ function preflightBatch(batch) {
           if (typeof maskModels[identity] === "string" || maskModels[identity] === null)
             maskModels[cloneIdentity] = maskModels[identity];
           else maskModels[cloneIdentity] = copyMaskSlotsForClone(maskModels[identity]);
+        }
+        // Copied animators are addressable by later addTextAnimator refs only.
+        if (own(animatorModels, identity)) {
+          if (typeof animatorModels[identity] === "string" || animatorModels[identity] === null)
+            animatorModels[cloneIdentity] = animatorModels[identity];
+          else animatorModels[cloneIdentity] = copyAnimatorSlotsForClone(animatorModels[identity]);
         }
         timing = timingModels[identity];
         if (!timing)
@@ -5907,13 +6088,28 @@ function preflightBatch(batch) {
           fail("UNSUPPORTED", "Native layer reordering is unavailable.");
         continue;
       }
-      if (op.op === "setText" || op.op === "setTextStyle") {
-        if (layer) targetText(layer);
-        else if (createdTypes[identity] !== "createText")
+      if (
+        op.op === "setText" ||
+        op.op === "setTextStyle" ||
+        op.op === "setTextKeys" ||
+        op.op === "setTextRangeStyle"
+      ) {
+        if (layer) {
+          if (op.op === "setTextKeys") targetTextSource(layer);
+          else targetText(layer);
+        } else if (createdTypes[identity] !== "createText")
           fail("UNSUPPORTED", "Text edits require a text layer.");
-        if (op.op === "setTextStyle") {
+        if (op.op === "setTextStyle" || op.op === "setTextRangeStyle") {
           if (own(op.style, "font")) fonts["$op:" + i] = installedFont(op.style.font);
           if (own(op.style, "justify")) justifyEnum(op.style.justify);
+        }
+        if (op.op === "setTextKeys")
+          for (j = 0; j < op.keys.length; j += 1) frameTime(comp, op.keys[j].frame);
+        if (op.op === "setText") textLengths[identity] = op.text.length;
+        if (op.op === "setTextRangeStyle") {
+          if (!own(textLengths, identity) && layer)
+            textLengths[identity] = targetText(layer).value.text.length;
+          if (own(textLengths, identity)) textRangeBounds(op, textLengths[identity]);
         }
         continue;
       }
@@ -6436,8 +6632,7 @@ function configureBatchLayer(layer, op, font) {
     doc.applyFill = true;
     doc.fillColor = op.style.fill;
     doc.applyStroke = false;
-    if (own(op.style, "tracking")) doc.tracking = op.style.tracking;
-    if (own(op.style, "justify")) doc.justification = justifyEnum(op.style.justify);
+    applyDocStyle(doc, op.style);
     source.setValue(doc);
   } else if (op.op === "createShape") {
     root = layer.property(shapes.root);
@@ -6715,13 +6910,7 @@ function editBatchText(layer, op, font) {
   if (op.op === "setText") doc.text = op.text;
   else {
     if (own(op.style, "font")) doc.fontObject = font;
-    if (own(op.style, "size")) doc.fontSize = op.style.size;
-    if (own(op.style, "fill")) {
-      doc.applyFill = true;
-      doc.fillColor = op.style.fill;
-    }
-    if (own(op.style, "tracking")) doc.tracking = op.style.tracking;
-    if (own(op.style, "justify")) doc.justification = justifyEnum(op.style.justify);
+    applyDocStyle(doc, op.style);
   }
   source.setValue(doc);
   // AE may rename implicitly named text when content changes. Text edits do
@@ -7802,6 +7991,475 @@ function applyMask(op, layer, tokens, comp) {
     kIdx = prop.nearestKeyIndex(time);
     easeEffectKey(prop, kIdx, op.keys[i]);
   }
+}
+// ---- Stage 17 item 5 (D28): text animators, Source Text keys, range styles ----
+// Like targetText but allows keyed Source Text (setTextKeys replaces the keys).
+function targetTextSource(layer) {
+  var path = contract.batch.textDocumentPath,
+    source;
+  if (!(layer instanceof TextLayer)) fail("UNSUPPORTED", "Text edits require a text layer.");
+  source = layer.property(path[0]);
+  if (source) source = source.property(path[1]);
+  if (!source || typeof source.setValue !== "function")
+    fail("PROPERTY_NOT_FOUND", "Source Text is unavailable.");
+  if (source.expressionEnabled)
+    fail("UNSUPPORTED", "Expression-driven Source Text is not writable.");
+  if (!source.value || typeof source.value.text !== "string")
+    fail("INVALID_VALUE", "Source Text has an unexpected value type.");
+  return source;
+}
+function animatorParade(layer) {
+  var A = contract.batch.textAnimators,
+    group = layer.property(A.textGroup),
+    parade = group ? group.property(A.parade) : null;
+  if (!parade || typeof parade.addProperty !== "function")
+    fail("UNSUPPORTED", "This layer cannot hold text animators.");
+  return parade;
+}
+function animatorToken(target) {
+  if (own(target, "ref")) return "r:" + target.ref;
+  return "i:" + target.index;
+}
+function animatorPropState(holder, matchName) {
+  var prop = holder.property(matchName);
+  return {
+    keyed: prop ? prop.numKeys > 0 : false,
+    expressionEnabled: prop ? !!prop.expressionEnabled : false
+  };
+}
+function nativeAnimatorSlots(layer) {
+  var A = contract.batch.textAnimators,
+    parade = animatorParade(layer),
+    slots = [],
+    i,
+    j,
+    atom,
+    sels,
+    sel;
+  if (parade.numProperties > contract.batch.limits.inspectTextAnimators) return "incomplete";
+  for (i = 1; i <= parade.numProperties; i += 1) {
+    atom = parade.property(i);
+    var selectors = [];
+    sels = atom ? atom.property(A.selectors) : null;
+    if (sels)
+      for (j = 1; j <= sels.numProperties; j += 1) {
+        sel = sels.property(j);
+        selectors[selectors.length] = {
+          start: animatorPropState(sel, A.start),
+          end: animatorPropState(sel, A.end),
+          offset: animatorPropState(sel, A.offset)
+        };
+      }
+    slots[slots.length] = {
+      token: "i:" + i,
+      nativeIndex: i,
+      name: atom ? atom.name : "",
+      selectors: selectors
+    };
+  }
+  return slots;
+}
+function copyAnimatorSlotsForClone(slots) {
+  var out = [],
+    i,
+    s;
+  for (i = 0; i < slots.length; i += 1) {
+    s = slots[i];
+    out[out.length] = {
+      token: "-",
+      nativeIndex: 0,
+      name: s.name,
+      selectors: s.selectors
+    };
+  }
+  return out;
+}
+function ensureAnimatorModel(animatorModels, identity, op, layer, origins) {
+  var sourceSlots;
+  if (own(animatorModels, identity)) return animatorModels[identity];
+  if (!layer) {
+    if (own(origins, identity) && origins[identity]) {
+      sourceSlots = nativeAnimatorSlots(origins[identity]);
+      if (typeof sourceSlots === "string") animatorModels[identity] = sourceSlots;
+      else animatorModels[identity] = copyAnimatorSlotsForClone(sourceSlots);
+      return animatorModels[identity];
+    }
+    fail("UNSUPPORTED", "This layer cannot hold text animators.");
+  }
+  if (!(layer instanceof TextLayer))
+    fail("UNSUPPORTED", "Text animator edits require a text layer.");
+  animatorModels[identity] = nativeAnimatorSlots(layer);
+  if (own(op.layer, "ref") && typeof animatorModels[identity] !== "string")
+    animatorModels[identity] = copyAnimatorSlotsForClone(animatorModels[identity]);
+  return animatorModels[identity];
+}
+function animatorSlotIndex(slots, op) {
+  var token = animatorToken(op.animator),
+    i;
+  for (i = 0; i < slots.length; i += 1) if (slots[i].token === token) return i;
+  fail("PROPERTY_NOT_FOUND", "The animator does not exist or was removed earlier in this batch.");
+}
+function selectorFieldCheck(selector, field, value, comp) {
+  var i;
+  if (typeof value === "number") {
+    if (selector[field].expressionEnabled)
+      fail("UNSUPPORTED", "Expression-driven selector properties are not writable.");
+    if (selector[field].keyed)
+      fail("INVALID_VALUE", "Remove keys before setting a static selector value.");
+    return;
+  }
+  for (i = 0; i < value.length; i += 1) frameTime(comp, value[i].frame);
+  selector[field].keyed = true;
+}
+function preflightTextAnimator(op, slots, layer, comp) {
+  var index,
+    slot,
+    selectorIndex,
+    selector,
+    fields = ["start", "end", "offset"],
+    f;
+  if (slots === null) fail("UNSUPPORTED", "This layer type cannot hold text animators.");
+  if (typeof slots === "string")
+    fail("LIMIT_EXCEEDED", "The layer has more animators than the inspected bound.");
+  if (op.op === "addTextAnimator") {
+    if (layer && !animatorParade(layer).canAddProperty(contract.batch.textAnimators.atom))
+      fail("UNSUPPORTED", "This layer cannot hold text animators.");
+    if (slots.length >= contract.batch.limits.inspectTextAnimators)
+      fail("LIMIT_EXCEEDED", "Resulting layer would exceed the animator inspection limit.");
+    slot = {
+      token: "-",
+      nativeIndex: 0,
+      name: "",
+      selectors: [
+        {
+          start: { keyed: false, expressionEnabled: false },
+          end: { keyed: false, expressionEnabled: false },
+          offset: { keyed: false, expressionEnabled: false }
+        }
+      ]
+    };
+    if (op.ref !== null) slot.token = "r:" + op.ref;
+    slots[slots.length] = slot;
+    if (op.selector !== null)
+      for (f = 0; f < fields.length; f += 1)
+        if (own(op.selector, fields[f]) && op.selector[fields[f]] instanceof Array)
+          selectorFieldCheck(slot.selectors[0], fields[f], op.selector[fields[f]], comp);
+    return;
+  }
+  index = animatorSlotIndex(slots, op);
+  slot = slots[index];
+  if (op.op === "removeTextAnimator") {
+    slots.splice(index, 1);
+    return;
+  }
+  selectorIndex = op.selector;
+  if (selectorIndex > slot.selectors.length)
+    fail("PROPERTY_NOT_FOUND", "The animator has no selector at that index.");
+  selector = slot.selectors[selectorIndex - 1];
+  for (f = 0; f < fields.length; f += 1)
+    if (own(op.patch, fields[f]))
+      selectorFieldCheck(selector, fields[f], op.patch[fields[f]], comp);
+}
+function animatorTokensFor(animatorTokens, op, layer) {
+  var identity = targetIdentity(op.layer),
+    j;
+  if (!own(animatorTokens, identity)) {
+    animatorTokens[identity] = [];
+    for (j = 1; j <= animatorParade(layer).numProperties; j += 1)
+      animatorTokens[identity][j - 1] = own(op.layer, "id") ? "i:" + j : "-";
+  }
+  return animatorTokens[identity];
+}
+function animatorPropertyValue(key, value) {
+  if (key === "position") return [value[0], value[1], 0];
+  if (key === "scale") return [value[0], value[1], 100];
+  return value;
+}
+// Read-back comparison for one added animator property (the properties group
+// always enumerates propsChildren children, so never count them).
+function animatorValueMatches(key, readBack, wanted) {
+  var expected = animatorPropertyValue(key, wanted),
+    i;
+  if (expected instanceof Array) {
+    // Fill Color reads back as [r, g, b, a] (AE colour value): compare only
+    // the requested components; other arrays must match in length.
+    if (!(readBack instanceof Array)) return false;
+    if (key === "fillColor" ? readBack.length < 3 : readBack.length !== expected.length)
+      return false;
+    for (i = 0; i < expected.length; i += 1)
+      if (typeof readBack[i] !== "number" || Math.abs(readBack[i] - expected[i]) > 0.0001)
+        return false;
+    return true;
+  }
+  return typeof readBack === "number" && Math.abs(readBack - expected) <= 0.0001;
+}
+function applySelectorPatch(sel, patch, comp) {
+  var A = contract.batch.textAnimators,
+    advanced = sel.property(A.advanced),
+    fields = ["start", "end", "offset"],
+    names = [A.start, A.end, A.offset],
+    i,
+    j,
+    prop,
+    value,
+    time,
+    kIdx;
+  if (!advanced) fail("PROPERTY_NOT_FOUND", "The selector advanced group is unavailable.");
+  // The plan's start/end/offset are percentages: pin Units to percentage (1)
+  // first. With Units = index (2) the Percent family is hidden and refuses
+  // setValue/setValueAtTime; AE 26.5.4 probed. Based On is NOT the units
+  // property; it is "ADBE Text Range Type2" (1-4).
+  advanced.property(A.units).setValue(A.unitsByName.percentage);
+  if (own(patch, "basedOn")) advanced.property(A.type).setValue(A.basedOnByName[patch.basedOn]);
+  if (own(patch, "shape")) advanced.property(A.shape).setValue(A.shapesByName[patch.shape]);
+  for (i = 0; i < fields.length; i += 1) {
+    if (!own(patch, fields[i])) continue;
+    prop = sel.property(names[i]);
+    if (!prop) fail("PROPERTY_NOT_FOUND", "The selector property is unavailable.");
+    if (!prop.canVaryOverTime && patch[fields[i]] instanceof Array)
+      fail("PROPERTY_NOT_ANIMATABLE", "The selector property cannot be animated.");
+    value = patch[fields[i]];
+    if (typeof value === "number") prop.setValue(value);
+    else {
+      clearEffectKeys(prop);
+      for (j = 0; j < value.length; j += 1)
+        prop.setValueAtTime(frameTime(comp, value[j].frame), value[j].value);
+      for (j = 0; j < value.length; j += 1) {
+        time = frameTime(comp, value[j].frame);
+        kIdx = prop.nearestKeyIndex(time);
+        easeEffectKey(prop, kIdx, value[j].ease);
+      }
+    }
+  }
+}
+function applyTextAnimator(op, layer, tokens, comp) {
+  var A = contract.batch.textAnimators,
+    parade = animatorParade(layer),
+    added,
+    index,
+    atom,
+    props,
+    sels,
+    sel,
+    key,
+    i,
+    propKey,
+    prop;
+  if (op.op === "addTextAnimator") {
+    added = parade.addProperty(A.atom);
+    parade = animatorParade(layer);
+    if (
+      !added ||
+      typeof added.propertyIndex !== "number" ||
+      added.propertyIndex !== parade.numProperties
+    )
+      fail("HOST_EXCEPTION", "Added animator did not bind to the end of the animator parade.");
+    index = added.propertyIndex;
+    // addProperty invalidates earlier references (AE 26.5.4 probed): re-fetch
+    // the atom and the properties group before every add and after every add.
+    // The group always enumerates propsChildren children (hidden until
+    // activated), so verify each added property itself by reading it back,
+    // never the child count.
+    for (propKey in A.props)
+      if (own(A.props, propKey) && own(op.properties, propKey)) {
+        parade = animatorParade(layer);
+        atom = parade.property(index);
+        if (!atom) fail("HOST_EXCEPTION", "Added animator could not be reacquired.");
+        props = atom.property(A.propsGroup);
+        if (!props || typeof props.addProperty !== "function")
+          fail("HOST_EXCEPTION", "ADBE Text Animator Properties is unavailable.");
+        added = props.addProperty(A.props[propKey]);
+        if (!added) fail("HOST_EXCEPTION", "Animator property " + propKey + " could not be added.");
+        added.setValue(animatorPropertyValue(propKey, op.properties[propKey]));
+        parade = animatorParade(layer);
+        atom = parade.property(index);
+        prop = atom ? atom.property(A.propsGroup).property(A.props[propKey]) : null;
+        // canSetExpression is the native "added" marker: false on the
+        // dormant children, true once addProperty activated it.
+        if (
+          !prop ||
+          prop.canSetExpression !== true ||
+          !animatorValueMatches(propKey, prop.value, op.properties[propKey])
+        )
+          fail(
+            "HOST_EXCEPTION",
+            "Animator property " + propKey + " did not read back after being added."
+          );
+      }
+    parade = animatorParade(layer);
+    atom = parade.property(index);
+    sels = atom ? atom.property(A.selectors) : null;
+    if (!sels || typeof sels.addProperty !== "function")
+      fail("HOST_EXCEPTION", "ADBE Text Selectors is unavailable.");
+    sel = sels.addProperty(A.selector);
+    if (!sel) fail("HOST_EXCEPTION", "A range selector could not be added.");
+    parade = animatorParade(layer);
+    atom = parade.property(index);
+    sels = atom ? atom.property(A.selectors) : null;
+    sel = sels ? sels.property(sels.numProperties) : null;
+    if (!sel || sel.matchName !== A.selector)
+      fail("HOST_EXCEPTION", "The added range selector could not be reacquired.");
+    if (op.selector !== null) applySelectorPatch(sel, op.selector, comp);
+    if (op.name !== null && atom) atom.name = op.name;
+    tokens[tokens.length] = "-";
+    if (op.ref !== null) tokens[tokens.length - 1] = "r:" + op.ref;
+    return;
+  }
+  key = animatorToken(op.animator);
+  index = -1;
+  for (i = 0; i < tokens.length; i += 1) if (tokens[i] === key) index = i;
+  if (index < 0) fail("PROPERTY_NOT_FOUND", "The animator changed after preflight.");
+  atom = animatorParade(layer).property(index + 1);
+  if (!atom) fail("PROPERTY_NOT_FOUND", "The animator changed after preflight.");
+  if (op.op === "removeTextAnimator") {
+    atom.remove();
+    tokens.splice(index, 1);
+    return;
+  }
+  sels = atom.property(A.selectors);
+  sel = sels ? sels.property(op.selector) : null;
+  if (!sel) fail("PROPERTY_NOT_FOUND", "The selector changed after preflight.");
+  applySelectorPatch(sel, op.patch, comp);
+}
+function validateTextAnimatorOperation(op, animatorRefs, index) {
+  var identity = own(op.layer, "id") ? "$id:" + op.layer.id : "$ref:" + op.layer.ref;
+  if (op.op === "addTextAnimator") {
+    if (op.ref === null) return;
+    if (own(animatorRefs, "$" + op.ref))
+      batchFail("VALIDATION_FAILED", "Duplicate text animator reference.", index);
+    animatorRefs["$" + op.ref] = identity;
+    return;
+  }
+  if (own(op.animator, "ref")) {
+    if (animatorRefs["$" + op.animator.ref] !== identity)
+      batchFail(
+        "VALIDATION_FAILED",
+        "Animator references must name an earlier addTextAnimator on the same layer.",
+        index
+      );
+  } else if (!own(op.layer, "id"))
+    batchFail(
+      "VALIDATION_FAILED",
+      "Inspected animator indices address inspected layer IDs; use animator refs on created layers.",
+      index
+    );
+  if (
+    op.op === "setTextAnimatorSelector" &&
+    !(
+      typeof op.selector === "number" &&
+      isFinite(op.selector) &&
+      Math.floor(op.selector) === op.selector &&
+      op.selector >= 1
+    )
+  )
+    batchFail("INVALID_VALUE", "The selector index must be a positive integer.", index);
+}
+// Hold keys on Source Text; replaces every existing key.
+function applyTextKeys(layer, op, comp) {
+  var source = targetTextSource(layer),
+    i,
+    time,
+    kIdx,
+    doc,
+    value;
+  clearEffectKeys(source);
+  for (i = 0; i < op.keys.length; i += 1) {
+    doc = source.value;
+    doc.text = op.keys[i].text;
+    source.setValueAtTime(frameTime(comp, op.keys[i].frame), doc);
+  }
+  for (i = 0; i < op.keys.length; i += 1) {
+    time = frameTime(comp, op.keys[i].frame);
+    kIdx = source.nearestKeyIndex(time);
+    if (Math.abs(source.keyTime(kIdx) - time) >= 0.0000001)
+      fail("HOST_EXCEPTION", "A Source Text key did not land at the requested frame.");
+    source.setInterpolationTypeAtKey(
+      kIdx,
+      KeyframeInterpolationType.HOLD,
+      KeyframeInterpolationType.HOLD
+    );
+  }
+  if (source.numKeys !== op.keys.length)
+    fail("HOST_EXCEPTION", "Source Text key count did not match the request.");
+  for (i = 1; i <= source.numKeys; i += 1) {
+    value = source.keyValue(i);
+    if (!value || value.text !== op.keys[i - 1].text)
+      fail("HOST_EXCEPTION", "A Source Text key did not read back with its requested text.");
+  }
+}
+// Shared TextDocument style writer for setTextStyle, createText.style and
+// setTextRangeStyle. Setting any stroke field implies applyStroke true unless
+// the same patch sets applyStroke explicitly.
+function applyDocStyle(doc, style) {
+  if (own(style, "size")) doc.fontSize = style.size;
+  if (own(style, "fill")) {
+    doc.applyFill = true;
+    doc.fillColor = style.fill;
+  }
+  if (own(style, "tracking")) doc.tracking = style.tracking;
+  if (own(style, "justify")) doc.justification = justifyEnum(style.justify);
+  // Leading 0 means auto leading; any other value turns auto leading off.
+  if (own(style, "leading")) {
+    if (style.leading === 0) doc.autoLeading = true;
+    else {
+      doc.autoLeading = false;
+      doc.leading = style.leading;
+    }
+  }
+  if (own(style, "allCaps") || own(style, "smallCaps")) applyDocCaps(doc, style);
+  if (own(style, "baselineShift")) doc.baselineShift = style.baselineShift;
+  if (own(style, "applyStroke")) doc.applyStroke = !!style.applyStroke;
+  else if (own(style, "strokeColor") || own(style, "strokeWidth") || own(style, "strokeOverFill"))
+    doc.applyStroke = true;
+  if (own(style, "strokeColor")) doc.strokeColor = style.strokeColor;
+  if (own(style, "strokeWidth")) doc.strokeWidth = style.strokeWidth;
+  if (own(style, "strokeOverFill")) doc.strokeOverFill = !!style.strokeOverFill;
+}
+// TextDocument/CharacterRange allCaps and smallCaps are read-only; the one
+// writable caps state is fontCapsOption (AE 24.0+), a single enum, so caps
+// are one of normal / small / all. A true field selects its state (allCaps
+// wins when both are true); a false field clears only its own state.
+function applyDocCaps(doc, style) {
+  var caps;
+  if (typeof FontCapsOption === "undefined")
+    fail("UNSUPPORTED", "Setting allCaps or smallCaps needs AE 24.0 or newer.");
+  caps = doc.fontCapsOption;
+  if (own(style, "smallCaps")) {
+    if (style.smallCaps) caps = FontCapsOption.FONT_SMALL_CAPS;
+    else if (caps === FontCapsOption.FONT_SMALL_CAPS) caps = FontCapsOption.FONT_NORMAL_CAPS;
+  }
+  if (own(style, "allCaps")) {
+    if (style.allCaps) caps = FontCapsOption.FONT_ALL_CAPS;
+    else if (caps === FontCapsOption.FONT_ALL_CAPS) caps = FontCapsOption.FONT_NORMAL_CAPS;
+  }
+  doc.fontCapsOption = caps;
+}
+// The batch carries a 1-based start; native characterRange(start, end) takes a
+// 0-based start and an exclusive end (AE 26.5.4 verified) and throws
+// "Character index range is outside of TextDocument bounds" past the text.
+function textRangeBounds(op, textLength) {
+  var start = op.start - 1,
+    end = start + op.length;
+  if (start < 0 || end > textLength)
+    fail("INVALID_VALUE", "The character range is outside the layer text.");
+  return [start, end];
+}
+// Per-character range patch via TextDocument.characterRange (AE 24.3+).
+function applyTextRangeStyle(layer, op) {
+  var source = targetText(layer),
+    doc = source.value,
+    bounds,
+    range;
+  if (typeof doc.characterRange !== "function")
+    fail("UNSUPPORTED", "Per-character ranges need AE 24.3 or newer.");
+  bounds = textRangeBounds(op, doc.text.length);
+  range = doc.characterRange(bounds[0], bounds[1]);
+  if (!range) fail("HOST_EXCEPTION", "characterRange returned no range.");
+  // Paragraph-level fields are not character-range writable.
+  if (own(op.style, "font") || own(op.style, "justify") || own(op.style, "leading"))
+    fail("UNSUPPORTED", "setTextRangeStyle cannot change font, justify or leading of a range.");
+  applyDocStyle(range, op.style);
+  source.setValue(doc);
 }
 // ---- D15 expressions and D16 presets ----
 function requireExpressionEngine() {
@@ -9632,6 +10290,7 @@ function applyBatch(batch, result) {
     revisionAtStart = -1,
     effectTokens = {},
     maskTokens = {},
+    animatorTokens = {},
     completed = 0;
   if (batch.compId === null) context = preflightProject(batch);
   else context = preflightBatch(batch);
@@ -9813,7 +10472,11 @@ function applyBatch(batch, result) {
         continue;
       }
       if (own(contract.batch.layerTypes, op.op)) {
-        if (op.op === "createText") layer = comp.layers.addText(op.text);
+        if (op.op === "createText")
+          layer =
+            op.box !== null && op.box !== undefined
+              ? comp.layers.addBoxText([op.box.width, op.box.height], op.text)
+              : comp.layers.addText(op.text);
         else if (op.op === "createShape") layer = comp.layers.addShape();
         else if (op.op === "createNull") layer = comp.layers.addNull(comp.duration);
         else if (op.op === "createImage") {
@@ -9929,6 +10592,8 @@ function applyBatch(batch, result) {
           }
         } else if (listed(contract.batch.maskOperations, op.op))
           applyMask(op, layer, maskTokensFor(maskTokens, op, layer), comp);
+        else if (listed(contract.batch.textAnimatorOperations, op.op))
+          applyTextAnimator(op, layer, animatorTokensFor(animatorTokens, op, layer), comp);
         else if (
           op.op === "setFill" ||
           op.op === "addFill" ||
@@ -9948,6 +10613,8 @@ function applyBatch(batch, result) {
           editBatchText(layer, op, context.fonts["$op:" + i]);
         else if (op.op === "setSeparateDimensions") applySetSeparateDimensions(layer, op);
         else if (op.op === "setAutoOrient") applySetAutoOrient(layer, op);
+        else if (op.op === "setTextKeys") applyTextKeys(layer, op, comp);
+        else if (op.op === "setTextRangeStyle") applyTextRangeStyle(layer, op);
         else {
           property = targetProperty(layer, op.path, op.op !== "setProperty");
           if (op.op === "setKeyframes" || op.op === "removeKeyframes" || op.op === "setKeyEase")
