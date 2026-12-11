@@ -124,6 +124,28 @@ test("ae_capabilities {ops} returns exact signatures and moved notes without cal
   assert.ok(byOp.setCompSettings!.notes.includes("Comp settings:"));
   assert.ok(byOp.setCompSettings!.notes.includes("only operation"));
 
+  // Shape modifiers (D29) serve their per-type param table from the contract.
+  const modifiers = await call("ae_capabilities", {
+    ops: ["addShapeModifier", "setShapeModifier", "removeShapeModifier"]
+  });
+  assert.equal(modifiers.isError, false);
+  const modifierOps = Object.fromEntries(
+    (modifiers.data.ops as { op: string; signature: string; notes: string }[]).map((e) => [e.op, e])
+  );
+  assert.ok(modifierOps.addShapeModifier!.signature.includes("group"));
+  assert.ok(modifierOps.setShapeModifier!.signature.includes("type: repeater|offsetPaths"));
+  assert.ok(modifierOps.setShapeModifier!.signature.includes("modifier:"));
+  assert.ok(modifierOps.removeShapeModifier!.signature.includes('{op: "removeShapeModifier"'));
+  for (const entry of Object.values(modifierOps))
+    for (const text of [
+      "Shape modifiers;",
+      "repeater:",
+      "copies",
+      "excludeIntersections",
+      "randomSeed"
+    ])
+      assert.ok(entry.notes.includes(text), `${text} should be served with the notes`);
+
   // Core ops are also queryable.
   const core = await call("ae_capabilities", { ops: ["createText"] });
   assert.equal(core.isError, false);

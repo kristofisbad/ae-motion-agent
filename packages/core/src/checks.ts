@@ -40,7 +40,11 @@ const VISUAL = new Set<string>([
   "addMask",
   "setMask",
   "setMaskKeys",
-  "removeMask"
+  "removeMask",
+  // D29: a shape modifier changes what the layer draws.
+  "addShapeModifier",
+  "setShapeModifier",
+  "removeShapeModifier"
 ]);
 // Evenly samples sorted distinct frames down to the render/check frame limit.
 export function sampleFrames(frames: Iterable<number>): number[] {
@@ -122,6 +126,10 @@ export function checkFrames(
     if (op.op === "setTrimPaths" || op.op === "addTrimPaths")
       for (const val of Object.values(op.trim))
         if (Array.isArray(val)) for (const key of val) frames.push(key.frame);
+    if (op.op === "setShapeModifier" || op.op === "addShapeModifier")
+      for (const val of Object.values(op.params))
+        if (Array.isArray(val) && typeof val[0] === "object")
+          for (const key of val as { frame: number }[]) frames.push(key.frame);
     if (op.op === "setTiming")
       for (const frame of [op.timing.startFrame, op.timing.inFrame])
         if (frame !== undefined) frames.push(frame);

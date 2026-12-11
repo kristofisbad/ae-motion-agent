@@ -1222,3 +1222,115 @@ export function compSettingsPlans(context: PlanContext): Record<string, EditPlan
     ])
   };
 }
+// Stage 17 item 7 (D29): add, patch, key and remove shape modifiers in one plan.
+// The first plan builds a repeater fan with a keyed offset and a Round Corners
+// inside the shape group; the second patches static Offset Paths and Twist.
+export function shapeModifierPlans(context: PlanContext): Record<string, EditPlan> {
+  const badge = { ref: "badge" } as const;
+  return {
+    shapeModifiersMixed: editPlan(context, [
+      {
+        op: "createShape",
+        ref: "badge",
+        name: "Modifier badge",
+        shape: "rect",
+        size: [320, 180],
+        roundness: 12,
+        fill: "#FF5A36",
+        position: [960, 540]
+      },
+      {
+        op: "addShapeModifier",
+        layer: badge,
+        type: "repeater",
+        params: {
+          copies: 6,
+          composite: "above",
+          anchor: [10, 20],
+          position: [0, -60],
+          scale: [90, 90],
+          rotation: -8,
+          startOpacity: 100,
+          endOpacity: 15
+        }
+      },
+      {
+        op: "addShapeModifier",
+        layer: badge,
+        group: [1],
+        type: "roundCorners",
+        params: { radius: 6 }
+      },
+      {
+        op: "setShapeModifier",
+        layer: badge,
+        modifier: [2],
+        type: "repeater",
+        params: {
+          offset: [
+            { frame: 0, value: 0, ease: "easeOut" },
+            { frame: 24, value: 60, ease: "easeIn" }
+          ]
+        }
+      },
+      { op: "removeShapeModifier", layer: badge, modifier: [1, 3] }
+    ]),
+    shapeModifiersStatic: editPlan(context, [
+      {
+        op: "createShape",
+        ref: "badge",
+        name: "Offset badge",
+        shape: "ellipse",
+        size: [240, 240],
+        fill: "#33C2FF",
+        position: [960, 540]
+      },
+      {
+        op: "addShapeModifier",
+        layer: badge,
+        type: "offsetPaths",
+        params: { amount: 24, lineJoin: "miter", miterLimit: 8, copies: 3, copyOffset: 30 }
+      },
+      {
+        op: "setShapeModifier",
+        layer: badge,
+        modifier: [2],
+        type: "offsetPaths",
+        params: { amount: 40 }
+      },
+      {
+        op: "addShapeModifier",
+        layer: badge,
+        type: "twist",
+        params: {
+          angle: [
+            { frame: 0, value: 0, ease: "linear" },
+            { frame: 30, value: 180, ease: "linear" }
+          ],
+          center: [0, 0]
+        }
+      },
+      {
+        op: "addShapeModifier",
+        layer: badge,
+        type: "zigZag",
+        params: { size: 12, ridgesPerSegment: 3, points: "smooth" }
+      },
+      { op: "addShapeModifier", layer: badge, type: "puckerBloat", params: { amount: -35 } },
+      { op: "addShapeModifier", layer: badge, type: "mergePaths", params: { mode: "add" } },
+      {
+        op: "addShapeModifier",
+        layer: badge,
+        type: "wigglePaths",
+        params: {
+          size: 9,
+          detail: 3,
+          points: "smooth",
+          wigglesPerSecond: 2,
+          correlation: 40,
+          randomSeed: 7
+        }
+      }
+    ])
+  };
+}

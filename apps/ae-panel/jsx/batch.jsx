@@ -464,6 +464,9 @@ function batchField(value, type) {
   if (type === "style") return validTextStyle(value, true);
   if (type === "roundness") return boundedNumber(value, 0, contract.batch.geometryCoordinate);
   if (type === "trimPatch") return validTrimPatch(value);
+  if (type === "shapeModifierType")
+    return typeof value === "string" && own(contract.batch.shapeModifiers.types, value);
+  if (type === "shapeModifierParams") return validShapeModifierParams(value);
   if (type === "imageFile") return validImageFile(value);
   if (type === "fitSize")
     return vectorMatches(value, 2, 0, 32000) && (value[0] === 0) === (value[1] === 0);
@@ -1463,6 +1466,55 @@ function validTrimPatch(value) {
       validTrimField(value.offset, -contract.batch.trimOffset, contract.batch.trimOffset))
   );
 }
+// Stage 17 item 7 (D29): structural gate for a modifier patch; the per-type
+// names, kinds and bounds are checked in preflightShapeModifier.
+function validShapeModifierKeys(value) {
+  var i;
+  if (!(value instanceof Array) || value.length < 1) return false;
+  if (value.length > contract.batch.limits.keys) return false;
+  for (i = 0; i < value.length; i += 1) {
+    if (!exactFields(value[i], ["frame", "value", "ease"])) return false;
+    if (!integer(value[i].frame, 0)) return false;
+    if (!boundedNumber(value[i].value, -contract.batch.shapeAngle, contract.batch.shapeAngle))
+      return false;
+    if (!effectEase(value[i].ease)) return false;
+    if (i > 0 && value[i].frame <= value[i - 1].frame) return false;
+  }
+  return true;
+}
+function validShapeModifierParams(value) {
+  var key;
+  if (!record(value)) return false;
+  for (key in value)
+    if (own(value, key)) {
+      if (typeof value[key] === "number") {
+        if (!isFinite(value[key])) return false;
+      } else if (typeof value[key] === "string") {
+        if (value[key].length < 1 || value[key].length > 64) return false;
+      } else if (value[key] instanceof Array) {
+        if (!validShapeModifierKeys(value[key])) {
+          if (value[key].length !== 2) return false;
+          if (
+            !boundedNumber(
+              value[key][0],
+              -contract.batch.geometryCoordinate,
+              contract.batch.geometryCoordinate
+            )
+          )
+            return false;
+          if (
+            !boundedNumber(
+              value[key][1],
+              -contract.batch.geometryCoordinate,
+              contract.batch.geometryCoordinate
+            )
+          )
+            return false;
+        }
+      } else return false;
+    }
+  return true;
+}
 function validStrokeDashes(value) {
   var dashes = contract.batch.strokeDashes,
     key,
@@ -2298,6 +2350,9 @@ function validateBatch(batch) {
         op.op === "setRoundness" ||
         op.op === "setTrimPaths" ||
         op.op === "addTrimPaths" ||
+        op.op === "addShapeModifier" ||
+        op.op === "setShapeModifier" ||
+        op.op === "removeShapeModifier" ||
         op.op === "setBlendMode" ||
         op.op === "setLayerEnabled" ||
         op.op === "setGuideLayer" ||
@@ -2372,6 +2427,7 @@ function validateKeyRetimeConflicts(operations) {
       !(op["trim"].offset instanceof Array)
     )
       continue;
+    if (op.op === "setShapeModifier" && !hasKeyedModifierParam(op.params)) continue;
     if ((op.op === "copyAnimation" || op.op === "copyEffects") && !(op.to instanceof Array))
       batchFail(
         "VALIDATION_FAILED",
@@ -3051,6 +3107,8 @@ function nativeVectorNodes(layer) {
           end: flags(item, shapes.trimPathsEnd),
           offset: flags(item, shapes.trimPathsOffset)
         };
+      if (modifierType(item.matchName) !== null)
+        node.modifier = modifierFlags(item, modifierType(item.matchName));
       if (item.matchName === shapes.group) {
         contents = item.property(shapes.contents);
         if (!contents) fail("PROPERTY_NOT_FOUND", "A vector group has no contents.");
@@ -3075,6 +3133,181 @@ function vectorGroupNodes(nodes, path) {
     nodes = node.children;
   }
   return nodes;
+}
+// Stage 17 item 7 (D29): the modifier type a native filter matchName stands for.
+function modifierType(matchName) {
+  var types = contract.batch.shapeModifiers.types,
+    key;
+  for (key in types) if (own(types, key) && types[key].matchName === matchName) return key;
+  return null;
+}
+// One shaped property of a modifier: an optional group level, then the property.
+function modifierProperty(item, path) {
+  var owner = item,
+    i;
+  for (i = 0; i < path.length - 1; i += 1) {
+    owner = item.property(path[i]);
+    if (!owner) fail("UNSUPPORTED", "The " + path[i] + " modifier group is unavailable.");
+  }
+  var property = owner.property(path[path.length - 1]);
+  if (!property)
+    fail("UNSUPPORTED", "The " + path[path.length - 1] + " modifier property is unavailable.");
+  return property;
+}
+// Ordered preflight state: every param's keyed/expression flags, plus the native
+// value of an enum param (the miter limit rule reads the line join).
+function modifierFlags(item, type) {
+  var spec = contract.batch.shapeModifiers.types[type],
+    params = {},
+    key,
+    property,
+    flagsOut;
+  for (key in spec.params)
+    if (own(spec.params, key)) {
+      property = modifierProperty(item, spec.params[key].prop);
+      flagsOut = { keyed: property.numKeys > 0, expressionEnabled: !!property.expressionEnabled };
+      if (spec.params[key].kind === "enum") {
+        try {
+          flagsOut.value = property.value;
+        } catch (readError) {
+          flagsOut.value = null;
+        }
+      }
+      params[key] = flagsOut;
+    }
+  return { type: type, params: params };
+}
+// A freshly added modifier reports AE's defaults: unkeyed, and a Miter line join
+// for Offset Paths (the only modifier whose params depend on another param).
+function addedModifierFlags(type, params) {
+  var spec = contract.batch.shapeModifiers.types[type],
+    flagsOut = { type: type, params: {} },
+    key,
+    value;
+  for (key in spec.params)
+    if (own(spec.params, key)) {
+      flagsOut.params[key] = { keyed: false, expressionEnabled: false };
+      value = spec.params[key].default;
+      if (spec.params[key].kind === "enum")
+        flagsOut.params[key].value = own(params, key)
+          ? spec.params[key].values[params[key]]
+          : spec.params[key].values[value];
+    }
+  for (key in params)
+    if (own(params, key) && params[key] instanceof Array && typeof params[key][0] === "object")
+      flagsOut.params[key].keyed = true;
+  return flagsOut;
+}
+// AE hides Miter Limit under a Round or Bevel line join, so a limit needs a
+// resulting Miter join (the patch's own join, or the one already in place).
+function modifierMiterProblem(params, currentJoin) {
+  if (!own(params, "miterLimit")) return null;
+  if (own(params, "lineJoin"))
+    return params.lineJoin === "miter" ? null : "miterLimit needs lineJoin miter.";
+  // An unreadable join proves nothing, so the patch has to name the join.
+  if (currentJoin === null) return "miterLimit needs lineJoin miter.";
+  return currentJoin === contract.batch.strokeLineJoins.miter
+    ? null
+    : "miterLimit needs a Miter line join.";
+}
+// A param's value against its contract spec (the host's last gate before AE).
+function modifierParamProblem(param, value) {
+  var i;
+  if (value instanceof Array && typeof value[0] === "object") {
+    if (param.keyable !== true) return "a static value is required.";
+    for (i = 0; i < value.length; i += 1)
+      if (!boundedNumber(value[i].value, param.min, param.max))
+        return "key values must be within " + param.min + ".." + param.max + ".";
+    return null;
+  }
+  if (param.kind === "enum")
+    return typeof value === "string" && own(param.values, value)
+      ? null
+      : "one of " + modifierEnumNames(param.values) + " is required.";
+  if (param.kind === "pair") {
+    if (!(value instanceof Array) || value.length !== 2) return "a [x, y] point is required.";
+    for (i = 0; i < 2; i += 1)
+      if (!boundedNumber(value[i], param.min, param.max))
+        return "a point within " + param.min + ".." + param.max + " is required.";
+    return null;
+  }
+  if (!boundedNumber(value, param.min, param.max))
+    return "a number within " + param.min + ".." + param.max + " is required.";
+  if (param.kind === "integer" && value !== Math.floor(value)) return "a whole number is required.";
+  return null;
+}
+function modifierEnumNames(values) {
+  var names = [],
+    key;
+  for (key in values) if (own(values, key)) names[names.length] = key;
+  return names.join(", ");
+}
+function hasKeyedModifierParam(params) {
+  var key;
+  for (key in params)
+    if (own(params, key) && params[key] instanceof Array && typeof params[key][0] === "object")
+      return true;
+  return false;
+}
+function preflightShapeModifier(nodes, op, comp) {
+  var spec = contract.batch.shapeModifiers.types[op.type],
+    params = op.params,
+    group,
+    node,
+    key,
+    flags,
+    problem,
+    i;
+  if (op.op !== "removeShapeModifier" && !spec)
+    fail("UNSUPPORTED", "Unsupported shape modifier type.");
+  if (spec)
+    for (key in params)
+      if (own(params, key)) {
+        if (!own(spec.params, key))
+          fail("UNSUPPORTED", "Unknown " + op.type + " parameter " + key + ".");
+        problem = modifierParamProblem(spec.params[key], params[key]);
+        if (problem) fail("INVALID_VALUE", key + ": " + problem);
+        if (params[key] instanceof Array && typeof params[key][0] === "object")
+          for (i = 0; i < params[key].length; i += 1) frameTime(comp, params[key][i].frame);
+      }
+  if (op.op === "addShapeModifier") {
+    if (!spec) fail("UNSUPPORTED", "Unsupported shape modifier type.");
+    problem = modifierMiterProblem(params, contract.batch.strokeLineJoins.miter);
+    if (problem) fail("INVALID_VALUE", problem);
+    group = vectorGroupNodes(nodes, op.group);
+    group[group.length] = {
+      matchName: spec.matchName,
+      children: null,
+      paint: null,
+      modifier: addedModifierFlags(op.type, params)
+    };
+    return;
+  }
+  group = vectorGroupNodes(nodes, op.vector.slice(0, op.vector.length - 1));
+  node = group[op.vector[op.vector.length - 1] - 1];
+  if (!node) fail("PROPERTY_NOT_FOUND", "The vector item does not exist.");
+  if (!node.modifier) fail("INVALID_VALUE", "The addressed vector item is not a shape modifier.");
+  if (op.op === "removeShapeModifier") {
+    group.splice(op.vector[op.vector.length - 1] - 1, 1);
+    return;
+  }
+  if (node.modifier.type !== op.type)
+    fail("INVALID_VALUE", "The addressed vector item is not the named shape modifier.");
+  for (key in params)
+    if (own(params, key)) {
+      flags = node.modifier.params[key];
+      if (!flags) fail("PROPERTY_NOT_FOUND", "The " + key + " modifier param is unavailable.");
+      if (flags.expressionEnabled)
+        fail("UNSUPPORTED", "Expression-driven modifier params are not writable.");
+      if (params[key] instanceof Array && typeof params[key][0] === "object") flags.keyed = true;
+      else if (flags.keyed) fail("INVALID_VALUE", "Static modifier edits refuse keyed params.");
+    }
+  flags = node.modifier.params.lineJoin;
+  problem = modifierMiterProblem(
+    params,
+    flags && typeof flags.value === "number" ? flags.value : null
+  );
+  if (problem) fail("INVALID_VALUE", problem);
 }
 function preflightPaint(nodes, op, comp) {
   var shapes = contract.batch.shapes,
@@ -5362,7 +5595,10 @@ function preflightBatch(batch) {
         op.op === "addStroke" ||
         op.op === "setRoundness" ||
         op.op === "setTrimPaths" ||
-        op.op === "addTrimPaths"
+        op.op === "addTrimPaths" ||
+        op.op === "addShapeModifier" ||
+        op.op === "setShapeModifier" ||
+        op.op === "removeShapeModifier"
       ) {
         if (!own(vectorModels, identity)) {
           if (!layer) fail("UNSUPPORTED", "Vector edits require a shape layer.");
@@ -5373,6 +5609,8 @@ function preflightBatch(batch) {
         if (op.op === "setRoundness") preflightRoundness(vectorModels[identity], op);
         else if (op.op === "setTrimPaths" || op.op === "addTrimPaths")
           preflightTrim(vectorModels[identity], op, comp);
+        else if (listed(contract.batch.shapeModifierOperations, op.op))
+          preflightShapeModifier(vectorModels[identity], op, comp);
         else preflightPaint(vectorModels[identity], op, comp);
         continue;
       }
@@ -6354,6 +6592,73 @@ function editBatchTrim(layer, op, comp) {
   if (own(trimPatch, "start")) writeField(shapes.trimPathsStart, trimPatch.start);
   if (own(trimPatch, "end")) writeField(shapes.trimPathsEnd, trimPatch.end);
   if (own(trimPatch, "offset")) writeField(shapes.trimPathsOffset, trimPatch.offset);
+}
+// Stage 17 item 7 (D29): one shape modifier addressed by its inspected path.
+// With a type the item must be that modifier; without one (remove) it must be
+// one of the supported modifiers.
+function vectorModifierItem(layer, path, type) {
+  var group = vectorContents(layer, path.slice(0, path.length - 1)),
+    index = path[path.length - 1],
+    item;
+  if (index > group.numProperties)
+    fail("PROPERTY_NOT_FOUND", "A vector item changed after preflight.");
+  item = group.property(index);
+  if (!item) fail("PROPERTY_NOT_FOUND", "A vector item changed after preflight.");
+  if (type === null) {
+    if (modifierType(item.matchName) === null)
+      fail("INVALID_VALUE", "The addressed vector item is not a shape modifier.");
+    return item;
+  }
+  if (item.matchName !== contract.batch.shapeModifiers.types[type].matchName)
+    fail("INVALID_VALUE", "A vector item changed after preflight.");
+  return item;
+}
+// Static values, [x, y] points, named enums and named-ease keys on keyable
+// params. A line join is written before the Miter Limit it governs.
+function writeShapeModifierParams(item, type, params, comp) {
+  var spec = contract.batch.shapeModifiers.types[type],
+    key,
+    param,
+    property,
+    value;
+  for (key in spec.params)
+    if (own(spec.params, key) && key !== "miterLimit" && own(params, key)) {
+      param = spec.params[key];
+      value = params[key];
+      property = modifierProperty(item, param.prop);
+      if (value instanceof Array && typeof value[0] === "object")
+        writeNamedKeys(property, value, comp);
+      else if (param.kind === "enum") property.setValue(param.values[value]);
+      else property.setValue(value);
+    }
+  if (own(params, "miterLimit"))
+    modifierProperty(item, spec.params.miterLimit.prop).setValue(params.miterLimit);
+}
+function editBatchShapeModifier(layer, op, comp) {
+  var spec = contract.batch.shapeModifiers.types[op.type],
+    group,
+    count,
+    item;
+  if (op.op === "addShapeModifier") {
+    if (!spec) fail("UNSUPPORTED", "Unsupported shape modifier type.");
+    group = vectorContents(layer, op.group);
+    if (typeof group.canAddProperty !== "function" || !group.canAddProperty(spec.matchName))
+      fail("UNSUPPORTED", "The target vector group cannot hold this shape modifier.");
+    count = group.numProperties;
+    group.addProperty(spec.matchName);
+    // Additions invalidate held indexed wrappers: reacquire from the layer root.
+    group = vectorContents(layer, op.group);
+    if (group.numProperties !== count + 1 || group.property(count + 1).matchName !== spec.matchName)
+      fail("HOST_EXCEPTION", "Native shape modifier addition did not append exactly one item.");
+    writeShapeModifierParams(group.property(count + 1), op.type, op.params, comp);
+    return;
+  }
+  item = vectorModifierItem(layer, op.vector, op.op === "removeShapeModifier" ? null : op.type);
+  if (op.op === "removeShapeModifier") {
+    item.remove();
+    return;
+  }
+  writeShapeModifierParams(item, op.type, op.params, comp);
 }
 function preflightLayerStyle(layer, op) {
   var ls = contract.batch.layerStyles,
@@ -9275,6 +9580,8 @@ function applyBatch(batch, result) {
         else if (op.op === "setRoundness") editBatchRoundness(layer, op);
         else if (op.op === "setTrimPaths" || op.op === "addTrimPaths")
           editBatchTrim(layer, op, comp);
+        else if (listed(contract.batch.shapeModifierOperations, op.op))
+          editBatchShapeModifier(layer, op, comp);
         else if (op.op === "setOrder") {
           if (layer.index > op.index) layer.moveBefore(comp.layer(op.index));
           else if (layer.index < op.index) layer.moveAfter(comp.layer(op.index));

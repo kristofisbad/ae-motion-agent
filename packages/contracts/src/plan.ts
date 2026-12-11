@@ -1,8 +1,10 @@
 import {
   BATCH_CONTRACT,
   LAYER_STYLE_FIELD_BOUNDS,
+  SHAPE_MODIFIER_TYPES,
   TEXT_JUSTIFICATIONS,
   batchProblem,
+  shapeModifierParamsProblem,
   maskFieldsValid,
   maskKeyValueValid,
   maskShapeClosed,
@@ -19,6 +21,8 @@ import {
   type HostBatch,
   type LayerTarget,
   type ShapeGeometry,
+  type ShapeModifierType,
+  type ShapeModifierParams,
   type Pair,
   type Rgb,
   type PropertyValue,
@@ -132,6 +136,11 @@ export interface PlanTrimPatch {
   end?: number | PlanTrimKey[];
   offset?: number | PlanTrimKey[];
 }
+// Stage 17 item 7 (D29): one shape modifier's parameters, named per type in the
+// operations contract. Numbers and [x, y] points are static; a keyable numeric
+// parameter also takes named-ease keys.
+export type PlanShapeModifierValue = number | Pair | string | PlanTrimKey[];
+export type PlanShapeModifierParams = Record<string, PlanShapeModifierValue>;
 // Effect parameters by matchName or exact name (ae_describe_effect); values as
 // in EffectValue, plus dropdown item names. The core resolves names first.
 export type PlanEffectParams = Record<string, EffectValue>;
@@ -252,6 +261,24 @@ export type PlanOperation =
       index: number;
       trim: PlanTrimPatch;
     }
+  // Stage 17 item 7 (D29): shape path modifiers. add appends one filter at the
+  // end of a group's contents (default: the layer's root contents), where AE
+  // applies it to every path above it in that group.
+  | {
+      op: "addShapeModifier";
+      layer: LayerTarget;
+      type: ShapeModifierType;
+      params?: PlanShapeModifierParams;
+      group?: VectorPath;
+    }
+  | {
+      op: "setShapeModifier";
+      layer: LayerTarget;
+      modifier: VectorPath;
+      type: ShapeModifierType;
+      params: PlanShapeModifierParams;
+    }
+  | { op: "removeShapeModifier"; layer: LayerTarget; modifier: VectorPath }
   // Project plans only. Settings are explicit; PAR defaults to 1, background to black.
   | {
       op: "createComp";
@@ -671,6 +698,22 @@ function dashSet(dashes: StrokeDashes | null): StrokeDashes | null {
     ...(dashes.offset === undefined ? {} : { offset: dashes.offset })
   };
 }
+// Drops the plan's optional-value form: pairs become two-element tuples and
+// named-ease keys become the batch key shape.
+function shapeModifierParams(params: PlanShapeModifierParams): ShapeModifierParams {
+  const out: ShapeModifierParams = {};
+  for (const [param, value] of Object.entries(params))
+    out[param] = Array.isArray(value)
+      ? typeof value[0] === "number"
+        ? [(value as number[])[0]!, (value as number[])[1]!]
+        : (value as PlanTrimKey[]).map((key) => ({
+            frame: key.frame,
+            value: key.value,
+            ease: key.ease
+          }))
+      : value;
+  return out;
+}
 // Pure normalization shared by structural validation and the deterministic compiler.
 // Call only after planProblem succeeds; no native data or side effects here.
 export function planOperations(
@@ -847,6 +890,24 @@ export function planOperations(
           ...(op.style.justify === undefined ? {} : { justify: op.style.justify })
         }
       };
+    if (op.op === "addShapeModifier")
+      return {
+        op: "addShapeModifier",
+        layer: op.layer,
+        group: op.group ?? [],
+        type: op.type,
+        params: shapeModifierParams(op.params ?? {})
+      };
+    if (op.op === "setShapeModifier")
+      return {
+        op: "setShapeModifier",
+        layer: op.layer,
+        vector: op.modifier,
+        type: op.type,
+        params: shapeModifierParams(op.params)
+      };
+    if (op.op === "removeShapeModifier")
+      return { op: "removeShapeModifier", layer: op.layer, vector: op.modifier };
     if (op.op === "setRoundness") return { ...op };
     if (op.op === "setTrimPaths") {
       const trim = op.trim as TrimPatch;
@@ -1143,6 +1204,9 @@ export function planProblem(
       setTrimPaths: own(op, "group")
         ? ["layer", "group", "index", "trim"]
         : ["layer", "vector", "trim"],
+      addShapeModifier: ["layer", "type"],
+      setShapeModifier: ["layer", "modifier", "type", "params"],
+      removeShapeModifier: ["layer", "modifier"],
       addEffect: ["layer", "effect"],
       setEffectParams: ["layer", "effect", "params"],
       setEffectKeys: ["layer", "effect", "param", "keys"],
@@ -1240,7 +1304,9 @@ export function planProblem(
                                             ? ["parent"]
                                             : op.op === "setCompSettings"
                                               ? []
-                                              : ["name"];
+                                              : op.op === "addShapeModifier"
+                                                ? ["params", "group"]
+                                                : ["name"];
     if (
       !own(fields, op.op) ||
       !exact(
@@ -1261,7 +1327,8 @@ export function planProblem(
           op.op === "align" ||
           op.op === "distribute" ||
           op.op === "addMask" ||
-          op.op === "createFolder"
+          op.op === "createFolder" ||
+          op.op === "addShapeModifier"
           ? optional
           : []
       )
@@ -1462,6 +1529,15 @@ export function planProblem(
         )
       )
         return issue("INVALID_VALUE", "Expected a nonempty start/end/offset trim patch.", index);
+    }
+    if (op.op === "addShapeModifier" || op.op === "setShapeModifier") {
+      // Per-type parameter names, kinds and bounds live in the batch contract.
+      const problem = shapeModifierParamsProblem(
+        op.type,
+        op.op === "addShapeModifier" ? (op.params ?? {}) : op.params,
+        op.op === "setShapeModifier"
+      );
+      if (problem) return issue(problem.code, problem.message, index);
     }
     if (op.op === "setLayerSwitches") {
       const sw = op.switches;
@@ -2087,6 +2163,26 @@ const trimPatchSchema = {
   ),
   minProperties: 1
 };
+// D29: one parameter value, in the plan's optional-value form. Per-type names,
+// kinds and bounds are enforced by the shared contract check in planProblem.
+const shapeModifierValueSchema = {
+  oneOf: [
+    { type: "number", minimum: -BATCH_CONTRACT.shapeAngle, maximum: BATCH_CONTRACT.shapeAngle },
+    vectorSchema(2, -BATCH_CONTRACT.geometryCoordinate, BATCH_CONTRACT.geometryCoordinate),
+    { type: "string", minLength: 1, maxLength: 64 },
+    namedKeyArraySchema({
+      type: "number",
+      minimum: -BATCH_CONTRACT.shapeAngle,
+      maximum: BATCH_CONTRACT.shapeAngle
+    })
+  ]
+};
+const shapeModifierParamsSchema = {
+  type: "object",
+  minProperties: 0,
+  maxProperties: 16,
+  additionalProperties: shapeModifierValueSchema
+};
 const lineCapSchema = { enum: Object.keys(BATCH_CONTRACT.strokeLineCaps) };
 const lineJoinSchema = { enum: Object.keys(BATCH_CONTRACT.strokeLineJoins) };
 const miterLimitSchema = {
@@ -2604,6 +2700,28 @@ const operationSchemas = [
     group: groupPathSchema,
     index: vectorIndexSchema,
     trim: trimPatchSchema
+  }),
+  objectSchema(
+    {
+      op: { const: "addShapeModifier" },
+      layer: targetSchema,
+      type: { type: "string", enum: [...SHAPE_MODIFIER_TYPES] },
+      params: shapeModifierParamsSchema,
+      group: groupPathSchema
+    },
+    ["params", "group"]
+  ),
+  objectSchema({
+    op: { const: "setShapeModifier" },
+    layer: targetSchema,
+    modifier: vectorPathSchema,
+    type: { type: "string", enum: [...SHAPE_MODIFIER_TYPES] },
+    params: { ...shapeModifierParamsSchema, minProperties: 1 }
+  }),
+  objectSchema({
+    op: { const: "removeShapeModifier" },
+    layer: targetSchema,
+    modifier: vectorPathSchema
   }),
   objectSchema(
     {
@@ -3244,6 +3362,9 @@ export const DETAIL_OPERATIONS = [
   "moveItems",
   "renameItem",
   "setExpression",
-  "setCompSettings"
+  "setCompSettings",
+  "addShapeModifier",
+  "setShapeModifier",
+  "removeShapeModifier"
 ] as const;
 export type DetailOperation = (typeof DETAIL_OPERATIONS)[number];

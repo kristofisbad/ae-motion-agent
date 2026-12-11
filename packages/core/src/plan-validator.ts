@@ -11,6 +11,11 @@ import {
   projectContextProblem,
   type AgentError,
   type EditPlan,
+  type JsonValue,
+  type PlanTrimKey,
+  type PlanShapeModifierParams,
+  type ShapeModifierType,
+  type ShapeModifierParams,
   type LayerState,
   type LayerTarget,
   type OwnerAction,
@@ -166,8 +171,14 @@ interface VectorNode {
   children?: VectorNode[];
   paint?: Partial<Record<PaintField, { keyed: boolean; expressionEnabled: boolean }>>;
   lineJoin?: StrokeLineJoin;
+  // Stage 17 item 7 (D29): a shape modifier's type and readable param state.
+  modifier?: {
+    type: ShapeModifierType;
+    params: Record<string, { value: JsonValue; keyed: boolean; expressionEnabled: boolean }>;
+  };
 }
 const SHAPES = BATCH_CONTRACT.shapes;
+const SHAPE_MODIFIERS = BATCH_CONTRACT.shapeModifiers.types;
 // Rebuild the inspected pre-order list as a tree so additions shift siblings.
 export function vectorTree(state: VectorState | null): Model["vectors"] {
   if (state === null) return null;
@@ -177,6 +188,20 @@ export function vectorTree(state: VectorState | null): Model["vectors"] {
   for (const item of state.items) {
     const node: VectorNode = { matchName: item.matchName };
     if (item.lineJoin) node.lineJoin = item.lineJoin.value;
+    if (item.modifier)
+      node.modifier = {
+        type: item.modifier.type,
+        params: Object.fromEntries(
+          Object.entries(item.modifier.params).map(([name, param]) => [
+            name,
+            {
+              value: param.value,
+              keyed: param.keyed,
+              expressionEnabled: param.expressionEnabled
+            }
+          ])
+        )
+      };
     for (const field of [
       "color",
       "opacity",
@@ -218,6 +243,43 @@ function trimNode(trim?: { start?: unknown; end?: unknown; offset?: unknown }): 
       offset: { keyed: Array.isArray(trim?.offset), expressionEnabled: false }
     }
   };
+}
+// The plan's optional-value form to the batch's: pairs become two-element
+// tuples, named-ease keys become batch keys. planProblem checked names and bounds.
+function normalizedModifierParams(params: PlanShapeModifierParams): ShapeModifierParams {
+  const out: ShapeModifierParams = {};
+  for (const [name, value] of Object.entries(params))
+    out[name] = Array.isArray(value)
+      ? typeof value[0] === "number"
+        ? [(value as number[])[0]!, (value as number[])[1]!]
+        : (value as PlanTrimKey[]).map((key) => ({
+            frame: key.frame,
+            value: key.value,
+            ease: key.ease
+          }))
+      : value;
+  return out;
+}
+// D29: a freshly added modifier starts from AE's own defaults; params the plan
+// set override them (a keys array makes the param keyed).
+function modifierNode(type: ShapeModifierType, params: ShapeModifierParams): VectorNode {
+  const spec = SHAPE_MODIFIERS[type];
+  const out: VectorNode = { matchName: spec.matchName, modifier: { type, params: {} } };
+  for (const [name, param] of Object.entries(spec.params))
+    out.modifier!.params[name] = {
+      value: structuredClone(param.default),
+      keyed: false,
+      expressionEnabled: false
+    };
+  for (const [name, value] of Object.entries(params)) {
+    const param = out.modifier!.params[name]!;
+    if (Array.isArray(value) && typeof (value as unknown[])[0] === "object") {
+      const keys = value as { value: number }[];
+      param.keyed = true;
+      param.value = keys[0]!.value;
+    } else param.value = structuredClone(value as JsonValue);
+  }
+  return out;
 }
 function paintNode(kind: "fill" | "stroke", lineJoin?: StrokeLineJoin): VectorNode {
   const paint = { keyed: false, expressionEnabled: false };
@@ -1130,6 +1192,60 @@ export function validatePlan(
           if (Array.isArray(val)) trimProp.keyed = true;
           else if (trimProp.keyed)
             reject("INVALID_VALUE", "Static trim edits refuse keyed trim properties.");
+        }
+        continue;
+      }
+      if (op.op === "addShapeModifier") {
+        const params = op.params ?? {};
+        for (const value of Object.values(params))
+          if (Array.isArray(value) && typeof value[0] === "object")
+            for (const key of value as { frame: number }[]) time(key.frame);
+        contents(model, op.group ?? []).push(
+          modifierNode(op.type, normalizedModifierParams(params))
+        );
+        continue;
+      }
+      if (op.op === "removeShapeModifier") {
+        const group = contents(model, op.modifier.slice(0, -1));
+        const position = op.modifier[op.modifier.length - 1]!;
+        const node = group[position - 1];
+        if (!node) reject("PROPERTY_NOT_FOUND", "The inspected vector item does not exist.");
+        if (!node.modifier)
+          reject("INVALID_VALUE", "The addressed vector item is not a shape modifier.");
+        group.splice(position - 1, 1);
+        continue;
+      }
+      if (op.op === "setShapeModifier") {
+        const group = contents(model, op.modifier.slice(0, -1));
+        const position = op.modifier[op.modifier.length - 1]!;
+        const node = group[position - 1];
+        if (!node) reject("PROPERTY_NOT_FOUND", "The inspected vector item does not exist.");
+        if (node.modifier?.type !== op.type)
+          reject("INVALID_VALUE", "The addressed vector item is not the named shape modifier.");
+        for (const [name, value] of Object.entries(op.params)) {
+          const param = node.modifier.params[name];
+          // An omitted param is one the inspection could not read.
+          if (!param)
+            reject("PROPERTY_NOT_FOUND", "The inspected " + name + " param is unavailable.");
+          if (param.expressionEnabled)
+            reject("UNSUPPORTED", "Expression-driven modifier params are not writable.");
+          if (Array.isArray(value)) {
+            if (typeof value[0] === "object") {
+              for (const key of value as { frame: number }[]) time(key.frame);
+              param.keyed = true;
+              param.value = (value as { value: number }[])[0]!.value;
+              continue;
+            }
+            param.value = [...(value as number[])] as JsonValue;
+            continue;
+          }
+          if (param.keyed) reject("INVALID_VALUE", "Static modifier edits refuse keyed params.");
+          param.value = value as JsonValue;
+        }
+        // AE hides Miter Limit under a Round or Bevel line join.
+        if (op.params.miterLimit !== undefined) {
+          const join = op.params.lineJoin ?? node.modifier.params.lineJoin?.value ?? null;
+          if (join !== "miter") reject("INVALID_VALUE", "miterLimit needs lineJoin miter.");
         }
         continue;
       }

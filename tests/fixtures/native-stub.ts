@@ -1,10 +1,21 @@
-import { BATCH_CONTRACT } from "@ae-motion-agent/contracts";
+import { BATCH_CONTRACT, SHAPE_MODIFIER_TYPES } from "@ae-motion-agent/contracts";
+// D29: the shape modifier table the stub builds its nodes from.
+function shapeModifierStub() {
+  const types = BATCH_CONTRACT.shapeModifiers.types;
+  return Object.fromEntries(
+    SHAPE_MODIFIER_TYPES.map((type) => [types[type].matchName, { params: types[type].params }])
+  );
+}
 
 // Native enums keyed like AE's (Stage 9b-4); numeric values are arbitrary.
 const nativeEnum = (keys: string[]) =>
   JSON.stringify(Object.fromEntries(keys.map((key, index) => [key, 5000 + index])));
 // Native-API boundary stub for ES3 host unit tests, not the Stage 2 fake-AE engine.
 export const nativeStub = `
+var stubModifierSpecs = ${JSON.stringify(shapeModifierStub())};
+var stubModifierNames = [
+  ${SHAPE_MODIFIER_TYPES.map((type) => JSON.stringify(BATCH_CONTRACT.shapeModifiers.types[type].matchName)).join(",\n  ")}
+];
 var BlendingMode = ${nativeEnum(Object.values(BATCH_CONTRACT.blendModes))};
 var TrackMatteType = ${nativeEnum([...Object.values(BATCH_CONTRACT.matteTypes), "NO_TRACK_MATTE"])};
 var LayerQuality = ${nativeEnum(Object.values(BATCH_CONTRACT.layerQualities))};
@@ -129,7 +140,55 @@ function nativeProperty(initial, label) {
   };
   Object.defineProperty(p, "numKeys", { get: function () { return p.keys.length; } }); return p;
 }
-var verifiedVectors = ["ADBE Vector Group", "ADBE Vector Shape - Rect", "ADBE Vector Shape - Ellipse", "ADBE Vector Graphic - Fill", "ADBE Vector Graphic - Stroke", "ADBE Vector Shape - Star", "ADBE Vector Shape - Group", "ADBE Vector Filter - Trim"];
+var verifiedVectors = ["ADBE Vector Group", "ADBE Vector Shape - Rect", "ADBE Vector Shape - Ellipse", "ADBE Vector Graphic - Fill", "ADBE Vector Graphic - Stroke", "ADBE Vector Shape - Star", "ADBE Vector Shape - Group", "ADBE Vector Filter - Trim"].concat(stubModifierNames);
+// Shape modifiers come from the one contract table (D29), so the stub cannot
+// drift from what the host resolves.
+function stubModifierNode(node, name) {
+  var spec = stubModifierSpecs[name], key, param, property, group;
+  for (key in spec.params)
+    if (Object.prototype.hasOwnProperty.call(spec.params, key)) {
+      param = spec.params[key];
+      property = nativeProperty(
+        param.default instanceof Array ? param.default.slice(0) : param.default,
+        name + ":" + key
+      );
+      property.matchName = param.prop[param.prop.length - 1];
+      if (param.kind === "enum") {
+        property.value = param.values[param.default];
+        property.stubEnum = param.values;
+        // Native enum writes take the item's number, like AE's popup menu.
+        property.setValue = (function (p, values) {
+          return function (value) {
+            var known = false, key;
+            write(p.name + ":value");
+            for (key in values)
+              if (Object.prototype.hasOwnProperty.call(values, key) && values[key] === value)
+                known = true;
+            if (!known) throw {description: "Not an enum item"};
+            p.value = value;
+          };
+        })(property, param.values);
+      }
+      if (param.prop.length > 1) {
+        node.groups = node.groups || {};
+        group = node.groups[param.prop[0]];
+        if (!group) {
+          group = {};
+          node.groups[param.prop[0]] = group;
+        }
+        group[property.matchName] = property;
+      } else node.properties[property.matchName] = property;
+    }
+}
+// A modifier's optional group level (Repeater Transform) answers like a group.
+function stubModifierGroup(name, map) {
+  return {
+    matchName: name,
+    numProperties: Object.keys(map).length,
+    property: function (key) { return map[key] || null; }
+  };
+}
+
 var dashProperties = ["ADBE Vector Stroke Dash 1", "ADBE Vector Stroke Gap 1", "ADBE Vector Stroke Dash 2", "ADBE Vector Stroke Gap 2", "ADBE Vector Stroke Dash 3", "ADBE Vector Stroke Gap 3", "ADBE Vector Stroke Offset"];
 function dashSlot(name, node) {
   var p = nativeProperty(name === "ADBE Vector Stroke Offset" ? 0 : 10, "dash:" + name);
@@ -185,7 +244,11 @@ function wireStrokeMiter(node) {
   });
 }
 function vectorNode(name) {
-  var node = {name: name, label: name.replace("ADBE Vector ", ""), enabled: true, generation: 0, properties: {}, children: null};
+  var node = {name: name, label: name.replace("ADBE Vector ", ""), enabled: true, generation: 0, properties: {}, groups: null, children: null};
+  if (Object.prototype.hasOwnProperty.call(stubModifierSpecs, name)) {
+    stubModifierNode(node, name);
+    return node;
+  }
   if (name === "ADBE Vector Group") node.children = [];
   else if (name === "ADBE Vector Graphic - Fill") {
     node.properties["ADBE Vector Fill Color"] = nativeProperty([1,1,1,1], "fill");
@@ -251,8 +314,9 @@ function vectorItem(owner, list, node) {
   var captured = owner.generation;
   function live() { if (captured !== owner.generation) throw {description: "Stale indexed-group wrapper"}; }
   return {matchName: node.name, name: node.label, enabled: node.enabled, propertyIndex: list.indexOf(node) + 1,
-    property: function (key) { live(); if (node.children && key === "ADBE Vectors Group") return vectorList(node, node.children, true); if (node.dashes && key === "ADBE Vector Stroke Dashes") return dashesGroup(node); return node.properties[key] || null; },
-    moveTo: function (index) { live(); if (index < 1 || index > list.length) throw {description: "Move outside group"}; write("shape:move"); owner.generation++; list.splice(list.indexOf(node), 1); list.splice(index - 1, 0, node); }
+    property: function (key) { live(); if (node.groups && node.groups[key]) return stubModifierGroup(key, node.groups[key]); if (node.children && key === "ADBE Vectors Group") return vectorList(node, node.children, true); if (node.dashes && key === "ADBE Vector Stroke Dashes") return dashesGroup(node); return node.properties[key] || null; },
+    moveTo: function (index) { live(); if (index < 1 || index > list.length) throw {description: "Move outside group"}; write("shape:move"); owner.generation++; list.splice(list.indexOf(node), 1); list.splice(index - 1, 0, node); },
+    remove: function () { live(); if (list.indexOf(node) < 0) throw {description: "Item already removed"}; write("shape:remove"); owner.generation++; list.splice(list.indexOf(node), 1); }
   };
 }
 function vectorList(owner, list, staleable) {
@@ -278,6 +342,15 @@ function copyVectorNodes(nodes) {
   return nodes.map(function (node) {
     var copy = {name: node.name, label: node.label, enabled: node.enabled, generation: 0, properties: {}, children: node.children ? copyVectorNodes(node.children) : null};
     if (node.dashes) copy.dashes = node.dashes.map(function (p) { return p.fixtureClone(copy); });
+    if (node.groups) {
+      copy.groups = {};
+      Object.keys(node.groups).forEach(function (name) {
+        copy.groups[name] = {};
+        Object.keys(node.groups[name]).forEach(function (key) {
+          copy.groups[name][key] = node.groups[name][key].fixtureClone();
+        });
+      });
+    }
     Object.keys(node.properties).forEach(function (key) { copy.properties[key] = node.properties[key].fixtureClone(); });
     if (copy.name === "ADBE Vector Graphic - Stroke") wireStrokeMiter(copy);
     return copy;

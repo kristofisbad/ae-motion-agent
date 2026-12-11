@@ -141,6 +141,27 @@ items, keyable).
 - Draw-on with Trim Paths: `setTrimPaths` with `group: [1], index: 3` (or an
   inspected `vector` path) and `trim: {start: 0, end: [{frame: 0, value: 0,
 ease: "easeOut"}, {frame: 20, value: 100, ease: "easeIn"}], offset: 0}`.
+- Shape path modifiers (repeater fans, offset copies, zigzag/wiggle edges,
+  rounded corners, path mergers, pucker/bloat, twist): `addShapeModifier
+{layer, type, params?, group?}` appends one at the end of that group's contents
+  — AE applies a modifier to the paths above it, so the end of a group makes it
+  act on everything there. `group` defaults to `[]`, the layer's root Contents.
+  Types: `repeater` (`copies`, `offset`, `composite` `above`|`below`, `anchor`,
+  `position`, `scale`, `rotation`, `startOpacity`, `endOpacity`), `offsetPaths`
+  (`amount`, `lineJoin` `miter`|`round`|`bevel`, `miterLimit`, `copies`,
+  `copyOffset`), `mergePaths` (`mode` `merge`|`add`|`subtract`|`intersect`|
+  `excludeIntersections`), `roundCorners` (`radius`), `wigglePaths` (`size`,
+  `detail`, `points` `corner`|`smooth`, `wigglesPerSecond`, `correlation`,
+  `temporalPhase`, `spatialPhase`, `randomSeed`), `zigZag` (`size`,
+  `ridgesPerSegment`, `points`), `puckerBloat` (`amount`), `twist` (`angle`,
+  `center`). `setShapeModifier {layer, modifier: [..], type, params}` edits the
+  modifier at that inspected `vectors` path (numeric params also take keys, e.g.
+  `offset: [{frame: 0, value: 0, ease: "easeOut"}, {frame: 20, value: 60, ease:
+"easeIn"}]`); `removeShapeModifier {layer, modifier}` removes one. Ask
+  `ae_capabilities {ops: ["addShapeModifier"]}` for every param, range and the
+  exact rules. Leave out the params you do not care about: AE's own fresh values
+  apply (a new repeater is at `copies` 1, `composite` `above`, scale 100%, a new
+  Offset Paths at amount 10 with 1 copy, a new Zig Zag at size 5).
 - Rounded rectangle / text tracking & justification: pass `roundness` on
   `createShape` (`rect`) or `setRoundness {layer, vector, roundness}`; pass
   `tracking` and `justify` (`left`|`center`|`right`) in `createText.style` or

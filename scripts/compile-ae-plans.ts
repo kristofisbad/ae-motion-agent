@@ -19,6 +19,7 @@ import {
   layerSwitchPlans,
   layerSwitchesItemPlans,
   compSettingsPlans,
+  shapeModifierPlans,
   shapeTextPlans,
   compositionPlans,
   projectContext,
@@ -1083,6 +1084,26 @@ if (compSettingsSource.split(compSettingsMarker).length !== 2)
 writeFileSync(
   ".local/stage-2/CompiledCompSettings-SelfTest.jsx",
   compSettingsSource.replace(compSettingsMarker, () => JSON.stringify(compSettingsFixtures)),
+  "utf8"
+);
+// Stage 17 item 7 (D29): compiled shape modifier plans plus the one contract
+// table the harness asserts native matchNames and defaults against.
+const shapeModifierFixtures = Object.entries(shapeModifierPlans(context)).map(([name, plan]) => ({
+  name,
+  batch: compilePlan(plan, context).batch
+}));
+const shapeModifierSource = readFileSync("tests/host/ShapeModifiers-SelfTest.jsx", "utf8"),
+  shapeModifierMarker = "/* @SHAPE_MODIFIER_PLANS@ */ []",
+  shapeModifierSpecsMarker = "/* @SHAPE_MODIFIER_SPECS@ */ {}";
+if (shapeModifierSource.split(shapeModifierMarker).length !== 2)
+  throw new Error("Expected one ShapeModifiers fixture marker.");
+if (shapeModifierSource.split(shapeModifierSpecsMarker).length !== 2)
+  throw new Error("Expected one ShapeModifiers spec marker.");
+writeFileSync(
+  ".local/stage-2/CompiledShapeModifiers-SelfTest.jsx",
+  shapeModifierSource
+    .replace(shapeModifierMarker, () => JSON.stringify(shapeModifierFixtures))
+    .replace(shapeModifierSpecsMarker, () => JSON.stringify(BATCH_CONTRACT.shapeModifiers.types)),
   "utf8"
 );
 process.stdout.write(

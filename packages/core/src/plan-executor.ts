@@ -232,7 +232,8 @@ export async function capturePlanContext(host: PlanHost, compId: number): Promis
                       "roundness",
                       "start",
                       "end",
-                      "offset"
+                      "offset",
+                      "modifier"
                     ]
                       .filter((key) => Object.prototype.hasOwnProperty.call(item, key))
                       .map((key) => {
@@ -245,6 +246,32 @@ export async function capturePlanContext(host: PlanHost, compId: number): Promis
                               keyed: raw.keyed,
                               expressionEnabled: raw.expressionEnabled,
                               ...(raw.keys !== undefined ? { keys: raw.keys } : {})
+                            }
+                          ];
+                        }
+                        // A modifier keeps its type and param state (D29): plans
+                        // address one by path and name its params.
+                        if (key === "modifier" && isRecord(raw)) {
+                          const params = isRecord(raw.params) ? raw.params : {};
+                          return [
+                            key,
+                            {
+                              type: raw.type,
+                              params: Object.fromEntries(
+                                Object.entries(params).map(([name, param]) => [
+                                  name,
+                                  {
+                                    value: isRecord(param) ? param.value : null,
+                                    keyed: isRecord(param) ? param.keyed === true : false,
+                                    expressionEnabled: isRecord(param)
+                                      ? param.expressionEnabled === true
+                                      : false,
+                                    ...(isRecord(param) && param.keys !== undefined
+                                      ? { keys: param.keys }
+                                      : {})
+                                  }
+                                ])
+                              )
                             }
                           ];
                         }

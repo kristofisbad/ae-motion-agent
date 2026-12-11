@@ -2,6 +2,7 @@ import { LIMITS, type AgentError, type JsonValue } from "./index";
 import { PLAN_LIMITS, isPlainJson } from "./plan";
 import {
   BATCH_CONTRACT,
+  type ShapeModifierType,
   type MaskMode,
   type MatteType,
   type StrokeLineCap,
@@ -33,11 +34,20 @@ export interface VectorDashesState {
   keyed: boolean;
   expressionEnabled: boolean;
 }
+// Stage 17 item 7 (D29): one shape path modifier with the params inspection
+// could read. A param whose native property is missing or unreadable is
+// omitted (value null when only the value is unreadable), so a static write to
+// an omitted param refuses PROPERTY_NOT_FOUND instead of guessing.
+export interface VectorModifierState {
+  type: ShapeModifierType;
+  params: Record<string, VectorValueState<JsonValue>>;
+}
 // One inspected shape-contents item. Paths are one-based native indices (see
 // VectorPath); names/enabled flags are display hints the context omits.
 export interface VectorItemState {
   path: number[];
   matchName: string;
+  modifier?: VectorModifierState;
   color?: VectorPaintState;
   opacity?: VectorPaintState;
   width?: VectorPaintState;
@@ -317,6 +327,34 @@ export function masksProblem(type: unknown, value: unknown): boolean {
   }
   return false;
 }
+// D29: the modifier item's type must match its native matchName, and every
+// reported param must be one of that type's params with a readable value.
+function modifierState(matchName: unknown, value: unknown): boolean {
+  if (!object(value) || Object.keys(value).length !== 2) return false;
+  if (typeof value.type !== "string" || !object(value.params)) return false;
+  const types = BATCH_CONTRACT.shapeModifiers.types,
+    spec = Object.prototype.hasOwnProperty.call(types, value.type)
+      ? types[value.type as ShapeModifierType]
+      : undefined;
+  if (!spec || spec.matchName !== matchName) return false;
+  const params = value.params as Record<string, unknown>,
+    names = Object.keys(params);
+  if (names.length > Object.keys(spec.params).length) return false;
+  return names.every((name) => {
+    if (!Object.prototype.hasOwnProperty.call(spec.params, name)) return false;
+    const param = spec.params[name]!;
+    const check =
+      param.kind === "enum"
+        ? (candidate: unknown) =>
+            candidate === null ||
+            (typeof candidate === "string" &&
+              Object.prototype.hasOwnProperty.call(param.values ?? {}, candidate))
+        : param.kind === "pair"
+          ? (candidate: unknown) => candidate === null || pairValue(candidate)
+          : nullableFiniteValue;
+    return paintState(params[name], check);
+  });
+}
 // The dashes group reports as one set: 1-3 pairs (each with at least one active
 // dash or gap; inactive members read null) plus the offset (0 when inactive),
 // with the flags of all its active children.
@@ -416,6 +454,13 @@ export function vectorsProblem(type: unknown, value: unknown): boolean {
     if (children.get(parent) !== index - 1) return true;
     children.set(parent, index);
     if (item.matchName === shapes.group) children.set(item.path.join("/"), 0);
+    // A shape modifier item reports its type and the params inspection read.
+    if (item.modifier !== undefined) {
+      if (!modifierState(item.matchName, item.modifier)) return true;
+      if (!Object.keys(item).every((key) => ["path", "matchName", "modifier"].includes(key)))
+        return true;
+      continue;
+    }
     const fields =
       item.matchName === shapes.fill
         ? ["color", "opacity"]

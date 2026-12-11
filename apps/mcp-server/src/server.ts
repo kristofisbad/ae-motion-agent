@@ -166,6 +166,34 @@ const COMP_SETTINGS_NOTES =
   "Comp settings: comp-target plans only, at most one setCompSettings per plan. A patch changing frameRate or durationFrames must be the plan's only operation (every other op's frames depend on them). size does not move or scale layers. workArea frames are at the post-patch frame rate, endFrame <= durationFrames; durationFrames <= 10800 s at the resulting fps. Inspection reports background (#RRGGBB), workArea {startFrame, endFrame}, motionBlur, shutterAngle, shutterPhase.";
 const LAYER_STYLE_NOTES =
   'Nine layer styles under "ADBE Layer Styles": stroke (size 0-250, color, position outside|inside|center, opacity), colorOverlay (color, opacity 0-100), dropShadow (color, opacity 0-100, angle -360..360, distance 0-30000, size 0-250), innerShadow (same plus choke 0-100), outerGlow (color, opacity 0-100, size 0-250, spread 0-100, noise 0-100), innerGlow (color, opacity 0-100, size 0-250, choke 0-100), bevelEmboss (size 0-250, depth 1-1000, softness 0-16, highlightOpacity 0-100, shadowOpacity 0-100), satin (color, opacity 0-100, angle -360..360, distance 1-250, size 0-250), gradientOverlay (opacity 0-100, angle -360..360, scale 10-150, reverse bool; colors refuses UNSUPPORTED - gradient stops are not scriptable). Each style takes only its own fields plus enabled and validates against its own native range; enabled false disables without deleting. Added via the fixed Layer > Layer Styles menu command on the active viewer\'s comp.';
+// D29: built from the one contract table, so the served text cannot drift.
+const SHAPE_MODIFIER_SPECS = (() => {
+  const types = BATCH_CONTRACT.shapeModifiers.types;
+  const parts = (Object.keys(types) as (keyof typeof types)[]).map(
+    (type) =>
+      type +
+      ": " +
+      Object.entries(types[type].params)
+        .map(([name, param]) => {
+          if (param.kind === "enum") return name + " " + Object.keys(param.values!).join("|");
+          if (param.kind === "pair") return name + " [x,y]";
+          return (
+            name +
+            (param.kind === "integer" ? " int" : "") +
+            " " +
+            param.min +
+            ".." +
+            param.max +
+            (param.keyable ? "*" : "")
+          );
+        })
+        .join(", ")
+  );
+  return parts.join(". ") + ".";
+})();
+const SHAPE_MODIFIER_NOTES =
+  "Shape modifiers; AE applies one to the paths above it in its group. addShapeModifier {layer, type, params?, group?} appends the filter at the end of that group's contents (group defaults to [] = the layer's root Contents) and refuses a path that is not a vector group. setShapeModifier {layer, modifier, type, params} patches the inspected vector path; removeShapeModifier {layer, modifier} removes one. params are named below; * = keyable (a number, or 1-60 {frame, value, ease}[] replacing that param's keys). miterLimit needs lineJoin miter. " +
+  SHAPE_MODIFIER_SPECS;
 const OP_NOTES: Record<string, string> = {
   addMask: MASK_NOTES,
   setMask: MASK_NOTES,
@@ -177,6 +205,9 @@ const OP_NOTES: Record<string, string> = {
     "Switches: AV switches refuse cameras/lights; unlock (locked: false) before editing a locked layer; locked: true must be its last op.",
   setCompSettings: COMP_SETTINGS_NOTES,
   setLayerStyle: LAYER_STYLE_NOTES,
+  addShapeModifier: SHAPE_MODIFIER_NOTES,
+  setShapeModifier: SHAPE_MODIFIER_NOTES,
+  removeShapeModifier: SHAPE_MODIFIER_NOTES,
   setTrimPaths:
     "Trim 0-100; with vector patches an inspected path, group+index adds one. PctKeys = {frame, value: 0..100, ease}[]; DegKeys = {frame, value: -360000..360000, ease}[].",
   copyAnimation: COPY_NOTES,

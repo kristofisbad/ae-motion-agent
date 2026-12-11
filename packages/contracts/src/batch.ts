@@ -11,6 +11,48 @@ import {
 
 export const TEXT_JUSTIFICATIONS = ["left", "center", "right"] as const;
 export type TextJustification = (typeof TEXT_JUSTIFICATIONS)[number];
+// Stage 17 item 7 (D29): the shape path modifiers the plan and host support.
+export const SHAPE_MODIFIER_TYPES = [
+  "repeater",
+  "offsetPaths",
+  "mergePaths",
+  "roundCorners",
+  "wigglePaths",
+  "zigZag",
+  "puckerBloat",
+  "twist"
+] as const;
+export type ShapeModifierType = (typeof SHAPE_MODIFIER_TYPES)[number];
+// Shape geometry and shape-parameter coordinate bound: native paths store a
+// vertex plus its relative handle within +/-32000, so 16000 keeps both in range.
+const SHAPE_COORDINATE = 16000;
+// Angles (rotation, phases) accept many turns; product bound only.
+const SHAPE_ANGLE = 360000;
+// A static value, or named-ease keys when the param is keyable.
+export type ShapeModifierParamValue = number | number[] | string;
+export interface ShapeModifierParamSpec {
+  // Native property matchNames: an optional group level, then the property.
+  prop: string[];
+  kind: "number" | "integer" | "pair" | "enum";
+  min?: number;
+  max?: number;
+  // Keys are accepted through the plan's named-ease vocabulary.
+  keyable?: boolean;
+  // Native numbers of an enum param, named by plans and batches.
+  values?: Record<string, number>;
+  // AE's own value on a freshly added filter; the native harness asserts it.
+  default: ShapeModifierParamValue;
+}
+export interface ShapeModifierSpec {
+  matchName: string;
+  params: Record<string, ShapeModifierParamSpec>;
+}
+// Typed table that stays plain data for the ES3 host.
+function shapeModifierTypes(
+  types: Record<ShapeModifierType, ShapeModifierSpec>
+): Record<ShapeModifierType, ShapeModifierSpec> {
+  return types;
+}
 export const TEXT_DOCUMENT_PATH = ["ADBE Text Properties", "ADBE Text Document"] as const;
 export const BATCH_CONTRACT = {
   textDocumentPath: TEXT_DOCUMENT_PATH,
@@ -37,6 +79,8 @@ export const BATCH_CONTRACT = {
     // Stage 17 item 2 masks: max added per batch, max inspected per layer.
     masksAdded: 32,
     inspectMasks: 32,
+    // Stage 17 item 7 (D29): max shape modifiers added per batch.
+    shapeModifiersAdded: 32,
     // Stage 17 item 14 project housekeeping: max folders per plan, max items per moveItems.
     createdFolders: 50,
     moveItems: 200
@@ -316,7 +360,9 @@ export const BATCH_CONTRACT = {
   strokeMiterLimit: 100,
   // Native paths have bounded storage; vertex + relative handle stays within
   // +/-32000. AE 26.5 silently overflows coordinates such as +/-100000.
-  geometryCoordinate: 16000,
+  geometryCoordinate: SHAPE_COORDINATE,
+  // Angle bound for shape rotation/phase/angle parameters (D29).
+  shapeAngle: SHAPE_ANGLE,
   // AE 26.5 enforces a 0 minimum and no maximum; bound it like geometry.
   strokeWidth: 16000,
   textTracking: { min: -1000, max: 10000 },
@@ -330,6 +376,285 @@ export const BATCH_CONTRACT = {
     ellipse: { size: "size" },
     polygon: { points: "polygonPoints", radius: "radius" },
     path: { geometry: "geometry" }
+  },
+  // Stage 17 item 7 (D29): shape path modifiers. `matchName` is the native
+  // filter; every param names the native property path it writes (one optional
+  // group level, then the property), its value form and its product bounds.
+  // `default` is AE's own value on a freshly added filter: the native harness
+  // asserts it, and the simulations (core, fake AE, host stub) start from it.
+  shapeModifiers: {
+    types: shapeModifierTypes({
+      repeater: {
+        matchName: "ADBE Vector Filter - Repeater",
+        params: {
+          copies: {
+            prop: ["ADBE Vector Repeater Copies"],
+            kind: "integer",
+            min: 0,
+            max: 1000,
+            keyable: true,
+            default: 1
+          },
+          offset: {
+            prop: ["ADBE Vector Repeater Offset"],
+            kind: "number",
+            min: -1000,
+            max: 1000,
+            keyable: true,
+            default: 0
+          },
+          composite: {
+            prop: ["ADBE Vector Repeater Order"],
+            kind: "enum",
+            values: { above: 1, below: 2 },
+            default: "above"
+          },
+          anchor: {
+            prop: ["ADBE Vector Repeater Transform", "ADBE Vector Repeater Anchor"],
+            kind: "pair",
+            min: -SHAPE_COORDINATE,
+            max: SHAPE_COORDINATE,
+            default: [0, 0]
+          },
+          position: {
+            prop: ["ADBE Vector Repeater Transform", "ADBE Vector Repeater Position"],
+            kind: "pair",
+            min: -SHAPE_COORDINATE,
+            max: SHAPE_COORDINATE,
+            default: [0, 0]
+          },
+          scale: {
+            prop: ["ADBE Vector Repeater Transform", "ADBE Vector Repeater Scale"],
+            kind: "pair",
+            min: -1000,
+            max: 1000,
+            default: [100, 100]
+          },
+          rotation: {
+            prop: ["ADBE Vector Repeater Transform", "ADBE Vector Repeater Rotation"],
+            kind: "number",
+            min: -SHAPE_ANGLE,
+            max: SHAPE_ANGLE,
+            keyable: true,
+            default: 0
+          },
+          startOpacity: {
+            prop: ["ADBE Vector Repeater Transform", "ADBE Vector Repeater Opacity 1"],
+            kind: "number",
+            min: 0,
+            max: 100,
+            keyable: true,
+            default: 100
+          },
+          endOpacity: {
+            prop: ["ADBE Vector Repeater Transform", "ADBE Vector Repeater Opacity 2"],
+            kind: "number",
+            min: 0,
+            max: 100,
+            keyable: true,
+            default: 100
+          }
+        }
+      },
+      offsetPaths: {
+        matchName: "ADBE Vector Filter - Offset",
+        params: {
+          amount: {
+            prop: ["ADBE Vector Offset Amount"],
+            kind: "number",
+            min: -SHAPE_COORDINATE,
+            max: SHAPE_COORDINATE,
+            keyable: true,
+            default: 10
+          },
+          lineJoin: {
+            prop: ["ADBE Vector Offset Line Join"],
+            kind: "enum",
+            values: { miter: 1, round: 2, bevel: 3 },
+            default: "miter"
+          },
+          miterLimit: {
+            prop: ["ADBE Vector Offset Miter Limit"],
+            kind: "number",
+            min: 1,
+            max: 100,
+            default: 4
+          },
+          copies: {
+            prop: ["ADBE Vector Offset Copies"],
+            kind: "integer",
+            min: 0,
+            max: 1000,
+            keyable: true,
+            default: 1
+          },
+          copyOffset: {
+            prop: ["ADBE Vector Offset Copy Offset"],
+            kind: "number",
+            min: -SHAPE_COORDINATE,
+            max: SHAPE_COORDINATE,
+            keyable: true,
+            default: 1
+          }
+        }
+      },
+      mergePaths: {
+        matchName: "ADBE Vector Filter - Merge",
+        params: {
+          mode: {
+            prop: ["ADBE Vector Merge Type"],
+            kind: "enum",
+            values: {
+              merge: 1,
+              add: 2,
+              subtract: 3,
+              intersect: 4,
+              excludeIntersections: 5
+            },
+            default: "merge"
+          }
+        }
+      },
+      roundCorners: {
+        matchName: "ADBE Vector Filter - RC",
+        params: {
+          radius: {
+            prop: ["ADBE Vector RoundCorner Radius"],
+            kind: "number",
+            min: 0,
+            max: SHAPE_COORDINATE,
+            keyable: true,
+            default: 10
+          }
+        }
+      },
+      wigglePaths: {
+        matchName: "ADBE Vector Filter - Roughen",
+        params: {
+          size: {
+            prop: ["ADBE Vector Roughen Size"],
+            kind: "number",
+            min: 0,
+            max: SHAPE_COORDINATE,
+            keyable: true,
+            default: 10
+          },
+          detail: {
+            prop: ["ADBE Vector Roughen Detail"],
+            kind: "number",
+            min: 0,
+            max: 100,
+            keyable: true,
+            default: 10
+          },
+          points: {
+            prop: ["ADBE Vector Roughen Points"],
+            kind: "enum",
+            values: { corner: 1, smooth: 2 },
+            default: "corner"
+          },
+          wigglesPerSecond: {
+            prop: ["ADBE Vector Temporal Freq"],
+            kind: "number",
+            min: 0,
+            max: 100,
+            keyable: true,
+            default: 2
+          },
+          correlation: {
+            prop: ["ADBE Vector Correlation"],
+            kind: "number",
+            min: 0,
+            max: 100,
+            keyable: true,
+            default: 50
+          },
+          temporalPhase: {
+            prop: ["ADBE Vector Temporal Phase"],
+            kind: "number",
+            min: -SHAPE_ANGLE,
+            max: SHAPE_ANGLE,
+            keyable: true,
+            default: 0
+          },
+          spatialPhase: {
+            prop: ["ADBE Vector Spatial Phase"],
+            kind: "number",
+            min: -SHAPE_ANGLE,
+            max: SHAPE_ANGLE,
+            keyable: true,
+            default: 0
+          },
+          randomSeed: {
+            prop: ["ADBE Vector Random Seed"],
+            kind: "integer",
+            min: 0,
+            max: 10000,
+            default: 0
+          }
+        }
+      },
+      zigZag: {
+        matchName: "ADBE Vector Filter - Zigzag",
+        params: {
+          size: {
+            prop: ["ADBE Vector Zigzag Size"],
+            kind: "number",
+            min: 0,
+            max: SHAPE_COORDINATE,
+            keyable: true,
+            default: 5
+          },
+          ridgesPerSegment: {
+            prop: ["ADBE Vector Zigzag Detail"],
+            kind: "integer",
+            min: 0,
+            max: 100,
+            keyable: true,
+            default: 10
+          },
+          points: {
+            prop: ["ADBE Vector Zigzag Points"],
+            kind: "enum",
+            values: { corner: 1, smooth: 2 },
+            default: "corner"
+          }
+        }
+      },
+      puckerBloat: {
+        matchName: "ADBE Vector Filter - PB",
+        params: {
+          amount: {
+            prop: ["ADBE Vector PuckerBloat Amount"],
+            kind: "number",
+            min: -100,
+            max: 100,
+            keyable: true,
+            default: 10
+          }
+        }
+      },
+      twist: {
+        matchName: "ADBE Vector Filter - Twist",
+        params: {
+          angle: {
+            prop: ["ADBE Vector Twist Angle"],
+            kind: "number",
+            min: -SHAPE_ANGLE,
+            max: SHAPE_ANGLE,
+            keyable: true,
+            default: 10
+          },
+          center: {
+            prop: ["ADBE Vector Twist Center"],
+            kind: "pair",
+            min: -SHAPE_COORDINATE,
+            max: SHAPE_COORDINATE,
+            default: [0, 0]
+          }
+        }
+      }
+    })
   },
   operations: {
     createText: { ref: "ref", name: "name", text: "text", style: "style", position: "pair" },
@@ -384,6 +709,20 @@ export const BATCH_CONTRACT = {
     setRoundness: { layer: "layer", vector: "vectorPath", roundness: "roundness" },
     setTrimPaths: { layer: "layer", vector: "vectorPath", trim: "trimPatch" },
     addTrimPaths: { layer: "layer", group: "groupPath", index: "index", trim: "trimPatch" },
+    // Stage 17 item 7 (D29): shape modifiers append at the end of the group.
+    addShapeModifier: {
+      layer: "layer",
+      group: "groupPath",
+      type: "shapeModifierType",
+      params: "shapeModifierParams"
+    },
+    setShapeModifier: {
+      layer: "layer",
+      vector: "vectorPath",
+      type: "shapeModifierType",
+      params: "shapeModifierParams"
+    },
+    removeShapeModifier: { layer: "layer", vector: "vectorPath" },
     // Project-scoped batches (compId null) contain only createComp.
     createComp: {
       ref: "ref",
@@ -558,6 +897,8 @@ export const BATCH_CONTRACT = {
     "applyPreset"
   ],
   maskOperations: ["addMask", "setMask", "setMaskKeys", "removeMask"],
+  // Stage 17 item 7 (D29): shape modifier operations, dispatched together.
+  shapeModifierOperations: ["addShapeModifier", "setShapeModifier", "removeShapeModifier"],
   // A retimed layer is exclusive to its key operation within one batch (trim-only
   // setTiming excepted), so neither preflight models key/timing interactions.
   keyRetimeOperations: ["offsetKeys", "scaleKeyTiming"],
@@ -578,6 +919,8 @@ export const BATCH_CONTRACT = {
     "setStroke",
     "setTrimPaths",
     "addTrimPaths",
+    // A keyed shape modifier param replaces keys, like keyed paint or trim.
+    "setShapeModifier",
     "setMaskKeys",
     "removeMask",
     "copyAnimation",
@@ -886,6 +1229,16 @@ export interface TrimPatch {
   end?: number | BatchTrimKey[];
   offset?: number | BatchTrimKey[];
 }
+// Stage 17 item 7 (D29): the shape modifier patch. Values are static numbers,
+// [x, y] points, enum names, or named-ease keys on a keyable numeric param.
+export interface ShapeModifierKey {
+  frame: number;
+  value: number;
+  ease: NamedEase;
+}
+export interface ShapeModifierParams {
+  [param: string]: number | number[] | string | ShapeModifierKey[];
+}
 export interface TextStylePatch {
   font?: string;
   size?: number;
@@ -1000,6 +1353,23 @@ export type BatchOperation =
   | { op: "setRoundness"; layer: LayerTarget; vector: VectorPath; roundness: number }
   | { op: "setTrimPaths"; layer: LayerTarget; vector: VectorPath; trim: TrimPatch }
   | { op: "addTrimPaths"; layer: LayerTarget; group: VectorPath; index: number; trim: TrimPatch }
+  // Stage 17 item 7 (D29): one shape path modifier, appended at the end of the
+  // group's contents (AE applies a modifier to the paths above it).
+  | {
+      op: "addShapeModifier";
+      layer: LayerTarget;
+      group: VectorPath;
+      type: ShapeModifierType;
+      params: ShapeModifierParams;
+    }
+  | {
+      op: "setShapeModifier";
+      layer: LayerTarget;
+      vector: VectorPath;
+      type: ShapeModifierType;
+      params: ShapeModifierParams;
+    }
+  | { op: "removeShapeModifier"; layer: LayerTarget; vector: VectorPath }
   | {
       op: "createComp";
       ref: string;
@@ -1437,6 +1807,10 @@ function field(value: unknown, kind: string): boolean {
       return number(value, 0, BATCH_CONTRACT.geometryCoordinate);
     case "trimPatch":
       return trimPatch(value);
+    case "shapeModifierType":
+      return typeof value === "string" && own(BATCH_CONTRACT.shapeModifiers.types, value);
+    case "shapeModifierParams":
+      return shapeModifierParamsShallow(value);
     case "stylePatch":
       return (
         record(value) &&
@@ -2088,6 +2462,22 @@ function trimPatch(value: unknown): boolean {
       trimField(value.offset, -BATCH_CONTRACT.trimOffset, BATCH_CONTRACT.trimOffset))
   );
 }
+// Stage 17 item 7 (D29): the structural gate for a modifier patch. Param names,
+// kinds and bounds depend on the modifier type, so shapeModifierOperationProblem
+// checks them per operation.
+function shapeModifierParamsShallow(value: unknown): boolean {
+  if (!record(value)) return false;
+  return Object.keys(value).every((key) => {
+    const entry = (value as Record<string, unknown>)[key];
+    return (
+      number(entry, -BATCH_CONTRACT.shapeAngle, BATCH_CONTRACT.shapeAngle) ||
+      vector(entry, 2, -BATCH_CONTRACT.geometryCoordinate, BATCH_CONTRACT.geometryCoordinate) ||
+      (typeof entry === "string" && entry.length >= 1 && entry.length <= 64) ||
+      (Array.isArray(entry) &&
+        namedKeys(entry, (v) => number(v, -BATCH_CONTRACT.shapeAngle, BATCH_CONTRACT.shapeAngle)))
+    );
+  });
+}
 function strokeDashesValue(value: unknown): boolean {
   const dashes = BATCH_CONTRACT.strokeDashes;
   if (value === null) return true;
@@ -2265,7 +2655,8 @@ export function batchProblem(
     createdFolders = 0,
     effectOperations = 0,
     masksAdded = 0,
-    compSettingsSeen = false;
+    compSettingsSeen = false,
+    shapeModifiersAdded = 0;
   for (const [index, op] of batch.operations.entries()) {
     if (!record(op) || typeof op.op !== "string" || !own(BATCH_CONTRACT.operations, op.op))
       return problem("VALIDATION_FAILED", "Unwhitelisted batch operation.", index);
@@ -2355,6 +2746,19 @@ export function batchProblem(
         );
       if (op.keep === null && op.effectRef !== null)
         return problem("INVALID_VALUE", "applyPreset effectRef needs keep.", index);
+    }
+    if (
+      op.op === "addShapeModifier" ||
+      op.op === "setShapeModifier" ||
+      op.op === "removeShapeModifier"
+    ) {
+      const issue = shapeModifierOperationProblem(op as Record<string, unknown>, index);
+      if (issue) return issue;
+      if (
+        op.op === "addShapeModifier" &&
+        ++shapeModifiersAdded > BATCH_CONTRACT.limits.shapeModifiersAdded
+      )
+        return problem("LIMIT_EXCEEDED", "Too many shape modifiers added in one batch.", index);
     }
     if (
       op.op === "setLayerStyle" &&
@@ -2691,6 +3095,9 @@ export function batchProblem(
           "setRoundness",
           "setTrimPaths",
           "addTrimPaths",
+          "addShapeModifier",
+          "setShapeModifier",
+          "removeShapeModifier",
           "setBlendMode",
           "setLayerEnabled",
           "setGuideLayer",
@@ -3018,6 +3425,92 @@ function recolorOperationProblem(
   }
   return undefined;
 }
+// Stage 17 item 7 (D29): per-type parameter names, kinds, bounds and the Miter
+// Limit rule (AE hides a miter limit under a Round or Bevel line join). Shared
+// by the plan validator, the batch gate and the native preflight.
+export function shapeModifierParamsProblem(
+  type: unknown,
+  params: unknown,
+  required: boolean
+): AgentError | undefined {
+  const types = BATCH_CONTRACT.shapeModifiers.types;
+  if (typeof type !== "string" || !own(types, type))
+    return problem("UNSUPPORTED", "Unsupported shape modifier type.");
+  const spec = types[type as ShapeModifierType];
+  if (!record(params)) return problem("INVALID_VALUE", "Shape modifier params must be an object.");
+  const names = Object.keys(params);
+  if (required && names.length === 0)
+    return problem("INVALID_VALUE", "setShapeModifier needs at least one parameter.");
+  for (const name of names) {
+    const param = own(spec.params, name) ? spec.params[name] : undefined;
+    if (!param)
+      return problem(
+        "UNSUPPORTED",
+        "Unknown " +
+          type +
+          " parameter " +
+          name +
+          "; it takes " +
+          Object.keys(spec.params).join(", ") +
+          "."
+      );
+    const value = params[name],
+      keyed = Array.isArray(value) && value.length > 0 && record(value[0]);
+    if (param.kind === "enum") {
+      if (typeof value !== "string" || !own(param.values!, value))
+        return problem(
+          "INVALID_VALUE",
+          name + " takes one of " + Object.keys(param.values!).join(", ") + " for " + type + "."
+        );
+      continue;
+    }
+    if (param.kind === "pair") {
+      if (
+        !Array.isArray(value) ||
+        value.length !== 2 ||
+        !Array.from(value).every((part) => number(part, param.min!, param.max!))
+      )
+        return problem(
+          "INVALID_VALUE",
+          name + " takes a static [x, y] point within " + param.min + ".." + param.max + "."
+        );
+      continue;
+    }
+    if (keyed) {
+      if (param.keyable !== true) return problem("INVALID_VALUE", name + " takes a static number.");
+      if (
+        !(value as Record<string, unknown>[]).every(
+          (key) =>
+            number(key.value, param.min!, param.max!) &&
+            (param.kind !== "integer" || Number.isInteger(key.value))
+        )
+      )
+        return problem(
+          "INVALID_VALUE",
+          name + " keys must be numbers within " + param.min + ".." + param.max + "."
+        );
+      continue;
+    }
+    if (!number(value, param.min!, param.max!))
+      return problem(
+        "INVALID_VALUE",
+        name + " takes a number within " + param.min + ".." + param.max + "."
+      );
+    if (param.kind === "integer" && !Number.isSafeInteger(value))
+      return problem("INVALID_VALUE", name + " takes a whole number.");
+  }
+  if (own(params, "miterLimit") && own(params, "lineJoin") && params.lineJoin !== "miter")
+    return problem("INVALID_VALUE", "miterLimit needs lineJoin miter.");
+  return undefined;
+}
+function shapeModifierOperationProblem(
+  op: Record<string, unknown>,
+  index: number
+): AgentError | undefined {
+  if (op.op === "removeShapeModifier") return undefined;
+  const issue = shapeModifierParamsProblem(op.type, op.params, op.op === "setShapeModifier");
+  return issue === undefined ? undefined : { ...issue, operationIndex: index };
+}
 function keyRetimeConflict(operations: BatchOperation[]): AgentError | undefined {
   const retimed = new Set<number>();
   for (const op of operations)
@@ -3035,6 +3528,11 @@ function keyRetimeConflict(operations: BatchOperation[]): AgentError | undefined
       !Array.isArray(op.trim.start) &&
       !Array.isArray(op.trim.end) &&
       !Array.isArray(op.trim.offset)
+    )
+      continue;
+    if (
+      op.op === "setShapeModifier" &&
+      !Object.values(op.params).some((value) => Array.isArray(value))
     )
       continue;
     if ((op.op === "copyAnimation" || op.op === "copyEffects") && !Array.isArray(op.to))

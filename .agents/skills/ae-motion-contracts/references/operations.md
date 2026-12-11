@@ -841,6 +841,86 @@ startFrame` and `endFrame <= durationFrames` (the patched duration if
   `shutterPhase` in the comp settings (absent from older hosts), alongside
   the existing size/fps/duration.
 
+### Shape modifiers (D29)
+
+- `addShapeModifier {layer, type, params?, group?}`, `setShapeModifier {layer,
+modifier, type, params}` and `removeShapeModifier {layer, modifier}` add, patch
+  and remove one shape-layer path operator. Types, params and native bounds (a
+  `*` param also takes 1–60 named-ease keys `{frame, value, ease}`; everything
+  else is static):
+  - `repeater`: `copies` int 0–1000\*, `offset` -1000–1000\*, `composite`
+    `above`/`below`, `anchor` and `position` [x, y] ±16000, `scale` [x, y]
+    ±1000, `rotation` ±360000\*, `startOpacity` 0–100\*, `endOpacity` 0–100\*.
+  - `offsetPaths`: `amount` ±16000\*, `lineJoin` `miter`/`round`/`bevel`,
+    `miterLimit` 1–100, `copies` int 0–1000\*, `copyOffset` ±16000\*.
+  - `mergePaths`: `mode` `merge`/`add`/`subtract`/`intersect`/
+    `excludeIntersections`.
+  - `roundCorners`: `radius` 0–16000\*.
+  - `wigglePaths`: `size` 0–16000\*, `detail` 0–100\*, `points`
+    `corner`/`smooth`, `wigglesPerSecond` 0–100\*, `correlation` 0–100\*,
+    `temporalPhase` ±360000\*, `spatialPhase` ±360000\*, `randomSeed` int
+    0–10000.
+  - `zigZag`: `size` 0–16000\*, `ridgesPerSegment` int 0–100\*, `points`
+    `corner`/`smooth`.
+  - `puckerBloat`: `amount` -100–100\*.
+  - `twist`: `angle` ±360000\*, `center` [x, y] ±16000.
+- The bounds above are the native ones the AE 26.5 probe measured, not product
+  limits: the bound itself is accepted, one step outside refuses
+  `INVALID_VALUE` before the host runs (a [x, y] point beyond ±16000 or an
+  angle beyond ±360000 refuses `VALIDATION_FAILED` in the plan schema first).
+  An omitted param keeps AE's own value on the freshly added filter — repeater
+  `copies` 1, `composite` `above`, Offset Paths `amount` 10, `miterLimit` 4,
+  `copyOffset` 1, Wiggle Paths `detail` 10 and `wigglesPerSecond` 2, Zig Zag
+  `size` 5, `ridgesPerSegment` 10, Pucker & Bloat and Twist `amount`/`angle`
+  10 — and the native harness reads every one back from a real filter
+  (`runtime.md` D29 records the measured tree).
+- **Insert position: the end of the group's contents.** AE applies a modifier to
+  the paths above it inside its group, so a filter appended at the end acts on
+  every path already there. `group` defaults to `[]`, the layer's root Contents;
+  every step of that path must be an existing vector group
+  (`PROPERTY_NOT_FOUND`), a non-shape layer refuses `UNSUPPORTED` and an
+  incomplete inspection `LIMIT_EXCEEDED`. There is no index parameter: placing a
+  modifier between existing items changes what the layer draws and is not
+  inferred, and no operation moves or reorders modifiers.
+- `setShapeModifier` addresses the inspected `vector` path and repeats the
+  `type` inspection reports; a different type refuses `INVALID_VALUE` before
+  anything runs, so params are always checked against the right type (unknown
+  param `UNSUPPORTED`, wrong kind or out-of-range `INVALID_VALUE`). `params`
+  must be nonempty on set; `addShapeModifier` may omit it and AE's own defaults
+  apply (a native probe asserts them). A param the inspection left out (its
+  native property was missing or unreadable) refuses `PROPERTY_NOT_FOUND`, an
+  expression-driven param `UNSUPPORTED`, and a static value over a keyed param
+  `INVALID_VALUE` (keys on that param replace its keys).
+- Enum params are named in plans and batches and written as AE's native numbers
+  (the same split as caps/joins). AE numbers popup items in UI list order:
+  Repeater Composite 1 above, 2 below; Merge 1 merge, 2 add, 3 subtract,
+  4 intersect, 5 excludeIntersections; Offset Paths Line Join 1 miter, 2 round,
+  3 bevel; Points 1 corner, 2 smooth. The native harness writes and reads every
+  one of those numbers back, so the order is confirmed rather than assumed.
+  `miterLimit` needs the resulting join — the
+  patch's own, else the inspected one, with a fresh Offset Paths defaulting to
+  Miter — to be `miter`, else `INVALID_VALUE`, because AE hides Miter Limit
+  under round/bevel joins (D20's rule). An unreadable join counts as unknown, so
+  such a patch has to name `lineJoin: "miter"` itself.
+- `removeShapeModifier` removes one supported modifier. A non-modifier item
+  refuses `INVALID_VALUE`; a path that moved refuses `PROPERTY_NOT_FOUND`.
+  Removing shifts the later sibling indices, and the validator simulates that in
+  plan order (like the paint additions).
+- At most 32 modifiers per batch (`LIMIT_EXCEEDED`). Keyed modifier params
+  replace keys, so a layer carrying them cannot share a plan with
+  `offsetKeys`/`scaleKeyTiming` (`VALIDATION_FAILED`).
+- Inspection: a modifier item reports `modifier: {type, params}`, each param a
+  `{value, keyed, expressionEnabled}` (plus a `keys` count when keyed). Enums
+  report their names and a value the host cannot read reports `null`. A missing
+  or unreadable param never makes the layer's `vectors` incomplete, so unrelated
+  paint, roundness and trim edits keep working; the format accepts any subset of
+  a type's params, and `vectorsProblem` refuses a `type` that does not match the
+  item's native matchName or a param the type does not have.
+- One data table drives everything (D29): `BATCH_CONTRACT.shapeModifiers.types`
+  holds each type's filter matchName, its params' native property paths, kinds,
+  bounds and defaults; the plan schema, batch gate, ES3 host, fake AE, native
+  stub and the `ae_capabilities {ops}` text all read it.
+
 ### Marker operations
 
 - `addMarkers {target, markers, replaceOwned?}` and `removeOwnedMarkers

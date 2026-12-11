@@ -36,7 +36,8 @@ import {
   type MatteType,
   type LayerQuality,
   type MaskMode,
-  type MaskShape
+  type MaskShape,
+  type ShapeModifierType
 } from "@ae-motion-agent/contracts";
 import { EFFECT_CATALOG } from "@ae-motion-agent/contracts/effects";
 import {
@@ -82,6 +83,8 @@ export interface FakePaint {
   value: number | number[];
   keyed: boolean;
   expressionEnabled: boolean;
+  // Key count when keyed (the inspection reports it).
+  keys?: number;
 }
 export interface FakeDashes {
   pattern: { dash: number | null; gap: number | null }[];
@@ -103,8 +106,100 @@ export interface FakeVectorNode {
   // null models an empty native dashes group: settable, nothing to preserve.
   dashes?: FakeDashes | null;
   shapeProps?: Record<string, FakeProperty>;
+  // Stage 17 item 7 (D29): a shape path modifier's type and param state.
+  modifier?: { type: ShapeModifierType; params: Record<string, FakePaint> };
 }
 const VECTORS = BATCH_CONTRACT.shapes;
+const SHAPE_MODIFIERS = BATCH_CONTRACT.shapeModifiers.types;
+// A freshly added modifier starts at AE's own defaults.
+function fakeModifier(type: ShapeModifierType): FakeVectorNode {
+  const spec = SHAPE_MODIFIERS[type],
+    params: Record<string, FakePaint> = {};
+  for (const [name, param] of Object.entries(spec.params))
+    params[name] = {
+      value: structuredClone(param.default) as number | number[],
+      keyed: false,
+      expressionEnabled: false
+    };
+  return {
+    matchName: spec.matchName,
+    name: spec.matchName.replace("ADBE Vector Filter - ", ""),
+    enabled: true,
+    modifier: { type, params }
+  };
+}
+// The miter-limit rule: AE hides the limit under a Round or Bevel line join.
+function modifierJoinProblem(
+  params: Record<string, unknown>,
+  current: unknown
+): string | undefined {
+  if (params.miterLimit === undefined) return undefined;
+  const join = params.lineJoin ?? current ?? null;
+  return join === "miter" ? undefined : "A miter limit needs a Miter line join.";
+}
+function modifierLayer(layer: FakeLayer, op: BatchOperation, checkTime?: (frame: number) => void) {
+  if (op.op === "addShapeModifier") {
+    const group = vectorGroup(layer, op.group);
+    const params = op.params as Record<string, unknown>;
+    const problem = modifierJoinProblem(params, "miter");
+    if (problem) reject("INVALID_VALUE", problem);
+    const node = fakeModifier(op.type);
+    for (const [name, value] of Object.entries(params)) {
+      const param = node.modifier!.params[name]!;
+      if (Array.isArray(value) && typeof value[0] === "object") {
+        if (checkTime) for (const key of value as { frame: number }[]) checkTime(key.frame);
+        param.keyed = true;
+        param.keys = value.length;
+        param.value = (value as { value: number }[])[0]!.value;
+        continue;
+      }
+      const spec = SHAPE_MODIFIERS[op.type];
+      if (spec.params[name]!.kind === "enum") {
+        const native = spec.params[name]!.values![value as string]!;
+        param.value = native === undefined ? (value as number) : native;
+        continue;
+      }
+      param.value = value as number | number[];
+    }
+    group.push(node);
+    return;
+  }
+  if (op.op !== "setShapeModifier" && op.op !== "removeShapeModifier") return;
+  const group = vectorGroup(layer, op.vector.slice(0, -1));
+  const position = op.vector.at(-1)!;
+  const node = group[position - 1];
+  if (!node) reject("PROPERTY_NOT_FOUND", "Missing vector item.");
+  if (op.op === "removeShapeModifier") {
+    if (!node.modifier) reject("INVALID_VALUE", "Not a shape modifier.");
+    group.splice(position - 1, 1);
+    return;
+  }
+  if (node.modifier?.type !== op.type)
+    reject("INVALID_VALUE", "The vector item is not the named shape modifier.");
+  const params = op.params as Record<string, unknown>;
+  const problem = modifierJoinProblem(params, node.modifier.params.lineJoin?.value ?? null);
+  if (problem) reject("INVALID_VALUE", problem);
+  for (const [name, value] of Object.entries(params)) {
+    const param = node.modifier.params[name];
+    if (!param) reject("PROPERTY_NOT_FOUND", "Missing modifier param.");
+    if (param.expressionEnabled) reject("UNSUPPORTED", "Expression-driven modifier param.");
+    if (Array.isArray(value) && typeof value[0] === "object") {
+      if (checkTime) for (const key of value as { frame: number }[]) checkTime(key.frame);
+      param.keyed = true;
+      param.keys = value.length;
+      param.value = (value as { value: number }[])[0]!.value;
+      continue;
+    }
+    if (param.keyed) reject("INVALID_VALUE", "Static modifier edits refuse keyed params.");
+    const kind = SHAPE_MODIFIERS[op.type].params[name]!.kind;
+    if (kind === "enum") {
+      const native = SHAPE_MODIFIERS[op.type].params[name]!.values![value as string]!;
+      param.value = native === undefined ? (value as number) : native;
+      continue;
+    }
+    param.value = value as number | number[];
+  }
+}
 export function fakePaint(
   kind: "fill" | "stroke",
   color: number[],
@@ -1006,6 +1101,16 @@ function flatten(nodes: FakeVectorNode[], prefix: number[] = []): JsonValue[] {
     const path = [...prefix, index + 1];
     const { children, shapeProps: _shapeProps, ...item } = node;
     const entry = { path, ...structuredClone(item) } as Record<string, unknown>;
+    // A modifier reports its params with AE's named enum values; the model keeps
+    // the native numbers, so convert on the cloned entry only.
+    const modifier = entry.modifier as
+      { type: ShapeModifierType; params: Record<string, { value: unknown }> } | undefined;
+    if (modifier) {
+      const spec = SHAPE_MODIFIERS[modifier.type];
+      for (const [name, param] of Object.entries(modifier.params))
+        if (spec.params[name]?.kind === "enum")
+          param.value = nativeName(spec.params[name]!.values!, param.value);
+    }
     if (node.matchName === VECTORS.stroke) {
       for (const [field, map] of [
         ["lineCap", BATCH_CONTRACT.strokeLineCaps],
@@ -2266,6 +2371,14 @@ export class FakeAe implements PlanHost {
         }
         if (op.op === "setTrimPaths" || op.op === "addTrimPaths") {
           trimLayer(model.layer, op, time);
+          continue;
+        }
+        if (
+          op.op === "addShapeModifier" ||
+          op.op === "setShapeModifier" ||
+          op.op === "removeShapeModifier"
+        ) {
+          modifierLayer(model.layer, op, time);
           continue;
         }
         if (isMaskOp(op)) {
@@ -4689,6 +4802,12 @@ export class FakeAe implements PlanHost {
             paintLayer(target, op);
           else if (op.op === "setRoundness") roundnessLayer(target, op);
           else if (op.op === "setTrimPaths" || op.op === "addTrimPaths") trimLayer(target, op);
+          else if (
+            op.op === "addShapeModifier" ||
+            op.op === "setShapeModifier" ||
+            op.op === "removeShapeModifier"
+          )
+            modifierLayer(target, op, (frame) => frame * comp.frameDuration);
           else if (isMaskOp(op))
             editMask(target, op, maskTokens, (frame) => frame * comp.frameDuration);
           else if (op.op === "setOrder") {

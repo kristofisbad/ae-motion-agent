@@ -128,6 +128,10 @@ test("fixture preparation uses the real compiler and writes only ignored trusted
       "tests/host/CompSettings-SelfTest.jsx",
       resolve(directory, "tests/host/CompSettings-SelfTest.jsx")
     );
+    await cp(
+      "tests/host/ShapeModifiers-SelfTest.jsx",
+      resolve(directory, "tests/host/ShapeModifiers-SelfTest.jsx")
+    );
     await mkdir(resolve(directory, "dist/ae-panel/jsx"), { recursive: true });
     await writeFile(resolve(directory, "dist/ae-panel/jsx/host.jsx"), hostSource());
     await build({
@@ -338,6 +342,15 @@ test("fixture preparation uses the real compiler and writes only ignored trusted
     assert.match(projectHousekeeping, /"op":"createFolder"/);
     assert.match(projectHousekeeping, /"op":"moveItems"/);
     assert.match(projectHousekeeping, /"op":"renameItem"/);
+    const shapeModifiers = await readFile(
+      resolve(directory, ".local/stage-2/CompiledShapeModifiers-SelfTest.jsx"),
+      "utf8"
+    );
+    assert.ok(!shapeModifiers.includes("/* @SHAPE_MODIFIER_PLANS@ */ []"));
+    assert.ok(!shapeModifiers.includes("/* @SHAPE_MODIFIER_SPECS@ */ {}"));
+    assert.match(shapeModifiers, /"name":"shapeModifiersMixed"/);
+    assert.match(shapeModifiers, /"op":"addShapeModifier"/);
+    assert.match(shapeModifiers, /"matchName":"ADBE Vector Filter - Repeater"/);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

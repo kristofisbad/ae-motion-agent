@@ -649,6 +649,60 @@
       return propertyValue(raw, 3);
     return propertyValue(raw, 0);
   }
+  // Stage 17 item 7 (D29): the shape modifier a native filter matchName stands
+  // for, or null. One table drives plans, batches and this inspection.
+  function shapeModifier(matchName) {
+    var types = contract.batch.shapeModifiers.types,
+      key,
+      entry;
+    for (key in types)
+      if (own(types, key) && types[key].matchName === matchName) {
+        entry = { type: key, spec: types[key] };
+        return entry;
+      }
+    return null;
+  }
+  // Every param the inspection can read; a missing or unreadable param is left
+  // out (an enum whose number is unknown reports null), never guessed.
+  function modifierSnapshot(item, modifier, comp) {
+    var spec = modifier.spec.params,
+      params = {},
+      key,
+      owner,
+      property,
+      snapshot,
+      label,
+      read;
+    for (key in spec)
+      if (own(spec, key)) {
+        owner = item;
+        read = spec[key].prop;
+        if (read.length > 1) {
+          owner = item.property(read[0]);
+          if (!owner) continue;
+        }
+        property = owner.property(read[read.length - 1]);
+        if (!property) continue;
+        snapshot = null;
+        try {
+          snapshot = paintSnapshot(
+            owner,
+            read[read.length - 1],
+            spec[key].kind === "pair" ? 2 : 0,
+            comp
+          );
+        } catch (readError) {
+          snapshot = null;
+        }
+        if (!snapshot) continue;
+        if (spec[key].kind === "enum") {
+          label = strokeName(spec[key].values, snapshot.value);
+          snapshot.value = label === null ? null : label;
+        }
+        params[key] = snapshot;
+      }
+    return { type: modifier.type, params: params };
+  }
   // Bounded pre-order shape contents. Native indices address items; names and
   // enabled flags are hints only. Unreadable/oversized contents report incomplete.
   function vectorSnapshot(layer, comp) {
@@ -660,7 +714,7 @@
       complete = true,
       out;
     function visit(group, path) {
-      var i, item, itemPath, entry, color, opacity, width, dashes, size, pos, contents;
+      var i, item, itemPath, entry, color, opacity, width, dashes, size, pos, contents, modifier;
       for (i = 1; i <= group.numProperties && complete; i += 1) {
         if (items.length >= limits.vectorItems) {
           complete = false;
@@ -737,6 +791,9 @@
           entry.start = color;
           entry.end = opacity;
           entry.offset = width;
+        } else {
+          modifier = shapeModifier(item.matchName);
+          if (modifier) entry.modifier = modifierSnapshot(item, modifier, comp);
         }
         items[items.length] = entry;
         if (item.matchName === shapes.group) {

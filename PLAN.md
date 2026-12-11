@@ -420,8 +420,9 @@ gap list in this order:
 6. Shape geometry and keys: star (points, radii, roundness); keyable
    rect/ellipse size, roundness, polygon radius; path keys (morph);
    multi-contour paths.
-7. Shape modifiers: Repeater, Offset Paths, Merge Paths, Round Corners, Wiggle
-   Paths, Zig Zag, Pucker & Bloat, Twist.
+7. Shape modifiers — shipped as `addShapeModifier`/`setShapeModifier`/
+   `removeShapeModifier` for all eight filters (contract D29 in
+   `ae-motion-contracts`).
 8. Gradient fill/stroke on shapes: linear/radial, start/end, colour stops.
 9. Layer switches — shipped as `setLayerSwitches` (contract D21 in
    `ae-motion-contracts`).
