@@ -1,10 +1,10 @@
 // Panel agent runner (Stage 6, D7): drives headless Claude Code in WSL with only
-// the ae-motion-agent MCP tools and turns its stream-json output into events.
+// the motion-mcp MCP tools and turns its stream-json output into events.
 // Loaded by the panel UI through CEP Node (mixed context); bundled for node16.
 import { spawn as nodeSpawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { listCoveredOwnerActions } from "@ae-motion-agent/contracts";
+import { listCoveredOwnerActions } from "@motion-mcp/contracts";
 
 export interface AgentConfig {
   schemaVersion: 1;
@@ -57,7 +57,7 @@ export type Spawn = (
   options: { windowsHide: boolean }
 ) => ChildProcessWithoutNullStreams;
 
-export const TOOL_PREFIX = "mcp__ae-motion-agent__";
+export const TOOL_PREFIX = "mcp__motion-mcp__";
 // Covered owner actions, generated from the contracts so the prompt cannot
 // drift: "id (targets min-max): param a|b=default, ...". The model needs no
 // ae_capabilities round trip for them (Checkpoint 12 token study).
@@ -82,7 +82,7 @@ export function ownerActionsLine(): string {
 // prompt, which the panel never needs. The MCP server's instructions and tool
 // descriptions still reach the model.
 export const PANEL_PROMPT =
-  "You are AE Motion Agent's assistant inside an Adobe After Effects panel. You change the user's open project only through the ae-motion-agent tools; you cannot run scripts, read files or browse, and never claim to. " +
+  "You are Motion MCP's assistant inside an Adobe After Effects panel. You change the user's open project only through the motion-mcp tools; you cannot run scripts, read files or browse, and never claim to. " +
   "Replies appear in a narrow panel as plain text: short sentences, no Markdown (no bold, bullets, tables or headings). Answer in the user's language. " +
   "Do not narrate tool calls: the panel shows each step. " +
   "Inspect before changing anything. Prefer one plan per request; for a follow-up plan in the same comp use the revision the last result returned. " +

@@ -122,7 +122,7 @@
     }
   }
   function writeFixture(run) {
-    app.beginUndoGroup("AE Motion Agent scene-effects fixture");
+    app.beginUndoGroup("Motion MCP scene-effects fixture");
     try {
       return run();
     } finally {

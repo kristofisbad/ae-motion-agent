@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { planProblem, type SceneSpec } from "@ae-motion-agent/contracts";
-import { MotionAgentError, compileScene, STYLES } from "@ae-motion-agent/core";
+import { planProblem, type SceneSpec } from "@motion-mcp/contracts";
+import { MotionAgentError, compileScene, STYLES } from "@motion-mcp/core";
 import { editPlan, planContext } from "../fixtures/plans";
 
 const fonts = ["ArialMT", "Arial-BoldMT", "Geist-Regular", "Geist-Bold"];

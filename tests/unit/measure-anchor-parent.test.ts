@@ -10,7 +10,7 @@ import {
   type BatchOperation,
   type EditPlan,
   type HostResult
-} from "@ae-motion-agent/contracts";
+} from "@motion-mcp/contracts";
 import {
   applyPlan,
   capturePlanContext,
@@ -22,7 +22,7 @@ import {
   measureWorld2D,
   multiplyAffine,
   validatePlan
-} from "@ae-motion-agent/core";
+} from "@motion-mcp/core";
 import { createAeMcpServer } from "../../apps/mcp-server/src/server";
 import { FakeAe } from "../fake-ae/fake-ae";
 import { hostSource } from "../fixtures/host-source";

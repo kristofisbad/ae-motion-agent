@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
-import { HOST_CONTRACT, OWNER_ACTION_BUNDLES } from "@ae-motion-agent/contracts";
+import { HOST_CONTRACT, OWNER_ACTION_BUNDLES } from "@motion-mcp/contracts";
 
 export function hostSource(): string {
   const ownerActionsJsx = OWNER_ACTION_BUNDLES.flatMap((bundle) =>

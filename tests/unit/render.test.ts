@@ -5,15 +5,15 @@ import { test } from "node:test";
 import { createContext, runInContext } from "node:vm";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { validateHostResult, type HostResult } from "@ae-motion-agent/contracts";
+import { validateHostResult, type HostResult } from "@motion-mcp/contracts";
 import {
   MotionAgentError,
   collectRenders,
   planFrames,
   renderFolder,
   sweepStaleRenders
-} from "@ae-motion-agent/core";
-import { decodePng, encodePng } from "@ae-motion-agent/visual";
+} from "@motion-mcp/core";
+import { decodePng, encodePng } from "@motion-mcp/visual";
 import { createAeMcpServer } from "../../apps/mcp-server/src/server";
 import { FakeAe } from "../fake-ae/fake-ae";
 import { editPlan, planContext } from "../fixtures/plans";

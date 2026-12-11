@@ -6,8 +6,8 @@ import {
   validateToolResult,
   type OwnerAction,
   type PlanOperation
-} from "@ae-motion-agent/contracts";
-import { MotionAgentError, applyPlan, capturePlanContext } from "@ae-motion-agent/core";
+} from "@motion-mcp/contracts";
+import { MotionAgentError, applyPlan, capturePlanContext } from "@motion-mcp/core";
 import { editPlan } from "../fixtures/plans";
 import { FakeAe } from "./fake-ae";
 

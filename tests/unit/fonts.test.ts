@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { searchFonts, type InstalledFont } from "@ae-motion-agent/core";
+import { searchFonts, type InstalledFont } from "@motion-mcp/core";
 
 const font = (postScriptName: string, familyName: string, styleName: string): InstalledFont => ({
   postScriptName,

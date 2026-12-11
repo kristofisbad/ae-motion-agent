@@ -12,8 +12,8 @@ import {
   type HostBatch,
   type HostResult,
   type PlanOperation
-} from "@ae-motion-agent/contracts";
-import { compilePlan, validatePlan } from "@ae-motion-agent/core";
+} from "@motion-mcp/contracts";
+import { compilePlan, validatePlan } from "@motion-mcp/core";
 import { card, curve, editPlan, geometryPlans, planContext, polygon } from "../fixtures/plans";
 import { hostSource } from "../fixtures/host-source";
 import { nativeStub } from "../fixtures/native-stub";

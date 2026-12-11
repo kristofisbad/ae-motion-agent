@@ -5,8 +5,8 @@ import {
   planProblem,
   type PlanContext,
   type PlanOperation
-} from "@ae-motion-agent/contracts";
-import { compilePlan, expandPlan, validatePlan } from "@ae-motion-agent/core";
+} from "@motion-mcp/contracts";
+import { compilePlan, expandPlan, validatePlan } from "@motion-mcp/core";
 import { editPlan, planContext } from "../fixtures/plans";
 
 // Stack order 1..4: ids 501..504 with start/in frames (start, in, out).

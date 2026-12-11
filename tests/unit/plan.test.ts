@@ -13,8 +13,8 @@ import {
   type PlanContext,
   type PlanOperation,
   type PropertyAlias
-} from "@ae-motion-agent/contracts";
-import { MotionAgentError, compilePlan, validatePlan } from "@ae-motion-agent/core";
+} from "@motion-mcp/contracts";
+import { MotionAgentError, compilePlan, validatePlan } from "@motion-mcp/core";
 import { card, editPlan, handwrittenPlans, planContext, title } from "../fixtures/plans";
 
 type UnsafePlan = Record<string, unknown> & {

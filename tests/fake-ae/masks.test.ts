@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { applyPlan, capturePlanContext } from "@ae-motion-agent/core";
+import { applyPlan, capturePlanContext } from "@motion-mcp/core";
 import { createAeMcpServer } from "../../apps/mcp-server/src/server";
 import { FakeAe, fakeMask } from "./fake-ae";
 import { card, editPlan } from "../fixtures/plans";

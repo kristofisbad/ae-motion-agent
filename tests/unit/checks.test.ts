@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createContext, runInContext } from "node:vm";
-import type { BatchOperation, HostResult, HostRequest } from "@ae-motion-agent/contracts";
+import type { BatchOperation, HostResult, HostRequest } from "@motion-mcp/contracts";
 import {
   applyPlan,
   capturePlanContext,
@@ -9,7 +9,7 @@ import {
   checkTargets,
   opacityKeys,
   structuralWarnings
-} from "@ae-motion-agent/core";
+} from "@motion-mcp/core";
 import { FakeAe } from "../fake-ae/fake-ae";
 import { editPlan } from "../fixtures/plans";
 import { nativeStub } from "../fixtures/native-stub";

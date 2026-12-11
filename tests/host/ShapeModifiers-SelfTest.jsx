@@ -215,7 +215,7 @@
     layer.comment = owner;
     layers[layers.length] = layer;
     before = layer.property("ADBE Root Vectors Group").numProperties;
-    app.beginUndoGroup("AE Motion Agent shape modifier probe");
+    app.beginUndoGroup("Motion MCP shape modifier probe");
     try {
       item = layer.property("ADBE Root Vectors Group").addProperty(spec.matchName);
     } catch (addError) {
@@ -266,7 +266,7 @@
           keys = enumKeys(param.values);
           for (keysIndex = 0; keysIndex < keys.length; keysIndex += 1) {
             other = keys[keysIndex];
-            app.beginUndoGroup("AE Motion Agent shape modifier enum probe");
+            app.beginUndoGroup("Motion MCP shape modifier enum probe");
             try {
               property.setValue(param.values[other]);
               check(
@@ -288,7 +288,7 @@
               app.endUndoGroup();
             }
           }
-          app.beginUndoGroup("AE Motion Agent shape modifier enum restore");
+          app.beginUndoGroup("Motion MCP shape modifier enum restore");
           try {
             property.setValue(param.values[param.default]);
           } catch (restoreError) {
@@ -331,16 +331,9 @@
     for (i = 1; i <= app.project.numItems; i += 1)
       original["$" + app.project.item(i).id] = app.project.item(i).comment;
     $.evalFile(new File(root + "/dist/ae-panel/jsx/host.jsx"));
-    app.beginUndoGroup("AE Motion Agent shape modifier scratch comp");
+    app.beginUndoGroup("Motion MCP shape modifier scratch comp");
     try {
-      comp = app.project.items.addComp(
-        "AE Motion Agent shapeModifiers " + nonce,
-        1920,
-        1080,
-        1,
-        2,
-        30
-      );
+      comp = app.project.items.addComp("Motion MCP shapeModifiers " + nonce, 1920, 1080, 1, 2, 30);
       comp.comment = owner;
       scratch[scratch.length] = comp;
     } finally {
@@ -608,7 +601,7 @@
     lines[lines.length] = errorText(error);
   } finally {
     try {
-      app.beginUndoGroup("AE Motion Agent shape modifier cleanup");
+      app.beginUndoGroup("Motion MCP shape modifier cleanup");
       try {
         cleanupLayers();
         cleanupScratch();

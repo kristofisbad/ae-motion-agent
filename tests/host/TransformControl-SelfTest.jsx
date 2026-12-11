@@ -152,7 +152,7 @@
     return at >= 0 ? raw.substr(at, 500) : raw.substr(0, 300);
   }
   function write(run) {
-    app.beginUndoGroup("AE Motion Agent transform control fixture");
+    app.beginUndoGroup("Motion MCP transform control fixture");
     try {
       return run();
     } finally {
@@ -175,7 +175,7 @@
     originalQueue = app.project.renderQueue.numItems;
     $.evalFile(new File(root + "/dist/ae-panel/jsx/host.jsx"));
     write(function () {
-      comp = app.project.items.addComp("AE Motion Agent transform " + nonce, 1920, 1080, 1, 20, 30);
+      comp = app.project.items.addComp("Motion MCP transform " + nonce, 1920, 1080, 1, 20, 30);
       comp.comment = owner;
       scratch[scratch.length] = comp;
       fd = comp.frameDuration;

@@ -8,12 +8,12 @@ import { test, type TestContext } from "node:test";
 const windowsOnly = { skip: process.platform !== "win32" };
 const helper = resolve(".agents/skills/ae-bridge-verification/scripts/panel-window.ps1");
 async function fixture(t: TestContext) {
-  const root = await mkdtemp(join(tmpdir(), "ae-motion-agent-window-guard-"));
+  const root = await mkdtemp(join(tmpdir(), "motion-mcp-window-guard-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const owner = {
     requestId: "window-guard-fixture",
     workspace: root,
-    label: "ae-motion-agent-test"
+    label: "motion-mcp-test"
   };
   const file = join(root, "figma-to-ae-auto-session.lock", "owner.json");
   await mkdir(join(root, "figma-to-ae-auto-session.lock"));
@@ -51,7 +51,7 @@ test(
       ]);
       assert.equal(result.error, undefined);
       assert.notEqual(result.status, 0);
-      assert.match(result.stderr, /Exact active AE Motion Agent lease owner required/);
+      assert.match(result.stderr, /Exact active Motion MCP lease owner required/);
       assert.equal(await readFile(f.file, "utf8"), before);
     }
   }

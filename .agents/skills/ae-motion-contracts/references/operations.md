@@ -144,7 +144,7 @@ The unit the AI submits for create/edit work.
   unchanged, unreferenced footage and exact empty new folders after scratch comps.
 - `createImage {ref, name?, file, position?, size?, like?}`: imports an absolute
   local Windows PNG/JPEG path (no UNC/device paths or `.`/`..`, ≤ 260 chars,
-  ≤ 50 MB) into one owned "AE Motion Agent Assets" folder. `position` is
+  ≤ 50 MB) into one owned "Motion MCP Assets" folder. `position` is
   required unless `like` is given. With `like` (`{id}`, `{ref}`, or in a
   project-targeted plan `{compId, id}`): places the new footage layer directly
   above `like`; copies its transform (static values and keys with eases, spatial
@@ -1309,7 +1309,7 @@ changedLayers: cardLayers}`. Shapes are `linear`, `ellipse`, `sphere`;
 targets}`. Covered since `test:ae:proxrig` passed (AE 27.0x78). The host
   reads `$.global.__PROXRIG_TEST_FAIL__` only while `AE_SELFTEST` is set, to
   force the suite's rollback case.
-- Guide `guides/owner-tools.md` (MCP resource `ae-motion-agent://guides/owner-tools`,
+- Guide `guides/owner-tools.md` (MCP resource `motion-mcp://guides/owner-tools`,
   prompt `owner-tools`) documents when to use `autocarousel.create`,
   `cascade.create`, and `proxrig.create` instead of `stagger` or hand-keying,
   plus their limits and minimal EditPlan examples.

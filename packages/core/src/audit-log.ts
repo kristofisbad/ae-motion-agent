@@ -4,7 +4,7 @@
 // prunes our own *.jsonl files beyond keepFiles or older than maxAgeDays.
 import { appendFileSync, mkdirSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
-import type { JsonValue } from "@ae-motion-agent/contracts";
+import type { JsonValue } from "@motion-mcp/contracts";
 
 export interface AuditEntry {
   tool: string;

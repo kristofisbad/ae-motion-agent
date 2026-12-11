@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { AeBridgeClient, applyExpressionsArg, createAuditLog } from "@ae-motion-agent/core";
+import { AeBridgeClient, applyExpressionsArg, createAuditLog } from "@motion-mcp/core";
 import { createAeMcpServer } from "./server";
 
 async function main(): Promise<void> {

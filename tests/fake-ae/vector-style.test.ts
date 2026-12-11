@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BATCH_CONTRACT, validateToolResult, type PlanOperation } from "@ae-motion-agent/contracts";
-import { applyPlan, capturePlanContext } from "@ae-motion-agent/core";
+import { BATCH_CONTRACT, validateToolResult, type PlanOperation } from "@motion-mcp/contracts";
+import { applyPlan, capturePlanContext } from "@motion-mcp/core";
 import { editPlan, vectorStylePlans } from "../fixtures/plans";
 import { FakeAe, fakePaint, type FakeLayer, type FakeVectorNode } from "./fake-ae";
 

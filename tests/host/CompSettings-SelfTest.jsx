@@ -132,7 +132,7 @@
     return null;
   }
   function writeFixture(run) {
-    app.beginUndoGroup("AE Motion Agent compSettings fixture");
+    app.beginUndoGroup("Motion MCP compSettings fixture");
     try {
       return run();
     } finally {
@@ -180,14 +180,7 @@
     }
     $.evalFile(new File(root + "/dist/ae-panel/jsx/host.jsx"));
     writeFixture(function () {
-      comp = app.project.items.addComp(
-        "AE Motion Agent compSettings " + nonce,
-        1920,
-        1080,
-        1,
-        2,
-        30
-      );
+      comp = app.project.items.addComp("Motion MCP compSettings " + nonce, 1920, 1080, 1, 2, 30);
       comp.comment = owner;
       scratch[scratch.length] = comp;
     });

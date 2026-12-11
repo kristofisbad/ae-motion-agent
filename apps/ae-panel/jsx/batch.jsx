@@ -1558,7 +1558,7 @@ function importBatchImage(comp, op, taskId, context, sourceRefs, itemIds, folder
     candidate = p.item(i);
     if (
       candidate instanceof FolderItem &&
-      candidate.name === "AE Motion Agent Assets" &&
+      candidate.name === "Motion MCP Assets" &&
       candidate.parentFolder === p.rootFolder &&
       ownedItem(candidate)
     ) {
@@ -1572,7 +1572,7 @@ function importBatchImage(comp, op, taskId, context, sourceRefs, itemIds, folder
   sourceRefs[op.ref] = item.id;
   uniqueId(itemIds, item.id);
   if (!folder) {
-    folder = p.items.addFolder("AE Motion Agent Assets");
+    folder = p.items.addFolder("Motion MCP Assets");
     uniqueId(itemIds, folder.id);
     uniqueId(folderIds, folder.id);
     markCreated(folder, taskId);
@@ -10698,7 +10698,7 @@ function applyBatch(batch, result) {
   else context = preflightBatch(batch);
   comp = context.comp;
   try {
-    app.beginUndoGroup("AE Motion Agent: " + batch.summary.substr(0, 80));
+    app.beginUndoGroup("Motion MCP: " + batch.summary.substr(0, 80));
     opened = true;
     revisionAtStart = project().revision;
     for (i = 0; i < batch.operations.length; i += 1) {

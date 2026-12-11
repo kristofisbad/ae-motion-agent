@@ -12,8 +12,8 @@ import {
   type BatchOperation,
   type HostResult,
   type TimingPatch
-} from "@ae-motion-agent/contracts";
-import { compilePlan, validatePlan } from "@ae-motion-agent/core";
+} from "@motion-mcp/contracts";
+import { compilePlan, validatePlan } from "@motion-mcp/core";
 import { card, editPlan, planContext, timingPlans } from "../fixtures/plans";
 import { nativeStub } from "../fixtures/native-stub";
 import { hostSource } from "../fixtures/host-source";

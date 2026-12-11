@@ -205,7 +205,7 @@
     check(rev2 !== rev1, "projectRevision changed after createFolder/moveItems/renameItem");
 
     // 2. Create a scratch solid inside hero so we can verify solid discovery, move and rename.
-    app.beginUndoGroup("AE Motion Agent Test: scratch solid");
+    app.beginUndoGroup("Motion MCP Test: scratch solid");
     try {
       solidLayer = hero.layers.addSolid([0.2, 0.4, 0.8], "Scratch Solid", 100, 100, 1, 1);
       solidSource = solidLayer.source;
@@ -401,7 +401,7 @@
   } finally {
     $.global.AEMotionAgent = priorHost;
     if (createdIds.length > 0) {
-      app.beginUndoGroup("AE Motion Agent Test: cleanup project housekeeping");
+      app.beginUndoGroup("Motion MCP Test: cleanup project housekeeping");
       try {
         // Remove comps first, then footage, then folders (child before parent).
         for (i = 0; i < createdIds.length; i += 1) {

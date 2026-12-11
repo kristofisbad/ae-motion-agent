@@ -11,7 +11,7 @@ import {
   type EditPlan,
   type HostBatch,
   type HostResult
-} from "@ae-motion-agent/contracts";
+} from "@motion-mcp/contracts";
 import {
   applyPlan,
   capturePlanContext,
@@ -19,7 +19,7 @@ import {
   compilePlan,
   setExpressionsOverride,
   validatePlan
-} from "@ae-motion-agent/core";
+} from "@motion-mcp/core";
 import { createAeMcpServer } from "../../apps/mcp-server/src/server";
 import { FakeAe, fakeEffect, type FakeLayer } from "../fake-ae/fake-ae";
 import { card, editPlan, planContext, projectContext } from "../fixtures/plans";

@@ -19,7 +19,7 @@ import {
   type EditPlan,
   type HostResult,
   type OutputCycleStop
-} from "@ae-motion-agent/contracts";
+} from "@motion-mcp/contracts";
 import {
   applyExpressionsArg,
   applyPlan,
@@ -33,7 +33,7 @@ import {
   validatePlan,
   writeGeneratedPresets,
   type PresetIo
-} from "@ae-motion-agent/core";
+} from "@motion-mcp/core";
 import { createAeMcpServer, TOOLS } from "../../apps/mcp-server/src/server";
 import { FakeAe, fakeEffect } from "../fake-ae/fake-ae";
 import { hostSource } from "../fixtures/host-source";

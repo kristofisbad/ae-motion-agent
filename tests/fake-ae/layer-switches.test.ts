@@ -6,8 +6,8 @@ import {
   planProblem,
   validateToolResult,
   type PlanOperation
-} from "@ae-motion-agent/contracts";
-import { applyPlan, capturePlanContext, validatePlan } from "@ae-motion-agent/core";
+} from "@motion-mcp/contracts";
+import { applyPlan, capturePlanContext, validatePlan } from "@motion-mcp/core";
 import { card, editPlan } from "../fixtures/plans";
 import { FakeAe } from "./fake-ae";
 

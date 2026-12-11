@@ -7,14 +7,14 @@ import {
   planProblem,
   type EditPlan,
   type HostBatch
-} from "@ae-motion-agent/contracts";
+} from "@motion-mcp/contracts";
 import {
   applyPlan,
   capturePlanContext,
   captureProjectContext,
   compilePlan,
   validatePlan
-} from "@ae-motion-agent/core";
+} from "@motion-mcp/core";
 import { FakeAe } from "../fake-ae/fake-ae";
 import { hostSource } from "../fixtures/host-source";
 import { nativeStub } from "../fixtures/native-stub";

@@ -269,16 +269,9 @@
     for (i = 1; i <= app.project.numItems; i += 1)
       original["$" + app.project.item(i).id] = app.project.item(i).comment;
     $.evalFile(new File(root + "/dist/ae-panel/jsx/host.jsx"));
-    app.beginUndoGroup("AE Motion Agent text animator scratch comp");
+    app.beginUndoGroup("Motion MCP text animator scratch comp");
     try {
-      comp = app.project.items.addComp(
-        "AE Motion Agent textAnimators " + nonce,
-        1920,
-        1080,
-        1,
-        3,
-        30
-      );
+      comp = app.project.items.addComp("Motion MCP textAnimators " + nonce, 1920, 1080, 1, 3, 30);
       comp.comment = owner;
       scratch[scratch.length] = comp;
     } finally {
@@ -330,7 +323,7 @@
     check(!!parade && parade.canAddProperty(A.atom) === true, "canAddProperty(" + A.atom + ")");
     check(!!parade && parade.numProperties === 0, "A fresh text layer has zero animators");
     var atom = null;
-    app.beginUndoGroup("AE Motion Agent text animator probe");
+    app.beginUndoGroup("Motion MCP text animator probe");
     try {
       atom = parade.addProperty(A.atom);
     } catch (addError) {
@@ -373,7 +366,7 @@
       var propKey;
       for (propKey in A.props)
         if (own(A.props, propKey)) {
-          app.beginUndoGroup("AE Motion Agent animator property probe");
+          app.beginUndoGroup("Motion MCP animator property probe");
           try {
             var added = props.addProperty(A.props[propKey]);
             check(
@@ -547,7 +540,7 @@
         var enumName;
         for (enumName in A.unitsByName)
           if (own(A.unitsByName, enumName)) {
-            app.beginUndoGroup("AE Motion Agent range units probe");
+            app.beginUndoGroup("Motion MCP range units probe");
             try {
               unitsProp.setValue(A.unitsByName[enumName]);
               check(
@@ -563,7 +556,7 @@
         // Based On is "ADBE Text Range Type2" (1-4), NOT the units property.
         for (enumName in A.basedOnByName)
           if (own(A.basedOnByName, enumName)) {
-            app.beginUndoGroup("AE Motion Agent based on probe");
+            app.beginUndoGroup("Motion MCP based on probe");
             try {
               typeProp.setValue(A.basedOnByName[enumName]);
               check(
@@ -589,7 +582,7 @@
         );
         // The hidden-family rule: with Units = index the percent family must
         // refuse writes and the index family must accept them.
-        app.beginUndoGroup("AE Motion Agent hidden family probe");
+        app.beginUndoGroup("Motion MCP hidden family probe");
         try {
           unitsProp.setValue(A.unitsByName.index);
           check(
@@ -628,7 +621,7 @@
         }
         // The plan's start/end/offset are percentages: pin Units = percentage
         // before writing or keying the percent family.
-        app.beginUndoGroup("AE Motion Agent units pin probe");
+        app.beginUndoGroup("Motion MCP units pin probe");
         try {
           unitsProp.setValue(A.unitsByName.percentage);
           check(
@@ -651,7 +644,7 @@
         }
         for (enumName in A.shapesByName)
           if (own(A.shapesByName, enumName)) {
-            app.beginUndoGroup("AE Motion Agent range shape probe");
+            app.beginUndoGroup("Motion MCP range shape probe");
             try {
               shapeProp.setValue(A.shapesByName[enumName]);
               check(
@@ -664,7 +657,7 @@
               app.endUndoGroup();
             }
           }
-        app.beginUndoGroup("AE Motion Agent selector key probe");
+        app.beginUndoGroup("Motion MCP selector key probe");
         try {
           startProp.setValueAtTime(0, 10);
           startProp.setValueAtTime(1, 90);
@@ -1112,7 +1105,7 @@
     lines[lines.length] = "Uncaught in stage " + stage + ": " + errorText(error);
   } finally {
     try {
-      app.beginUndoGroup("AE Motion Agent text animator cleanup");
+      app.beginUndoGroup("Motion MCP text animator cleanup");
       try {
         cleanupLayers();
         cleanupScratch();

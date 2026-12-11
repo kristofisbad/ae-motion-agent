@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { agentError, errorResult, type HostRequest } from "@ae-motion-agent/contracts";
-import { MotionAgentError, cancellable, type PlanHost } from "@ae-motion-agent/core";
+import { agentError, errorResult, type HostRequest } from "@motion-mcp/contracts";
+import { MotionAgentError, cancellable, type PlanHost } from "@motion-mcp/core";
 
 function reply(request: HostRequest) {
   const result = errorResult(request.requestId, agentError("HOST_EXCEPTION", "test"));

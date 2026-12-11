@@ -13,7 +13,7 @@ import {
   type SceneElement,
   type SceneSpec,
   type StylePreset
-} from "@ae-motion-agent/contracts";
+} from "@motion-mcp/contracts";
 import { MotionAgentError } from "./errors";
 import { catalogEffect, catalogParam, effectParamValue } from "./plan-effects";
 import { expandRigs } from "./rigs";

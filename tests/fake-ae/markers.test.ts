@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { validateToolResult, type PlanOperation } from "@ae-motion-agent/contracts";
-import { applyPlan, capturePlanContext, validatePlan } from "@ae-motion-agent/core";
+import { validateToolResult, type PlanOperation } from "@motion-mcp/contracts";
+import { applyPlan, capturePlanContext, validatePlan } from "@motion-mcp/core";
 import { card, editPlan } from "../fixtures/plans";
 import { FakeAe, type FakeMarker } from "./fake-ae";
 

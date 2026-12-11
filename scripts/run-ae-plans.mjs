@@ -50,7 +50,7 @@ if (!existsSync(runner) || !existsSync(resolve(root, "dist/ae-panel/jsx/host.jsx
 const ae = requireRunningAe();
 let review;
 try {
-  await withAeSession("ae-motion-agent-compiled-plans", async (session) => {
+  await withAeSession("motion-mcp-compiled-plans", async (session) => {
     await mkdir(resolve(root, ".local/stage-2"), { recursive: true });
     await build({
       entryPoints: [resolve(root, "scripts/compile-ae-plans.ts")],

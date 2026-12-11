@@ -5,7 +5,7 @@ import {
   type PlanKey,
   type SceneAnimation,
   type SceneCurve
-} from "@ae-motion-agent/contracts";
+} from "@motion-mcp/contracts";
 
 type Value = number | number[];
 const OVERSHOOT = 0.1,

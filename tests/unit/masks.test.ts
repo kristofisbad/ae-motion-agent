@@ -15,8 +15,8 @@ import {
   type MaskItemState,
   type MaskSpec,
   type PlanOperation
-} from "@ae-motion-agent/contracts";
-import { checkFrames, checkTargets, compilePlan, validatePlan } from "@ae-motion-agent/core";
+} from "@motion-mcp/contracts";
+import { checkFrames, checkTargets, compilePlan, validatePlan } from "@motion-mcp/core";
 import { card, editPlan, maskPlans, planContext } from "../fixtures/plans";
 import { hostSource } from "../fixtures/host-source";
 import { nativeStub } from "../fixtures/native-stub";

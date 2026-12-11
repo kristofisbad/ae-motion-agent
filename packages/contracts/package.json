@@ -1,5 +1,5 @@
 {
-  "name": "@ae-motion-agent/contracts",
+  "name": "@motion-mcp/contracts",
   "version": "0.1.0",
   "private": true,
   "type": "module",

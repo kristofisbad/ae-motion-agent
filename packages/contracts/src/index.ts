@@ -584,6 +584,6 @@ export function parseEnvelope(text: string): Envelope {
   if (new TextEncoder().encode(text).byteLength > LIMITS.jsonBytes)
     throw new Error("Bridge message exceeds the payload limit.");
   const value: unknown = JSON.parse(text);
-  if (!validateEnvelope(value)) throw new Error("Invalid AE Motion Agent bridge envelope.");
+  if (!validateEnvelope(value)) throw new Error("Invalid Motion MCP bridge envelope.");
   return value;
 }

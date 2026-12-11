@@ -17,7 +17,7 @@ import {
   normalizeOutputCycle,
   outputCycleHash,
   type OutputCycleStop
-} from "@ae-motion-agent/contracts";
+} from "@motion-mcp/contracts";
 import { MotionAgentError } from "./errors";
 
 export const CYCLE_PARAM = "APC Colorama-0012";
@@ -202,7 +202,7 @@ export async function writeGeneratedPresets(
         "UNSUPPORTED",
         "Output cycle: the host did not report the After Effects install folder.",
         {
-          hint: "Reload the AE Motion Agent panel (it may be an older build) and retry."
+          hint: "Reload the Motion MCP panel (it may be an older build) and retry."
         }
       )
     );

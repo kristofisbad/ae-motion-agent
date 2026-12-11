@@ -3,14 +3,14 @@ import { test } from "node:test";
 import { encode as encodeJpeg } from "jpeg-js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { readReference } from "@ae-motion-agent/core";
+import { readReference } from "@motion-mcp/core";
 import {
   compareFrames,
   decodeImage,
   decodePng,
   encodePng,
   type PngImage
-} from "@ae-motion-agent/visual";
+} from "@motion-mcp/visual";
 import { createAeMcpServer } from "../../apps/mcp-server/src/server";
 import { FakeAe } from "../fake-ae/fake-ae";
 

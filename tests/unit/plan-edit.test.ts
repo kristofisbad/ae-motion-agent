@@ -7,8 +7,8 @@ import {
   planProblem,
   type PlanOperation,
   type PropertyAlias
-} from "@ae-motion-agent/contracts";
-import { compilePlan, validatePlan } from "@ae-motion-agent/core";
+} from "@motion-mcp/contracts";
+import { compilePlan, validatePlan } from "@motion-mcp/core";
 import { card, editPlan, planContext, title } from "../fixtures/plans";
 
 const textEdit: PlanOperation = { op: "setText", layer: { id: 431 }, text: "WELCOME ✓ 日本" };

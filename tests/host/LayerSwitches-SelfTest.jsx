@@ -145,7 +145,7 @@
     return null;
   }
   function writeFixture(run) {
-    app.beginUndoGroup("AE Motion Agent layerSwitches fixture");
+    app.beginUndoGroup("Motion MCP layerSwitches fixture");
     try {
       return run();
     } finally {
@@ -248,7 +248,7 @@
       // Push nestedComp before comp so reverse-order cleanup removes comp first
       // (clearing nestedComp.usedIn before removing nestedComp).
       nestedComp = app.project.items.addComp(
-        "AE Motion Agent layerSwitches nested " + nonce,
+        "Motion MCP layerSwitches nested " + nonce,
         640,
         360,
         1,
@@ -257,14 +257,7 @@
       );
       nestedComp.comment = owner;
       scratch[scratch.length] = nestedComp;
-      comp = app.project.items.addComp(
-        "AE Motion Agent layerSwitches " + nonce,
-        1920,
-        1080,
-        1,
-        2,
-        30
-      );
+      comp = app.project.items.addComp("Motion MCP layerSwitches " + nonce, 1920, 1080, 1, 2, 30);
       comp.comment = owner;
       scratch[scratch.length] = comp;
       sentinel = comp.layers.addShape();

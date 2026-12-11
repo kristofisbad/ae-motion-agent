@@ -39,7 +39,7 @@ import {
   type HostRequest,
   type JsonValue,
   type SceneSpec
-} from "@ae-motion-agent/contracts";
+} from "@motion-mcp/contracts";
 import {
   DESCRIBE_EFFECT_SCHEMA,
   EFFECT_CATALOG,
@@ -47,8 +47,8 @@ import {
   UNSETTABLE_PARAM_TYPES,
   findCatalogEffect,
   offeredEffects
-} from "@ae-motion-agent/contracts/effects";
-import { compareFrames, decodePng, encodePng } from "@ae-motion-agent/visual";
+} from "@motion-mcp/contracts/effects";
+import { compareFrames, decodePng, encodePng } from "@motion-mcp/visual";
 import {
   AE_NOT_CONNECTED_HINT,
   MISMATCH_HINT,
@@ -75,16 +75,16 @@ import {
   type InstalledFont,
   type AuditSink,
   type PlanHost
-} from "@ae-motion-agent/core";
-import usageGuide from "../../../guides/using-ae-motion-agent.md";
+} from "@motion-mcp/core";
+import usageGuide from "../../../guides/using-motion-mcp.md";
 import selfCheckGuide from "../../../guides/self-check.md";
 import sceneGuide from "../../../guides/scene-building.md";
 import recreationGuide from "../../../guides/recreation-workflow.md";
 import ownerToolsGuide from "../../../guides/owner-tools.md";
 import effectsGuide from "../../../guides/effects.md";
 
-export const SERVER_INSTRUCTIONS = `AE Motion Agent controls the user's open After Effects project through validated plans. You never send scripts.
-Workflow: find the comp with ae_list_comps when the user names one, call ae_inspect_comp (or ae_status for new comps) and ae_inspect_layers for the layers you edit, then write ONE EditPlan and call ae_apply_plan. Use dryRun to check a plan without changing AE. Read the guide resource ${"`"}ae-motion-agent://guides/using-ae-motion-agent${"`"} for plan examples. When layers should follow a leader's animation, react to a moving layer, or move as a carousel, use the owner action from ${"`"}ae-motion-agent://guides/owner-tools${"`"}; never key it by hand. For effect recipes (glow, drop shadow, gradients, displacement, Colorama, motion blur, light sweep), read ${"`"}ae-motion-agent://guides/effects${"`"}. After visual changes follow ${"`"}ae-motion-agent://guides/self-check${"`"}: read Check warnings, ae_render_frame, fix at most twice, then stop. To recreate a reference image or video, follow ${"`"}ae-motion-agent://guides/recreation-workflow${"`"} (video: every frame).
+export const SERVER_INSTRUCTIONS = `Motion MCP controls the user's open After Effects project through validated plans. You never send scripts.
+Workflow: find the comp with ae_list_comps when the user names one, call ae_inspect_comp (or ae_status for new comps) and ae_inspect_layers for the layers you edit, then write ONE EditPlan and call ae_apply_plan. Use dryRun to check a plan without changing AE. Read the guide resource ${"`"}motion-mcp://guides/using-motion-mcp${"`"} for plan examples. When layers should follow a leader's animation, react to a moving layer, or move as a carousel, use the owner action from ${"`"}motion-mcp://guides/owner-tools${"`"}; never key it by hand. For effect recipes (glow, drop shadow, gradients, displacement, Colorama, motion blur, light sweep), read ${"`"}motion-mcp://guides/effects${"`"}. After visual changes follow ${"`"}motion-mcp://guides/self-check${"`"}: read Check warnings, ae_render_frame, fix at most twice, then stop. To recreate a reference image or video, follow ${"`"}motion-mcp://guides/recreation-workflow${"`"} (video: every frame).
 - Address existing layers by their numeric id from the inspection ({"id": 431}); layers created in the same plan by {"ref": "name"}. Never guess ids or use names as identity.
 - target: {"compId", "expectRevision"} from ae_inspect_comp; after an applied plan, the result's revision is that comp's new expectRevision. Any applied plan changes every other comp's revision, so inspect another comp again before planning there. Project targets {"project": true, "expectRevision": projectRevision from ae_status, ae_list_comps or ae_list_items} run createComp, createFolder, moveItems, renameItem, or cross-comp copyAnimation / copyEffects / recolor / createImage (with like) (addressing layers as {"compId", "id"} or {"comps", "match"}).
 - Frames are integers at the comp's real frame rate; colors are "#RRGGBB"; text fonts must be exact PostScript names from ae_list_fonts.
@@ -110,12 +110,12 @@ function auditArguments(name: string, raw: unknown): JsonValue {
   return args;
 }
 
-export const GUIDE_URI = "ae-motion-agent://guides/using-ae-motion-agent";
-export const SELF_CHECK_URI = "ae-motion-agent://guides/self-check";
-export const SCENE_GUIDE_URI = "ae-motion-agent://guides/scene-building";
-export const RECREATION_GUIDE_URI = "ae-motion-agent://guides/recreation-workflow";
-export const OWNER_TOOLS_GUIDE_URI = "ae-motion-agent://guides/owner-tools";
-export const EFFECTS_GUIDE_URI = "ae-motion-agent://guides/effects";
+export const GUIDE_URI = "motion-mcp://guides/using-motion-mcp";
+export const SELF_CHECK_URI = "motion-mcp://guides/self-check";
+export const SCENE_GUIDE_URI = "motion-mcp://guides/scene-building";
+export const RECREATION_GUIDE_URI = "motion-mcp://guides/recreation-workflow";
+export const OWNER_TOOLS_GUIDE_URI = "motion-mcp://guides/owner-tools";
+export const EFFECTS_GUIDE_URI = "motion-mcp://guides/effects";
 // Compact plan and scene definitions (Stage 10): one signature line per
 // operation instead of the full JSON schema, which core still validates.
 const PLAN_NAMES = {
@@ -683,7 +683,7 @@ const RECOVERY: Partial<Record<AgentError["code"], string[]>> = {
     "Call ae_status again. Layer IDs and revisions from before the reconnect are invalid; inspect again."
   ],
   AUTH_FAILED: [
-    "Run npm run panel:install in the ae-motion-agent repository.",
+    "Run npm run panel:install in the motion-mcp repository.",
     "Reopen the AE panel, then restart this MCP client."
   ],
   PROTOCOL_MISMATCH: [MISMATCH_HINT],
@@ -698,7 +698,7 @@ const RECOVERY: Partial<Record<AgentError["code"], string[]>> = {
 };
 export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): Server {
   const server = new Server(
-    { name: "ae-motion-agent", version: VERSION },
+    { name: "motion-mcp", version: VERSION },
     {
       capabilities: { tools: {}, resources: {}, prompts: {} },
       instructions: SERVER_INSTRUCTIONS
@@ -987,7 +987,7 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
       instructions:
         lastPlan === null
           ? "No plan was applied in this session. Earlier plans can still be reverted in After Effects with Edit > Undo (Ctrl+Z) while they are the latest undo step."
-          : 'In After Effects press Ctrl+Z once (Edit > Undo "AE Motion Agent: ' +
+          : 'In After Effects press Ctrl+Z once (Edit > Undo "Motion MCP: ' +
             lastPlan.intent.slice(0, 80) +
             '"). Only do this if no other change was made in AE since; this tool never runs Undo itself.'
     });
@@ -1595,8 +1595,8 @@ export function createAeMcpServer(host: PlanHost, options: ServerOptions = {}): 
   const guides = [
     {
       uri: GUIDE_URI,
-      name: "using-ae-motion-agent",
-      title: "How to use AE Motion Agent",
+      name: "using-motion-mcp",
+      title: "How to use Motion MCP",
       description: "Workflow, EditPlan format, units, recipes and failure handling.",
       mimeType: "text/markdown",
       text: usageGuide

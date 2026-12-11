@@ -106,7 +106,7 @@
   }
   // Fixture changes have separate groups; never wrap/nest a host batch in one.
   function fixtureWrite(run) {
-    app.beginUndoGroup("AE Motion Agent test fixture");
+    app.beginUndoGroup("Motion MCP test fixture");
     try {
       return run();
     } finally {
@@ -116,7 +116,7 @@
   function createComp(fps) {
     return fixtureWrite(function () {
       var target = app.project.items.addComp(
-        "AE Motion Agent test " + nonce + " " + fps,
+        "Motion MCP test " + nonce + " " + fps,
         3840,
         2160,
         1,

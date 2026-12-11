@@ -7,7 +7,7 @@ import {
   encodePng,
   prepareFrame,
   type PngImage
-} from "@ae-motion-agent/visual";
+} from "@motion-mcp/visual";
 
 // Regression: a frame PNG above ~100 KB was returned as one huge IDAT chunk and
 // strict image readers refused it ("IDAT chunk too big"). The encoder now splits

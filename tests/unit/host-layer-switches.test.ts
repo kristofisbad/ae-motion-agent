@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createContext, runInContext } from "node:vm";
-import { validateHostResult, type HostResult } from "@ae-motion-agent/contracts";
+import { validateHostResult, type HostResult } from "@motion-mcp/contracts";
 import { hostSource } from "../fixtures/host-source";
 import { nativeStub } from "../fixtures/native-stub";
 

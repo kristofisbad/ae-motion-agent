@@ -1,7 +1,7 @@
 // Ties an MCP request's abort signal to plan execution (Stage 8b): a mutation
 // not yet dispatched is refused, a dispatched one is asked to stop between
 // host operations. Reads are never interrupted.
-import { HOST_CONTRACT, agentError } from "@ae-motion-agent/contracts";
+import { HOST_CONTRACT, agentError } from "@motion-mcp/contracts";
 import { MotionAgentError } from "./errors";
 import type { PlanHost } from "./plan-executor";
 

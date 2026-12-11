@@ -16,7 +16,7 @@ const host = resolve(root, "dist/ae-panel/jsx/host.jsx");
 if (!existsSync(runner) || !existsSync(host))
   throw new Error("Build first and link the required ae-extendscript-wsl skill.");
 requireRunningAe();
-await withAeSession("ae-motion-agent-batch", async (session) => {
+await withAeSession("motion-mcp-batch", async (session) => {
   const source = await readFile(host, "utf8"),
     marker = "/* @HOST_TEST_OPERATION_BOUNDARY@ */";
   if (source.split(marker).length !== 2)

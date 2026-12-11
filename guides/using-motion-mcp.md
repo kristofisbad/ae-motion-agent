@@ -1,4 +1,4 @@
-# Using AE Motion Agent
+# Using Motion MCP
 
 You control the user's open After Effects project through validated EditPlans.
 You never send scripts or expressions; the server validates every plan, applies

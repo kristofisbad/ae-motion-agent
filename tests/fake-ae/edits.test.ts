@@ -7,8 +7,8 @@ import {
   type BatchKey,
   type HostBatch,
   type PlanOperation
-} from "@ae-motion-agent/contracts";
-import { applyPlan, capturePlanContext } from "@ae-motion-agent/core";
+} from "@motion-mcp/contracts";
+import { applyPlan, capturePlanContext } from "@motion-mcp/core";
 import { card, editingPlans, editPlan, title } from "../fixtures/plans";
 import { FakeAe } from "./fake-ae";
 

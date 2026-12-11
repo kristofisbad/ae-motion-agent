@@ -11,7 +11,7 @@ import {
   type PropertyAlias,
   PROPERTY_ALIASES,
   NAMED_EASE_CLASSES
-} from "@ae-motion-agent/contracts";
+} from "@motion-mcp/contracts";
 import { hostSource } from "../fixtures/host-source";
 import { nativeStub } from "../fixtures/native-stub";
 const position = PROPERTY_ALIASES.position;

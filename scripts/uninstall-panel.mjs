@@ -1,4 +1,4 @@
-// Removes the installed AE Motion Agent panel from the user CEP folder. Keeps
+// Removes the installed Motion MCP panel from the user CEP folder. Keeps
 // the repository pairing token, audit logs and every other extension.
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
@@ -17,7 +17,7 @@ const local =
 const removed = await uninstallPanel({ userCepRoot: join(local, "Adobe/CEP/extensions") });
 process.stdout.write(
   (removed === null
-    ? "AE Motion Agent panel is not installed.\n"
+    ? "Motion MCP panel is not installed.\n"
     : "Removed " + removed + "\nClose the panel or restart AE to unload it.\n") +
-    "To remove the MCP server from Claude Code: claude mcp remove ae-motion-agent\n"
+    "To remove the MCP server from Claude Code: claude mcp remove motion-mcp\n"
 );

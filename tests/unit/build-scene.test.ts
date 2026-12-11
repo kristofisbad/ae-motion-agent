@@ -2,14 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { agentError, type SceneSpec } from "@ae-motion-agent/contracts";
-import {
-  MotionAgentError,
-  buildScene,
-  fitText,
-  installedFonts,
-  safeArea
-} from "@ae-motion-agent/core";
+import { agentError, type SceneSpec } from "@motion-mcp/contracts";
+import { MotionAgentError, buildScene, fitText, installedFonts, safeArea } from "@motion-mcp/core";
 import { createAeMcpServer } from "../../apps/mcp-server/src/server";
 import { FakeAe } from "../fake-ae/fake-ae";
 

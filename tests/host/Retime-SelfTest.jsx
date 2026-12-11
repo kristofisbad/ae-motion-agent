@@ -133,7 +133,7 @@
     return raw;
   }
   function write(run) {
-    app.beginUndoGroup("AE Motion Agent retime fixture");
+    app.beginUndoGroup("Motion MCP retime fixture");
     try {
       return run();
     } finally {
@@ -339,12 +339,12 @@
       before,
       selection;
     write(function () {
-      comp = app.project.items.addComp("AE Motion Agent retime " + nonce, 1920, 1080, 1, 20, 30);
+      comp = app.project.items.addComp("Motion MCP retime " + nonce, 1920, 1080, 1, 20, 30);
       comp.comment = owner;
       scratch[scratch.length] = comp;
       scratchIds[scratchIds.length] = comp.id;
       source = app.project.items.addComp(
-        "AE Motion Agent retime source " + nonce,
+        "Motion MCP retime source " + nonce,
         1920,
         1080,
         1,

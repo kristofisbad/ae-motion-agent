@@ -3,7 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createAuditLog, pruneAuditLogs } from "@ae-motion-agent/core";
+import { createAuditLog, pruneAuditLogs } from "@motion-mcp/core";
 
 function folder(t: { after(run: () => void): void }): string {
   const path = mkdtempSync(join(tmpdir(), "audit-test-"));

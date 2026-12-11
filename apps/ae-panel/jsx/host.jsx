@@ -1825,7 +1825,7 @@
     for (i = 0; i < p.selection.length; i += 1) selected[selected.length] = p.selection[i].id;
     for (i = 1; i <= p.numItems; i += 1)
       if (isPreviewComp(p.item(i))) stale[stale.length] = p.item(i);
-    app.beginUndoGroup("AE Motion Agent: preview");
+    app.beginUndoGroup("Motion MCP: preview");
     try {
       try {
         for (i = 0; i < stale.length; i += 1) stale[i].remove();
@@ -1863,7 +1863,7 @@
       p = project(),
       ids = previewSelection;
     if (!isPreviewComp(comp)) fail("INVALID_VALUE", "That comp is not a preview copy.");
-    app.beginUndoGroup("AE Motion Agent: remove preview");
+    app.beginUndoGroup("Motion MCP: remove preview");
     try {
       comp.remove();
       restoreProjectSelection(p, ids);
@@ -2200,7 +2200,7 @@
           "The batch may be partially applied. Inspect AE; do not replay. One manual Ctrl+Z can revert its undo group.";
       else if (/Object is invalid/.test(detail))
         result.error.hint =
-          "AE invalidated an object this panel still held (AE restart or project reopen). Retry once; if it fails again, close and reopen the AE Motion Agent panel (Window > Extensions).";
+          "AE invalidated an object this panel still held (AE restart or project reopen). Retry once; if it fails again, close and reopen the Motion MCP panel (Window > Extensions).";
       if (error && integer(error.operationIndex, 0))
         result.error.operationIndex = error.operationIndex;
       if (error && typeof error.line === "number")

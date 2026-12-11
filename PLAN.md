@@ -1,4 +1,4 @@
-# AE Motion Agent — Plan
+# Motion MCP — Plan
 
 Current stage: **Stage 17 — built-in operations** (Stage 16 was tried,
 dropped by the owner on 2026-12-08 and reverted; D19). Next: **Stage 13 —
@@ -29,7 +29,7 @@ executes it in After Effects as native, editable layers and keyframes.
 ```text
 You: "Make HELLO slide up over 15 frames, then stagger the three icons in."
   -> AI agent (any MCP client, or the AE panel) writes a structured plan
-  -> AE Motion Agent MCP server validates the plan
+  -> Motion MCP MCP server validates the plan
   -> compiler turns it into one safe AE batch
   -> bridge sends it to the AE panel
   -> After Effects executes it inside one undo group

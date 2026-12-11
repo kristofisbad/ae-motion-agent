@@ -14,8 +14,8 @@ import {
   type PlanContext,
   type PlanOperation,
   type VectorItemState
-} from "@ae-motion-agent/contracts";
-import { compilePlan, validatePlan } from "@ae-motion-agent/core";
+} from "@motion-mcp/contracts";
+import { compilePlan, validatePlan } from "@motion-mcp/core";
 import { editPlan, planContext } from "../fixtures/plans";
 import { hostSource } from "../fixtures/host-source";
 import { nativeStub } from "../fixtures/native-stub";

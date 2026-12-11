@@ -1,4 +1,4 @@
-import { BATCH_CONTRACT, PROPERTY_ALIASES, type JsonValue } from "@ae-motion-agent/contracts";
+import { BATCH_CONTRACT, PROPERTY_ALIASES, type JsonValue } from "@motion-mcp/contracts";
 
 interface SummaryLayer {
   id: number;

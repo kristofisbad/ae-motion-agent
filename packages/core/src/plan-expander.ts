@@ -5,7 +5,7 @@ import {
   type LayerState,
   type PlanContext,
   type PlanOperation
-} from "@ae-motion-agent/contracts";
+} from "@motion-mcp/contracts";
 import { MotionAgentError } from "./errors";
 
 export interface PlanExpansion {

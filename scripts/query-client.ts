@@ -1,11 +1,6 @@
 import { readFileSync } from "node:fs";
-import { AeBridgeClient } from "@ae-motion-agent/core";
-import {
-  HOST_CONTRACT,
-  isRecord,
-  type HostMethod,
-  type HostParams
-} from "@ae-motion-agent/contracts";
+import { AeBridgeClient } from "@motion-mcp/core";
+import { HOST_CONTRACT, isRecord, type HostMethod, type HostParams } from "@motion-mcp/contracts";
 
 async function main(): Promise<void> {
   const [tokenFile, method = "status", raw = "{}"] = process.argv.slice(2);

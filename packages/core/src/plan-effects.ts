@@ -7,12 +7,12 @@ import {
   planProblem,
   type AgentError,
   type OwnerAction
-} from "@ae-motion-agent/contracts";
+} from "@motion-mcp/contracts";
 import {
   findCatalogEffect,
   type CatalogEffect,
   type EffectParam
-} from "@ae-motion-agent/contracts/effects";
+} from "@motion-mcp/contracts/effects";
 import { MotionAgentError } from "./errors";
 
 const EFFECT_OPS = [

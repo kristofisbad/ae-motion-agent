@@ -8,8 +8,8 @@ import {
   validateHostResult,
   type EditPlan,
   type HostResult
-} from "@ae-motion-agent/contracts";
-import { applyPlan, capturePlanContext, compilePlan, validatePlan } from "@ae-motion-agent/core";
+} from "@motion-mcp/contracts";
+import { applyPlan, capturePlanContext, compilePlan, validatePlan } from "@motion-mcp/core";
 import { FakeAe } from "../fake-ae/fake-ae";
 import { hostSource } from "../fixtures/host-source";
 import { nativeStub } from "../fixtures/native-stub";

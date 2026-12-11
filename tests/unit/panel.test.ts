@@ -14,7 +14,7 @@ import {
   type Envelope,
   type HostRequest,
   type HostResult
-} from "@ae-motion-agent/contracts";
+} from "@motion-mcp/contracts";
 
 const nextTick = () => new Promise<void>((resolve) => setImmediate(resolve));
 async function fixture() {

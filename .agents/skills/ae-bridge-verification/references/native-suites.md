@@ -81,7 +81,7 @@ Read before running a real-AE suite. `PLAN.md` §8 holds the testing model.
   expressions (`~/.config/ae-motion-agent/settings.json`, D15). Plan harnesses
   compile their fixtures with it on (`ExpressionsPresets-SelfTest.jsx`); the
   host enforces its guards either way, so no host flag exists.
-- `npm run mcp` — stdio MCP server (`claude mcp add ae-motion-agent -- node
+- `npm run mcp` — stdio MCP server (`claude mcp add motion-mcp -- node
 <repo>/scripts/mcp-server.mjs`); on WSL it runs `dist/mcp-server.cjs` with
   Windows Node and stdout is protocol only.
 - `npm run ae:query -- status` — read-only query; also `inspectProject`,

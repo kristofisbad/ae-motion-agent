@@ -8,8 +8,8 @@ import {
   LIMITS,
   type EditPlan,
   type JsonValue
-} from "@ae-motion-agent/contracts";
-import { decodeImage, prepareFrame, type PngImage } from "@ae-motion-agent/visual";
+} from "@motion-mcp/contracts";
+import { decodeImage, prepareFrame, type PngImage } from "@motion-mcp/visual";
 import { MotionAgentError } from "./errors";
 import { sampleFrames } from "./checks";
 

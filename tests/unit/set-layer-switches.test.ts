@@ -14,8 +14,8 @@ import {
   type HostResult,
   type LayerSwitchesPatch,
   type PlanOperation
-} from "@ae-motion-agent/contracts";
-import { applyPlan, capturePlanContext, compilePlan, validatePlan } from "@ae-motion-agent/core";
+} from "@motion-mcp/contracts";
+import { applyPlan, capturePlanContext, compilePlan, validatePlan } from "@motion-mcp/core";
 import { createAeMcpServer } from "../../apps/mcp-server/src/server";
 import { FakeAe } from "../fake-ae/fake-ae";
 import { hostSource } from "../fixtures/host-source";

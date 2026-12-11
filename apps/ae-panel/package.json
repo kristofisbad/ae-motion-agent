@@ -1,11 +1,11 @@
 {
-  "name": "@ae-motion-agent/ae-panel",
+  "name": "@motion-mcp/ae-panel",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "dependencies": {
-    "@ae-motion-agent/contracts": "0.1.0",
-    "@ae-motion-agent/core": "0.1.0",
+    "@motion-mcp/contracts": "0.1.0",
+    "@motion-mcp/core": "0.1.0",
     "@anthropic-ai/sdk": "1.18.0",
     "ws": "8.23.1"
   }

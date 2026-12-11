@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { DETAIL_OPERATIONS, EDIT_PLAN_SCHEMA, type EditPlan } from "@ae-motion-agent/contracts";
-import { setExpressionsOverride } from "@ae-motion-agent/core";
+import { DETAIL_OPERATIONS, EDIT_PLAN_SCHEMA, type EditPlan } from "@motion-mcp/contracts";
+import { setExpressionsOverride } from "@motion-mcp/core";
 import { createAeMcpServer } from "../../apps/mcp-server/src/server";
 import { FakeAe } from "../fake-ae/fake-ae";
 

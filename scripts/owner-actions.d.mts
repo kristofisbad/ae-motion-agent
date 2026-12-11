@@ -1,4 +1,4 @@
-import type { OwnerActionBundle } from "@ae-motion-agent/contracts";
+import type { OwnerActionBundle } from "@motion-mcp/contracts";
 
 export function loadOwnerActionBundles(
   root: string,

@@ -1,4 +1,4 @@
-import { BATCH_CONTRACT, SHAPE_MODIFIER_TYPES } from "@ae-motion-agent/contracts";
+import { BATCH_CONTRACT, SHAPE_MODIFIER_TYPES } from "@motion-mcp/contracts";
 // D29: the shape modifier table the stub builds its nodes from.
 function shapeModifierStub() {
   const types = BATCH_CONTRACT.shapeModifiers.types;

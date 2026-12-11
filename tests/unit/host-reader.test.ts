@@ -6,7 +6,7 @@ import {
   validateHostRequest,
   validateHostResult,
   type HostResult
-} from "@ae-motion-agent/contracts";
+} from "@motion-mcp/contracts";
 import { hostSource } from "../fixtures/host-source";
 
 function fixture() {

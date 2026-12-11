@@ -5,8 +5,8 @@ import {
   type HostBatch,
   type HostReply,
   type PlanOperation
-} from "@ae-motion-agent/contracts";
-import { applyPlan, capturePlanContext, type PlanHost } from "@ae-motion-agent/core";
+} from "@motion-mcp/contracts";
+import { applyPlan, capturePlanContext, type PlanHost } from "@motion-mcp/core";
 import { duplicatePlans, editPlan } from "../fixtures/plans";
 import { FakeAe } from "./fake-ae";
 for (const fps of [24, 30, 60, 30000 / 1001])

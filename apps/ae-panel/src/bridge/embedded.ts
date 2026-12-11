@@ -4,8 +4,8 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WebSocket } from "ws";
-import { BRIDGE_PORT, isId, isRecord, isToken, LIMITS } from "@ae-motion-agent/contracts";
-import { AeBridgeClient, startBridge, type BridgeHandle } from "@ae-motion-agent/core";
+import { BRIDGE_PORT, isId, isRecord, isToken, LIMITS } from "@motion-mcp/contracts";
+import { AeBridgeClient, startBridge, type BridgeHandle } from "@motion-mcp/core";
 
 export interface Pairing {
   schemaVersion: 1;

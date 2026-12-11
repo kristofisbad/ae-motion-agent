@@ -18,8 +18,8 @@ import {
   type PlanStrokePatch,
   type VectorDashesState,
   type VectorItemState
-} from "@ae-motion-agent/contracts";
-import { compilePlan, validatePlan } from "@ae-motion-agent/core";
+} from "@motion-mcp/contracts";
+import { compilePlan, validatePlan } from "@motion-mcp/core";
 import { vectorTree } from "../../packages/core/src/plan-validator";
 import { card, editPlan, planContext, vectorStylePlans } from "../fixtures/plans";
 import { hostSource } from "../fixtures/host-source";

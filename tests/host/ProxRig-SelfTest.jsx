@@ -122,7 +122,7 @@
     $.evalFile(new File(root + "/apps/ae-panel/jsx/owner-actions/ProxRig.jsx"));
     originalItems = itemIds();
     originalQueue = app.project.renderQueue.numItems;
-    comp = app.project.items.addComp("AE Motion Agent ProxRig " + nonce, 1920, 1080, 1, 5, 30);
+    comp = app.project.items.addComp("Motion MCP ProxRig " + nonce, 1920, 1080, 1, 5, 30);
     comp.comment = owner;
     scratch[scratch.length] = comp;
 

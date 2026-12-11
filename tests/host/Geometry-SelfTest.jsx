@@ -140,7 +140,7 @@
     return result;
   }
   function writeFixture(run) {
-    app.beginUndoGroup("AE Motion Agent geometry fixture");
+    app.beginUndoGroup("Motion MCP geometry fixture");
     try {
       return run();
     } finally {
@@ -150,7 +150,7 @@
   function fixture(label) {
     return writeFixture(function () {
       var comp = app.project.items.addComp(
-          "AE Motion Agent geometry " + label + " " + nonce,
+          "Motion MCP geometry " + label + " " + nonce,
           1920,
           1080,
           1.5,

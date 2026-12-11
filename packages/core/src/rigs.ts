@@ -5,7 +5,7 @@ import type {
   SceneColor,
   SceneElement,
   SceneSpec
-} from "@ae-motion-agent/contracts";
+} from "@motion-mcp/contracts";
 
 type Rig = Extract<SceneElement, { type: "rig" }>;
 const round = (value: number) => Math.round(value * 100) / 100;

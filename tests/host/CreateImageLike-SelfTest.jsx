@@ -162,7 +162,7 @@
     return out.join(",");
   }
   function writeTestPng() {
-    var file = new File(Folder.temp.fsName + "\\ae-motion-agent-like-" + nonce + ".png"),
+    var file = new File(Folder.temp.fsName + "\\motion-mcp-like-" + nonce + ".png"),
       str = "",
       idx;
     for (idx = 0; idx < pngBytes.length; idx += 1) str += String.fromCharCode(pngBytes[idx]);
@@ -207,7 +207,7 @@
     tempPng = writeTestPng();
     require(tempPng.exists && tempPng.length === pngBytes.length, "Temp PNG written");
 
-    app.beginUndoGroup("AE Motion Agent Test Setup");
+    app.beginUndoGroup("Motion MCP Test Setup");
     try {
       compA = app.project.items.addComp("CreateImageLike A " + nonce, 1920, 1080, 1, 3, 30);
       compA.comment = owner;
@@ -344,7 +344,7 @@
     lines[lines.length] = "Exception: " + String(error);
   } finally {
     try {
-      app.beginUndoGroup("AE Motion Agent Test Cleanup");
+      app.beginUndoGroup("Motion MCP Test Cleanup");
       try {
         for (i = scratch.length - 1; i >= 0; i -= 1) {
           if (scratch[i] && scratch[i].comment === owner) scratch[i].remove();

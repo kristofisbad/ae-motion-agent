@@ -144,7 +144,7 @@
     return result;
   }
   function writeFixture(run) {
-    app.beginUndoGroup("AE Motion Agent masks fixture");
+    app.beginUndoGroup("Motion MCP masks fixture");
     try {
       return run();
     } finally {
@@ -154,7 +154,7 @@
   function fixture(label) {
     return writeFixture(function () {
       var c = app.project.items.addComp(
-          "AE Motion Agent masks " + label + " " + nonce,
+          "Motion MCP masks " + label + " " + nonce,
           1920,
           1080,
           1,

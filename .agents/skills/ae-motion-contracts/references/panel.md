@@ -14,7 +14,7 @@
 - Subscription backend: one long-lived Claude Code process per conversation
   (`wsl.exe --cd <workdir> -e claude -p`, stream-json in and out, partial
   messages) with only this project's MCP server and only
-  `mcp__ae-motion-agent__*` tools (no shell, file or web tools). `PANEL_PROMPT`
+  `mcp__motion-mcp__*` tools (no shell, file or web tools). `PANEL_PROMPT`
   is the whole system prompt (`--system-prompt`); `--setting-sources project`
   loads no user settings or memory, and `--disable-slash-commands` drops
   skills (measured 2026-10-28: a first request fell from 15.1k to 8.0k

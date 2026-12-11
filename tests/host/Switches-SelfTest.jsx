@@ -140,7 +140,7 @@
     return null;
   }
   function writeFixture(run) {
-    app.beginUndoGroup("AE Motion Agent switches fixture");
+    app.beginUndoGroup("Motion MCP switches fixture");
     try {
       return run();
     } finally {
@@ -150,7 +150,7 @@
   function fixture(label) {
     return writeFixture(function () {
       var comp = app.project.items.addComp(
-          "AE Motion Agent switches " + label + " " + nonce,
+          "Motion MCP switches " + label + " " + nonce,
           1920,
           1080,
           1,

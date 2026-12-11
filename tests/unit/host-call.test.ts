@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
-import { callHost, hostScript } from "@ae-motion-agent/core/host-call";
-import { agentError, errorResult, type HostRequest } from "@ae-motion-agent/contracts";
+import { callHost, hostScript } from "@motion-mcp/core/host-call";
+import { agentError, errorResult, type HostRequest } from "@motion-mcp/contracts";
 
 const request: HostRequest = { schemaVersion: 1, requestId: "req", method: "status", params: {} };
 test("fixed JSX entry receives data, never executable request text", () => {

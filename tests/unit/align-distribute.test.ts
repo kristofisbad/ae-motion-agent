@@ -7,7 +7,7 @@ import {
   type BatchOperation,
   type EditPlan,
   type HostResult
-} from "@ae-motion-agent/contracts";
+} from "@motion-mcp/contracts";
 import {
   alignDeltas,
   applyPlan,
@@ -16,7 +16,7 @@ import {
   distributeDeltas,
   validatePlan,
   type LayoutBox
-} from "@ae-motion-agent/core";
+} from "@motion-mcp/core";
 import { FakeAe } from "../fake-ae/fake-ae";
 import { hostSource } from "../fixtures/host-source";
 import { nativeStub } from "../fixtures/native-stub";

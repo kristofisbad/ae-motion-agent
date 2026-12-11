@@ -16,7 +16,7 @@ import {
   type AgentEvent,
   type Spawn
 } from "../../apps/ae-panel/src/agent/runner";
-import { listCoveredOwnerActions } from "@ae-motion-agent/contracts";
+import { listCoveredOwnerActions } from "@motion-mcp/contracts";
 
 const apiConfig: AgentConfig = {
   schemaVersion: 1,
@@ -122,11 +122,11 @@ const turn = (session: string) => [
   { type: "result", subtype: "success", is_error: false, session_id: session }
 ];
 
-test("claude arguments allow only the ae-motion-agent tools and no shell", () => {
+test("claude arguments allow only the motion-mcp tools and no shell", () => {
   const args = claudeArgs(config, null);
   assert.deepEqual(args.slice(0, 5), ["--cd", config.workdir, "-e", config.claude, "-p"]);
   assert.equal(args[args.indexOf("--tools") + 1], "");
-  assert.equal(args[args.indexOf("--allowedTools") + 1], "mcp__ae-motion-agent__*");
+  assert.equal(args[args.indexOf("--allowedTools") + 1], "mcp__motion-mcp__*");
   assert.equal(args[args.indexOf("--permission-mode") + 1], "dontAsk");
   assert.ok(args.includes("--strict-mcp-config"));
   // Lean session: our prompt replaces Claude Code's; no user settings or skills.

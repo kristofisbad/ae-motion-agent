@@ -148,7 +148,7 @@
     return layer;
   }
   function fixtureWrite(run) {
-    app.beginUndoGroup("AE Motion Agent plan fixture");
+    app.beginUndoGroup("Motion MCP plan fixture");
     try {
       return run();
     } finally {
@@ -158,7 +158,7 @@
   function createComp(label) {
     return fixtureWrite(function () {
       var comp = app.project.items.addComp(
-        "AE Motion Agent plan " + label + " " + nonce,
+        "Motion MCP plan " + label + " " + nonce,
         1920,
         1080,
         1,

@@ -10,14 +10,14 @@ import {
   agentError,
   type EditPlan,
   type ToolResult
-} from "@ae-motion-agent/contracts";
+} from "@motion-mcp/contracts";
 import {
   MotionAgentError,
   applyPlan,
   capturePlanContext,
   setExpressionsOverride,
   type AuditEntry
-} from "@ae-motion-agent/core";
+} from "@motion-mcp/core";
 import { catalogParam, effectParamValue } from "../../packages/core/src/plan-effects";
 import {
   createAeMcpServer,
@@ -35,7 +35,7 @@ import {
   EFFECT_CATALOG,
   LIST_EFFECTS_SCHEMA,
   findCatalogEffect
-} from "@ae-motion-agent/contracts/effects";
+} from "@motion-mcp/contracts/effects";
 import { FakeAe } from "../fake-ae/fake-ae";
 import { card, title } from "../fixtures/plans";
 
@@ -461,7 +461,7 @@ test("undo_last only explains the manual Ctrl+Z and never calls AE", async () =>
   const after = await call("ae_undo_last");
   assert.equal(after.data.executed, false);
   assert.equal(after.data.lastPlan.intent, "MCP test plan");
-  assert.match(after.data.instructions, /Ctrl\+Z once .*AE Motion Agent: MCP test plan/);
+  assert.match(after.data.instructions, /Ctrl\+Z once .*Motion MCP: MCP test plan/);
   assert.equal(ae.requests.length, requests);
 });
 test("the usage and self-check guides are served as resources and prompts", async () => {
@@ -480,13 +480,13 @@ test("the usage and self-check guides are served as resources and prompts", asyn
   );
   const read = await client.readResource({ uri: GUIDE_URI });
   const guide = (read.contents[0] as { text: string }).text;
-  assert.match(guide, /^# Using AE Motion Agent/);
+  assert.match(guide, /^# Using Motion MCP/);
   assert.match(guide, /ae_inspect_layers/);
   const prompts = (await client.listPrompts()).prompts;
   assert.deepEqual(
     prompts.map((prompt) => prompt.name),
     [
-      "using-ae-motion-agent",
+      "using-motion-mcp",
       "self-check",
       "scene-building",
       "recreation-workflow",
@@ -494,7 +494,7 @@ test("the usage and self-check guides are served as resources and prompts", asyn
       "effects"
     ]
   );
-  const prompt = await client.getPrompt({ name: "using-ae-motion-agent" });
+  const prompt = await client.getPrompt({ name: "using-motion-mcp" });
   assert.equal((prompt.messages[0]!.content as { text: string }).text, guide);
   const selfCheck = (
     (await client.readResource({ uri: SELF_CHECK_URI })).contents[0] as { text: string }

@@ -7,10 +7,10 @@ import {
   contextProblem,
   planProblem,
   type PlanContext
-} from "@ae-motion-agent/contracts";
-import { validatePlan } from "@ae-motion-agent/core";
+} from "@motion-mcp/contracts";
+import { validatePlan } from "@motion-mcp/core";
 import { card, planContext } from "../fixtures/plans";
-import usageGuide from "../../guides/using-ae-motion-agent.md";
+import usageGuide from "../../guides/using-motion-mcp.md";
 
 const plan = (...operations: Record<string, unknown>[]) => ({
   schemaVersion: 1,

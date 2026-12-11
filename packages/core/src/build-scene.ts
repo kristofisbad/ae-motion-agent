@@ -11,7 +11,7 @@ import {
   type PlanOperation,
   type SceneSpec,
   type ToolResult
-} from "@ae-motion-agent/contracts";
+} from "@motion-mcp/contracts";
 import { MotionAgentError } from "./errors";
 import {
   applyPlan,

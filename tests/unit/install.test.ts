@@ -3,12 +3,12 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { BRIDGE_PORT } from "@ae-motion-agent/contracts";
+import { BRIDGE_PORT } from "@motion-mcp/contracts";
 import { installPanel, uninstallPanel } from "../../scripts/install-artifacts.mjs";
 import { localToken } from "../../scripts/pairing.mjs";
 
 async function fixture(t: TestContext) {
-  const root = await mkdtemp(join(tmpdir(), "ae-motion-agent-install-"));
+  const root = await mkdtemp(join(tmpdir(), "motion-mcp-install-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const source = join(root, "source"),
     user = join(root, "user"),

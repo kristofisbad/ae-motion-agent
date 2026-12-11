@@ -29,7 +29,7 @@ It refuses missing/mismatched owners before loading native window APIs.
    Do not guess handles by screen position or window enumeration order.
 4. The native child HWND class equals the CEP UUID; its native owning PID is
    **AE's PID**, not the renderer PID. Parent is
-   `WC_PLUGPLUG_HTMLEXTENSION_CLASS_NAME`, titled **AE Motion Agent**.
+   `WC_PLUGPLUG_HTMLEXTENSION_CLASS_NAME`, titled **Motion MCP**.
 5. For managed close, the root is a floating `DroverLord - Window Class`
    window, parented to `AE_CApplication_27.x` (measured `AE_CApplication_27.0`; was `_26.5`), both owned by that AE process.
    Refuse docked/unknown layouts; ask for a manual panel action instead.

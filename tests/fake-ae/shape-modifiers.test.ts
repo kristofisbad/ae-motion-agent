@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BATCH_CONTRACT } from "@ae-motion-agent/contracts";
-import { applyPlan, capturePlanContext } from "@ae-motion-agent/core";
+import { BATCH_CONTRACT } from "@motion-mcp/contracts";
+import { applyPlan, capturePlanContext } from "@motion-mcp/core";
 import { FakeAe } from "./fake-ae";
 import { card, editPlan } from "../fixtures/plans";
 

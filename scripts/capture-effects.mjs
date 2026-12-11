@@ -66,7 +66,7 @@ if (requireRunningAe().year !== "2027")
   throw new Error("Capture the effect catalog in AE 2027 only: the catalog is per-version data.");
 await mkdir(local, { recursive: true });
 
-await withAeSession("ae-motion-agent-effect-capture", async (session) => {
+await withAeSession("motion-mcp-effect-capture", async (session) => {
   const name = "aema-effect-capture-" + session.owner.requestId + ".jsonl";
   const capture = {
     wsl: resolve(session.temp.wsl, name),

@@ -8,13 +8,8 @@ import {
   type HostRequest,
   type PlanOperation,
   type ToolResult
-} from "@ae-motion-agent/contracts";
-import {
-  applyPlan,
-  capturePlanContext,
-  MotionAgentError,
-  type PlanHost
-} from "@ae-motion-agent/core";
+} from "@motion-mcp/contracts";
+import { applyPlan, capturePlanContext, MotionAgentError, type PlanHost } from "@motion-mcp/core";
 import { card, editPlan, handwrittenPlans, title } from "../fixtures/plans";
 import { FakeAe } from "./fake-ae";
 function data(result: ToolResult) {

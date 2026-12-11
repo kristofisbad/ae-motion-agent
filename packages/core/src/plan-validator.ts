@@ -36,8 +36,8 @@ import {
   type TextAnimatorsState,
   type PlanAnimatorTarget,
   type CopyLayerTarget
-} from "@ae-motion-agent/contracts";
-import { EFFECT_CATALOG } from "@ae-motion-agent/contracts/effects";
+} from "@motion-mcp/contracts";
+import { EFFECT_CATALOG } from "@motion-mcp/contracts/effects";
 import { MotionAgentError } from "./errors";
 import { expandPlan } from "./plan-expander";
 import { resolvePlanEffects } from "./plan-effects";
@@ -45,7 +45,7 @@ import { describeRevisionMismatch } from "./stale-state";
 import { expressionsEnabled } from "./settings";
 
 export const EXPRESSIONS_OFF_HINT =
-  "Expressions are off. The owner enables them with `npm run settings -- expressions on` in the ae-motion-agent repository (or AE_MOTION_EXPRESSIONS=1), then restarts the MCP server.";
+  "Expressions are off. The owner enables them with `npm run settings -- expressions on` in the motion-mcp repository (or AE_MOTION_EXPRESSIONS=1), then restarts the MCP server.";
 
 export function layerIdentity(target: LayerTarget): string {
   return "id" in target ? "id:" + target.id : "ref:" + target.ref;

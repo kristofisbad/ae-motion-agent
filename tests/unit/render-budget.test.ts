@@ -10,8 +10,8 @@ import {
   validateHostRequest,
   type HostReply,
   type HostRequest
-} from "@ae-motion-agent/contracts";
-import { MotionAgentError, type AuditEntry, type PlanHost } from "@ae-motion-agent/core";
+} from "@motion-mcp/contracts";
+import { MotionAgentError, type AuditEntry, type PlanHost } from "@motion-mcp/core";
 import { createAeMcpServer } from "../../apps/mcp-server/src/server";
 import { FakeAe, fakeEffect } from "../fake-ae/fake-ae";
 

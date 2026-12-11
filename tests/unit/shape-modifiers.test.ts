@@ -14,8 +14,8 @@ import {
   type PlanOperation,
   type ShapeModifierType,
   type VectorItemState
-} from "@ae-motion-agent/contracts";
-import { validatePlan } from "@ae-motion-agent/core";
+} from "@motion-mcp/contracts";
+import { validatePlan } from "@motion-mcp/core";
 import { editPlan, planContext } from "../fixtures/plans";
 
 // Stage 17 item 7 (D29): shape modifier plans, their refusals, and the batch
@@ -95,7 +95,7 @@ function semantic(operations: PlanOperation[], target: PlanContext = context) {
 function batchOf(operations: PlanOperation[]): HostBatch {
   return validateAndCompile(operations);
 }
-import { compilePlan } from "@ae-motion-agent/core";
+import { compilePlan } from "@motion-mcp/core";
 function validateAndCompile(operations: PlanOperation[]): HostBatch {
   return compilePlan(editPlan(context, operations), context).batch;
 }

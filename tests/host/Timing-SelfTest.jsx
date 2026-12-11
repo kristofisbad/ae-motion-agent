@@ -141,7 +141,7 @@
     return out;
   }
   function write(run) {
-    app.beginUndoGroup("AE Motion Agent timing fixture");
+    app.beginUndoGroup("Motion MCP timing fixture");
     try {
       return run();
     } finally {
@@ -151,7 +151,7 @@
   function fixture(name, fps) {
     return write(function () {
       var comp = app.project.items.addComp(
-          "AE Motion Agent timing " + name + " " + nonce,
+          "Motion MCP timing " + name + " " + nonce,
           1920,
           1080,
           1.5,

@@ -127,7 +127,7 @@
     return call("applyBatch", { batch: batch });
   }
   function writeFixture(run) {
-    app.beginUndoGroup("AE Motion Agent resource fixture");
+    app.beginUndoGroup("Motion MCP resource fixture");
     try {
       return run();
     } finally {
@@ -137,7 +137,7 @@
   function fixture(label) {
     return writeFixture(function () {
       var comp = app.project.items.addComp(
-          "AE Motion Agent resources " + label + " " + nonce,
+          "Motion MCP resources " + label + " " + nonce,
           1920,
           1080,
           1.5,

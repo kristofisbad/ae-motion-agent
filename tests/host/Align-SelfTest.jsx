@@ -146,7 +146,7 @@
     return [value[0], value[1]];
   }
   function writeFixture(run) {
-    app.beginUndoGroup("AE Motion Agent align fixture");
+    app.beginUndoGroup("Motion MCP align fixture");
     try {
       return run();
     } finally {
@@ -244,7 +244,7 @@
     }
     $.evalFile(new File(root + "/dist/ae-panel/jsx/host.jsx"));
     writeFixture(function () {
-      comp = app.project.items.addComp("AE Motion Agent align " + nonce, 1920, 1080, 1, 2, 30);
+      comp = app.project.items.addComp("Motion MCP align " + nonce, 1920, 1080, 1, 2, 30);
       comp.comment = owner;
       scratch[scratch.length] = comp;
       sentinel = comp.layers.addShape();

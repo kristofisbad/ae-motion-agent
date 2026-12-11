@@ -8,7 +8,7 @@ import {
   MotionAgentError,
   startBridge,
   type BridgeHandle
-} from "@ae-motion-agent/core";
+} from "@motion-mcp/core";
 import {
   BUILD_ID,
   agentError,
@@ -18,7 +18,7 @@ import {
   type HostBatch,
   type Envelope,
   type HostResult
-} from "@ae-motion-agent/contracts";
+} from "@motion-mcp/contracts";
 
 const token = "b".repeat(64); // Test-only, never used for an installed panel.
 function ok(requestId: string): HostResult {

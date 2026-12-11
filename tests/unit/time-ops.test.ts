@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { planProblem, type PlanOperation } from "@ae-motion-agent/contracts";
-import { compilePlan, expandPlan, validatePlan } from "@ae-motion-agent/core";
+import { planProblem, type PlanOperation } from "@motion-mcp/contracts";
+import { compilePlan, expandPlan, validatePlan } from "@motion-mcp/core";
 import { editPlan, planContext, timeOpsPlans } from "../fixtures/plans";
 
 // Stage 17 item 10 (D30) at the plan level: structure, refusals, macro expansion

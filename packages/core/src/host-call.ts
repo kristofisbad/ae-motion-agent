@@ -8,7 +8,7 @@ import {
   validateHostResult,
   type HostRequest,
   type HostResult
-} from "@ae-motion-agent/contracts";
+} from "@motion-mcp/contracts";
 
 export interface CepHost {
   evalScript(script: string, callback: (raw: string) => void): void;
@@ -55,7 +55,7 @@ export function callHost(host: CepHost, request: HostRequest): Promise<HostResul
             errorResult(
               request.requestId,
               agentError("UNSUPPORTED", "AE host module is not loaded.", {
-                hint: "Reopen the installed AE Motion Agent panel."
+                hint: "Reopen the installed Motion MCP panel."
               })
             )
           );

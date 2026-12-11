@@ -14,14 +14,14 @@ import {
   type HostBatch,
   type HostResult,
   type JsonValue
-} from "@ae-motion-agent/contracts";
+} from "@motion-mcp/contracts";
 import {
   applyPlan,
   captureProjectContext,
   compilePlan,
   setExpressionsOverride,
   validatePlan
-} from "@ae-motion-agent/core";
+} from "@motion-mcp/core";
 import { createAeMcpServer, TOOLS } from "../../apps/mcp-server/src/server";
 import { FakeAe } from "../fake-ae/fake-ae";
 import { hostSource } from "../fixtures/host-source";

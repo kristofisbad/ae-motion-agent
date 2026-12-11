@@ -5,8 +5,8 @@ import {
   type HostReply,
   type HostRequest,
   type PlanOperation
-} from "@ae-motion-agent/contracts";
-import { applyPlan, capturePlanContext, type PlanHost } from "@ae-motion-agent/core";
+} from "@motion-mcp/contracts";
+import { applyPlan, capturePlanContext, type PlanHost } from "@motion-mcp/core";
 import { editPlan, resourcePlans } from "../fixtures/plans";
 import { FakeAe } from "./fake-ae";
 const control: PlanOperation = { op: "createNull", ref: "control", position: [100, 120] };

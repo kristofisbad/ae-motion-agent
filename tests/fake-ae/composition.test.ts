@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { validateToolResult, type HostReply, type JsonValue } from "@ae-motion-agent/contracts";
+import { validateToolResult, type HostReply, type JsonValue } from "@motion-mcp/contracts";
 import {
   applyPlan,
   captureProjectContext,
   capturePlanContext,
   type PlanHost
-} from "@ae-motion-agent/core";
+} from "@motion-mcp/core";
 import { compositionPlans, editPlan, projectPlans } from "../fixtures/plans";
 import { FakeAe } from "./fake-ae";
 

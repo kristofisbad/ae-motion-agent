@@ -11,8 +11,8 @@ import {
   type HostResult,
   type PlanOperation,
   validateHostResult
-} from "@ae-motion-agent/contracts";
-import { compilePlan, validatePlan } from "@ae-motion-agent/core";
+} from "@motion-mcp/contracts";
+import { compilePlan, validatePlan } from "@motion-mcp/core";
 import { card, editPlan, planContext } from "../fixtures/plans";
 import { nativeStub } from "../fixtures/native-stub";
 import { hostSource } from "../fixtures/host-source";

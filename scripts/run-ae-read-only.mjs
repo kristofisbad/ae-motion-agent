@@ -11,7 +11,7 @@ const runner = resolve(root, ".agents/skills/ae-extendscript-wsl/scripts/run-ae-
 if (!existsSync(runner) || !existsSync(resolve(root, "dist/ae-panel/jsx/host.jsx")))
   throw new Error("Build first and link the required ae-extendscript-wsl skill.");
 requireRunningAe();
-await withAeSession("ae-motion-agent-read-only", async (session) => {
+await withAeSession("motion-mcp-read-only", async (session) => {
   await mkdir(resolve(root, ".local"), { recursive: true });
   const ownerFile = resolve(root, ".local/read-only-selftest-owner.json");
   await writeFile(ownerFile, JSON.stringify(session.owner) + "\n");

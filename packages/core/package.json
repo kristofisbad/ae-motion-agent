@@ -1,5 +1,5 @@
 {
-  "name": "@ae-motion-agent/core",
+  "name": "@motion-mcp/core",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -9,8 +9,8 @@
     "./host-call": "./src/host-call.ts"
   },
   "dependencies": {
-    "@ae-motion-agent/contracts": "0.1.0",
+    "@motion-mcp/contracts": "0.1.0",
     "ws": "8.23.1",
-    "@ae-motion-agent/visual": "0.1.0"
+    "@motion-mcp/visual": "0.1.0"
   }
 }

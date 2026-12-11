@@ -18,7 +18,7 @@ import {
   type HostParams,
   type HostReply,
   type HostRequest
-} from "@ae-motion-agent/contracts";
+} from "@motion-mcp/contracts";
 import { AE_NOT_CONNECTED_HINT, MISMATCH_HINT, MotionAgentError } from "./errors";
 
 export interface ClientOptions {
@@ -81,20 +81,20 @@ export class AeBridgeClient {
     } catch {
       throw new MotionAgentError(
         agentError("AUTH_FAILED", "Pairing file could not be read.", {
-          hint: "Run npm run panel:install in the ae-motion-agent repository and reopen the AE panel."
+          hint: "Run npm run panel:install in the motion-mcp repository and reopen the AE panel."
         })
       );
     }
     if (!isToken(token))
       throw new MotionAgentError(
         agentError("AUTH_FAILED", "Invalid pairing token.", {
-          hint: "Run npm run panel:install in the ae-motion-agent repository and reopen the AE panel."
+          hint: "Run npm run panel:install in the motion-mcp repository and reopen the AE panel."
         })
       );
     if (!Number.isInteger(port) || port < 1 || port > 65535 || port === 38421)
       throw new MotionAgentError(
         agentError("AUTH_FAILED", "Invalid or reserved bridge port.", {
-          hint: "Run npm run panel:install in the ae-motion-agent repository and reopen the AE panel."
+          hint: "Run npm run panel:install in the motion-mcp repository and reopen the AE panel."
         })
       );
     return { token, port };
@@ -168,7 +168,7 @@ export class AeBridgeClient {
         const failed = (): void =>
           reject(
             new MotionAgentError(
-              agentError("AE_NOT_CONNECTED", "Open the paired AE Motion Agent panel first.", {
+              agentError("AE_NOT_CONNECTED", "Open the paired Motion MCP panel first.", {
                 hint: AE_NOT_CONNECTED_HINT
               })
             )

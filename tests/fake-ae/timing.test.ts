@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PROPERTY_ALIASES, type HostBatch, type TimingPatch } from "@ae-motion-agent/contracts";
-import { applyPlan, capturePlanContext } from "@ae-motion-agent/core";
+import { PROPERTY_ALIASES, type HostBatch, type TimingPatch } from "@motion-mcp/contracts";
+import { applyPlan, capturePlanContext } from "@motion-mcp/core";
 import { card, editPlan, timingPlans } from "../fixtures/plans";
 import { FakeAe } from "./fake-ae";
 for (const fps of [24, 30, 60, 30000 / 1001])

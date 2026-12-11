@@ -47,7 +47,7 @@ function agentConfig() {
     mcpConfig,
     JSON.stringify({
       mcpServers: {
-        "ae-motion-agent": {
+        "motion-mcp": {
           command: process.execPath,
           args: [join(root, "scripts/mcp-server.mjs")]
         }
@@ -84,7 +84,7 @@ const destination = await installPanel({
 });
 process.stdout.write(
   (agent ? "" : "Panel chat disabled: Claude Code was not found in WSL.\n") +
-    "Installed AE Motion Agent: " +
+    "Installed Motion MCP: " +
     destination +
-    "\nReopen the panel (or restart AE if it is not listed) via Window > Extensions > AE Motion Agent.\n"
+    "\nReopen the panel (or restart AE if it is not listed) via Window > Extensions > Motion MCP.\n"
 );

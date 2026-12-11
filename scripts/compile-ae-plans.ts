@@ -1,8 +1,8 @@
 // Trusted test-fixture generation, never an AI/raw-script interface. Only the
 // compiler's whitelisted batch DATA is inserted into the maintained ES3 harness.
 import { readFileSync, writeFileSync } from "node:fs";
-import { BATCH_CONTRACT, type EditPlan } from "@ae-motion-agent/contracts";
-import { compilePlan, compileScene, setExpressionsOverride } from "@ae-motion-agent/core";
+import { BATCH_CONTRACT, type EditPlan } from "@motion-mcp/contracts";
+import { compilePlan, compileScene, setExpressionsOverride } from "@motion-mcp/core";
 import {
   editingPlans,
   duplicatePlans,

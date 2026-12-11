@@ -141,7 +141,7 @@
     return result;
   }
   function writeFixture(run) {
-    app.beginUndoGroup("AE Motion Agent effects fixture");
+    app.beginUndoGroup("Motion MCP effects fixture");
     try {
       return run();
     } finally {
@@ -151,7 +151,7 @@
   function fixture(label) {
     return writeFixture(function () {
       var comp = app.project.items.addComp(
-          "AE Motion Agent effects " + label + " " + nonce,
+          "Motion MCP effects " + label + " " + nonce,
           1920,
           1080,
           1,

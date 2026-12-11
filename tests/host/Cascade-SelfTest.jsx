@@ -124,7 +124,7 @@
     $.evalFile(new File(root + "/apps/ae-panel/jsx/owner-actions/Cascade.jsx"));
     originalItems = itemIds();
     originalQueue = app.project.renderQueue.numItems;
-    comp = app.project.items.addComp("AE Motion Agent Cascade " + nonce, 1920, 1080, 1, 5, 30);
+    comp = app.project.items.addComp("Motion MCP Cascade " + nonce, 1920, 1080, 1, 5, 30);
     comp.comment = owner;
     scratch[scratch.length] = comp;
 

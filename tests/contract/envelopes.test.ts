@@ -16,7 +16,7 @@ import {
   validateHostResult,
   type HostRequest,
   type HostResult
-} from "@ae-motion-agent/contracts";
+} from "@motion-mcp/contracts";
 
 const request: HostRequest = { schemaVersion: 1, requestId: "req-1", method: "status", params: {} };
 const token = "a".repeat(64); // Deliberately fake pairing for isolated test sockets.

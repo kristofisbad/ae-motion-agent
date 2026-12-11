@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyPlan, capturePlanContext } from "@ae-motion-agent/core";
+import { applyPlan, capturePlanContext } from "@motion-mcp/core";
 import { textAnimatorPlans } from "../fixtures/plans";
 import { FakeAe } from "./fake-ae";
 

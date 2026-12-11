@@ -1,4 +1,4 @@
-# AE Motion Agent — repository instructions
+# Motion MCP — repository instructions
 
 ## Purpose and status
 
@@ -130,7 +130,7 @@ Builds and reviews go to Gemini (agy) or Pi models first, per the shared
 `external-agents` skill. Here run the driver with
 `AGY_ADD_DIRS=~/agent-config/skills/ae-extendscript-wsl` (agy
 skips skill links that point outside the repo) and, only when the brief needs
-live AE, `AGY_MCP_ALLOW=ae-motion-agent`. Brief agy builders to render one
+live AE, `AGY_MCP_ALLOW=motion-mcp`. Brief agy builders to render one
 frame per call at 512 px or less and compare with `image: false`: agy's MCP
 client breaks on tool replies over about 1 MB. External agents never run
 `test:ae:*`; review, verify in real AE and commit their work yourself.

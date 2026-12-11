@@ -11,8 +11,8 @@ import {
   type EditPlan,
   type HostBatch,
   type PlanOperation
-} from "@ae-motion-agent/contracts";
-import { compilePlan, validatePlan } from "@ae-motion-agent/core";
+} from "@motion-mcp/contracts";
+import { compilePlan, validatePlan } from "@motion-mcp/core";
 import { editPlan, planContext, title } from "../fixtures/plans";
 
 const NEW_OPS = [

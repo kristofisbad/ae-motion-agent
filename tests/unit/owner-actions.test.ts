@@ -18,8 +18,8 @@ import {
   planProblem,
   type EditPlan,
   type OwnerAction
-} from "@ae-motion-agent/contracts";
-import { compilePlan, validatePlan } from "@ae-motion-agent/core";
+} from "@motion-mcp/contracts";
+import { compilePlan, validatePlan } from "@motion-mcp/core";
 import { loadOwnerActionBundles } from "../../scripts/owner-actions.mjs";
 import { FakeAe } from "../fake-ae/fake-ae";
 import { hostSource } from "../fixtures/host-source";
@@ -130,7 +130,7 @@ test("autocarousel.create parameter validation enforces mode, shape, bounds and 
   const c2 = ae.addLayer("shape", "Card 2");
   const c3 = ae.addLayer("shape", "Card 3");
   const c4 = ae.addLayer("shape", "Card 4");
-  const planContext = await (await import("@ae-motion-agent/core")).capturePlanContext(ae, 12);
+  const planContext = await (await import("@motion-mcp/core")).capturePlanContext(ae, 12);
   const registry = [coveredAction];
 
   const tooFew = editPlan(planContext, [
@@ -190,7 +190,7 @@ test("cascade.create is registered and validates order, loop, delayFrames and ta
   const ae = new FakeAe();
   const l1 = ae.addLayer("shape", "Leader");
   const l2 = ae.addLayer("shape", "Follower");
-  const planContext = await (await import("@ae-motion-agent/core")).capturePlanContext(ae, 12);
+  const planContext = await (await import("@motion-mcp/core")).capturePlanContext(ae, 12);
   const registry = [coveredAction];
 
   const tooFew = editPlan(planContext, [
@@ -261,7 +261,7 @@ test("proxrig.create is registered and enforces driverCount and at-least-one-rea
   const d1 = ae.addLayer("shape", "Driver 1");
   const d2 = ae.addLayer("shape", "Driver 2");
   const t1 = ae.addLayer("shape", "Target 1");
-  const planContext = await (await import("@ae-motion-agent/core")).capturePlanContext(ae, 12);
+  const planContext = await (await import("@motion-mcp/core")).capturePlanContext(ae, 12);
   const registry = [coveredAction];
 
   const noTargetsLeft = editPlan(planContext, [
@@ -340,7 +340,7 @@ test("planProblem and validatePlan refuse uncovered actions, bad targets and com
     params: { compId: 12 }
   });
   void context;
-  const planContext = await (await import("@ae-motion-agent/core")).capturePlanContext(ae, 12);
+  const planContext = await (await import("@motion-mcp/core")).capturePlanContext(ae, 12);
 
   const uncoveredPlan = editPlan(planContext, [
     { op: "ownerAction", action: "test.uncovered", targets: [{ id: l1.id }, { id: l2.id }] }

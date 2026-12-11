@@ -7,7 +7,7 @@ import {
   type PlanContext,
   type PlanOperation,
   type ProjectContext
-} from "@ae-motion-agent/contracts";
+} from "@motion-mcp/contracts";
 export function planContext(fps = 30): PlanContext {
   return {
     schemaVersion: 1,

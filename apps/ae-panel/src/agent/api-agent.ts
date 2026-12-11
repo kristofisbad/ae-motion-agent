@@ -11,7 +11,7 @@ import { createInterface } from "node:readline";
 import Anthropic from "@anthropic-ai/sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { AeBridgeClient, applyExpressionsArg, createAuditLog } from "@ae-motion-agent/core";
+import { AeBridgeClient, applyExpressionsArg, createAuditLog } from "@motion-mcp/core";
 import { createAeMcpServer } from "../../../mcp-server/src/server";
 import { createApiSession, describeError, SESSION_ID, type ToolHost } from "./api-session";
 
@@ -29,9 +29,7 @@ export function readKey(path: string): string {
   try {
     key = readFileSync(path, "utf8").trim();
   } catch {
-    throw new Error(
-      "No API key. In WSL run npm run panel:api-key in the ae-motion-agent repository."
-    );
+    throw new Error("No API key. In WSL run npm run panel:api-key in the motion-mcp repository.");
   }
   if (!KEY.test(key))
     throw new Error(
@@ -69,7 +67,7 @@ async function main(): Promise<void> {
   });
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   await server.connect(serverSide);
-  const mcp = new Client({ name: "ae-motion-agent-panel", version: "1" });
+  const mcp = new Client({ name: "motion-mcp-panel", version: "1" });
   await mcp.connect(clientSide);
   const listed = await mcp.listTools();
   const host: ToolHost = {

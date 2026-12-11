@@ -1,9 +1,9 @@
 ---
 name: ae-motion-contracts
-description: Shipped behaviour contracts of AE Motion Agent — EditPlan operations and refusals, the low-level host batch, identity/revision/session rules, MCP tool behaviour, render and structural checks, SceneSpec, frame comparison, the effect catalog and the chat panel's runner and design. Use before changing, debugging or reviewing any of these features in this repository; not for planning future stages (PLAN.md) or running real-AE suites (ae-bridge-verification).
+description: Shipped behaviour contracts of Motion MCP — EditPlan operations and refusals, the low-level host batch, identity/revision/session rules, MCP tool behaviour, render and structural checks, SceneSpec, frame comparison, the effect catalog and the chat panel's runner and design. Use before changing, debugging or reviewing any of these features in this repository; not for planning future stages (PLAN.md) or running real-AE suites (ae-bridge-verification).
 ---
 
-# AE Motion Agent contracts
+# Motion MCP contracts
 
 These are the binding rules of features that already shipped and passed real
 AE checks (26.5 until 2026-11-12, then 2027; since 2026-12-01 AE 2026 again,

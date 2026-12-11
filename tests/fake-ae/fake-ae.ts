@@ -4,7 +4,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { encodePng } from "@ae-motion-agent/visual";
+import { encodePng } from "@motion-mcp/visual";
 import {
   BATCH_CONTRACT,
   LIMITS,
@@ -45,8 +45,8 @@ import {
   type TextSelectorBasedOn,
   type TextSelectorShape,
   type TextSelectorUnits
-} from "@ae-motion-agent/contracts";
-import { EFFECT_CATALOG } from "@ae-motion-agent/contracts/effects";
+} from "@motion-mcp/contracts";
+import { EFFECT_CATALOG } from "@motion-mcp/contracts/effects";
 import {
   IDENTITY_AFFINE,
   applyAffine,
@@ -60,8 +60,8 @@ import {
   type Affine2D,
   type Rect2D,
   type WorldMeasure
-} from "@ae-motion-agent/core";
-import { MotionAgentError, type PlanHost } from "@ae-motion-agent/core";
+} from "@motion-mcp/core";
+import { MotionAgentError, type PlanHost } from "@motion-mcp/core";
 
 export interface FakeProperty {
   path: PropertyPath | typeof TEXT_DOCUMENT_PATH;
@@ -4538,7 +4538,7 @@ export class FakeAe implements PlanHost {
       this.items.set(folderId, {
         kind: "folder",
         id: folderId,
-        name: "AE Motion Agent Assets",
+        name: "Motion MCP Assets",
         parentId: 1,
         comment: "AEMotionAgent:v1 task=" + taskId
       });

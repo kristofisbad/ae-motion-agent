@@ -6,8 +6,8 @@ import {
   planProblem,
   validateHostResult,
   type HostResult
-} from "@ae-motion-agent/contracts";
-import { applyPlan, capturePlanContext } from "@ae-motion-agent/core";
+} from "@motion-mcp/contracts";
+import { applyPlan, capturePlanContext } from "@motion-mcp/core";
 import { FakeAe } from "../fake-ae/fake-ae";
 import { editPlan, planContext } from "../fixtures/plans";
 import { nativeStub } from "../fixtures/native-stub";
@@ -206,7 +206,7 @@ test("ES3 createImage imports into an owned folder, reuses it, and fits the laye
   assert.equal(data.createdFolderIds.length, 1);
   assert.equal(data.createdItemIds.length, 2);
   assert.equal(host.evaluate("allLayers[0].transforms['ADBE Scale'].value.join(',')"), "50,50");
-  assert.equal(host.evaluate("allLayers[0].source.parentFolder.name"), "AE Motion Agent Assets");
+  assert.equal(host.evaluate("allLayers[0].source.parentFolder.name"), "Motion MCP Assets");
   assert.match(
     String(host.evaluate("allLayers[0].source.comment")),
     /AEMotionAgent:v1 task=image_check/
@@ -220,7 +220,7 @@ test("ES3 createImage does not adopt a user folder whose comment only starts wit
   const host = native();
   host.evaluate("stubFiles[" + JSON.stringify(LOGO) + "]={length:2048,width:800,height:400};");
   host.evaluate(
-    "var userFolder = new FolderItem(); userFolder.id = 900; userFolder.name = 'AE Motion Agent Assets';" +
+    "var userFolder = new FolderItem(); userFolder.id = 900; userFolder.name = 'Motion MCP Assets';" +
       "userFolder.parentFolder = app.project.rootFolder; userFolder.comment = 'AEMotionAgent:v1 task=x copied by hand';" +
       "nativeItems.push(userFolder); app.project.numItems = nativeItems.length;"
   );

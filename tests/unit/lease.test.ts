@@ -6,7 +6,7 @@ import { test, type TestContext } from "node:test";
 import { acquireAeLease, withAeSession } from "../../scripts/ae-session.mjs";
 
 async function fixture(t: TestContext) {
-  const root = await mkdtemp(join(tmpdir(), "ae-motion-agent-lease-test-"));
+  const root = await mkdtemp(join(tmpdir(), "motion-mcp-lease-test-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const owner = { requestId: "test-id", workspace: root, label: "test-only" };
   return { root, owner, file: join(root, "figma-to-ae-auto-session.lock/owner.json") };

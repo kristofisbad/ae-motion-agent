@@ -265,7 +265,7 @@
     return result;
   }
   function writeFixture(run) {
-    app.beginUndoGroup("AE Motion Agent timeOps fixture");
+    app.beginUndoGroup("Motion MCP timeOps fixture");
     try {
       return run();
     } finally {
@@ -441,16 +441,9 @@
     // comp the time-op fixtures place (same 30 fps and length, one shape layer,
     // so it creates no additional project items).
     writeFixture(function () {
-      var target = app.project.items.addComp(
-          "AE Motion Agent timeOps " + nonce,
-          1920,
-          1080,
-          1,
-          2,
-          30
-        ),
+      var target = app.project.items.addComp("Motion MCP timeOps " + nonce, 1920, 1080, 1, 2, 30),
         source = app.project.items.addComp(
-          "AE Motion Agent timeOps source " + nonce,
+          "Motion MCP timeOps source " + nonce,
           640,
           360,
           1,

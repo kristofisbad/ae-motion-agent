@@ -5,8 +5,8 @@ import {
   validateToolResult,
   type HostBatch,
   type PlanOperation
-} from "@ae-motion-agent/contracts";
-import { applyPlan, capturePlanContext, compilePlan } from "@ae-motion-agent/core";
+} from "@motion-mcp/contracts";
+import { applyPlan, capturePlanContext, compilePlan } from "@motion-mcp/core";
 import { curve, editPlan, geometryPlans, polygon } from "../fixtures/plans";
 import { FakeAe } from "./fake-ae";
 type GeometryData = {

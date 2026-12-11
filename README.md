@@ -1,8 +1,8 @@
-# AE Motion Agent
+# Motion MCP
 
 Let any AI agent control Adobe After Effects safely.
 
-AE Motion Agent is a local MCP server and After Effects panel. You describe
+Motion MCP is a local MCP server and After Effects panel. You describe
 motion graphics to an MCP client such as Claude Code, Codex, or Gemini CLI.
 The AI writes a structured plan, and this tool validates it and builds it in
 After Effects as native, editable layers and keyframes. Each applied plan is
@@ -77,7 +77,7 @@ npm run build
 npm run panel:install
 ```
 
-In AE, open **Window → Extensions → AE Motion Agent**. Restart AE if the new
+In AE, open **Window → Extensions → Motion MCP**. Restart AE if the new
 panel is not listed. The panel is a plain chat: the comp picker and New chat
 at the top, your request at the bottom with **+** (attach a reference image,
 the current frame or the selected layers, or insert a starter phrase) and one
@@ -134,9 +134,9 @@ Never remove another run's lease or launch an unguarded concurrent self-test.
 
 Close the panel normally before installing an update; reopen it with the
 matching build. If the bridge disconnects, reopen **Window → Extensions →
-AE Motion Agent** and inspect again; never repeat an uncertain creation/edit.
+Motion MCP** and inspect again; never repeat an uncertain creation/edit.
 A previous session's inspection is no longer valid after reopening/restarting.
-If pairing fails, close older AE Motion Agent panels and reinstall; do not
+If pairing fails, close older Motion MCP panels and reinstall; do not
 remove another tool's extension.
 Keep `.ae-motion-agent-token` private. Builds contain no pairing secrets.
 
@@ -150,15 +150,15 @@ first and again after updating the repository).
 Claude Code:
 
 ```sh
-claude mcp add ae-motion-agent -- node ~/after-effects/ae-motion-agent/scripts/mcp-server.mjs
+claude mcp add motion-mcp -- node ~/after-effects/motion-mcp/scripts/mcp-server.mjs
 ```
 
 Codex (`~/.codex/config.toml`):
 
 ```toml
-[mcp_servers.ae-motion-agent]
+[mcp_servers.motion-mcp]
 command = "node"
-args = ["/absolute/path/to/ae-motion-agent/scripts/mcp-server.mjs"]
+args = ["/absolute/path/to/motion-mcp/scripts/mcp-server.mjs"]
 ```
 
 Gemini CLI (`~/.gemini/settings.json`):
@@ -166,9 +166,9 @@ Gemini CLI (`~/.gemini/settings.json`):
 ```json
 {
   "mcpServers": {
-    "ae-motion-agent": {
+    "motion-mcp": {
       "command": "node",
-      "args": ["/absolute/path/to/ae-motion-agent/scripts/mcp-server.mjs"]
+      "args": ["/absolute/path/to/motion-mcp/scripts/mcp-server.mjs"]
     }
   }
 }
@@ -202,7 +202,7 @@ styles; several candidates per query, `optima|gill sans`), `ae_list_effects` and
 items for the plan effect operations), `ae_apply_plan` (with `dryRun`; every applied plan also returns
 structural `Check:` warnings) and `ae_undo_last` (explains the manual Ctrl+Z;
 it never runs Undo). The server also offers the guides
-[guides/using-ae-motion-agent.md](guides/using-ae-motion-agent.md) and
+[guides/using-motion-mcp.md](guides/using-motion-mcp.md) and
 [guides/self-check.md](guides/self-check.md),
 [guides/scene-building.md](guides/scene-building.md),
 [guides/recreation-workflow.md](guides/recreation-workflow.md) (images, and
@@ -243,16 +243,16 @@ panel and restart your MCP client. Panel and server must run the same build;
 otherwise the panel refuses the connection and `ae_status` says so.
 
 To uninstall, close the panel and run `npm run panel:uninstall` (it removes only
-this tool's CEP folder), then `claude mcp remove ae-motion-agent` or the
+this tool's CEP folder), then `claude mcp remove motion-mcp` or the
 matching entry in your client's config.
 
 ## Troubleshooting
 
 | Symptom                                              | What to do                                                                                                    |
 | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `ae_status` says `connected: false`                  | Open **Window → Extensions → AE Motion Agent** and wait for **● Connected**; follow the returned `recovery`.  |
+| `ae_status` says `connected: false`                  | Open **Window → Extensions → Motion MCP** and wait for **● Connected**; follow the returned `recovery`.       |
 | `PROTOCOL_MISMATCH` / "Build mismatch"               | `npm run build`, `npm run panel:install`, reopen the panel, restart the MCP client.                           |
-| `AUTH_FAILED` / "Local pairing failed"               | Close older AE Motion Agent panels, run `npm run panel:install`, reopen the panel.                            |
+| `AUTH_FAILED` / "Local pairing failed"               | Close older Motion MCP panels, run `npm run panel:install`, reopen the panel.                                 |
 | `AE_BUSY`                                            | Close any AE dialog and wait for the running task; then ask again.                                            |
 | `TIMEOUT` or `partialChanges: true`                  | Check AE for a dialog, then inspect. Never repeat the plan blindly; one Ctrl+Z reverts a partly applied plan. |
 | `STALE_STATE` after AE or panel restart              | Expected: inspect again. Old layer IDs and revisions are invalid in a new session.                            |

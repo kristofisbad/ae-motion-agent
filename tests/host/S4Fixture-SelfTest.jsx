@@ -18,7 +18,7 @@
     require(found &&
       found.containingComp &&
       found.containingComp.id === data.compId, "Missing fixture layer " + ref);
-    require(owned(found), "Fixture layer " + ref + " is not owned by AE Motion Agent; refused");
+    require(owned(found), "Fixture layer " + ref + " is not owned by Motion MCP; refused");
     return found;
   }
   try {
@@ -27,7 +27,7 @@
       blur,
       i;
     require(comp instanceof CompItem && comp.name === "S4 fixture", "S4 fixture comp missing");
-    app.beginUndoGroup("AE Motion Agent S4 fixture finishing");
+    app.beginUndoGroup("Motion MCP S4 fixture finishing");
     try {
       blur = layer("bg").property("ADBE Effect Parade").addProperty("ADBE Gaussian Blur 2");
       blur.property("ADBE Gaussian Blur 2-0001").setValue(10);

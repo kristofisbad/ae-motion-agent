@@ -15,7 +15,7 @@ import {
   type AgentError,
   type Envelope,
   type HostRequest
-} from "@ae-motion-agent/contracts";
+} from "@motion-mcp/contracts";
 import { AE_NOT_CONNECTED_HINT, MISMATCH_HINT } from "./errors";
 
 export interface BridgeOptions {
@@ -61,7 +61,7 @@ function busyError(active: ActiveRequest): AgentError {
       " s so far); try again or cancel",
     {
       retryable: true,
-      hint: "Retry in a few seconds. A host call cannot be interrupted inside ExtendScript; do not replay it. If AE_BUSY persists after a timeout, close and reopen the AE Motion Agent panel.",
+      hint: "Retry in a few seconds. A host call cannot be interrupted inside ExtendScript; do not replay it. If AE_BUSY persists after a timeout, close and reopen the Motion MCP panel.",
       busy: { method, seconds }
     }
   );
@@ -83,7 +83,7 @@ function failure(code: AgentError["code"], message: string, request?: HostReques
       ? "The outcome may be unknown. Inspect AE; do not replay the mutation."
       : code === "AE_NOT_CONNECTED"
         ? AE_NOT_CONNECTED_HINT
-        : "Check the AE Motion Agent panel and issue a new read-only request."
+        : "Check the Motion MCP panel and issue a new read-only request."
   });
 }
 
@@ -253,7 +253,7 @@ export async function startBridge(options: BridgeOptions): Promise<BridgeHandle>
           error(
             socket,
             agentError("AE_BUSY", "Another AE panel already owns this bridge.", {
-              hint: "Close the other AE Motion Agent panel; no host is selected by guessing."
+              hint: "Close the other Motion MCP panel; no host is selected by guessing."
             }),
             message.id
           );
@@ -291,7 +291,7 @@ export async function startBridge(options: BridgeOptions): Promise<BridgeHandle>
         if (panel === undefined) {
           error(
             socket,
-            failure("AE_NOT_CONNECTED", "Open the AE Motion Agent panel in AE."),
+            failure("AE_NOT_CONNECTED", "Open the Motion MCP panel in AE."),
             message.id
           );
           return;

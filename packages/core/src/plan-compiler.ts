@@ -12,7 +12,7 @@ import {
   type OwnerAction,
   type PlanContext,
   type ProjectContext
-} from "@ae-motion-agent/contracts";
+} from "@motion-mcp/contracts";
 import { validatePlan } from "./plan-validator";
 import { expandPlan } from "./plan-expander";
 import { resolvePlanEffects } from "./plan-effects";

@@ -19,7 +19,7 @@ import {
   type PlanContext,
   type ProjectContext,
   type ToolResult
-} from "@ae-motion-agent/contracts";
+} from "@motion-mcp/contracts";
 import { compilePlan } from "./plan-compiler";
 import { writeGeneratedPresets, type PresetIo } from "./colorama-preset";
 import { MotionAgentError } from "./errors";

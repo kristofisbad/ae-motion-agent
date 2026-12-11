@@ -173,7 +173,7 @@
     $.evalFile(root + "/dist/ae-panel/jsx/host.jsx");
     require($.global.AEMotionAgent, "Host failed to initialize.");
 
-    app.beginUndoGroup("AE Motion Agent PlaceComp Setup");
+    app.beginUndoGroup("Motion MCP PlaceComp Setup");
     try {
       sourceComp = trackCreated(
         app.project.items.addComp("AEMotionAgent_PC_Src_" + nonce, 640, 480, 1, 3, 30)
@@ -327,7 +327,7 @@
       }
     } catch (restoreErr) {}
     try {
-      app.beginUndoGroup("AE Motion Agent PlaceComp Cleanup");
+      app.beginUndoGroup("Motion MCP PlaceComp Cleanup");
       try {
         // Remove tracked scratch comps first (outer -> mid -> target -> source), then folders by exact ID set.
         if (outerComp && own(createdItemSet, "$" + outerComp.id)) outerComp.remove();

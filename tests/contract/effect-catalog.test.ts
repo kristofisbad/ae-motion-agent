@@ -6,7 +6,7 @@ import {
   findCatalogEffect,
   offeredEffects,
   type EffectCatalog
-} from "@ae-motion-agent/contracts/effects";
+} from "@motion-mcp/contracts/effects";
 import {
   BUILT_IN_CATEGORIES,
   EXCLUDED_MATCH_NAMES,

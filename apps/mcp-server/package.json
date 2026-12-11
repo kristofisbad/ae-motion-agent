@@ -1,12 +1,12 @@
 {
-  "name": "@ae-motion-agent/mcp-server",
+  "name": "@motion-mcp/mcp-server",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "dependencies": {
-    "@ae-motion-agent/contracts": "0.1.0",
-    "@ae-motion-agent/core": "0.1.0",
-    "@ae-motion-agent/visual": "0.1.0",
+    "@motion-mcp/contracts": "0.1.0",
+    "@motion-mcp/core": "0.1.0",
+    "@motion-mcp/visual": "0.1.0",
     "@modelcontextprotocol/sdk": "1.32.2"
   }
 }

@@ -1,5 +1,5 @@
 import type { WebSocket } from "ws";
-import { callHost, type CepHost } from "@ae-motion-agent/core/host-call";
+import { callHost, type CepHost } from "@motion-mcp/core/host-call";
 import {
   BUILD_ID,
   LIMITS,
@@ -8,7 +8,7 @@ import {
   frame,
   parseEnvelope,
   type HostRequest
-} from "@ae-motion-agent/contracts";
+} from "@motion-mcp/contracts";
 import type * as BridgeModule from "../bridge/embedded";
 import { startChat, type Chat, type CompEntry, type PanelContext } from "./chat";
 

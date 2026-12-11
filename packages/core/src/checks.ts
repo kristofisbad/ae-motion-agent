@@ -4,7 +4,7 @@ import {
   type BatchOperation,
   type JsonValue,
   type PlanContext
-} from "@ae-motion-agent/contracts";
+} from "@motion-mcp/contracts";
 
 // Operations that can change where or whether a layer is visible.
 const VISUAL = new Set<string>([

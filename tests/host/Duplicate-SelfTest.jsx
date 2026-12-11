@@ -65,7 +65,7 @@
     return "{" + out.join(",") + "}";
   }
   function write(run) {
-    app.beginUndoGroup("AE Motion Agent duplicate fixture");
+    app.beginUndoGroup("Motion MCP duplicate fixture");
     try {
       return run();
     } finally {
@@ -212,7 +212,7 @@
   function fixture(name, fps) {
     return write(function () {
       var comp = app.project.items.addComp(
-          "AE Motion Agent duplicate " + name + " " + nonce,
+          "Motion MCP duplicate " + name + " " + nonce,
           1920,
           1080,
           1.5,

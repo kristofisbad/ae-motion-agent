@@ -7,10 +7,10 @@ param(
 )
 $ErrorActionPreference='Stop'
 $lease=Join-Path $env:TEMP 'figma-to-ae-auto-session.lock\owner.json'
-if(-not (Test-Path -LiteralPath $lease -PathType Leaf)){throw 'Exact active AE Motion Agent lease owner required; no window action was performed.'}
+if(-not (Test-Path -LiteralPath $lease -PathType Leaf)){throw 'Exact active Motion MCP lease owner required; no window action was performed.'}
 $owner=Get-Content -LiteralPath $lease -Raw | ConvertFrom-Json
-if($owner.requestId -cne $RequestId -or $owner.workspace -cne $Workspace -or $owner.label -cne $Label -or -not $Label.StartsWith('ae-motion-agent-')){
- throw 'Exact active AE Motion Agent lease owner required; no window action was performed.'
+if($owner.requestId -cne $RequestId -or $owner.workspace -cne $Workspace -or $owner.label -cne $Label -or -not $Label.StartsWith('motion-mcp-')){
+ throw 'Exact active Motion MCP lease owner required; no window action was performed.'
 }
 if($Action -eq 'Capture'){
  if(-not $OutDir){throw 'Capture requires an ignored output directory.'}
@@ -62,7 +62,7 @@ if($ae.Count -ne 1 -or $ae[0].ProcessId -ne $hostPid -or $ae[0].ExecutablePath -
 $parent=[MotionPanelWindow]::GetParent($h)
 $root=[MotionPanelWindow]::GetAncestor($h,2)
 $main=[MotionPanelWindow]::GetParent($root)
-if(-not [MotionPanelWindow]::IsWindow($h) -or (WindowClass $h) -ne $uuid -or (WindowPid $h) -ne $hostPid -or (WindowClass $parent) -ne 'WC_PLUGPLUG_HTMLEXTENSION_CLASS_NAME' -or (WindowTitle $parent) -ne 'AE Motion Agent' -or (WindowPid $parent) -ne $hostPid){throw 'Exact panel HWND ownership failed.'}
+if(-not [MotionPanelWindow]::IsWindow($h) -or (WindowClass $h) -ne $uuid -or (WindowPid $h) -ne $hostPid -or (WindowClass $parent) -ne 'WC_PLUGPLUG_HTMLEXTENSION_CLASS_NAME' -or (WindowTitle $parent) -ne 'Motion MCP' -or (WindowPid $parent) -ne $hostPid){throw 'Exact panel HWND ownership failed.'}
 if($root -eq $main -or (WindowClass $root) -ne 'DroverLord - Window Class' -or (WindowClass $main) -notlike 'AE_CApplication_27.*' -or (WindowPid $root) -ne $hostPid -or (WindowPid $main) -ne $hostPid){throw 'Expected our floating outer panel, not a docked/unknown window.'}
 [void][MotionPanelWindow]::SetProcessDPIAware()
 $r=New-Object MotionPanelWindow+RECT

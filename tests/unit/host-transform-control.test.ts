@@ -6,8 +6,8 @@ import {
   type BatchOperation,
   type HostResult,
   type PlanOperation
-} from "@ae-motion-agent/contracts";
-import { compilePlan } from "@ae-motion-agent/core";
+} from "@motion-mcp/contracts";
+import { compilePlan } from "@motion-mcp/core";
 import { editPlan, planContext, transformControlPlans } from "../fixtures/plans";
 import { hostSource } from "../fixtures/host-source";
 import { nativeStub } from "../fixtures/native-stub";

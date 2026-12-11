@@ -9,8 +9,8 @@ import {
   type HostResult,
   type PlanContext,
   type PlanOperation
-} from "@ae-motion-agent/contracts";
-import { compilePlan, validatePlan } from "@ae-motion-agent/core";
+} from "@motion-mcp/contracts";
+import { compilePlan, validatePlan } from "@motion-mcp/core";
 import { editPlan, planContext } from "../fixtures/plans";
 import { nativeStub } from "../fixtures/native-stub";
 import { hostSource } from "../fixtures/host-source";

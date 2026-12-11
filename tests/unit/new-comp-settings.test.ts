@@ -3,7 +3,7 @@ import test from "node:test";
 import { SERVER_INSTRUCTIONS } from "../../apps/mcp-server/src/server";
 import { PANEL_PROMPT } from "../../apps/ae-panel/src/agent/runner";
 import sceneGuide from "../../guides/scene-building.md";
-import usingGuide from "../../guides/using-ae-motion-agent.md";
+import usingGuide from "../../guides/using-motion-mcp.md";
 
 // Owner decision 2026-12-11: the AI asks for resolution, frame rate and
 // duration before creating a comp instead of picking defaults.
