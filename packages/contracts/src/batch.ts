@@ -465,6 +465,26 @@ export const BATCH_CONTRACT = {
   textStyleBounds: { leadingMax: 10000, baselineShiftBound: 10000, strokeWidthMax: 1000 },
   trimOffset: 360000,
   timingSeconds: 10800,
+  // Stage 17 item 10 (D30): Time Remapping is one PROPERTY directly on the AV
+  // layer whose source it remaps (AE 26.5: `propertyType` PROPERTY, the same
+  // property `layer.timeRemap` returns); it is not a group and has no `ADBE Time
+  // Remap` child. AE offers it only on a source with duration (a comp layer or
+  // timed footage): solids, stills and adjustment layers cannot set it. The
+  // property stays hidden while the switch is off and a wrapper resolved then
+  // refuses `setValueAtTime`, so every write path resolves it again after
+  // switching remapping on. Keys hold a source time in seconds against a comp
+  // frame. A stretch of 0% is AE's "hold on a frame", which freezeFrame covers,
+  // so 0 is refused rather than written. Keys are linear or hold only. Native
+  // stretch multiplies the visible interval by |new| / |old| percent around the
+  // in-point (50% halves the bar), and a remapped layer takes its duration from
+  // its keys, so it cannot be stretched.
+  timeOps: {
+    remapProperty: "ADBE Time Remapping",
+    interpolations: ["linear", "hold"] as readonly string[],
+    stretchMin: 0.1,
+    stretchMax: 10000,
+    sequenceOverlapBound: 1000000
+  },
   // Product bound for created comps (PLAN limits); AE 26.5 itself accepts
   // 4-30000 px, PAR 0.01-100, 1-999 fps and up to 10800 s.
   createdCompSeconds: 120,
@@ -840,7 +860,8 @@ export const BATCH_CONTRACT = {
     },
     // Stage 17 item 3 (D24): patch the batch's target comp settings.
     setCompSettings: { patch: "compPatch" },
-    // Moves all attributes; ref names the replacing precomp layer and new comp.
+    // Moves attributes, or leaves them on the single layer (moveAttributes false);
+    // ref names the replacing precomp layer and the new comp.
     precompose: { layers: "layers", ref: "ref", name: "name" },
     // Retime every keyed property of one inspected layer in place (Stage 4).
     offsetKeys: { layer: "layer", frames: "frameOffset" },
@@ -970,7 +991,11 @@ export const BATCH_CONTRACT = {
       patch: "textSelectorPatch"
     },
     setTextKeys: { layer: "layer", keys: "textKeys" },
-    setTextRangeStyle: { layer: "layer", start: "index", length: "index", style: "stylePatch" }
+    setTextRangeStyle: { layer: "layer", start: "index", length: "index", style: "stylePatch" },
+    // Stage 17 item 10 (D30): time remapping, freeze frame and stretch.
+    setTimeRemap: { layer: "layer", enabled: "boolean", keys: "timeRemapKeys" },
+    freezeFrame: { layer: "layer", frame: "frame" },
+    setTimeStretch: { layer: "layer", percent: "timeStretch" }
   },
   projectOperations: [
     "createComp",
@@ -1063,7 +1088,10 @@ export const BATCH_CONTRACT = {
     "copyEffects",
     "fitFont",
     "align",
-    "distribute"
+    "distribute",
+    // Time Remapping keys are keys too (D30); enabling or disabling is not.
+    "setTimeRemap",
+    "freezeFrame"
   ],
   timeFactor: { min: 0.01, max: 100 },
   // Marker operations: markers per operation, comment length, AE label colours
@@ -1446,6 +1474,14 @@ export interface TimingPatch {
   outFrame?: number;
   startFrame?: number;
 }
+// Stage 17 item 10 (D30): one Time Remapping key. frame is the comp-relative
+// frame of the key; sourceFrame is the source time it shows, in comp frames
+// (the host converts with frameDuration). Time Remapping keys are linear or hold.
+export interface BatchTimeRemapKey {
+  frame: number;
+  sourceFrame: number;
+  interpolation: (typeof BATCH_CONTRACT.timeOps.interpolations)[number];
+}
 export interface TemporalEase {
   speed: number;
   influence: number;
@@ -1604,7 +1640,10 @@ export type BatchOperation =
     }
   // Stage 17 item 3 (D24): nonempty comp settings patch on the batch's comp.
   | { op: "setCompSettings"; patch: BatchCompPatch }
-  | { op: "precompose"; layers: LayerTarget[]; ref: string; name: string }
+  | { op: "precompose"; layers: LayerTarget[]; ref: string; name: string; moveAttributes: boolean }
+  | { op: "setTimeRemap"; layer: LayerTarget; enabled: boolean; keys: BatchTimeRemapKey[] | null }
+  | { op: "freezeFrame"; layer: LayerTarget; frame: number }
+  | { op: "setTimeStretch"; layer: LayerTarget; percent: number }
   | { op: "offsetKeys"; layer: { id: number }; frames: number }
   | { op: "scaleKeyTiming"; layer: { id: number }; factor: number; anchorFrame: number }
   | {
@@ -2208,6 +2247,30 @@ function field(value: unknown, kind: string): boolean {
     case "timeFactor":
       return (
         number(value, BATCH_CONTRACT.timeFactor.min, BATCH_CONTRACT.timeFactor.max) && value !== 1
+      );
+    case "timeStretch":
+      return (
+        number(value, BATCH_CONTRACT.timeOps.stretchMin, BATCH_CONTRACT.timeOps.stretchMax) ||
+        number(value, -BATCH_CONTRACT.timeOps.stretchMax, -BATCH_CONTRACT.timeOps.stretchMin)
+      );
+    case "timeRemapKeys":
+      return (
+        value === null ||
+        (Array.isArray(value) &&
+          value.length >= 1 &&
+          value.length <= BATCH_CONTRACT.limits.keys &&
+          Array.from(value).every(
+            (key, i) =>
+              record(key) &&
+              exact(key, ["frame", "sourceFrame", "interpolation"]) &&
+              integer(key.frame, 0) &&
+              integer(key.sourceFrame, 0) &&
+              typeof key.interpolation === "string" &&
+              (BATCH_CONTRACT.timeOps.interpolations as readonly string[]).includes(
+                key.interpolation
+              ) &&
+              (i === 0 || key.frame > (value[i - 1] as { frame: number }).frame)
+          ))
       );
     case "boolean":
       return typeof value === "boolean";
@@ -3106,7 +3169,11 @@ export function batchProblem(
           : op.op === "createText"
             ? ["box"]
             : [];
-    if (!exact(op, ["op", ...Object.keys(fields)], optionalFields))
+    // An omitted moveAttributes means AE's default: move all attributes, so it is
+    // optional everywhere and validated below when present.
+    const optionalForOp =
+      op.op === "precompose" ? [...optionalFields, "moveAttributes"] : optionalFields;
+    if (!exact(op, ["op", ...Object.keys(fields)], optionalForOp))
       return problem("VALIDATION_FAILED", "Missing or unexpected operation field.", index);
     if (op.op === "setKeyframes" && own(op, "replace") && typeof op.replace !== "boolean")
       return problem("INVALID_VALUE", "setKeyframes replace must be a boolean.", index);
@@ -3191,15 +3258,31 @@ export function batchProblem(
       !field(op.roundness, "roundness")
     )
       return problem("INVALID_VALUE", "Invalid roundness for createShape.", index);
+    if (op.op === "precompose" && own(op, "moveAttributes") && !field(op.moveAttributes, "boolean"))
+      return problem("INVALID_VALUE", "Invalid moveAttributes for precompose.", index);
     if (
       op.op === "createComp" &&
       (op.durationFrames as number) / (op.frameRate as number) > BATCH_CONTRACT.createdCompSeconds
     )
       return problem("LIMIT_EXCEEDED", "Created comps are limited to 120 seconds.", index);
-    if (op.op === "precompose")
+    if (op.op === "precompose") {
       for (const target of op.layers as LayerTarget[])
         if ("ref" in target && !refs.has(target.ref))
           return problem("VALIDATION_FAILED", "Layer reference must be created before use.", index);
+      // AE leaves the attributes in the containing comp for exactly one layer.
+      if (op.moveAttributes === false && (op.layers as LayerTarget[]).length !== 1)
+        return problem(
+          "INVALID_VALUE",
+          "precompose moveAttributes: false accepts exactly one layer.",
+          index
+        );
+    }
+    if (op.op === "setTimeRemap" && op.keys !== null && op.enabled !== true)
+      return problem(
+        "INVALID_VALUE",
+        "setTimeRemap keys need enabled: true; leave the layer's remapping switched off otherwise.",
+        index
+      );
     if (op.op === "ownerAction") {
       for (const target of op.targets as LayerTarget[])
         if ("ref" in target && !refs.has(target.ref))
@@ -3533,7 +3616,10 @@ export function batchProblem(
           "centerAnchor",
           // D27: layer-level transform control; the layer ref check ran above.
           "setSeparateDimensions",
-          "setAutoOrient"
+          "setAutoOrient",
+          "setTimeRemap",
+          "freezeFrame",
+          "setTimeStretch"
         ].includes(op.op)
       )
         continue;

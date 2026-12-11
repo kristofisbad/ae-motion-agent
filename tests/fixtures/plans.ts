@@ -1195,6 +1195,114 @@ export function projectHousekeepingPlans(context: ProjectContext): Record<string
 // Stage 17 item 3 (D24): setCompSettings patches the plan's target comp. The
 // first plan mixes the patch with layer ops (no frameRate/durationFrames); the
 // second changes timing and must stand alone in its plan.
+// Stage 17 item 10 (D30): trusted data for the native time-ops harness. AE
+// remaps only a source with duration, so every remapped, frozen or stretched
+// layer is a placed comp layer: the harness creates that owned source comp and
+// rebinds the placeholder comp id below before it applies the fixture. Solids
+// are refused for remapping, which the harness asserts on its own plates.
+const timeOpsSourceComp = 1;
+export function timeOpsPlans(context: PlanContext): Record<string, EditPlan> {
+  return {
+    timeRemapKeys: editPlan(context, [
+      {
+        op: "placeComp",
+        ref: "plate",
+        comp: timeOpsSourceComp,
+        name: "Remap plate",
+        position: [960, 540]
+      },
+      {
+        op: "setTimeRemap",
+        layer: { ref: "plate" },
+        enabled: true,
+        keys: [
+          { frame: 0, sourceFrame: 6 },
+          { frame: 20, sourceFrame: 30, ease: "hold" },
+          { frame: 50, sourceFrame: 12, ease: "linear" }
+        ]
+      }
+    ]),
+    freezeFrame: editPlan(context, [
+      {
+        op: "placeComp",
+        ref: "plate",
+        comp: timeOpsSourceComp,
+        name: "Frozen plate",
+        position: [960, 540]
+      },
+      { op: "freezeFrame", layer: { ref: "plate" }, frame: 12 }
+    ]),
+    timeStretch: editPlan(context, [
+      {
+        op: "placeComp",
+        ref: "plate",
+        comp: timeOpsSourceComp,
+        name: "Stretched plate",
+        position: [960, 540]
+      },
+      { op: "setTimeStretch", layer: { ref: "plate" }, percent: 50 }
+    ]),
+    // The bars sequenceLayers computes for its documented rule (first starts at
+    // startFrame, each next one where the previous bar ends minus the overlap):
+    // 0..10 then 9..14 with one frame of overlap. The macro itself expands in the
+    // core, so the host only ever sees these setTiming steps.
+    sequenceSteps: editPlan(context, [
+      {
+        op: "createSolid",
+        ref: "one",
+        name: "Sequence one",
+        size: [320, 180],
+        fill: "#228855",
+        position: [480, 540]
+      },
+      {
+        op: "createSolid",
+        ref: "two",
+        name: "Sequence two",
+        size: [320, 180],
+        fill: "#882255",
+        position: [960, 540]
+      },
+      {
+        op: "setTiming",
+        layer: { ref: "one" },
+        timing: { startFrame: 0, inFrame: 0, outFrame: 10 }
+      },
+      {
+        op: "setTiming",
+        layer: { ref: "two" },
+        timing: { startFrame: 0, inFrame: 0, outFrame: 5 }
+      },
+      { op: "setTiming", layer: { ref: "two" }, timing: { startFrame: 9 } }
+    ]),
+    precomposeKept: editPlan(context, [
+      {
+        op: "placeComp",
+        ref: "plate",
+        comp: timeOpsSourceComp,
+        name: "Kept plate",
+        position: [960, 540]
+      },
+      {
+        op: "setTimeRemap",
+        layer: { ref: "plate" },
+        enabled: true,
+        keys: [
+          { frame: 0, sourceFrame: 0 },
+          { frame: 40, sourceFrame: 20 }
+        ]
+      },
+      {
+        op: "precompose",
+        layers: [{ ref: "plate" }],
+        ref: "kept",
+        name: "Kept comp",
+        moveAttributes: false
+      },
+      { op: "rename", layer: { ref: "kept" }, name: "Kept and renamed" }
+    ])
+  };
+}
 export function compSettingsPlans(context: PlanContext): Record<string, EditPlan> {
   return {
     compSettingsMixed: editPlan(context, [

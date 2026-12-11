@@ -11,6 +11,7 @@ import {
   projectContextProblem,
   validateHostResult,
   type AgentError,
+  type BatchOperation,
   type HostReply,
   type HostRequest,
   type JsonValue,
@@ -581,6 +582,12 @@ export async function applyPlan(
         !/^r1-[A-Za-z0-9_-]{1,240}$/.test(result.revision)
       )
         fail("PROTOCOL_MISMATCH", "Host success was incomplete.", true);
+      // D30: a precompose that leaves attributes keeps its layer (same native ID),
+      // so its ref names an existing layer and is checked separately below.
+      const keptPrecompose = compiled.batch.operations.filter(
+        (op): op is Extract<BatchOperation, { op: "precompose" }> =>
+          op.op === "precompose" && op.moveAttributes === false
+      );
       const refs = compiled.batch.operations
         .filter(
           (op) =>
@@ -589,6 +596,7 @@ export async function applyPlan(
             op.op !== "createFolder" &&
             op.op !== "addMask" &&
             op.op !== "addTextAnimator" &&
+            (op.op !== "precompose" || op.moveAttributes !== false) &&
             op.ref !== null
         )
         .map((op) => (op as { ref: string }).ref);
@@ -643,10 +651,27 @@ export async function applyPlan(
         ...(Object.values(createdRefs) as number[]),
         ...ownerActionCreatedIds
       ]);
+      const keptContainers = keptPrecompose.map((op) => createdRefs[op.ref]);
+      for (const id of keptContainers) expectedCreated.delete(id as number);
       if (
-        Object.keys(createdRefs).length !== refs.length ||
+        keptContainers.some(
+          (id) =>
+            typeof id !== "number" ||
+            !Number.isSafeInteger(id) ||
+            id < 1 ||
+            !result.changedLayerIds.includes(id) ||
+            result.createdLayerIds.includes(id)
+        )
+      )
+        fail(
+          "PROTOCOL_MISMATCH",
+          "A kept-attribute precompose layer did not match the plan.",
+          true
+        );
+      if (
+        Object.keys(createdRefs).length !== refs.length + keptPrecompose.length ||
         result.createdLayerIds.length !== expectedCreated.size ||
-        new Set(Object.values(createdRefs)).size !== refs.length ||
+        new Set(refs.map((ref) => createdRefs[ref])).size !== refs.length ||
         refs.some((ref) => !result.createdLayerIds.includes(createdRefs[ref] as number)) ||
         result.createdLayerIds.some((id) => inspectedIds.has(id) || !expectedCreated.has(id))
       )
@@ -679,7 +704,7 @@ export async function applyPlan(
         .map((op) => (op as { ref: string }).ref);
       const explicitFolderIds = Object.values(data.createdFolderRefs);
       const movedTargets = compiled.batch.operations.flatMap((op) =>
-        op.op === "precompose" ? op.layers : []
+        op.op === "precompose" && op.moveAttributes !== false ? op.layers : []
       );
       const moved = Object.entries(data.movedLayerIds);
       if (

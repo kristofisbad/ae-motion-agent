@@ -21,6 +21,7 @@ import {
   expressionTextProblem,
   type BatchKey,
   type BatchOperation,
+  type BatchTimeRemapKey,
   type CopyLayerTarget,
   type HostBatch,
   type HostReply,
@@ -1195,6 +1196,11 @@ export interface FakeLayer {
   // Read-only structure only explainLayers reports (masks, expressions).
   masks?: number;
   expressions?: Record<string, string>;
+  // Stage 17 item 10 (D30): native stretch percent and the layer's Time
+  // Remapping property (AE 26.5: one property on the layer, matchName
+  // "ADBE Time Remapping", not a group) with its source-time keys.
+  stretch?: number;
+  timeRemap?: { enabled: boolean; keys: { time: number; source: number; hold: boolean }[] };
 }
 export type FakeProjectItem =
   | { kind: "folder"; id: number; name: string; comment: string; parentId: number }
@@ -1548,6 +1554,83 @@ function reject(code: AgentError["code"], message: string, operationIndex?: numb
   throw new MotionAgentError(
     agentError(code, message, operationIndex === undefined ? {} : { operationIndex })
   );
+}
+// Stage 17 item 10 (D30): AE 26.5 remaps only a source with duration - a comp
+// layer or timed footage. A solid, a still image or an adjustment layer has a
+// single-frame source and refuses; a fixture footage layer without a source item
+// stands for timed footage.
+function canTimeRemap(ae: FakeAe, layer: FakeLayer): boolean {
+  if (layer.type === "precomp") return true;
+  if (layer.type !== "footage") return false;
+  if (layer.sourceId === undefined) return true;
+  if (ae.comps.has(layer.sourceId)) return true;
+  const source = ae.items.get(layer.sourceId);
+  return source?.kind === "footage" && source.durationSeconds > 0;
+}
+// Switching remapping on makes AE create two default keys at the layer's visible
+// interval; requested keys then replace them.
+function editTimeRemap(
+  layer: FakeLayer,
+  op: { enabled: boolean; keys: BatchTimeRemapKey[] | null } | { frame: number },
+  frameDuration: number
+): void {
+  const remap = (layer.timeRemap ??= { enabled: false, keys: [] });
+  if (!remap.enabled) {
+    remap.enabled = true;
+    remap.keys = [
+      { time: layer.timing.inPoint, source: 0, hold: false },
+      {
+        time: layer.timing.outPoint,
+        source: layer.timing.outPoint - layer.timing.inPoint,
+        hold: false
+      }
+    ];
+  }
+  if (!("enabled" in op)) {
+    // freezeFrame: one hold key at the visible in-point for the whole layer.
+    remap.keys = [{ time: layer.timing.inPoint, source: op.frame * frameDuration, hold: true }];
+    return;
+  }
+  if (!op.enabled) {
+    remap.enabled = false;
+    remap.keys = [];
+    return;
+  }
+  if (op.keys !== null)
+    remap.keys = op.keys.map((key) => ({
+      time: key.frame * frameDuration,
+      source: key.sourceFrame * frameDuration,
+      hold: key.interpolation === "hold"
+    }));
+}
+// Native stretch rescales the bar around an anchor AE chooses (real AE 26.5.4:
+// 25% -> -100% on a layer starting at 0 read back in 0, out -2 s), so the host
+// shifts the native start afterwards: the bar keeps its earlier edge, its
+// length becomes |old| x |new| / |old percent| and a negative percent reads
+// back reversed (in > out). AE takes a remapped layer's duration from its remap
+// keys instead of its source, so stretching it refuses.
+function editTimeStretch(layer: FakeLayer, percent: number): number {
+  const from = typeof layer.stretch === "number" ? layer.stretch : 100;
+  if (layer.timeRemap?.enabled === true)
+    reject(
+      "UNSUPPORTED",
+      "A time-remapped layer cannot be stretched: AE takes its duration from the remap keys. Reset Time Remapping first."
+    );
+  layer.stretch = percent;
+  const before = layer.timing.outPoint;
+  const { inPoint, outPoint } = layer.timing;
+  const earlier = Math.min(inPoint, outPoint);
+  const length = Math.abs(outPoint - inPoint) * Math.abs(percent / from);
+  // Native rescale about the start, then the host's start shift.
+  const scaledEarlier =
+    layer.timing.startTime + (earlier - layer.timing.startTime) * (percent / from);
+  const scaledLater =
+    layer.timing.startTime +
+    (Math.max(inPoint, outPoint) - layer.timing.startTime) * (percent / from);
+  layer.timing.startTime += earlier - Math.min(scaledEarlier, scaledLater);
+  layer.timing.inPoint = percent < 0 ? earlier + length : earlier;
+  layer.timing.outPoint = percent < 0 ? earlier : earlier + length;
+  return before;
 }
 function retime(layer: FakeLayer, patch: TimingPatch, frameDuration: number) {
   const reversed = layer.timing.inPoint > layer.timing.outPoint;
@@ -2010,8 +2093,8 @@ export class FakeAe implements PlanHost {
         guide: layer.guide ?? false,
         shy: layer.shy ?? false,
         solo: layer.solo ?? false,
-        stretch: 100,
-        timeRemap: false,
+        stretch: layer.stretch ?? 100,
+        timeRemap: layer.timeRemap?.enabled ?? false,
         collapse: layer.collapseTransformation ?? false,
         motionBlur: layer.motionBlur ?? false
       },
@@ -2432,12 +2515,21 @@ export class FakeAe implements PlanHost {
         if (op.op === "precompose") {
           const ids = new Set(op.layers.map(identity));
           op.layers.forEach(target);
+          if (op.moveAttributes === false && ids.size !== 1)
+            reject("INVALID_VALUE", "precompose moveAttributes: false accepts exactly one layer.");
           for (const [key, entry] of models)
             if (entry.alive && entry.matte && (ids.has(key) || ids.has(entry.matte)))
               reject("UNSUPPORTED", "Track matte link.");
           for (const [key, entry] of models)
             if (entry.alive && entry.parent !== null && ids.has(key) !== ids.has(entry.parent))
               reject("UNSUPPORTED", "Crossing parent link.");
+          if (op.moveAttributes === false) {
+            // The single layer stays and becomes the precomp layer.
+            const kept = models.get([...ids][0]!)!;
+            kept.layer.type = "precomp";
+            models.set("ref:" + op.ref, kept);
+            continue;
+          }
           for (const key of ids) models.get(key)!.alive = false;
           layerCount += 1 - ids.size;
           const container = newLayer(0, "precomp", [comp.width / 2, comp.height / 2]);
@@ -2701,6 +2793,21 @@ export class FakeAe implements PlanHost {
         }
         if (op.op === "offsetKeys" || op.op === "scaleKeyTiming") {
           retimeKeys(model.layer, op, comp.frameDuration);
+          continue;
+        }
+        if (op.op === "setTimeRemap" || op.op === "freezeFrame") {
+          if (!canTimeRemap(this, model.layer))
+            reject(
+              "UNSUPPORTED",
+              "Time remapping needs a layer whose source has duration (a precomp or timed footage); solids, stills and adjustment layers cannot be time-remapped."
+            );
+          if (op.op === "freezeFrame") time(op.frame);
+          else for (const key of op.keys ?? []) time(key.frame);
+          editTimeRemap(model.layer, op, comp.frameDuration);
+          continue;
+        }
+        if (op.op === "setTimeStretch") {
+          if (Math.abs(op.percent) >= 0.0000001) editTimeStretch(model.layer, op.percent);
           continue;
         }
         if (
@@ -4615,7 +4722,35 @@ export class FakeAe implements PlanHost {
           throw new MotionAgentError(
             agentError("HOST_EXCEPTION", "Injected native failure.", { operationIndex: index })
           );
-        if (op.op === "precompose") {
+        if (op.op === "precompose" && op.moveAttributes === false) {
+          // Leave all attributes: the layer becomes the precomp layer of a new
+          // comp that holds a plain copy of its source; the layer keeps its ID.
+          const kept = layer(op.layers[0]!),
+            nestedId = this.nextItemId++;
+          this.comps.set(nestedId, {
+            ...structuredClone({ ...comp, layers: [] }),
+            id: nestedId,
+            name: op.name,
+            // AE copies the original comp's comment; ownership lines are replaced.
+            comment: [
+              ...(comp.comment ?? "")
+                .split("\n")
+                .filter(
+                  (line) =>
+                    line !== "" &&
+                    !/^AEMotionAgent:v1 task=[A-Za-z0-9_-]+( tpl=[A-Za-z0-9_-]+)?\r?$/.test(line)
+                ),
+              "AEMotionAgent:v1 task=" + batch.taskId
+            ].join("\n"),
+            layers: [{ ...structuredClone(kept), id: this.nextId++, threeD: false }]
+          });
+          kept.type = "precomp";
+          kept.sourceId = nestedId;
+          compRefs[op.ref] = nestedId;
+          itemIds.push(nestedId);
+          refs[op.ref] = kept.id;
+          if (!changed.includes(kept.id)) changed.push(kept.id);
+        } else if (op.op === "precompose") {
           const targets = op.layers
             .map(layer)
             .sort((a, b) => comp.layers.indexOf(a) - comp.layers.indexOf(b));
@@ -5056,6 +5191,9 @@ export class FakeAe implements PlanHost {
           else if (op.op === "setTiming") retime(target, op.timing, comp.frameDuration);
           else if (op.op === "offsetKeys" || op.op === "scaleKeyTiming")
             retimeKeys(target, op, comp.frameDuration);
+          else if (op.op === "setTimeRemap" || op.op === "freezeFrame")
+            editTimeRemap(target, op, comp.frameDuration);
+          else if (op.op === "setTimeStretch") editTimeStretch(target, op.percent);
           else if (op.op === "rename") target.name = op.name;
           else if (op.op === "setBlendMode") target.blendMode = op.mode;
           else if (op.op === "setLayerEnabled") target.enabled = op.enabled;

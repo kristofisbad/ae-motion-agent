@@ -115,7 +115,8 @@ export const STAGGER_ORDERS = ["given", "topToBottom", "bottomToTop"] as const;
 export type StaggerOrder = (typeof STAGGER_ORDERS)[number];
 // Macro operations exist only in submitted plans. The core expands them from
 // the inspection into ordinary operations before validation and compilation.
-export const MACRO_OPERATIONS = ["stagger"] as const;
+export const MACRO_OPERATIONS = ["stagger", "sequenceLayers"] as const;
+export type MacroOperation = (typeof MACRO_OPERATIONS)[number];
 export const PLAN_LIMITS = {
   ...BATCH_CONTRACT.limits,
   assumptions: 32,
@@ -180,6 +181,14 @@ export interface PlanMaskKey {
   frame: number;
   value: MaskKeyValue;
   ease?: NamedEaseClass;
+}
+// Stage 17 item 10 (D30): one Time Remapping key. frame is the comp frame of
+// the key; sourceFrame is the source time it shows, in comp frames. Remapping
+// keys are linear or hold, nothing else.
+export interface PlanTimeRemapKey {
+  frame: number;
+  sourceFrame: number;
+  ease?: (typeof BATCH_CONTRACT.timeOps.interpolations)[number];
 }
 // Stage 17 item 5 (D28): setTextStyle/createText.style also take leading,
 // allCaps, smallCaps, baselineShift and the text stroke fields; fill and
@@ -392,10 +401,32 @@ export type PlanOperation =
   | { op: "setCompSettings"; patch: CompPatch }
   // Moves all attributes of the listed layers into a new comp. Their native IDs
   // are replaced; ref names the new comp and the precomp layer replacing them.
-  | { op: "precompose"; layers: LayerTarget[]; ref: string; name?: string }
+  // moveAttributes: false (one layer only) leaves them in this comp and makes the
+  // layer itself the precomp layer (D30).
+  | {
+      op: "precompose";
+      layers: LayerTarget[];
+      ref: string;
+      name?: string;
+      moveAttributes?: boolean;
+    }
   // Retime every keyed property of one inspected layer in place (operations contract).
   | { op: "offsetKeys"; layer: { id: number }; frames: number }
   | { op: "scaleKeyTiming"; layer: { id: number }; factor: number; anchorFrame: number }
+  // Stage 17 item 10 (D30): time operations. setTimeRemap switches remapping on
+  // or off and replaces its keys; freezeFrame holds one source frame; stretch
+  // scales the layer's time by |new| / |old| percent (negative reverses) and
+  // refuses a layer that is time-remapped, whose duration comes from its keys;
+  // sequenceLayers is a macro.
+  | { op: "setTimeRemap"; layer: LayerTarget; enabled: boolean; keys?: PlanTimeRemapKey[] }
+  | { op: "freezeFrame"; layer: LayerTarget; frame: number }
+  | { op: "setTimeStretch"; layer: LayerTarget; percent: number }
+  | {
+      op: "sequenceLayers";
+      layers: { id: number }[];
+      overlapFrames?: number;
+      startFrame?: number;
+    }
   // Macro: the first layer in order keeps its visible in-point; each next one
   // moves whole (keys included) to start stepFrames after the previous one.
   | { op: "stagger"; layers: { id: number }[]; stepFrames: number; order: StaggerOrder }
@@ -1074,7 +1105,8 @@ export function planOperations(
   ownerActions: readonly OwnerAction[] = OWNER_ACTIONS
 ): BatchOperation[] {
   return plan.operations.map((op): BatchOperation => {
-    if (op.op === "stagger") throw new Error("Expand macro operations before compiling.");
+    if (op.op === "stagger" || op.op === "sequenceLayers")
+      throw new Error("Expand macro operations before compiling.");
     if (op.op === "ownerAction") {
       const action = findOwnerAction(op.action, ownerActions);
       return {
@@ -1153,13 +1185,31 @@ export function planOperations(
       };
     if (op.op === "createShape" || op.op === "createSolid")
       return { ...op, name: op.name ?? op.ref, fill: colorRgb(op.fill) };
-    if (
-      op.op === "createNull" ||
-      op.op === "createAdjustment" ||
-      op.op === "duplicate" ||
-      op.op === "precompose"
-    )
+    if (op.op === "createNull" || op.op === "createAdjustment" || op.op === "duplicate")
       return { ...op, name: op.name ?? op.ref };
+    if (op.op === "precompose")
+      return {
+        op: "precompose",
+        layers: op.layers,
+        ref: op.ref,
+        name: op.name ?? op.ref,
+        moveAttributes: op.moveAttributes ?? true
+      };
+    if (op.op === "setTimeRemap")
+      return {
+        op: "setTimeRemap",
+        layer: op.layer,
+        enabled: op.enabled,
+        keys:
+          op.keys === undefined
+            ? null
+            : op.keys.map((key) => ({
+                frame: key.frame,
+                sourceFrame: key.sourceFrame,
+                interpolation: key.ease ?? "linear"
+              }))
+      };
+    if (op.op === "freezeFrame" || op.op === "setTimeStretch") return { ...op };
     if (op.op === "addMarkers")
       return {
         op: op.op,
@@ -1611,6 +1661,10 @@ export function planProblem(
       setCompSettings: ["patch"],
       precompose: ["layers", "ref"],
       stagger: ["layers", "stepFrames", "order"],
+      sequenceLayers: ["layers"],
+      setTimeRemap: ["layer", "enabled"],
+      freezeFrame: ["layer", "frame"],
+      setTimeStretch: ["layer", "percent"],
       offsetKeys: ["layer", "frames"],
       scaleKeyTiming: ["layer", "factor", "anchorFrame"],
       setFill: own(op, "group") ? ["layer", "group", "index", "fill"] : ["layer", "vector", "fill"],
@@ -1743,7 +1797,13 @@ export function planProblem(
                                                           ? ["replace"]
                                                           : op.op === "setKeyEase"
                                                             ? ["frames", "incoming", "outgoing"]
-                                                            : ["name"];
+                                                            : op.op === "precompose"
+                                                              ? ["name", "moveAttributes"]
+                                                              : op.op === "setTimeRemap"
+                                                                ? ["keys"]
+                                                                : op.op === "sequenceLayers"
+                                                                  ? ["overlapFrames", "startFrame"]
+                                                                  : ["name"];
     if (
       !own(fields, op.op) ||
       !exact(
@@ -1770,7 +1830,9 @@ export function planProblem(
           op.op === "createFolder" ||
           op.op === "addShapeModifier" ||
           op.op === "setKeyframes" ||
-          op.op === "setKeyEase"
+          op.op === "setKeyEase" ||
+          op.op === "setTimeRemap" ||
+          op.op === "sequenceLayers"
           ? optional
           : []
       )
@@ -2427,6 +2489,114 @@ export function planProblem(
       if (typeof op.order !== "string" || !(STAGGER_ORDERS as readonly string[]).includes(op.order))
         return issue("INVALID_VALUE", "Unknown stagger order.", index);
     }
+    if (op.op === "precompose" && own(op, "moveAttributes")) {
+      if (typeof op.moveAttributes !== "boolean")
+        return issue("INVALID_VALUE", "precompose moveAttributes must be a boolean.", index);
+      if (op.moveAttributes === false) {
+        if (!Array.isArray(op.layers) || op.layers.length !== 1)
+          return issue(
+            "INVALID_VALUE",
+            "precompose moveAttributes: false accepts exactly one layer; AE refuses it for more.",
+            index
+          );
+        if (record(value.target) && "project" in value.target)
+          return issue("VALIDATION_FAILED", "Project plans may contain only createComp.", index);
+      }
+    }
+    if (op.op === "setTimeRemap") {
+      const interpolations = BATCH_CONTRACT.timeOps.interpolations as readonly string[];
+      if (typeof op.enabled !== "boolean")
+        return issue("INVALID_VALUE", "setTimeRemap enabled must be a boolean.", index);
+      if (own(op, "keys")) {
+        const keys = op.keys as { frame: number; sourceFrame: number; ease?: unknown }[];
+        if (
+          !Array.isArray(op.keys) ||
+          op.keys.length === 0 ||
+          op.keys.length > PLAN_LIMITS.keys ||
+          !keys.every(
+            (key, position) =>
+              record(key) &&
+              exact(key, ["frame", "sourceFrame"], ["ease"]) &&
+              Number.isSafeInteger(key.frame) &&
+              key.frame >= 0 &&
+              Number.isSafeInteger(key.sourceFrame) &&
+              key.sourceFrame >= 0 &&
+              (!own(key, "ease") ||
+                (typeof key.ease === "string" && interpolations.includes(key.ease))) &&
+              (position === 0 || key.frame > keys[position - 1]!.frame)
+          )
+        )
+          return issue(
+            "INVALID_VALUE",
+            "setTimeRemap keys need 1-" +
+              PLAN_LIMITS.keys +
+              " ascending {frame, sourceFrame} pairs of non-negative integers with an optional ease of linear or hold.",
+            index
+          );
+        if (op.enabled !== true)
+          return issue("INVALID_VALUE", "setTimeRemap keys need enabled: true.", index);
+      }
+    }
+    if (
+      op.op === "freezeFrame" &&
+      !(typeof op.frame === "number" && Number.isSafeInteger(op.frame) && op.frame >= 0)
+    )
+      return issue("INVALID_VALUE", "freezeFrame frame must be a non-negative integer.", index);
+    if (op.op === "setTimeStretch") {
+      const stretch = BATCH_CONTRACT.timeOps;
+      if (
+        typeof op.percent !== "number" ||
+        !Number.isFinite(op.percent) ||
+        Math.abs(op.percent) < stretch.stretchMin ||
+        Math.abs(op.percent) > stretch.stretchMax
+      )
+        return issue(
+          "INVALID_VALUE",
+          "setTimeStretch percent must be nonzero with an absolute value of " +
+            stretch.stretchMin +
+            "-" +
+            stretch.stretchMax +
+            " (negative reverses the layer).",
+          index
+        );
+    }
+    if (op.op === "sequenceLayers") {
+      const overlapBound = BATCH_CONTRACT.timeOps.sequenceOverlapBound;
+      if (record(value.target) && "project" in value.target)
+        return issue("VALIDATION_FAILED", "Project plans may contain only createComp.", index);
+      if (
+        !Array.isArray(op.layers) ||
+        op.layers.length < 2 ||
+        op.layers.length > LIMITS.inspectLayers ||
+        !op.layers.every(
+          (layer) =>
+            record(layer) &&
+            exact(layer, ["id"]) &&
+            Number.isSafeInteger(layer.id) &&
+            (layer.id as number) >= 1
+        ) ||
+        new Set(op.layers.map((layer) => (layer as { id: number }).id)).size !== op.layers.length
+      )
+        return issue(
+          "INVALID_VALUE",
+          "sequenceLayers needs two or more unique inspected layer IDs.",
+          index
+        );
+      if (
+        own(op, "overlapFrames") &&
+        !(
+          Number.isSafeInteger(op.overlapFrames) &&
+          Math.abs(op.overlapFrames as number) <= overlapBound
+        )
+      )
+        return issue(
+          "INVALID_VALUE",
+          "sequenceLayers overlapFrames must be an integer within +/-" + overlapBound + ".",
+          index
+        );
+      if (own(op, "startFrame") && !Number.isSafeInteger(op.startFrame))
+        return issue("INVALID_VALUE", "sequenceLayers startFrame must be an integer.", index);
+    }
     if (op.op === "addMask" && !maskFieldsValid(op.mask, true))
       return issue(
         "INVALID_VALUE",
@@ -2635,7 +2805,9 @@ export function planProblem(
   const plan = value as unknown as EditPlan;
   // Macros are checked above; the batch check covers the ordinary operations
   // and reports their original plan indices.
-  const indices = plan.operations.flatMap((op, index) => (op.op === "stagger" ? [] : [index]));
+  const indices = plan.operations.flatMap((op, index) =>
+    (MACRO_OPERATIONS as readonly string[]).includes(op.op) ? [] : [index]
+  );
   const ordinary = indices.map((index) => plan.operations[index]!);
   if (plan.operations.length > PLAN_LIMITS.operations)
     return issue("LIMIT_EXCEEDED", "Too many plan operations.");
@@ -3512,9 +3684,10 @@ const operationSchemas = [
       op: { const: "precompose" },
       layers: { type: "array", minItems: 1, maxItems: 1000, items: targetSchema },
       ref: refSchema,
-      name: nameSchema
+      name: nameSchema,
+      moveAttributes: { type: "boolean" }
     },
-    ["name"]
+    ["name", "moveAttributes"]
   ),
   objectSchema({
     op: { const: "offsetKeys" },
@@ -4106,6 +4279,41 @@ const operationSchemas = [
       minProperties: 1
     }
   }),
+  objectSchema(
+    {
+      op: { const: "setTimeRemap" },
+      layer: targetSchema,
+      enabled: { type: "boolean" },
+      keys: {
+        type: "array",
+        minItems: 1,
+        maxItems: PLAN_LIMITS.keys,
+        items: objectSchema(
+          {
+            frame: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+            sourceFrame: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+            ease: { type: "string", enum: [...BATCH_CONTRACT.timeOps.interpolations] }
+          },
+          ["ease"]
+        )
+      }
+    },
+    ["keys"]
+  ),
+  objectSchema({
+    op: { const: "freezeFrame" },
+    layer: targetSchema,
+    frame: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER }
+  }),
+  objectSchema({
+    op: { const: "setTimeStretch" },
+    layer: targetSchema,
+    percent: {
+      type: "number",
+      minimum: -BATCH_CONTRACT.timeOps.stretchMax,
+      maximum: BATCH_CONTRACT.timeOps.stretchMax
+    }
+  }),
   objectSchema({
     op: { const: "stagger" },
     layers: {
@@ -4120,7 +4328,29 @@ const operationSchemas = [
       maximum: Number.MAX_SAFE_INTEGER
     },
     order: { type: "string", enum: [...STAGGER_ORDERS] }
-  })
+  }),
+  objectSchema(
+    {
+      op: { const: "sequenceLayers" },
+      layers: {
+        type: "array",
+        minItems: 2,
+        maxItems: 1000, // LIMITS.inspectLayers (not yet initialized here)
+        items: targetSchema.oneOf[0]
+      },
+      overlapFrames: {
+        type: "integer",
+        minimum: -BATCH_CONTRACT.timeOps.sequenceOverlapBound,
+        maximum: BATCH_CONTRACT.timeOps.sequenceOverlapBound
+      },
+      startFrame: {
+        type: "integer",
+        minimum: -Number.MAX_SAFE_INTEGER,
+        maximum: Number.MAX_SAFE_INTEGER
+      }
+    },
+    ["overlapFrames", "startFrame"]
+  )
 ];
 
 export const EDIT_PLAN_SCHEMA = objectSchema({
@@ -4198,6 +4428,10 @@ export const DETAIL_OPERATIONS = [
   "removeTextAnimator",
   "setTextAnimatorSelector",
   "setTextKeys",
-  "setTextRangeStyle"
+  "setTextRangeStyle",
+  "setTimeRemap",
+  "freezeFrame",
+  "setTimeStretch",
+  "sequenceLayers"
 ] as const;
 export type DetailOperation = (typeof DETAIL_OPERATIONS)[number];

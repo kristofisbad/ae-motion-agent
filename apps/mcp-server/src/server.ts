@@ -194,6 +194,8 @@ const SHAPE_MODIFIER_SPECS = (() => {
 const SHAPE_MODIFIER_NOTES =
   "Shape modifiers; AE applies one to the paths above it in its group. addShapeModifier {layer, type, params?, group?} appends the filter at the end of that group's contents (group defaults to [] = the layer's root Contents) and refuses a path that is not a vector group. setShapeModifier {layer, modifier, type, params} patches the inspected vector path; removeShapeModifier {layer, modifier} removes one. params are named below; * = keyable (a number, or 1-60 {frame, value, ease}[] replacing that param's keys). miterLimit needs lineJoin miter. " +
   SHAPE_MODIFIER_SPECS;
+const TIME_NOTES =
+  "Time (D30): keys {frame, sourceFrame, ease?: linear|hold}[] - frame is the comp frame of the key, sourceFrame the source time it shows, in comp frames. Needs a layer whose source has duration (a precomp or timed footage); solids, stills and adjustment layers are refused. A layer retimed by offsetKeys/scaleKeyTiming cannot get remap keys in the same plan.";
 const OP_NOTES: Record<string, string> = {
   addMask: MASK_NOTES,
   setMask: MASK_NOTES,
@@ -212,6 +214,16 @@ const OP_NOTES: Record<string, string> = {
     "Trim 0-100; with vector patches an inspected path, group+index adds one. PctKeys = {frame, value: 0..100, ease}[]; DegKeys = {frame, value: -360000..360000, ease}[].",
   copyAnimation: COPY_NOTES,
   copyEffects: COPY_NOTES,
+  setTimeRemap:
+    TIME_NOTES +
+    " enabled: true switches remapping on (AE makes two default keys) and keys replaces them; enabled: false switches it off; keys need enabled: true.",
+  freezeFrame:
+    TIME_NOTES +
+    " One hold key at the layer's in-point shows source frame `frame` for the whole layer.",
+  setTimeStretch:
+    "Stretch percent 0.1-10000; negative reverses and 0 is refused. AE keeps the in-point and scales the layer bar by |new|/|old| (50 halves the bar, 200 doubles it; key times do not move), so a stretched layer cannot be key-retimed in a later plan without resetting it. A time-remapped layer cannot be stretched: stretch first, then remap.",
+  sequenceLayers:
+    "Where the previous layer ends: the first starts at startFrame (default 0), each next one starts where the previous visible bar ends minus overlapFrames (default 0; negative leaves a gap). Places whole layers with setTiming, like Keyframe Assistant > Sequence Layers; the macro expands, so result indices refer to the expanded plan.",
   align:
     "Moves each layer's world box (at frame, default 0) to the comp frame or, with to: selection (2+ layers), to the union box of the listed layers; give x, y or both. Refuses parented, 3D and null layers, separated or expression-driven Position; keyed Position moves every key.",
   distribute:

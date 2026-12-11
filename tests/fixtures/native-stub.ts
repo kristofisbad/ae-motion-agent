@@ -786,7 +786,86 @@ function makeLayer(type) {
   Object.defineProperty(layer, "selected", {get: function () { return selectedVal; }, set: function (value) { selectedVal = !!value; }});
   Object.defineProperty(layer, "shy", {get: function () { return shyVal; }, set: function (value) { assertUnlocked(); if (groupDepth > 0) write("switch:shy"); shyVal = !!value; }});
   Object.defineProperty(layer, "label", {get: function () { return labelVal; }, set: function (value) { assertUnlocked(); if (groupDepth > 0) write("switch:label"); labelVal = value; }});
-  layer.enabled = true; layer.threeDLayer = isCamOrLight; layer.stretch = 100;
+  layer.enabled = true; layer.threeDLayer = isCamOrLight;
+  // Fixture-only type tag: the stub cannot ask AE's classes for a source kind.
+  layer.fixtureType = type;
+  // Stage 17 item 10 (D30): the stub rescales the bar around the layer's start
+  // by the signed new / old percent (real AE 26.5.4: a 0.5 s bar starting at 0
+  // read back in 0, out -2 s after 25% -> -100%); the host then shifts the
+  // start so the bar keeps its earlier edge.
+  var stretchVal = 100;
+  Object.defineProperty(layer, "stretch", {
+    get: function () { return stretchVal; },
+    set: function (value) {
+      if (value === 0) throw { description: "Stretch must be nonzero" };
+      var from = stretchVal;
+      if (groupDepth > 0) write("timing:stretch");
+      stretchVal = value;
+      inPoint = startTime + (inPoint - startTime) * (value / from);
+      outPoint = startTime + (outPoint - startTime) * (value / from);
+    }
+  });
+  // Time Remapping is one PROPERTY directly on the layer (AE 26.5), the same
+  // object layer.timeRemap returns; there is no ADBE Time Remap child and no
+  // group. AE offers it only where the source has duration: a comp layer (or
+  // timed footage, which comp.layers.add enables below); solids, stills and
+  // adjustment layers have a single-frame source and cannot remap.
+  var remapEnabled = false;
+  var remapProperty = nativeProperty(0, "remap");
+  remapProperty.matchName = "ADBE Time Remapping";
+  remapProperty.name = "Time Remapping";
+  remapProperty.propertyValueType = PropertyValueType.OneD;
+  layer.canSetTimeRemapEnabled = type === "precomp";
+  // Scripting hands out a wrapper per access, and a wrapper resolved while the
+  // switch was off stays hidden: AE then reports no keys and refuses
+  // setValueAtTime with "the property or a parent property is hidden" (real AE
+  // 26.5), so the host has to resolve the property again after switching on.
+  function remapView() {
+    var view = {}, key, hidden = !remapEnabled;
+    for (key in remapProperty)
+      if (Object.prototype.hasOwnProperty.call(remapProperty, key))
+        view[key] = remapProperty[key];
+    Object.defineProperty(view, "numKeys", {
+      get: function () { return hidden ? 0 : remapProperty.numKeys; }
+    });
+    view.setValueAtTime = function (time, propertyValue) {
+      if (hidden)
+        throw {
+          description:
+            "After Effects error: Can not \u201cset value at time\u201d with this property, because the property or a parent property is hidden."
+        };
+      remapProperty.setValueAtTime(time, propertyValue);
+    };
+    // Removing the last Time Remapping key switches remapping off and hides the
+    // property again (real AE 26.5.4).
+    view.removeKey = function (index) {
+      remapProperty.removeKey(index);
+      if (remapProperty.numKeys === 0) {
+        remapEnabled = false;
+        hidden = true;
+      }
+    };
+    return view;
+  }
+  Object.defineProperty(layer, "timeRemap", {
+    get: function () { return layer.canSetTimeRemapEnabled ? remapView() : null; }
+  });
+  Object.defineProperty(layer, "timeRemapEnabled", {
+    get: function () { return remapEnabled; },
+    set: function (value) {
+      if (groupDepth > 0) write("timing:remap");
+      remapEnabled = !!value;
+      if (groupDepth > 0) {
+        // Switching remapping on makes AE create two keys over the visible bar;
+        // switching it off drops the property's keys.
+        while (remapProperty.numKeys > 0) remapProperty.removeKey(remapProperty.numKeys);
+        if (remapEnabled) {
+          remapProperty.setValueAtTime(inPoint, 0);
+          remapProperty.setValueAtTime(outPoint, outPoint - inPoint);
+        }
+      }
+    }
+  });
   var parentLayer = null;
   Object.defineProperty(layer, "parent", {get: function () { return parentLayer; }, set: function (value) { if (groupDepth > 0 || failAt === "parent") write("parent"); parentLayer = value; }});
   if (!isCamOrLight) {
@@ -893,7 +972,7 @@ function makeLayer(type) {
   function topLevel() { var list = [marker, group(PropertyType.NAMED_GROUP, Object.values(layer.transforms), "Transform")]; if (layer instanceof TextLayer) list.push(group(PropertyType.NAMED_GROUP, [layer.sourceText], "Text")); list.push(group(PropertyType.INDEXED_GROUP, [], "Contents")); return list; }
   Object.defineProperty(layer, "numProperties", {get: function() { return topLevel().length; }});
   layer.marker = marker;
-  layer.property = function(name) { if (typeof name === "number") return topLevel()[name-1] || null; if (name === "ADBE Marker") return marker; if (name === "ADBE Transform Group") return {property: function(key) {return layer.transforms[key] || null;}}; if (name === "ADBE Text Properties") return {property: function(key) { if (key === "ADBE Text Document") return layer.sourceText; if (key === "ADBE Text Animators") return layer.animators || null; return null; }}; if (name === "ADBE Root Vectors Group") return layer.root; if (name === "ADBE Effect Parade") return layer.effects; if (name === "ADBE Mask Parade") return layer.masks; return null; };
+  layer.property = function(name) { if (typeof name === "number") return topLevel()[name-1] || null; if (name === "ADBE Marker") return marker; if (name === "ADBE Time Remapping") return layer.canSetTimeRemapEnabled ? remapView() : null; if (name === "ADBE Transform Group") return {property: function(key) {return layer.transforms[key] || null;}}; if (name === "ADBE Text Properties") return {property: function(key) { if (key === "ADBE Text Document") return layer.sourceText; if (key === "ADBE Text Animators") return layer.animators || null; return null; }}; if (name === "ADBE Root Vectors Group") return layer.root; if (name === "ADBE Effect Parade") return layer.effects; if (name === "ADBE Mask Parade") return layer.masks; return null; };
   layer.sourceRectAtTime = function () { return {left:0, top:0, width:100, height:100}; };
   layer.setParentWithJump = function (parent) { write("parent"); parentLayer = parent; };
   layer.remove = function () { write("delete"); allLayers.splice(allLayers.indexOf(layer), 1); };
@@ -937,11 +1016,30 @@ app.project.importFile = function (options) {
   item.id = nextItemId++; item.name = options.file.fsName.split("\\\\").pop(); item.width = known.width; item.height = known.height;
   item.comment = ""; item.parentFolder = rootFolder; item.mainSource = {}; nativeItems.push(item); app.project.numItems = nativeItems.length; return item;
 };
-comp.layers.add = function (item) { write("create:footage"); var layer = makeLayer(item instanceof CompItem ? "precomp" : "footage"); layer.source = item; layer.transforms["ADBE Anchor Point"].value = [item.width / 2, item.height / 2, 0]; allLayers.forEach(function(l) {l.selected=false;}); allLayers.unshift(layer); return layer; };
+comp.layers.add = function (item) { write("create:footage"); var layer = makeLayer(item instanceof CompItem ? "precomp" : "footage"); layer.source = item; if (!(item instanceof CompItem) && item.duration > 0) layer.canSetTimeRemapEnabled = true; layer.transforms["ADBE Anchor Point"].value = [item.width / 2, item.height / 2, 0]; allLayers.forEach(function(l) {l.selected=false;}); allLayers.unshift(layer); return layer; };
 // Moves all attributes: same objects, new native IDs, stack order kept.
 comp.layers.precompose = function (indices, name, moveAll) {
   write("precompose");
-  if (moveAll !== true) throw {description: "Leave attributes requires a source"};
+  if (moveAll !== true) {
+    // Leave all attributes: the single layer stays and becomes the precomp layer
+    // of a new comp holding a plain copy of its source (AE 26.5 semantics).
+    if (indices.length !== 1) throw {description: "Leave attributes requires one layer"};
+    var kept = allLayers[indices[0] - 1];
+    if (!kept || (kept.fixtureType !== "footage" && kept.fixtureType !== "precomp"))
+      throw {description: "Leave attributes requires a layer source"};
+    var keptNested = nativeComp(name, comp.width, comp.height, comp.pixelAspect, comp.duration, comp.frameRate);
+    keptNested.comment = comp.comment || "";
+    var innerCopy = makeLayer(kept.fixtureType);
+    innerCopy.source = kept.source;
+    innerCopy.containingComp = keptNested;
+    keptNested.nativeLayers.push(innerCopy);
+    otherLayers.push(innerCopy);
+    kept.source = keptNested;
+    kept.fixtureType = "precomp";
+    // The kept layer is a comp layer now, so AE offers Time Remapping on it.
+    kept.canSetTimeRemapEnabled = true;
+    return keptNested;
+  }
   var moved = indices.map(function (i) { return allLayers[i - 1]; }), at = Math.min.apply(null, indices) - 1;
   var nested = nativeComp(name, comp.width, comp.height, comp.pixelAspect, comp.duration, comp.frameRate);
   nested.comment = comp.comment || ""; // AE copies the original comp comment (probe-verified).

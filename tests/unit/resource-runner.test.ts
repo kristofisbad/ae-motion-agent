@@ -48,6 +48,7 @@ const transformControlReport =
   "PASS CompiledTransformControl-SelfTest.jsx: 40 passed, 0 failed; AE 27.0\n";
 const textAnimatorsReport =
   "PASS CompiledTextAnimators-SelfTest.jsx: 140 passed, 0 failed; AE 27.0\n";
+const timeOpsReport = "PASS CompiledTimeOps-SelfTest.jsx: 60 passed, 0 failed; AE 27.0\n";
 const allReports =
   planReport +
   resourceReport +
@@ -77,7 +78,8 @@ const allReports =
   compSettingsReport +
   shapeModifiersReport +
   transformControlReport +
-  textAnimatorsReport;
+  textAnimatorsReport +
+  timeOpsReport;
 for (const [label, output, complete, failed] of [
   ["all complete", allReports, true, false],
   ["only baseline", planReport, false, true],
@@ -156,6 +158,13 @@ for (const [label, output, complete, failed] of [
   [
     "trusted projectHousekeeping FAIL",
     allReports.replace("PASS CompiledProjectHousekeeping", "FAIL CompiledProjectHousekeeping"),
+    true,
+    true
+  ],
+  ["missing timeOps", allReports.replace(timeOpsReport, ""), false, true],
+  [
+    "trusted timeOps FAIL",
+    allReports.replace("PASS CompiledTimeOps", "FAIL CompiledTimeOps"),
     true,
     true
   ],
@@ -340,7 +349,7 @@ for (const [label, output, complete, failed] of [
     assert.equal(released, complete);
     assert.equal(launched, true);
     assert.equal(dispatched.length, 1);
-    assert.equal(dispatched[0]!.filter((arg) => arg.endsWith("-SelfTest.jsx")).length, 29);
+    assert.equal(dispatched[0]!.filter((arg) => arg.endsWith("-SelfTest.jsx")).length, 30);
     assert.deepEqual(JSON.parse(writes.get("/fixture/.local/stage-2/selftest-owner.json")!), owner);
     const review = JSON.parse(writes.get("/fixture/.local/stage-2/native-session.json")!) as {
       knownHostCompletion: boolean;

@@ -289,7 +289,46 @@ keys: [{frame, value, ease?}]}` replaces keys (all `path` keys in one call
   `ae_inspect_layers` to get `world: {box: [left, top, width, height], anchor: [x, y]}`
   in comp space through the 2D parent chain (`world: null` for 3D/null/camera/light).
 - Group layers: `precompose`; the result maps old ids to new ids
-  (`movedLayerIds`).
+  (`movedLayerIds`). Add `moveAttributes: false` to leave one layer's
+  attributes in place (AE's "leave all attributes"): it accepts exactly one
+  layer whose source is footage or a comp, keeps its keys, masks and effects and
+  only swaps its source for the new comp, so the layer is reported as changed
+  and its ID normally stays (`movedLayerIds` empty; if AE replaces the ID, the
+  host reports the old-to-new pair there — re-read the layer rather than reusing
+  an id from before the plan). Text, shape, null, camera and light layers refuse
+  it.
+- Time remap: `{"op": "setTimeRemap", "layer": {"id": 501}, "enabled": true,
+"keys": [{"frame": 0, "sourceFrame": 12}, {"frame": 24, "sourceFrame": 96,
+"ease": "hold"}]}`. AE remaps only a source with duration, so it needs a comp
+  layer (place one with `placeComp`) or timed video/audio footage; solids, stills,
+  adjustment, text, shape and null layers are refused. Each key says which comp
+  `frame` shows which `sourceFrame` of the source, both integer comp frames,
+  `ease` `linear` (default) or `hold`. Time Remapping is the layer's own
+  `ADBE Time Remapping` property (the same object as its Time Remapping switch),
+  not a property group. Switching
+  it on without `keys` keeps AE's two defaults (the layer's
+  start and end showing the source's start and end); switching it off (`false`)
+  drops its keys. Keys and `offsetKeys`/`scaleKeyTiming` cannot touch the same
+  layer in one plan.
+- `freezeFrame` holds one source frame for the whole layer:
+  `{"op": "freezeFrame", "layer": {"id": 501}, "frame": 48}` keeps the layer's
+  bar and shows source frame 48 throughout.
+- `setTimeStretch` speeds a layer up or slows it down:
+  `{"op": "setTimeStretch", "layer": {"id": 501}, "percent": 50}` halves the
+  layer's bar (it plays twice as fast), `200` doubles it (slow motion) and
+  `-100` plays it backwards at the same length. Percent is nonzero, 0.1–10000 in
+  absolute value; the in-point stays and the bar scales by |new| / |old|, and
+  existing keys keep their comp times. 0 is refused — use `freezeFrame`. A
+  layer that already has Time Remapping on cannot be stretched (its duration
+  comes from the keys): reset the remapping, stretch, then remap. Retime keys on
+  a stretched layer only after setting the stretch back to 100.
+- `sequenceLayers` lays layers end to end like Keyframe Assistant > Sequence
+  Layers:
+  `{"op": "sequenceLayers", "layers": [{"id": 501}, {"id": 502}, {"id": 503}],
+"overlapFrames": 6, "startFrame": 0}` starts the first at `startFrame`
+  (default 0) and each next where the previous one ends minus `overlapFrames`
+  (negative leaves a gap); durations and trim points are kept, and re-running
+  the same sequence changes nothing.
 
 ### Place existing comps (Figma to AE screens)
 

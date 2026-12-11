@@ -634,6 +634,28 @@ function batchField(value, type) {
   if (type === "keyEaseFrames") return value === null || batchField(value, "frames");
   if (type === "batchEase") return validBatchEaseFields(value);
   if (type === "autoOrientMode") return own(contract.batch.autoOrient, value);
+  if (type === "timeStretch")
+    return (
+      boundedNumber(value, contract.batch.timeOps.stretchMin, contract.batch.timeOps.stretchMax) ||
+      boundedNumber(value, -contract.batch.timeOps.stretchMax, -contract.batch.timeOps.stretchMin)
+    );
+  if (type === "timeRemapKeys") {
+    if (value === null) return true;
+    if (!(value instanceof Array) || value.length < 1 || value.length > contract.batch.limits.keys)
+      return false;
+    for (i = 0; i < value.length; i += 1) {
+      key = value[i];
+      if (
+        !exactFields(key, ["frame", "sourceFrame", "interpolation"]) ||
+        !integer(key.frame, 0) ||
+        !integer(key.sourceFrame, 0) ||
+        !listed(contract.batch.timeOps.interpolations, key.interpolation) ||
+        (i > 0 && key.frame <= value[i - 1].frame)
+      )
+        return false;
+    }
+    return true;
+  }
   if (type === "parentKeep") return value === "world" || value === "values";
   if (type === "layerStyleName")
     return typeof value === "string" && own(contract.batch.layerStyles.writable, value);
@@ -2306,6 +2328,12 @@ function validateBatch(batch) {
           batchFail("INVALID_VALUE", "Invalid box for createText.", i);
       } else for (j = 0; j < names.length; j += 1) if (names[j] === "box") names.splice(j, 1);
     }
+    // Omitted moveAttributes means AE's default: move all attributes.
+    if (op.op === "precompose" && own(op, "moveAttributes")) {
+      names[names.length] = "moveAttributes";
+      if (!batchField(op.moveAttributes, "boolean"))
+        batchFail("INVALID_VALUE", "Invalid moveAttributes for precompose.", i);
+    }
     if (!exactFields(op, names))
       batchFail("VALIDATION_FAILED", "Missing or unexpected operation field.", i);
     for (key in fields)
@@ -2344,10 +2372,20 @@ function validateBatch(batch) {
       op.durationFrames / op.frameRate > contract.batch.createdCompSeconds
     )
       batchFail("LIMIT_EXCEEDED", "Created comps are limited to 120 seconds.", i);
-    if (op.op === "precompose")
+    if (op.op === "precompose") {
       for (j = 0; j < op.layers.length; j += 1)
         if (own(op.layers[j], "ref") && !own(refs, "$" + op.layers[j].ref))
           batchFail("VALIDATION_FAILED", "Layer reference must be created before use.", i);
+      // AE leaves the attributes in the containing comp for exactly one layer.
+      if (op.moveAttributes === false && op.layers.length !== 1)
+        batchFail(
+          "INVALID_VALUE",
+          "precompose moveAttributes: false accepts exactly one layer.",
+          i
+        );
+    }
+    if (op.op === "setTimeRemap" && op.keys !== null && op.enabled !== true)
+      batchFail("INVALID_VALUE", "setTimeRemap keys need enabled: true.", i);
     if (op.op === "ownerAction") {
       validateOwnerAction(op, refs, i);
       created += 1;
@@ -2684,6 +2722,8 @@ function validateKeyRetimeConflicts(operations) {
     if (op.op === "setTiming" && !own(op.timing, "startFrame")) continue;
     if (op.op === "setFill" && !own(op.fill, "colorKeys")) continue;
     if (op.op === "setStroke" && !own(op.stroke, "colorKeys")) continue;
+    // Enabling or disabling remapping writes no keys; its keys are keys.
+    if (op.op === "setTimeRemap" && op.keys === null) continue;
     if (
       (op.op === "setTrimPaths" || op.op === "addTrimPaths") &&
       !(op["trim"].start instanceof Array) &&
@@ -3258,6 +3298,11 @@ function nextBatchTiming(previous, patch, comp) {
     outgoing,
     delta,
     reversed = previous.inPoint > previous.outPoint;
+  if (previous.stretched === true)
+    fail(
+      "UNSUPPORTED",
+      "Timing of a layer stretched earlier in the same batch is unsupported; change it in a separate plan."
+    );
   if (reversed && (own(patch, "inFrame") || own(patch, "outFrame")))
     fail("UNSUPPORTED", "Reverse-time trim is unsupported; native start-only offsets are allowed.");
   if (own(patch, "startFrame")) start = patch.startFrame * comp.frameDuration;
@@ -5323,6 +5368,7 @@ function preflightBatch(batch) {
     models = {},
     keyStates = {},
     timingModels = {},
+    remapOn = {},
     vectorModels = {},
     effectModels = {},
     maskModels = {},
@@ -5583,6 +5629,31 @@ function preflightBatch(batch) {
               "UNSUPPORTED",
               "Precompose would break a parent link with the remaining comp; detach it first."
             );
+        if (op.moveAttributes === false) {
+          // Leave all attributes: the single layer stays, keeps its ID and keys,
+          // and becomes the precomp layer of the new comp. AE needs a layer with
+          // its own source: text, shape and null layers have none.
+          if (layer) {
+            if (
+              !layer.source ||
+              layer.nullLayer === true ||
+              (typeof TextLayer === "function" && layer instanceof TextLayer) ||
+              (typeof ShapeLayer === "function" && layer instanceof ShapeLayer)
+            )
+              fail(
+                "UNSUPPORTED",
+                "precompose moveAttributes: false needs one layer with its own source."
+              );
+          } else if (!createdKindHasSource(createdTypes[targetIdentity(op.layers[0])]))
+            fail(
+              "UNSUPPORTED",
+              "precompose moveAttributes: false needs one layer with its own source."
+            );
+          targets["$ref:" + op.ref] = layer;
+          graph["$ref:" + op.ref] = graph[targetIdentity(op.layers[0])];
+          createdTypes["$ref:" + op.ref] = "precompose";
+          continue;
+        }
         for (key in moved) if (own(moved, key)) deleted[key] = true;
         layerCount += 1 - op.layers.length;
         targets["$ref:" + op.ref] = null;
@@ -5795,6 +5866,65 @@ function preflightBatch(batch) {
           );
         }
         retimeTargets(layer, op, comp);
+        continue;
+      }
+      if (op.op === "setTimeRemap" || op.op === "freezeFrame") {
+        preflightTimeRemap(layer, op, comp, createdTypes[identity]);
+        // A later stretch in the same batch must know AE derives a remapped
+        // layer's duration from its keys.
+        remapOn[identity] = op.op === "freezeFrame" || op.enabled === true;
+        continue;
+      }
+      if (op.op === "setTimeStretch") {
+        var stretchModel = timingModels[identity],
+          stretchFrom = 100,
+          stretchBar;
+        if (stretchModel && typeof stretchModel.stretch === "number")
+          stretchFrom = stretchModel.stretch;
+        else if (layer && typeof layer.stretch === "number") stretchFrom = layer.stretch;
+        if (remapOn[identity] === true || (layer && layer.timeRemapEnabled === true))
+          fail(
+            "UNSUPPORTED",
+            "A time-remapped layer cannot be stretched: AE takes its duration from the remap keys. Reset Time Remapping first."
+          );
+        if (!stretchModel)
+          stretchModel = {
+            startTime: layer ? layer.startTime : 0,
+            inPoint: layer ? layer.inPoint : 0,
+            outPoint: layer ? layer.outPoint : comp.duration,
+            shift: 0
+          };
+        if (!stretchFrom)
+          fail("UNSUPPORTED", "Native layer stretch is 0, which AE cannot rescale from.");
+        // Native stretch moves existing keys, so key models built earlier in this
+        // batch would go stale.
+        for (propertyIdentity in models)
+          if (
+            own(models, propertyIdentity) &&
+            propertyIdentity.indexOf(identity + "/") === 0 &&
+            models[propertyIdentity].length > 0
+          )
+            fail(
+              "UNSUPPORTED",
+              "Stretch a layer before editing its keys in the same batch, or use separate plans."
+            );
+        // The bar keeps its earlier edge and scales by |new| / |old|; the native
+        // start AE ends at is not modelled, so later timing edits of this layer
+        // in the same batch refuse (nextBatchTiming).
+        stretchBar = stretchedBar(
+          stretchModel.inPoint,
+          stretchModel.outPoint,
+          stretchFrom,
+          op.percent
+        );
+        timingModels[identity] = {
+          startTime: stretchModel.startTime,
+          inPoint: stretchBar.inPoint,
+          outPoint: stretchBar.outPoint,
+          shift: stretchModel.shift,
+          stretch: op.percent,
+          stretched: true
+        };
         continue;
       }
       if (op.op === "setExpression") {
@@ -6152,6 +6282,11 @@ function preflightBatch(batch) {
         if (property) {
           if (property.numKeys > contract.limits.inspectKeys)
             fail("LIMIT_EXCEEDED", "Property has too many keys for safe preflight.");
+          if (timing && timing.stretched === true && property.numKeys > 0)
+            fail(
+              "UNSUPPORTED",
+              "Keys of a layer stretched earlier in the same batch are unsupported; edit them in a separate plan."
+            );
           for (j = 1; j <= property.numKeys; j += 1) {
             if (property.isSpatial && property.keyRoving(j))
               fail("UNSUPPORTED", "Roving keys are unsupported.");
@@ -6506,22 +6641,39 @@ function precomposeBatchLayers(op, batch, context, result, refs, compRefs, moved
     indices[indices.length] = layers[i].index;
     uniqueId(result.changedLayerIds, layers[i].id);
   }
-  nested = comp.layers.precompose(indices, op.name, true);
+  nested = comp.layers.precompose(indices, op.name, op.moveAttributes !== false);
   if (!(nested instanceof CompItem) || nested.id === comp.id)
     fail("HOST_EXCEPTION", "Native precompose did not return a new comp.");
   compRefs[op.ref] = nested.id;
   uniqueId(itemIds, nested.id);
-  for (i = 1; i <= comp.numLayers; i += 1)
-    if (comp.layer(i).source && comp.layer(i).source.id === nested.id) {
-      if (container) fail("HOST_EXCEPTION", "Native precompose left an ambiguous comp layer.");
-      container = comp.layer(i);
+  if (op.moveAttributes === false) {
+    // The layer stays in this comp with the new comp as its source. Native
+    // precompose can invalidate the wrapper handed to it ("Object is invalid" on
+    // any later read, real AE 26.5), so resolve the layer again by ID and fall
+    // back to a fresh comp scan: a changed native ID is reported, not assumed.
+    container = keptPrecomposedLayer(comp, oldIds[0], nested.id);
+    if (nested.numLayers !== 1)
+      fail("HOST_EXCEPTION", "Native precompose left an unexpected inner layer count.");
+    if (container.id !== oldIds[0]) {
+      movedIds[String(oldIds[0])] = container.id;
+      replaceChangedId(result.changedLayerIds, oldIds[0], container.id);
+      delete context.targets["$id:" + oldIds[0]];
     }
+    refs[op.ref] = container.id;
+    context.targets["$id:" + container.id] = container;
+    context.targets["$ref:" + op.ref] = container;
+    uniqueId(result.changedLayerIds, container.id);
+    replaceOwnership(nested, batch.taskId);
+    return;
+  }
+  container = precomposeContainer(comp, nested.id);
   if (!container || own(context.originalLayers, "$" + container.id))
     fail("HOST_EXCEPTION", "Native precompose did not create one new comp layer.");
   uniqueId(result.createdLayerIds, container.id);
   uniqueId(result.changedLayerIds, container.id);
   refs[op.ref] = container.id;
   context.targets["$ref:" + op.ref] = container;
+  context.targets["$id:" + container.id] = container;
   // Moved layers keep their stack order inside the new comp, with new IDs.
   if (nested.numLayers !== layers.length)
     fail("HOST_EXCEPTION", "Native precompose moved an unexpected layer count.");
@@ -6532,6 +6684,51 @@ function precomposeBatchLayers(op, batch, context, result, refs, compRefs, moved
   // AE copies the original comp's comment into the precomposed comp.
   replaceOwnership(nested, batch.taskId);
   markCreated(container, batch.taskId);
+}
+// The layer holding the precomposed comp, resolved freshly: precompose may
+// invalidate the wrappers it was given.
+function precomposeContainer(comp, sourceId) {
+  var container = null,
+    layer,
+    i;
+  for (i = 1; i <= comp.numLayers; i += 1) {
+    layer = comp.layer(i);
+    if (layer.source && layer.source.id === sourceId) {
+      if (container) fail("HOST_EXCEPTION", "Native precompose left an ambiguous comp layer.");
+      container = layer;
+    }
+  }
+  return container;
+}
+// Leave all attributes: the layer stays, so it is found by its former ID first
+// (AE keeps that ID) and by the new comp as its source otherwise.
+function keptPrecomposedLayer(comp, oldId, sourceId) {
+  var container = null;
+  if (typeof project().layerByID === "function") {
+    container = project().layerByID(oldId);
+    if (
+      !container ||
+      !container.containingComp ||
+      container.containingComp.id !== comp.id ||
+      !container.source ||
+      container.source.id !== sourceId
+    )
+      container = null;
+  }
+  if (!container) container = precomposeContainer(comp, sourceId);
+  if (
+    !container ||
+    !container.containingComp ||
+    container.containingComp.id !== comp.id ||
+    !container.source ||
+    container.source.id !== sourceId
+  )
+    fail("HOST_EXCEPTION", "Native precompose did not leave the layer in place.");
+  return container;
+}
+function replaceChangedId(ids, from, to) {
+  var i;
+  for (i = 0; i < ids.length; i += 1) if (ids[i] === from) ids[i] = to;
 }
 function uniqueId(ids, value) {
   var i;
@@ -10246,6 +10443,211 @@ function applyLayerSwitches(layer, op) {
   // Lock last so earlier switches in the same operation succeed before locking.
   if (own(sw, "locked") && sw.locked === true) layer.locked = true;
 }
+// ---------------------------------------------------------------------------
+// Stage 17 item 10 (D30): time remapping, freeze frame and stretch.
+// Time Remapping is a single property directly on layers whose source can be
+// remapped (AE 26.5: matchName "ADBE Time Remapping", the same object as
+// layer.timeRemap); it is not a group, so no child lookup. AE creates two
+// default keys when remapping is switched on; requested keys replace them. Keys
+// are comp frames with a source time in seconds.
+// ---------------------------------------------------------------------------
+function timeRemapProperty(layer) {
+  var property = null;
+  if (!layer || layer.canSetTimeRemapEnabled !== true) return null;
+  if (typeof layer.property === "function")
+    property = layer.property(contract.batch.timeOps.remapProperty);
+  if (!property && layer.timeRemap) property = layer.timeRemap;
+  if (!property || property.canVaryOverTime !== true) return null;
+  return property;
+}
+function remapSourceTime(comp, sourceFrame) {
+  var seconds = sourceFrame * comp.frameDuration;
+  if (!boundedNumber(seconds, 0, contract.batch.timingSeconds))
+    fail("INVALID_VALUE", "A Time Remapping source frame must stay within native bounds.");
+  return seconds;
+}
+// A same-plan layer has no native object during preflight. AE remaps only a
+// source with duration (a comp layer or timed footage), so of the created kinds
+// just a placed comp layer qualifies: solids, still images and adjustment layers
+// have a single-frame source and refuse natively.
+function createdKindHasDuration(kind) {
+  return kind === "placeComp";
+}
+// precompose moveAttributes: false needs a layer with a source at all, which
+// solids, adjustment layers, images and comps all have.
+function createdKindHasSource(kind) {
+  return (
+    kind === "createSolid" ||
+    kind === "createAdjustment" ||
+    kind === "createImage" ||
+    kind === "placeComp"
+  );
+}
+function preflightTimeRemap(layer, op, comp, createdKind) {
+  var i,
+    available = layer ? !!timeRemapProperty(layer) : createdKindHasDuration(createdKind);
+  if (!available)
+    fail(
+      "UNSUPPORTED",
+      "Time remapping needs a layer whose source has duration (a precomp or timed footage); solids, stills, adjustment, text, shape and null layers cannot be time-remapped."
+    );
+  if (op.op === "freezeFrame") {
+    frameTime(comp, op.frame);
+    remapSourceTime(comp, op.frame);
+    return;
+  }
+  if (op.keys === null) return;
+  for (i = 0; i < op.keys.length; i += 1) {
+    frameTime(comp, op.keys[i].frame);
+    remapSourceTime(comp, op.keys[i].sourceFrame);
+  }
+}
+function remapInterpolation(name) {
+  if (name === "hold") return KeyframeInterpolationType.HOLD;
+  return KeyframeInterpolationType.LINEAR;
+}
+// AE keeps the Time Remapping property hidden while its switch is off, and a
+// wrapper resolved from the hidden property refuses setValueAtTime with "the
+// property or a parent property is hidden" (real AE 26.5), so every write path
+// resolves the property again after switching remapping on.
+function liveTimeRemap(layer) {
+  var property = timeRemapProperty(layer);
+  if (!property) fail("HOST_EXCEPTION", "AE did not expose Time Remapping after switching it on.");
+  return property;
+}
+function enableTimeRemap(layer) {
+  if (layer.timeRemapEnabled !== true) layer.timeRemapEnabled = true;
+  return liveTimeRemap(layer);
+}
+// Removing the last Time Remapping key switches remapping off and hides the
+// property again (real AE 26.5.4: the next setValueAtTime refused "the property
+// or a parent property is hidden"), so the requested keys are written first and
+// only then every other key is removed; at least one key always stays.
+function keepOnlyRemapKeys(property, times) {
+  var index, j, wanted;
+  for (index = property.numKeys; index >= 1; index -= 1) {
+    wanted = false;
+    for (j = 0; j < times.length; j += 1)
+      if (Math.abs(property.keyTime(index) - times[j]) <= 0.0000001) wanted = true;
+    if (!wanted) property.removeKey(index);
+  }
+}
+function writeRemapKeys(layer, keys, comp) {
+  var i,
+    time,
+    index,
+    times = [],
+    property = liveTimeRemap(layer);
+  for (i = 0; i < keys.length; i += 1) {
+    // A freeze frame passes the native in-point as `time` (seconds).
+    if (typeof keys[i].time === "number") times[times.length] = keys[i].time;
+    else times[times.length] = frameTime(comp, keys[i].frame);
+    property.setValueAtTime(times[i], remapSourceTime(comp, keys[i].sourceFrame));
+  }
+  keepOnlyRemapKeys(property, times);
+  if (layer.timeRemapEnabled !== true)
+    fail("HOST_EXCEPTION", "AE switched time remapping off while writing its keys.");
+  property = liveTimeRemap(layer);
+  if (property.numKeys !== keys.length)
+    fail("HOST_EXCEPTION", "AE kept other Time Remapping keys than the requested ones.");
+  for (i = 0; i < keys.length; i += 1) {
+    time = times[i];
+    index = property.nearestKeyIndex(time);
+    if (Math.abs(property.keyTime(index) - time) > 0.0000001)
+      fail("HOST_EXCEPTION", "AE did not keep the requested Time Remapping key time.");
+    property.setInterpolationTypeAtKey(
+      index,
+      remapInterpolation(keys[i].interpolation),
+      remapInterpolation(keys[i].interpolation)
+    );
+    if (Math.abs(property.keyValue(index) - remapSourceTime(comp, keys[i].sourceFrame)) > 0.0000001)
+      fail("HOST_EXCEPTION", "AE did not keep the requested Time Remapping key value.");
+  }
+}
+function applyTimeRemap(layer, op, comp) {
+  var property;
+  if (!timeRemapProperty(layer))
+    fail("UNSUPPORTED", "Time remapping is unavailable on this layer.");
+  if (op.op === "freezeFrame") {
+    // One hold key at the visible in-point shows the frozen source frame for
+    // the whole layer.
+    enableTimeRemap(layer);
+    writeRemapKeys(
+      layer,
+      [{ time: layer.inPoint, sourceFrame: op.frame, interpolation: "hold" }],
+      comp
+    );
+    property = liveTimeRemap(layer);
+    if (property.numKeys !== 1)
+      fail("HOST_EXCEPTION", "AE kept more than the frozen Time Remapping key.");
+    if (Math.abs(property.keyTime(1) - layer.inPoint) > 0.0000001)
+      fail("HOST_EXCEPTION", "AE moved the frozen Time Remapping key off the layer's in-point.");
+    return;
+  }
+  if (op.enabled === false) {
+    if (layer.timeRemapEnabled === true) layer.timeRemapEnabled = false;
+    return;
+  }
+  // Without keys AE's own two default keys stay; requested keys replace them.
+  enableTimeRemap(layer);
+  if (op.keys === null) return;
+  writeRemapKeys(layer, op.keys, comp);
+}
+// Native stretch keeps startTime and rescales in/out around it by the signed
+// new / old ratio (real AE 26.5.4; a negative percent also lands one tick before
+// the start), so a reversed bar would run before the layer's start. The host
+// does not rely on that anchor: it records the bar's earlier edge, sets the stretch and
+// then shifts the native start so that edge stays where it was: the bar keeps
+// its earlier edge, its length becomes |old length| x |new| / |old| and a
+// negative percent reads back reversed (native in > out), like AE's own
+// "hold in place: layer in-point".
+function stretchedBar(inPoint, outPoint, from, percent) {
+  var earlier = Math.min(inPoint, outPoint),
+    length = Math.abs(outPoint - inPoint) * Math.abs(percent / from);
+  if (percent < 0) return { inPoint: earlier + length, outPoint: earlier };
+  return { inPoint: earlier, outPoint: earlier + length };
+}
+function applyTimeStretch(layer, op, comp) {
+  var from = layer.stretch,
+    inPoint = layer.inPoint,
+    outPoint = layer.outPoint,
+    expected,
+    shift;
+  if (typeof from !== "number") fail("UNSUPPORTED", "Native layer stretch is unavailable.");
+  if (!from) fail("UNSUPPORTED", "Native layer stretch is 0, which AE cannot rescale from.");
+  // AE derives a remapped layer's duration from its remap keys instead of the
+  // source, so the out-point rule below cannot be stated exactly for it.
+  if (layer.timeRemapEnabled === true)
+    fail(
+      "UNSUPPORTED",
+      "A time-remapped layer cannot be stretched: AE takes its duration from the remap keys. Reset Time Remapping first."
+    );
+  expected = stretchedBar(inPoint, outPoint, from, op.percent);
+  layer.stretch = op.percent;
+  if (Math.abs(layer.stretch - op.percent) > 0.0000001)
+    fail(
+      "HOST_EXCEPTION",
+      "AE did not store the requested time stretch: AE value " + layer.stretch + "."
+    );
+  shift = Math.min(inPoint, outPoint) - Math.min(layer.inPoint, layer.outPoint);
+  if (Math.abs(shift) > 0.0000001) layer.startTime = layer.startTime + shift;
+  if (
+    Math.abs(layer.inPoint - expected.inPoint) > comp.frameDuration * 0.5 ||
+    Math.abs(layer.outPoint - expected.outPoint) > comp.frameDuration * 0.5
+  )
+    fail(
+      "HOST_EXCEPTION",
+      "AE put the stretched bar at in " +
+        layer.inPoint / comp.frameDuration +
+        " / out " +
+        layer.outPoint / comp.frameDuration +
+        " frames instead of in " +
+        expected.inPoint / comp.frameDuration +
+        " / out " +
+        expected.outPoint / comp.frameDuration +
+        " frames."
+    );
+}
 function applyBatch(batch, result) {
   var context,
     comp,
@@ -10337,7 +10739,9 @@ function applyBatch(batch, result) {
         continue;
       }
       if (op.op === "precompose") {
-        for (j = 0; j < op.layers.length; j += 1) applyDeleted[targetIdentity(op.layers[j])] = true;
+        if (op.moveAttributes !== false)
+          for (j = 0; j < op.layers.length; j += 1)
+            applyDeleted[targetIdentity(op.layers[j])] = true;
         precomposeBatchLayers(op, batch, context, result, refs, compRefs, movedIds, itemIds);
         completed += 1;
         continue;
@@ -10559,6 +10963,9 @@ function applyBatch(batch, result) {
         } else if (op.op === "setTiming") editBatchTiming(layer, op.timing, comp);
         else if (op.op === "offsetKeys" || op.op === "scaleKeyTiming")
           retimeLayerKeys(layer, op, comp);
+        else if (op.op === "setTimeRemap" || op.op === "freezeFrame")
+          applyTimeRemap(layer, op, comp);
+        else if (op.op === "setTimeStretch") applyTimeStretch(layer, op, comp);
         else if (op.op === "rename") layer.name = op.name;
         else if (op.op === "setBlendMode")
           layer.blendingMode = BlendingMode[contract.batch.blendModes[op.mode]];

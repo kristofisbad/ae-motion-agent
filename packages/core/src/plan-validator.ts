@@ -1,6 +1,7 @@
 import {
   BATCH_CONTRACT,
   LIMITS,
+  MACRO_OPERATIONS,
   OWNER_ACTIONS,
   PROPERTY_ALIASES,
   KEY_PROPERTY_ALIASES,
@@ -66,6 +67,9 @@ interface Model {
   animators: AnimatorSlot[] | "incomplete" | null;
   // A precomp layer created in this plan whose comp received non-owned layers.
   userContent?: boolean;
+  // A layer created in this plan whose native source is a single frame (a solid,
+  // a still image or an adjustment layer): AE cannot time-remap it.
+  stillSource?: boolean | undefined;
 }
 // token: "i:<n>" for the n-th inspected mask, "r:<ref>" for addMask refs.
 interface MaskSlot {
@@ -407,7 +411,7 @@ export function validatePlan(
       }
     );
   }
-  if (typed.operations.some((op) => op.op === "stagger")) {
+  if (typed.operations.some((op) => (MACRO_OPERATIONS as readonly string[]).includes(op.op))) {
     let expanded: EditPlan;
     try {
       expanded = expandPlan(typed, context).plan;
@@ -476,6 +480,14 @@ export function validatePlan(
   const sealedEffects = new Set<string>();
   // Layers locked by setLayerSwitches {locked: true} in this plan: no later op may target them.
   const lockedInPlan = new Set<string>();
+  // D30: key retiming (offsetKeys/scaleKeyTiming) and Time Remapping key writes
+  // are mutually exclusive per layer, whichever comes first.
+  const retimed = new Set<string>();
+  const remapped = new Set<string>();
+  // D30: layers whose Time Remapping switch this plan turns on. AE takes their
+  // duration from the remap keys, so setTimeStretch cannot rescale them exactly.
+  const remapOn = new Set<string>();
+  const stretched = new Set<string>();
   const customEasing = new Map<
     PropertyState,
     { timeSeconds: number; key: Extract<PlanKey, { ease: "custom" }> }[]
@@ -518,10 +530,26 @@ export function validatePlan(
   for (const [operationIndex, op] of typed.operations.entries()) {
     try {
       // Unreachable: macros were expanded above.
-      if (op.op === "stagger") reject("VALIDATION_FAILED", "Unexpanded macro operation.");
+      if (op.op === "stagger" || op.op === "sequenceLayers")
+        reject("VALIDATION_FAILED", "Unexpanded macro operation.");
       if (op.op === "precompose") {
         const moved = new Set(op.layers.map(layerIdentity));
         const targets = op.layers.map(resolve);
+        const keepsAttributes = op.moveAttributes === false;
+        if (keepsAttributes) {
+          // AE leaves all attributes in the containing comp for exactly one
+          // layer, and refuses layers whose source cannot be precomposed alone.
+          if (targets.length !== 1)
+            reject("INVALID_VALUE", "precompose moveAttributes: false accepts exactly one layer.");
+          const kept = targets[0]!.state;
+          if (!["footage", "precomp"].includes(kept.type))
+            reject(
+              "UNSUPPORTED",
+              "precompose moveAttributes: false needs a layer with a single source (footage or a precomp), not " +
+                kept.type +
+                "."
+            );
+        }
         // Like crossing parent links, matte links would be rewritten by AE: move none.
         for (const [identity, model] of models)
           if (
@@ -547,6 +575,14 @@ export function validatePlan(
             );
         // The container is owned, but deleting it must not remove moved user layers.
         const userContent = targets.some((target) => !target.state.owned || target.userContent);
+        if (keepsAttributes) {
+          // The single layer stays in this comp and becomes the precomp layer:
+          // same native ID, same transform/keys/masks, new source comp.
+          const kept = targets[0]!;
+          kept.state.type = "precomp";
+          models.set("ref:" + op.ref, kept);
+          continue;
+        }
         for (const target of targets) target.alive = false;
         layerCount += 1 - targets.length;
         const center: [number, number] = [context.comp.width / 2, context.comp.height / 2];
@@ -576,6 +612,68 @@ export function validatePlan(
             textAnimators: null
           }
         });
+        continue;
+      }
+      if (op.op === "setTimeRemap" || op.op === "freezeFrame" || op.op === "setTimeStretch") {
+        const timeModel = resolve(op.layer);
+        const identity = layerIdentity(op.layer);
+        const sourceBound = (sourceFrame: number): void => {
+          if (sourceFrame * context.comp.frameDuration > BATCH_CONTRACT.timingSeconds)
+            reject(
+              "INVALID_VALUE",
+              "A Time Remapping source frame must stay within native 10800-second bounds."
+            );
+        };
+        if (op.op === "setTimeStretch") {
+          // Stretch applies to any 2D AV layer; AE's own percent range is checked
+          // structurally and native `layer.stretch` is authoritative in the host.
+          // A remapped layer gets its duration from its keys, so the host refuses
+          // stretching it; refuse here as well instead of running the plan.
+          if (remapOn.has(identity))
+            reject(
+              "UNSUPPORTED",
+              "A layer remapped in this plan cannot be stretched; reset Time Remapping first."
+            );
+          stretched.add(identity);
+          continue;
+        }
+        // AE remaps only a source with duration (a comp layer or timed footage);
+        // a solid, a still image or an adjustment layer has a single-frame source
+        // and the host refuses natively. Inspection reports solids as footage, so
+        // the host's canSetTimeRemapEnabled check stays authoritative for layers
+        // that already exist.
+        if (timeModel.stillSource === true)
+          reject(
+            "UNSUPPORTED",
+            "Time remapping needs a layer whose source has duration (a precomp or timed footage); solids, stills and adjustment layers cannot be time-remapped."
+          );
+        if (!["footage", "precomp"].includes(timeModel.state.type))
+          reject(
+            "UNSUPPORTED",
+            "Time remapping needs a layer whose source has duration (a precomp or timed footage), not " +
+              timeModel.state.type +
+              "."
+          );
+        if (op.op === "freezeFrame") {
+          time(op.frame);
+          sourceBound(op.frame);
+        } else {
+          for (const key of op.keys ?? []) {
+            time(key.frame);
+            sourceBound(key.sourceFrame);
+          }
+        }
+        // Remapping keys are keys: a layer retimed by offsetKeys/scaleKeyTiming in
+        // this plan cannot also get them (the batch refuses the same conflict).
+        if ((op.op === "freezeFrame" || (op.keys?.length ?? 0) > 0) && retimed.has(identity))
+          reject(
+            "VALIDATION_FAILED",
+            "A retimed layer cannot also get Time Remapping keys in the same plan."
+          );
+        if (op.op === "freezeFrame" || (op.keys?.length ?? 0) > 0) remapped.add(identity);
+        // freezeFrame and `enabled: true` both leave the switch on.
+        if (op.op === "freezeFrame" || (op.op === "setTimeRemap" && op.enabled === true))
+          remapOn.add(identity);
         continue;
       }
       if (op.op === "createComp")
@@ -728,6 +826,8 @@ export function validatePlan(
             masks: [],
             animators: null,
             vectors: null,
+            // A still image has a single-frame source: AE cannot time-remap it.
+            stillSource: true,
             state: {
               id: 0,
               parentId: likeModel.state.parentId,
@@ -754,6 +854,12 @@ export function validatePlan(
           effects: [],
           masks: [],
           animators: [],
+          // AE 26.5: solids, still images and adjustment layers have a
+          // single-frame source, so Time Remapping is unavailable on them.
+          stillSource:
+            op.op === "createSolid" || op.op === "createImage" || op.op === "createAdjustment"
+              ? true
+              : undefined,
           // Created shapes: one root group holding geometry, then its solid fill.
           vectors:
             op.op === "createShape"
@@ -1167,6 +1273,8 @@ export function validatePlan(
           matte: model.matte,
           alive: true,
           userContent: model.userContent === true,
+          // A copy of a solid or still is a solid or still: still no remapping.
+          stillSource: model.stillSource === true,
           vectors: structuredClone(model.vectors),
           effects:
             model.effects === null || model.effects === "incomplete"
@@ -1395,6 +1503,13 @@ export function validatePlan(
         continue;
       }
       if (op.op === "setTiming") {
+        // A stretch moves the native start around an anchor AE chooses, so the
+        // host cannot predict a later timing edit of that layer in one plan.
+        if (stretched.has(identity))
+          reject(
+            "UNSUPPORTED",
+            "Change the timing of a stretched layer in a separate plan after the stretch."
+          );
         const old = model.state.timing;
         const reversed = old.inSeconds > old.outSeconds;
         if (reversed && (op.timing.inFrame !== undefined || op.timing.outFrame !== undefined))
@@ -1436,6 +1551,17 @@ export function validatePlan(
       if (op.op === "offsetKeys" || op.op === "scaleKeyTiming") {
         // Inspected keys are simulated here; AE preflight is authoritative for
         // every other keyed property (effects, masks, shapes, time remap).
+        if (remapped.has(identity))
+          reject(
+            "VALIDATION_FAILED",
+            "A layer with Time Remapping keys in this plan cannot be key-retimed in the same plan."
+          );
+        if (stretched.has(identity))
+          reject(
+            "UNSUPPORTED",
+            "Key retiming refuses time-stretched layers; reset the stretch first."
+          );
+        retimed.add(identity);
         const frame = context.comp.frameDuration;
         const map =
           op.op === "offsetKeys"

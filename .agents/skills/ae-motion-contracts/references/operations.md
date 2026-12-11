@@ -87,7 +87,8 @@ The unit the AI submits for create/edit work.
   `setParent`, `centerAnchor`, `setOrder`, `setTiming` (in/out/start), `rename`, `duplicate`,
   `delete` (owned layers only unless the user explicitly asked), `createComp`,
   `placeComp`, `precompose`.
-- Macro: `stagger`. Key retiming: `offsetKeys`, `scaleKeyTiming`. Effects,
+- Macros: `stagger`, `sequenceLayers`. Key retiming: `offsetKeys`,
+  `scaleKeyTiming`. Time: `setTimeRemap`, `freezeFrame`, `setTimeStretch`. Effects,
   masks, layer switches, comp settings and transform control (D27): see their
   sections below.
 - Ease classes: `linear`, `hold`, `ease`, `easeIn`, `easeOut`, plus
@@ -355,7 +356,19 @@ background?}`. Integer 4–30000 px sizes, 1–999 fps (fractional rates allowed
   not in the normalized inspection), locked/3D/missing targets, and later use of a
   moved target in the same plan (`LAYER_NOT_FOUND`). Expressions referring to
   moved layers by name/index keep AE's native behavior and are not rewritten.
-  "Leave all attributes" is not offered (AE refuses it for shape layers).
+  "Leave all attributes" is offered as `moveAttributes: false` (D30): AE accepts
+  it for exactly one layer whose source is a single footage item or comp, so the
+  layer keeps its transform, keys, masks, effects and native ID, gains the new
+  comp as its source and stays where it is (the layer reports as `changed`, not
+  `created`; `movedLayerIds` stays empty while AE keeps the ID). Native
+  precompose can **invalidate the layer wrapper it was given** — reading it after
+  the call throws "Object is invalid" (real AE 26.5) — so the host resolves the
+  layer again by ID, falls back to a comp scan for the layer whose source is the
+  new comp, and reports a replaced native ID as `movedLayerIds[oldId] = newId`
+  instead of assuming the old one still resolves. Several layers refuse
+  `INVALID_VALUE`; text, shape, null, camera and light layers refuse `UNSUPPORTED`
+  (AE has no single source to sample); project plans refuse `VALIDATION_FAILED`.
+  Omitting the field keeps AE's default `true`.
 - Named easing uses zero-speed Bezier endpoints with 1/3 influence on eased
   sides; non-eased sides remain genuinely linear. Spatial properties use one
   KeyframeEase per side; native Scale requires three even on 2D layers (verified
@@ -447,9 +460,105 @@ background?}`. Integer 4–30000 px sizes, 1–999 fps (fractional rates allowed
   types outside 1D/2D/3D/spatial/color/shape/text, and Bézier sides with
   influence below 0.1 (`UNSUPPORTED`); locked/3D layers as for every write.
 - A retimed layer is exclusive within one plan: no other operation on it may
-  key, re-time its start (`setTiming` with `startFrame`), duplicate, delete,
+  key, write Time Remapping keys (`setTimeRemap` with `keys`, `freezeFrame`),
+  re-time its start (`setTiming` with `startFrame`), duplicate, delete,
   precompose or retime it again (`VALIDATION_FAILED`). Trim-only `setTiming`,
   rename, parenting, order and paint edits may accompany it.
+
+### Time operations (D30)
+
+- `setTimeRemap {layer, enabled, keys?: [{frame, sourceFrame, ease?}]}` switches
+  AE's Time Remapping switch and replaces its keys in one step. Native shape (AE
+  26.5): Time Remapping is a single **property** directly on the layer, matchName
+  `ADBE Time Remapping`, the property `layer.timeRemap` returns; it is not a
+  property group and has no `ADBE Time Remap` child, so both the host and the
+  native harness address it directly. The property is **hidden** while the switch
+  is off: a wrapper resolved then reports no keys and refuses `setValueAtTime`
+  with "the property or a parent property is hidden" (real AE 26.5), so every
+  write path resolves the property again after switching remapping on. AE remaps
+  only a source with **duration**:
+  a precomp layer or timed video/audio footage. Solids, stills, adjustment, text,
+  shape and null layers report `canSetTimeRemapEnabled` false (AE 26.5 probe) and
+  refuse `UNSUPPORTED`, so a plan remaps a comp layer (`placeComp`) or real
+  footage; a same-plan created solid, still or adjustment layer is refused by the
+  core, and the host refuses every other layer before mutation when
+  `canSetTimeRemapEnabled` is not true (inspection reports solids as footage, so
+  the host stays authoritative for layers that already exist). Enabling lets AE
+  create its own two keys (the layer's in and out point showing its own source);
+  a submitted `keys` list replaces them, and `keys` without `enabled: true`
+  refuse `INVALID_VALUE`. Switching remapping off leaves no remapping keys — AE
+  drops them with the switch — so there is no hidden remap state to reuse.
+- A remap key's `frame` is the comp key time and its `sourceFrame` is the source
+  time in whole comp frames of the plan's comp (`sourceFrame × frameDuration`
+  seconds, 0–10800 s native bound; a source frame past the footage holds AE's
+  last frame, which is what AE itself does). Keys are 1–`keys` limit, ascending,
+  distinct, and each side is `linear` or `hold` — no Bézier, since Time Remapping
+  eases are not part of this contract. The host verifies each key's native time
+  and value within 1e-7 s and fails `HOST_EXCEPTION` otherwise; a key time that
+  AE rounds away refuses too instead of being moved. Removing the **last** Time
+  Remapping key switches remapping off and hides the property again (real AE
+  26.5.4: the next `setValueAtTime` refused as hidden), so the host writes the
+  requested keys first, then removes every other key, and checks that exactly
+  the requested keys remain with remapping still on.
+- Retiming stays exclusive per layer inside one plan: remap keys (or a
+  `freezeFrame`, which writes a key) refuse together with `offsetKeys` and
+  `scaleKeyTiming` on the same layer (`VALIDATION_FAILED`, refused by the node
+  batch as well); key retiming of a time-stretched layer refuses `UNSUPPORTED`
+  as before, so reset the stretch first. Enabling or disabling remapping alone
+  writes no keys and may accompany retiming.
+- `freezeFrame {layer, frame}` enables remapping, writes one
+  `hold` key at the layer's visible in-point showing source frame `frame` for the
+  whole layer. `frame` is a non-negative integer inside the 10800 s bound; the
+  layer must be remappable like any `setTimeRemap` (a comp layer or timed
+  footage). Verified natively as exactly one key, on the in-point
+  (`HOST_EXCEPTION` otherwise).
+- `setTimeStretch {layer, percent}` sets native `layer.stretch`: `percent` is
+  nonzero with an absolute value of 0.1–10000, negative reverses the layer. 0 is
+  refused `INVALID_VALUE` because AE's 0% is a single-frame hold, which
+  `freezeFrame` expresses with a source frame the AI chose. Native fact (real AE
+  26.5.4 readback): a raw stretch rescales the layer's time around a point AE
+  chooses, the bar length scales by `|new| / |old|` (50 halves it and plays
+  twice as fast, 200 doubles it, a bar may run past the comp end) and a negative
+  percent reads back reversed with native `in > out`; 25% → -100% on a layer
+  starting at 0 read `in 0, out -2 s`, i.e. the reversed bar ran before the comp
+  start. The host therefore records the bar's earlier edge, sets the stretch and
+  shifts the native start so that edge stays put (like AE's "hold in place:
+  layer in-point"): the result is `earlier + length` / `earlier` for a negative
+  percent and `earlier` / `earlier + length` otherwise, with length
+  `|out − in| × |new| / |old|`, both points checked within half a frame
+  (`HOST_EXCEPTION` otherwise, also when AE does not store the percent). The
+  start shift moves the layer's keys and markers with it. The anchor probe
+  (`Time-stretch-probe`, AE 26.5.4) showed a raw stretch keeps `startTime` and
+  scales in/out around it by the signed new / old ratio; a negative percent
+  also lands one native tick (1/3000 s per 100%) before the start, e.g. start
+  0.5, -100 → in 0.49967 / out -1.50033. Because the native
+  start AE ends at is not modelled, a later `setTiming` (core and host), a
+  `sequenceLayers`/`stagger` (core expansion) or a keyed property first read
+  (host) of the same layer in the same plan refuses `UNSUPPORTED`, as does a
+  stretch after key edits of that layer in one batch: stretch in its own plan.
+  The native harness asserts the raw 50 → 25 → -100 → 100 chain (length and
+  orientation only) and the host's 50 → -100 → 25 → 100 chain on a placed comp
+  layer (in 2 / out 0 within half a frame at -100, start back at 0 at 100).
+  A **time-remapped** layer takes its duration from its remap keys instead of its
+  source, so its stretched out-point cannot be stated exactly: stretching it
+  refuses `UNSUPPORTED` ("reset Time Remapping first"), by the core for a remap
+  in the same plan and by the host before mutation for a remap the layer already
+  had. Stretch a layer first, then remap it. Stretch is a layer switch, not a key
+  operation: AE carries existing keys along with the layer's time, which is not
+  modelled (key retiming of a stretched layer refuses).
+  Applies to any live, unlocked 2D AV layer.
+- `sequenceLayers {layers: [{id}...] (2–1000 unique inspected IDs, no refs),
+overlapFrames?: integer |·| ≤ 1000000, startFrame?: integer}` is the Keyframe
+  Assistant > Sequence Layers macro. The first layer starts at `startFrame`
+  (default 0); each next layer starts where the previous visible bar ends minus
+  `overlapFrames` (negative overlap leaves gaps), so durations and trims are
+  preserved. It expands like `stagger`: one `setTiming {startFrame}` per layer
+  after the first, and one for the first only when it has to move, so re-running
+  the same sequence changes nothing. Refusals before mutation: unknown layer
+  (`LAYER_NOT_FOUND`), an earlier `setTiming`, `setOrder`, `delete`, `precompose`,
+  `stagger` or `sequenceLayers` of the same layers, or any layer whose start or
+  trim points are off whole comp frames (`UNSUPPORTED`); native timing bounds
+  (`INVALID_VALUE`); locked/3D layers as for every write.
 
 ### Effect operations
 
@@ -1347,12 +1456,14 @@ stepFrames: integer, order: given | topToBottom | bottomToTop}`. The first
   `topToBottom` follows the inspected stack order; selection click order is
   not inspected, so the AI passes `given` for any other order.
 - Refusals before mutation: unknown layer (`LAYER_NOT_FOUND`), an earlier
-  `setTiming`, `setOrder`, `delete`, `precompose` or `stagger` of the same
-  layers in the plan, and start or visible in-point off whole comp frames
-  (`UNSUPPORTED`); locked/3D layers and native timing bounds through the
+  `setTiming`, `setOrder`, `delete`, `precompose`, `stagger` or `sequenceLayers`
+  of the same layers in the plan, and start or visible in-point off whole comp
+  frames (`UNSUPPORTED`); locked/3D layers and native timing bounds through the
   ordinary `setTiming` validation.
   A refusal of the macro itself carries its submitted index; every other
   index refers to the expanded plan.
+- `sequenceLayers` is the second macro and follows the same expansion and index
+  rules; its placement semantics are in "Time operations (D30)".
 
 ## ToolResult and errors
 

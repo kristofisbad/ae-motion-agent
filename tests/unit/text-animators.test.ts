@@ -37,7 +37,7 @@ function operationsOf(operations: PlanOperation[]): BatchOperation[] {
   return batchOf(operations).operations;
 }
 
-test("D28 detail operations are registered at the end of DETAIL_OPERATIONS and in the schema", () => {
+test("D28 detail operations are registered as one block in DETAIL_OPERATIONS and in the schema", () => {
   for (const op of NEW_OPS) assert.ok(DETAIL_OPERATIONS.includes(op), op);
   const schemaOps = new Set(
     (EDIT_PLAN_SCHEMA.properties.operations as { items: { oneOf: unknown[] } }).items.oneOf.map(
@@ -45,7 +45,9 @@ test("D28 detail operations are registered at the end of DETAIL_OPERATIONS and i
     )
   );
   for (const op of NEW_OPS) assert.ok(schemaOps.has(op), op);
-  assert.deepEqual(DETAIL_OPERATIONS.slice(-5), [...NEW_OPS]);
+  // Appended as one block after D27's ops; later items (D30) follow it.
+  const first = DETAIL_OPERATIONS.indexOf(NEW_OPS[0]!);
+  assert.deepEqual(DETAIL_OPERATIONS.slice(first, first + NEW_OPS.length), [...NEW_OPS]);
 });
 
 test("a full D28 text plan validates and compiles to the batch", () => {

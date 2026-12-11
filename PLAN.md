@@ -427,8 +427,9 @@ gap list in this order:
 8. Gradient fill/stroke on shapes: linear/radial, start/end, colour stops.
 9. Layer switches — shipped as `setLayerSwitches` (contract D21 in
    `ae-motion-contracts`).
-10. Time: remapping (keys, freeze frame), stretch, reverse, sequence layers,
-    precompose "leave attributes".
+10. Time — shipped as `setTimeRemap` (keys), `freezeFrame`, `setTimeStretch`
+    (negative reverses), `sequenceLayers` and precompose keeping attributes
+    (contract D30 in `ae-motion-contracts`).
 11. Layer styles — shipped as nine `setLayerStyle` styles (contract D31 in
     `ae-motion-contracts`); gradient colour stops stay refused (not scriptable).
 12. Import and assets: SVG; video, audio, image-sequence footage; replace

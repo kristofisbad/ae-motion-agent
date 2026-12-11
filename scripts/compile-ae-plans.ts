@@ -22,6 +22,7 @@ import {
   compSettingsPlans,
   shapeModifierPlans,
   textAnimatorPlans,
+  timeOpsPlans,
   shapeTextPlans,
   compositionPlans,
   projectContext,
@@ -1149,6 +1150,19 @@ writeFileSync(
     ),
   "utf8"
 );
+const timeOpsFixtures = Object.entries(timeOpsPlans(context)).map(([name, plan]) => ({
+  name,
+  batch: compilePlan(plan, context).batch
+}));
+const timeOpsSource = readFileSync("tests/host/TimeOps-SelfTest.jsx", "utf8"),
+  timeOpsMarker = "/* @TIME_OPS_PLANS@ */ []";
+if (timeOpsSource.split(timeOpsMarker).length !== 2)
+  throw new Error("Expected one TimeOps fixture marker.");
+writeFileSync(
+  ".local/stage-2/CompiledTimeOps-SelfTest.jsx",
+  timeOpsSource.replace(timeOpsMarker, () => JSON.stringify(timeOpsFixtures)),
+  "utf8"
+);
 process.stdout.write(
-  "Prepared seven baseline, three resource, three geometry, three timing, three duplication, three vector style, two effect and six composition compiler fixtures. No AE requests sent.\n"
+  "Prepared seven baseline, three resource, three geometry, three timing, three duplication, three vector style, two effect, six composition, two comp-settings, text animator and five time-op compiler fixtures. No AE requests sent.\n"
 );
